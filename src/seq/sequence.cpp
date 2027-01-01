@@ -428,7 +428,7 @@ void bakeEventFirings(const Sequence& sequence, const EventSchedule& schedule,
             }
             if (binding->layerId.empty()) {
                 warnings.push_back(fmt::format(
-                    "event '{}' addresses overlay '{}', which no layer system realised", id,
+                    "event '{}' addresses overlay '{}', which no layer system realized", id,
                     action.target));
                 break;
             }
@@ -794,7 +794,7 @@ Result<contact::LettingGo> lettingGoFromJson(const json& release) {
     if (release.is_string() && release.get_ref<const std::string&>() == "fall") {
         return out;
     }
-    constexpr const char* kForms = "release is \"fall\", or {\"to\": [x, y, z], \"height\": metres, \"bounce\": 0 to 1, \"spin\": turns a second}, each of them optional";
+    constexpr const char* kForms = "release is \"fall\", or {\"to\": [x, y, z], \"height\": meters, \"bounce\": 0 to 1, \"spin\": turns a second}, each of them optional";
     if (!release.is_object()) {
         return fail(kForms);
     }
@@ -816,7 +816,7 @@ Result<contact::LettingGo> lettingGoFromJson(const json& release) {
             out.to = {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
         } else if (key == "height") {
             if (!number(0.0f, 100.0f, v)) {
-                return fail("a release's height is metres over the hand, from 0 to 100");
+                return fail("a release's height is meters over the hand, from 0 to 100");
             }
             out.height = v;
         } else if (key == "bounce") {
@@ -1744,7 +1744,7 @@ Result<BakeResult> Sequence::bake(LayerSink& sink, const BakeOptions& options) c
                 // defaulted: a camera behaviour with no subject would sit at the world origin
                 // looking at the world origin, which is a shot that renders and means nothing.
                 result.warnings.push_back(fmt::format(
-                    "shot '{}': camera behaviour '{}' names {} -- no camera keys emitted",
+                    "shot '{}': camera behavior '{}' names {} -- no camera keys emitted",
                     s.name, cameraBehaviorName(cam.behavior.kind),
                     cam.behavior.actor.empty() ? "no performer"
                                                : "performer '" + cam.behavior.actor + "'"));
@@ -1893,7 +1893,7 @@ Result<BakeResult> Sequence::bake(LayerSink& sink, const BakeOptions& options) c
     }
     if (deferred > 0) {
         result.warnings.push_back(fmt::format(
-            "{} overlay cue(s) were not realised: no layer system is installed, so the sequence's "
+            "{} overlay cue(s) were not realized: no layer system is installed, so the sequence's "
             "text and graphics carry timing but draw nothing",
             deferred));
     }
@@ -2123,7 +2123,7 @@ Result<ShotCamera> cameraFromJson(const json& j) {
         if (const auto k = bj->find("kind"); k != bj->end() && k->is_string()) {
             const auto parsed = cameraBehaviorFromName(k->get<std::string>());
             if (!parsed) {
-                return fail("unknown camera behaviour '{}'", k->get<std::string>());
+                return fail("unknown camera behavior '{}'", k->get<std::string>());
             }
             b.kind = *parsed;
         }

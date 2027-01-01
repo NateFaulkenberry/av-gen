@@ -385,7 +385,7 @@ std::vector<kit::FlowBlock> flowBlocks(std::string_view text) {
 
 constexpr std::string_view kExamples[] = {
     "Make the fog breathe with the bass",
-    "Add a slow camera push toward the centre over the first chorus",
+    "Add a slow camera push toward the center over the first chorus",
     "Warmer light, and let the highs sparkle on the surfaces",
 };
 

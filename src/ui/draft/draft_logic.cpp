@@ -375,7 +375,7 @@ std::string ViewCapture::progressText() const {
         text += fmt::format(" {:.0f}%", progress_ * 100.0);
     }
     if (cancelAsked_) {
-        text += " \xC2\xB7 cancelling";
+        text += " \xC2\xB7 canceling";
     }
     return text;
 }

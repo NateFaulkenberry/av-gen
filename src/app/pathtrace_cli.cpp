@@ -85,7 +85,7 @@ int runSequence(const AppOptions& options, const std::filesystem::path& projectF
         return 4;
     }
     if (p.cancelled) {
-        log::warn("pathtrace: cancelled after {} frame(s)", p.framesWritten);
+        log::warn("pathtrace: canceled after {} frame(s)", p.framesWritten);
         return 3;
     }
     log::info("pathtrace: {} frame(s) written, sequence hash {:016x}", p.framesWritten, p.sequenceHash);
@@ -161,7 +161,7 @@ int runPathTraceCommand(const AppOptions& options) {
     const auto final = job.progress();
     if (final.state == pathtrace::TraceJobState::Complete) return 0;
     if (final.state == pathtrace::TraceJobState::Cancelled) {
-        log::warn("pathtrace: cancelled");
+        log::warn("pathtrace: canceled");
         return 8;
     }
     log::error("pathtrace: {}", final.error.empty() ? "failed" : final.error);

@@ -231,6 +231,37 @@ TEST_CASE("The top bar: every page and button can be clicked, in a large window 
     }
 }
 
+TEST_CASE("The top bar: a line that is plain to see runs under all of it, dark and light", "[ui][shell][bars]") {
+    for (const ImVec2 size : {ImVec2(1440, 900), ImVec2(1120, 640)}) {
+        for (const app::AppearanceTheme theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
+            Bars b(size, theme);
+            const bool dark = theme == app::AppearanceTheme::Dark;
+            INFO(size.x << (dark ? " dark" : " light"));
+            const ImGuiWindow* w = b.bar(kTop);
+            const ImRect under(ImVec2(w->Pos.x, w->Pos.y + w->Size.y - 1.0f), ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y));
+            CHECK(under.GetWidth() == size.x);
+            int lines = 0;
+            const ImDrawList* dl = w->DrawList;
+            for (int i = 0; i + 5 < dl->IdxBuffer.Size; i += 3) {
+                ImRect box(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+                bool same = true;
+                for (int k = 0; k < 6; ++k) {
+                    const ImDrawVert& v = dl->VtxBuffer[dl->IdxBuffer[i + k]];
+                    box.Add(v.pos);
+                    same = same && v.col == palette().barLine;
+                }
+                if (same && box.Min.x == under.Min.x && box.Max.x == under.Max.x && box.Min.y == under.Min.y && box.Max.y == under.Max.y) {
+                    ++lines;
+                }
+            }
+            CHECK(lines == 1);
+            CHECK((palette().barLine >> IM_COL32_A_SHIFT) == 255u);
+            const kit::PaletteTokens t = dark ? kit::darkTokens() : kit::lightTokens();
+            CHECK(kit::contrast(t.barLine, t.bar) >= (dark ? 2.7 : 1.4)); // 2 was faint at normal size
+        }
+    }
+}
+
 TEST_CASE("The footer: the performance mark is at the far right, the bell before it, and each opens its window at itself", "[ui][shell][bars][real-input]") {
     Bars s(ImVec2(1280.0f, 700.0f));
     const auto items = s.along(kFoot);

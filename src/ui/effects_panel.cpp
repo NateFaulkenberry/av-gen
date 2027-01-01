@@ -842,7 +842,7 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
             commit("Target", want, ep);
         }
         if (ImGui::IsItemHovered()) {
-            tooltip("Something for the effect to point towards");
+            tooltip("Something for the effect to point toward");
         }
         if (!has) {
             ImGui::PopID();

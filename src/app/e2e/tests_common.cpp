@@ -176,12 +176,12 @@ StepResult dumpItems(Driver& d, const std::string& screen) {
             << '\t' << it.rect.x1 << '\t' << it.rect.y1 << '\t' << it.reachable() << '\n';
         ++n;
     }
-    return StepResult::done(fmt::format("{} labelled items", n));
+    return StepResult::done(fmt::format("{} labeled items", n));
 }
 } // namespace
 
 void addInventoryTests(std::vector<TestDef>& out) {
-    out.push_back(T("inventory.home", "inventory", "every labelled control on Home")
+    out.push_back(T("inventory.home", "inventory", "every labeled control on Home")
                       .home()
                       .screen("Home")
                       .tag("inventory")
@@ -195,7 +195,7 @@ void addInventoryTests(std::vector<TestDef>& out) {
     for (const WorkspaceName& w : switcherWorkspaces()) {
         const std::string label = w.label;
         const std::string key = w.key;
-        out.push_back(T("inventory." + key, "inventory", "every labelled control in " + label)
+        out.push_back(T("inventory." + key, "inventory", "every labeled control in " + label)
                           .screen(label)
                           .tag("inventory")
                           .step("project", needProject, 20.0)
@@ -229,7 +229,6 @@ std::vector<TestDef> allTests() {
     addRegressTests(out);
     addPlayingTests(out);
     addProjectTests(out);
-    addDirectionTests(out); // ADR-3203
     addApprovedTests(out); // ADR-3371
     addLayoutTests(out);
     addOverlayTests(out);

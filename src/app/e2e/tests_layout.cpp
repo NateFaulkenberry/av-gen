@@ -69,7 +69,7 @@ void addSizeTest(std::vector<TestDef>& out, const std::string& id, const std::st
         const std::string key = ws.key;
         T t(fmt::format("layout.{}-{}", id, key), "layout", fmt::format("{} at {}: {}", label, title, "nothing cut off"));
         t.screen(label).component("every panel").expect(fmt::format(
-            "at {}x{} every labelled control in {} is fully inside its panel, and no two controls overlap", w, h, label));
+            "at {}x{} every labeled control in {} is fully inside its panel, and no two controls overlap", w, h, label));
         t.tag("visual");
         for (const auto& tg : tags) {
             t.tag(tg);

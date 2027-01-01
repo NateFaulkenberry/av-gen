@@ -59,7 +59,7 @@ A fall of 2 means the value takes half a second to go from 1 to 0.
 ## What only the project file can set
 
 The processing chain has more stages than the Routes page shows. These can be set in a project file
-and will be honoured, but there is no widget for them:
+and will be honored, but there is no widget for them:
 
 | Field | Does |
 |---|---|

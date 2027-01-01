@@ -136,7 +136,7 @@ std::vector<StemDiagnostic> mixDiagnostics(const StemSource& source, const StemR
     const std::string name = source.file.filename().string();
     const auto add = [&out](StemSeverity s, std::string m) { out.push_back({s, std::move(m)}); };
     if (mix.sampleRate != 0 && mix.sampleRate != report.sampleRate) {
-        add(StemSeverity::Info, fmt::format("stem '{}' ({}): {} Hz beside a {} Hz mix; analysed at its own rate "
+        add(StemSeverity::Info, fmt::format("stem '{}' ({}): {} Hz beside a {} Hz mix; analyzed at its own rate "
                                             "(nothing is resampled)",
                                             source.label, name, report.sampleRate, mix.sampleRate));
     }
@@ -471,7 +471,7 @@ StemSetCheck checkStemSet(std::span<const StemSetMember> members, const MixProbe
         }
         if (m.report->channels != mix.channels) {
             add(i, StemSeverity::Info,
-                fmt::format("{}: {} channel(s) beside a {}-channel mix; analysed as mono{}", nameOf(i),
+                fmt::format("{}: {} channel(s) beside a {}-channel mix; analyzed as mono{}", nameOf(i),
                             m.report->channels, mix.channels,
                             m.report->channels < 2 ? " (its width reads 0)" : ""));
         }

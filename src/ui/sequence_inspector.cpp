@@ -1183,7 +1183,7 @@ void SequencePanel::drawOverlayInspector(app::Engine& engine, seq::OverlayCue& c
                         changed = true;
                     }
                 }
-                (void)kit::fieldRow("Colour");
+                (void)kit::fieldRow("Color");
                 changed |= kit::colour("##colour", &cue.color.r);
             }
             kit::endCard();

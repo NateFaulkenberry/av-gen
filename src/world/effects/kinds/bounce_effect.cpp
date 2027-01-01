@@ -29,7 +29,7 @@ constexpr EffectField kFields[] = {
                  "Triggered: one springy recoil from each activation (a Window, or each Repeat),\n"
                  "settling at the Damping rate."),
     storedFloat("height", "Height", 0.5f, 0.0f, 50.0f, 0.0f, 3.0f).main().fmt("%.2f m")
-        .tooltip("How high each hop goes, in metres (the first hop, when Triggered)."),
+        .tooltip("How high each hop goes, in meters (the first hop, when Triggered)."),
     storedFloat("period", "Hop time", 0.6f, 0.05f, 20.0f, 0.1f, 3.0f).main().fmt("%.2f s").floorAt(0.05f)
         .tooltip("Continuous: seconds from one landing to the next."),
     storedFloat("squash", "Squash", 0.25f, 0.0f, 0.9f, 0.0f, 0.6f).main()
@@ -42,7 +42,7 @@ constexpr EffectField kFields[] = {
     storedFloat("damping", "Damping", 0.18f, 0.0f, 0.95f, 0.0f, 0.8f).ceilAt(0.95f)
         .tooltip("Triggered: how quickly the recoil settles. 0 never settles."),
     storedFloat("pivotHeight", "Pivot height", 0.0f, -100.0f, 100.0f, -5.0f, 5.0f).fmt("%.2f m").sec("Shape")
-        .tooltip("Where the squash is anchored, in the owner's own metres above its origin. The\n"
+        .tooltip("Where the squash is anchored, in the owner's own meters above its origin. The\n"
                  "default is the origin, which for most assets is where they stand."),
 };
 

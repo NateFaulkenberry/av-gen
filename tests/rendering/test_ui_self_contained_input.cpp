@@ -82,7 +82,7 @@ public:
         if (shown == ui::shell::WorkspaceId::Home) {
             drawProjectSurfaces(*rig_->controller, rig_->store, ui_, host);
         } else {
-            (void)drawProjectWorkspace(*rig_->controller, rig_->store, ui_, host, shown, dock);
+            (void)drawProjectWorkspace(*rig_->controller, rig_->store, host, shown, dock);
         }
         if (logging_) {
             drawn_ = ImGui::GetCurrentContext()->LogBuffer.c_str();

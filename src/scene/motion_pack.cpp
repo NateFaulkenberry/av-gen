@@ -261,7 +261,7 @@ Result<MotionPack> buildMotionPack(std::string name, const Skeleton& skeleton,
     // **The licence check is a refusal, not a warning.** ADR-542: a warning in a build log is how
     // research assets ship.
     if (provenance.license.empty()) {
-        return fail("motion pack '{}': provenance has no licence. A pack without one does not build "
+        return fail("motion pack '{}': provenance has no license. A pack without one does not build "
                     "-- set it, or mark the source REQUIRES_REVIEW and say why in `notes`",
                     name);
     }
@@ -340,7 +340,7 @@ PackValidation validateMotionPack(const MotionPack& pack) {
     for (std::size_t i = 0; i < pack.provenance.size(); ++i) {
         const Provenance& p = pack.provenance[i];
         if (p.license.empty()) {
-            out.errors.push_back(fmt::format("provenance {}: no licence", i));
+            out.errors.push_back(fmt::format("provenance {}: no license", i));
         }
         if (p.source.empty()) {
             out.errors.push_back(fmt::format("provenance {}: no source", i));
@@ -374,7 +374,7 @@ PackValidation validateMotionPack(const MotionPack& pack) {
     }
     if (out.clipsRequiringReview > 0) {
         out.warnings.push_back(fmt::format(
-            "{} clip(s) have an unresolved licence (REQUIRES_REVIEW); treat as not shippable until a "
+            "{} clip(s) have an unresolved license (REQUIRES_REVIEW); treat as not shippable until a "
             "human says otherwise",
             out.clipsRequiringReview));
     }
@@ -395,7 +395,7 @@ std::string PackValidation::report() const {
     out += fmt::format("Clips: {}   Frames: {}\n", clips, frames);
     out += fmt::format("Without contacts: {}   Without phase: {}   Not cyclic: {}\n",
                        clipsWithoutContacts, clipsWithoutPhase, clipsNotCyclic);
-    out += fmt::format("Licence: {} forbidden, {} require review\n", clipsForbidden, clipsRequiringReview);
+    out += fmt::format("License: {} forbidden, {} require review\n", clipsForbidden, clipsRequiringReview);
     for (const std::string& error : errors) {
         out += "  ERROR   " + error + "\n";
     }

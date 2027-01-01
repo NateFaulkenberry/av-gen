@@ -54,13 +54,14 @@ TEST_CASE("Tabs that do not fit are in the menu, and the open one is whole", "[u
             const kit::TabFit fit = kit::fitTabs(tabs, open, 273.0f, 20.0f, 4.0f);
             INFO("open " << open);
             CHECK(fit.menu);
-            CHECK(fit.widths[static_cast<std::size_t>(open)] == tabs[static_cast<std::size_t>(open)].withClose);
+            CHECK(fit.widths[static_cast<std::size_t>(open)] >= tabs[static_cast<std::size_t>(open)].withClose);
             float all = 20.0f + 4.0f * 4.0f;
             for (std::size_t i = 0; i < 5; ++i) {
                 CHECK((fit.widths[i] == 0.0f || fit.widths[i] >= tabs[i].alone));
                 all += std::max(1.0f, fit.widths[i]);
             }
             CHECK(all <= 273.0f);
+            CHECK(all > 272.0f); // the bar is full: nothing but one gap before the menu
         }
     }
 }
@@ -113,6 +114,21 @@ TEST_CASE("A docked group in a side panel cuts no tab and covers none", "[ui][ta
         page.frames(4);
         check(name);
     }
+    // The last tab ends a gap before the menu's button, which ends a gap before the close mark.
+    focus = "Director";
+    page.frames(4);
+    {
+        const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
+        const ImGuiStyle& s = ImGui::GetStyle();
+        const float side = ImGui::GetFontSize();
+        const ImGuiTabItem& last = node->TabBar->Tabs.back();
+        REQUIRE(last.ID == node->TabBar->SelectedTabId);
+        REQUIRE(node->HasWindowMenuButton);
+        REQUIRE(node->HasCloseButton);
+        const float closeMark = node->Pos.x + node->Size.x - s.WindowBorderSize - s.FramePadding.x - side;
+        const float menu = closeMark - s.ItemInnerSpacing.x - side;
+        CHECK(node->TabBar->BarRect.Min.x + last.Offset + last.Width == Approx(menu - s.ItemInnerSpacing.x).margin(1.01));
+    }
     // Every panel is in the menu at the end, those with no tab to press too.
     focus = "World";
     page.frames(4);
@@ -128,6 +144,55 @@ TEST_CASE("A docked group in a side panel cuts no tab and covers none", "[ui][ta
     page.click("Director", 0);
     page.frames(4);
     check("Director");
+}
+
+TEST_CASE("Whichever tab is open and however wide the group is, a panel with no tab to press is in the menu", "[ui][tabs][input]") {
+    static constexpr std::array<const char*, 5> kPanels = {"World", "Composition", "Performance", "Help", "Director"};
+    for (const float width : {230.0f, 304.0f, 360.0f, 420.0f, 480.0f, 700.0f}) {
+        testui::Page page(ImVec2(width, 500.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGuiID dock = 0;
+        const char* focus = nullptr;
+        page.body = [&] {
+            wholeScreen("host", width, [&] {
+                dock = ImGui::GetID("dock");
+                kit::dockSpace(dock, ImVec2(0.0f, 0.0f), 0);
+            });
+            for (const char* name : kPanels) {
+                ImGui::SetNextWindowDockID(dock, ImGuiCond_Always);
+                bool open = true;
+                ImGui::Begin(name, &open);
+                ImGui::End();
+            }
+            if (focus != nullptr) {
+                ImGui::SetWindowFocus(focus);
+                focus = nullptr;
+            }
+        };
+        page.frames(6);
+        for (const char* open : kPanels) {
+            INFO(open << " is open, " << width << " wide");
+            focus = open;
+            page.frames(4);
+            const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
+            REQUIRE(node != nullptr);
+            REQUIRE(node->TabBar->Tabs.Size == 5);
+            const bool hidden = std::ranges::any_of(node->TabBar->Tabs, [](const ImGuiTabItem& tab) { return tab.Width <= 1.0f; });
+            REQUIRE(node->HasWindowMenuButton == hidden);
+            if (!hidden) {
+                continue;
+            }
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float side = ImGui::GetFontSize();
+            page.click(ImVec2(node->Pos.x + node->Size.x - style.WindowBorderSize - style.FramePadding.x - side - style.ItemInnerSpacing.x - side * 0.5f,
+                              node->Pos.y + style.FramePadding.y + side * 0.5f));
+            for (const char* name : kPanels) {
+                INFO(name);
+                CHECK(page.find(name, 0, true, true) != nullptr);
+            }
+            page.key(ImGuiKey_Escape);
+        }
+    }
 }
 
 TEST_CASE("A value's whole name stands beside its slider in the inspector of a laptop", "[ui][inspector]") {

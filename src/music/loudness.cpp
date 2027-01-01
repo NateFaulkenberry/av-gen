@@ -85,7 +85,7 @@ Result<LoudnessResult> measureLoudness(std::span<const float> interleaved, std::
             }
         }
         if (progress && (at / block) % 100 == 0 && !progress(static_cast<double>(at + n) / static_cast<double>(frames))) {
-            return fail("loudness: cancelled");
+            return fail("loudness: canceled");
         }
     }
 

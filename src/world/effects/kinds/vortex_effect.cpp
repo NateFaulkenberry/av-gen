@@ -32,9 +32,9 @@ using E = EffectInstance;
 // `emission` is light (ADR-374 is the whole reason they are two knobs), so they are labelled as
 // two different things rather than as "opacity" and "glow", which is how they got confused.
 constexpr EffectField kFields[] = {
-    colorField("colorDeep", "Deep colour", GET(e.vortex.colorDeep), SETC(e.vortex.colorDeep)).main(),
-    colorField("colorMid", "Mid colour", GET(e.vortex.colorMid), SETC(e.vortex.colorMid)).main(),
-    colorField("colorAccent", "Accent colour", GET(e.vortex.colorAccent), SETC(e.vortex.colorAccent)).main(),
+    colorField("colorDeep", "Deep color", GET(e.vortex.colorDeep), SETC(e.vortex.colorDeep)).main(),
+    colorField("colorMid", "Mid color", GET(e.vortex.colorMid), SETC(e.vortex.colorMid)).main(),
+    colorField("colorAccent", "Accent color", GET(e.vortex.colorAccent), SETC(e.vortex.colorAccent)).main(),
     floatField("emission", "Brightness", 0.0f, 20.0f, 0.0f, 0.2f, GET(e.vortex.emission),
                SETF(e.vortex.emission)).fmt("%.3f /m").main(),
     floatField("density", "Thickness", 0.0f, 8.0f, 0.0f, 0.01f, GET(e.vortex.density),
@@ -139,11 +139,11 @@ constexpr EffectField kFields[] = {
     // The centre is three parameters and one `"center": [x, y, z]` in the file -- a numeric JSON
     // segment indexes the array, which is how the registry serves a vec3 the file writes as one key
     // and the parameter system must see as three automatable numbers.
-    floatField("centerX", "Centre X", -1e5f, 1e5f, -500.0f, 500.0f, GET(e.vortex.field.center.x),
+    floatField("centerX", "Center X", -1e5f, 1e5f, -500.0f, 500.0f, GET(e.vortex.field.center.x),
                SETF(e.vortex.field.center.x)).json("center/0").fmt("%.1f m").sec("Placement"),
-    floatField("centerY", "Centre Y", -1e5f, 1e5f, -2000.0f, 500.0f, GET(e.vortex.field.center.y),
+    floatField("centerY", "Center Y", -1e5f, 1e5f, -2000.0f, 500.0f, GET(e.vortex.field.center.y),
                SETF(e.vortex.field.center.y)).json("center/1").fmt("%.1f m"),
-    floatField("centerZ", "Centre Z", -1e5f, 1e5f, -500.0f, 500.0f, GET(e.vortex.field.center.z),
+    floatField("centerZ", "Center Z", -1e5f, 1e5f, -500.0f, 500.0f, GET(e.vortex.field.center.z),
                SETF(e.vortex.field.center.z)).json("center/2").fmt("%.1f m")
         .tooltip("Where the mouth of the funnel sits in the world. A particle system that names this\n"
                  "vortex as its attractor follows it here, so the island and the funnel stay related\n"
@@ -156,7 +156,7 @@ constexpr EffectField kFields[] = {
                SETF(e.vortex.field.throatDensity)),
     floatField("innerVoid", "Eye radius", 0.0f, 0.95f, 0.0f, 0.6f, GET(e.vortex.field.innerVoid),
                SETF(e.vortex.field.innerVoid)).main().sec("Eye")
-        .tooltip("The clear centre of the storm, as a fraction of the mouth radius. This is the same\n"
+        .tooltip("The clear center of the storm, as a fraction of the mouth radius. This is the same\n"
                  "number the Advanced section used to call Inner void; it is here because with a wall\n"
                  "around it it is no longer a detail, it is the shape of the thing."),
     // ADR-580's panel guard found this, and the rebase onto the medium foundation silently lost

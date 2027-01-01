@@ -411,6 +411,7 @@ Result<void> CloudRenderer::init(gpu::Context& context, gpu::ShaderLibrary& shad
                                      {uniformEntry(0), uniformEntry(1), textureEntry(2, ST::Float),
                                       textureEntry(3, ST::UnfilterableFloat), textureEntry(4, ST::UnfilterableFloat),
                                       textureEntry(6, ST::Float), textureEntry(7, ST::UnfilterableFloat)});
+    seeOverLayout_ = makeLayout(device, "clouds-see-over", {textureEntry(6, ST::Float)});
     wgpu::BufferDescriptor bd{};
     bd.label = "clouds-uniforms";
     bd.size = sizeof(CloudUniformGpu);
@@ -486,7 +487,7 @@ Result<void> CloudRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
     colour.format = wgpu::TextureFormat::RGBA16Float;
     wgpu::ColorTargetState depth{};
     depth.format = wgpu::TextureFormat::RG32Float;
-    wgpu::RenderPipeline march, standIn, resolve, composite, compositeSee;
+    wgpu::RenderPipeline march, standIn, resolve, composite, compositeSee, seeOver;
     if (auto r = build("clouds-march", *marchModule, "vs_clouds", "fs_clouds", marchLayout_, {colour, depth}, march);
         !r) {
         return r;
@@ -523,7 +524,13 @@ Result<void> CloudRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
         !r) {
         return r;
     }
+    if (auto r = build("clouds-see-over", *resolveModule, "vs_cloud_fullscreen", "fs_cloud_see_over", seeOverLayout_,
+                       {hdr}, seeOver);
+        !r) {
+        return r;
+    }
     compositeSee_ = compositeSee;
+    seeOver_ = seeOver;
     march_ = march;
     standIn_ = standIn;
     resolve_ = resolve;
@@ -564,7 +571,41 @@ void CloudRenderer::ensureTargets(std::uint32_t w, std::uint32_t h) {
     historyValid_ = false;
 }
 
+// ADR-3446: the see-through meshes are not in the frame when their layer is handed over, so a frame that stops before the
+// composite (a sliced render paused or failed part way) still gets them.
 void CloudRenderer::encode(const EnvironmentFrame& f) {
+    encodeClouds(f);
+    if (f.seeThrough && !drawn_) {
+        layOverSeeThrough(f);
+    }
+}
+
+void CloudRenderer::layOverSeeThrough(const EnvironmentFrame& f) {
+    wgpu::BindGroupEntry entry{};
+    entry.binding = 6;
+    entry.textureView = f.seeThrough;
+    wgpu::BindGroupDescriptor gd{};
+    gd.label = "clouds-see-over";
+    gd.layout = seeOverLayout_;
+    gd.entryCount = 1;
+    gd.entries = &entry;
+    const wgpu::BindGroup group = context_->device().CreateBindGroup(&gd);
+    wgpu::RenderPassColorAttachment colour{};
+    colour.view = f.hdr;
+    colour.loadOp = wgpu::LoadOp::Load;
+    colour.storeOp = wgpu::StoreOp::Store;
+    wgpu::RenderPassDescriptor rp{};
+    rp.label = "clouds-see-over";
+    rp.colorAttachmentCount = 1;
+    rp.colorAttachments = &colour;
+    wgpu::RenderPassEncoder enc = f.encoder->BeginRenderPass(&rp);
+    enc.SetPipeline(seeOver_);
+    enc.SetBindGroup(0, group);
+    enc.Draw(3);
+    enc.End();
+}
+
+void CloudRenderer::encodeClouds(const EnvironmentFrame& f) {
     if (f.encoder == nullptr || f.scene == nullptr || f.frameUniforms == nullptr || !ready() || !wants(*f.scene) ||
         f.width == 0 || f.height == 0) {
         return;

@@ -3,6 +3,7 @@
 #include "app/claude_accounts.hpp"
 #include "app/gemini_account.hpp"
 #include "app/interactive_resolution.hpp"
+#include "core/american.hpp"
 #include "app/settings.hpp"
 #include "footage/reader.hpp"
 #include "ui/claude_notice.hpp"
@@ -181,11 +182,11 @@ std::string lower(std::string_view text) {
     return out;
 }
 
-// The words typed in the box.
+// The words typed in the box, in the spelling the entries have.
 std::vector<std::string> askedWords(const char* text) {
     std::vector<std::string> out;
     std::string word;
-    for (const char c : lower(text) + " ") {
+    for (const char c : american(text) + " ") {
         if (c != ' ') {
             word += c;
         } else if (!word.empty()) {
@@ -234,7 +235,7 @@ private:
 
 using P = SettingsPanel;
 const std::array<P::Entry, static_cast<std::size_t>(P::Item::Count)> P::kEntries{{
-    {Item::Theme, Section::General, "Theme", nullptr, "appearance dark mode light mode colours colors system", "System follows macOS.", &P::theme, &P::hasSettings},
+    {Item::Theme, Section::General, "Theme", nullptr, "appearance dark mode light mode colors system", "System follows macOS.", &P::theme, &P::hasSettings},
     {Item::TimelineTracks, Section::General, "Timeline tracks", nullptr, "track height density compact normal expanded size", "How tall the timeline's tracks are. A project can choose its own.", &P::timelineTracks, &P::hasSettings},
     {Item::SaveAutomatically, Section::General, "Save automatically", nullptr, "autosave saving backup", nullptr, &P::saveAutomatically, &P::hasSettings},
     {Item::SaveEvery, Section::General, "Every", "Save every", "autosave saving minutes interval", nullptr, &P::saveEvery, &P::hasSettings},
@@ -278,8 +279,8 @@ const std::array<P::Entry, static_cast<std::size_t>(P::Item::Count)> P::kEntries
     {Item::FilmReader, Section::FilmedTakes, "GEM-X", nullptr, "filmed takes video movement motion capture acting character", "Attach a video in Create and say what you do in it: the agents read your movement and put it on a character. Reading needs GEM-X, a separate program that is not part of AV Gen. It runs on this Mac with the network off.", &P::filmReader, &P::hasSettings},
     {Item::FilmNeeds, Section::FilmedTakes, "Needs", "GEM-X needs", "disk space storage time", nullptr, &P::filmNeeds, &P::hasSettings},
     {Item::FilmFolder, Section::FilmedTakes, "Folder", "GEM-X folder", "filmed takes install", "Outside any project. Delete the folder to remove GEM-X.", &P::filmFolder, &P::hasSettings},
-    {Item::FilmLicences, Section::FilmedTakes, "Licences", "GEM-X licences", "license filmed takes sam nvidia apache", nullptr, &P::filmLicences, &P::hasSettings},
-    {Item::FilmAgreed, Section::FilmedTakes, "", "Licences agreed to", "license filmed takes gem-x", nullptr, &P::filmAgreed, &P::hasSettings},
+    {Item::FilmLicences, Section::FilmedTakes, "Licenses", "GEM-X licenses", "license filmed takes sam nvidia apache", nullptr, &P::filmLicences, &P::hasSettings},
+    {Item::FilmAgreed, Section::FilmedTakes, "", "Licenses agreed to", "license filmed takes gem-x", nullptr, &P::filmAgreed, &P::hasSettings},
 
     {Item::ToAnthropic, Section::Privacy, "What goes to Anthropic", nullptr, "privacy data claude sent training terms", nullptr, &P::toAnthropicShort, nullptr},
     {Item::Abilities, Section::Privacy, "What the assistant can do", nullptr, "privacy safety access scripts web read", nullptr, &P::abilitiesShort, nullptr},
@@ -1065,7 +1066,7 @@ void SettingsPanel::drawFilmedTakes() {
     row(Item::FilmAgreed);
     filmButtons();
     kit::endCard();
-    if (kit::beginCard({.id = "Asks", .title = "What the licences ask of you", .startsOpen = false})) {
+    if (kit::beginCard({.id = "Asks", .title = "What the licenses ask of you", .startsOpen = false})) {
         kit::muted(footage::licencesText(), true);
     }
     kit::endCard();
@@ -1118,7 +1119,7 @@ void SettingsPanel::filmAgreed() {
     checkFilm();
     app::claude::AgentSettings& a = settings->claude.agents;
     ImGui::BeginDisabled(filmInstaller_.state().stage == footage::InstallState::Stage::Running);
-    if (kit::check("I have read the licences and agree to them", &filmAgreed_) && !filmAgreed_ && a.filmReaderAgreed) {
+    if (kit::check("I have read the licenses and agree to them", &filmAgreed_) && !filmAgreed_ && a.filmReaderAgreed) {
         a.filmReaderAgreed = false; // taken back: the agents stop using it at once
         filmCheckedAt_ = -100.0;
         changed();
@@ -1133,7 +1134,7 @@ void SettingsPanel::filmButtons() {
     const std::string folder = fullPath(typed(filmFolder_));
     const char* why = running                                                                        ? "It is being installed."
                       : folder.empty() || folder.front() != '/'                                      ? "Choose a folder first."
-                      : !filmAgreed_                                                                 ? "Read the licences and agree to them first."
+                      : !filmAgreed_                                                                 ? "Read the licenses and agree to them first."
                       : filmReady_ && folder == settings->claude.agents.filmReader                   ? "It is installed."
                                                                                                      : nullptr;
     const session::Gate gate = why == nullptr ? session::Gate::ok() : session::Gate{session::GateState::Disabled, why, {}};

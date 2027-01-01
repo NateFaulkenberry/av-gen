@@ -349,7 +349,7 @@ void EntityWorld::setEntities(std::vector<EntityDesc> descs, std::uint32_t scene
                     }
                     known += kind;
                 }
-                problems_.push_back(fmt::format("entity '{}': unknown behaviour '{}' (known: {})",
+                problems_.push_back(fmt::format("entity '{}': unknown behavior '{}' (known: {})",
                                                 entity->name(), behavior.kind, known));
                 continue;
             }
@@ -3028,7 +3028,7 @@ void EntityWorld::update(const EntityUpdate& ctx, params::ParameterSet& params) 
                 entity.warnedFootSlip_ = true;
                 const float authored =
                     gait == Activity::Run ? entity.desc_.gait.runSpeed : entity.desc_.gait.walkSpeed;
-                log::warn("entity '{}': travelling at {:.2f} m/s against a {} clip authored for "
+                log::warn("entity '{}': traveling at {:.2f} m/s against a {} clip authored for "
                           "{:.2f} m/s ({:.1f}x foot slip){}",
                           entity.desc_.name, entity.state_.speed,
                           gait == Activity::Run ? "run" : "walk", authored, slip,
@@ -3274,7 +3274,7 @@ void EntityWorld::bindFields() {
         if (!rt.sourceResolved) {
             const std::string message =
                 fmt::format("field '{}': source '{}' names no entity, node or hero in this scene; "
-                            "the field stays at its authored centre",
+                            "the field stays at its authored center",
                             field.name, field.source);
             if (std::find(problems_.begin(), problems_.end(), message) == problems_.end()) {
                 problems_.push_back(message);
@@ -3289,7 +3289,7 @@ void EntityWorld::bindFields() {
             "field '{}' ({} reach {:.1f}, falloff {}, strength {:.2f}) {} -> {}: {} entit{} governed",
             field.name, volumeShapeName(field.volume.shape), field.volume.reach(),
             falloffName(field.volume.falloff), field.strength,
-            field.source.empty() ? std::string("fixed at its authored centre")
+            field.source.empty() ? std::string("fixed at its authored center")
                                  : fmt::format("follows '{}'", field.source),
             fieldAuthorityName(rt.authority), governed, governed == 1 ? "y" : "ies");
         if (rt.authority == FieldAuthority::Live) {
@@ -3914,7 +3914,7 @@ Result<EntityDesc> entityFromJson(const nlohmann::json& j, const std::filesystem
     if (j.contains("behaviors") && j["behaviors"].is_array()) {
         for (const auto& item : j["behaviors"]) {
             if (!item.is_object() || !item.contains("kind") || !item["kind"].is_string()) {
-                return fail("entity '{}': every behaviour needs a string 'kind'", desc.name);
+                return fail("entity '{}': every behavior needs a string 'kind'", desc.name);
             }
             BehaviorDesc behavior;
             behavior.kind = item["kind"].get<std::string>();

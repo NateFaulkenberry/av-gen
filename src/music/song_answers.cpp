@@ -923,7 +923,7 @@ Chosen chooseAnswers(const ChooseInputs& in) {
         out.passedOver.push_back({part, source, std::move(why)});
     };
     const auto whyNot = [](const providers::Unavailable& u) {
-        return u.cancelled ? std::string("it was cancelled") : u.reason;
+        return u.cancelled ? std::string("it was canceled") : u.reason;
     };
 
     // ---- beats ----

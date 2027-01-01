@@ -497,7 +497,7 @@
                 "properties": {
                   "baseColor": {
                     "additionalProperties": false,
-                    "description": "Colour, sRGB",
+                    "description": "Color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -511,7 +511,7 @@
                   },
                   "emissive": {
                     "additionalProperties": false,
-                    "description": "Emission colour, sRGB",
+                    "description": "Emission color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -538,7 +538,7 @@
                     "type": "object"
                   },
                   "heightDepth": {
-                    "description": "Metres from the height map's white to its black; default 0.02 when a height map is set",
+                    "description": "Meters from the height map's white to its black; default 0.02 when a height map is set",
                     "maximum": 0.5,
                     "minimum": 0.0,
                     "type": "number"
@@ -684,7 +684,7 @@
                 "properties": {
                   "baseColor": {
                     "additionalProperties": false,
-                    "description": "Colour, sRGB",
+                    "description": "Color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -698,7 +698,7 @@
                   },
                   "emissive": {
                     "additionalProperties": false,
-                    "description": "Emission colour, sRGB",
+                    "description": "Emission color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -725,7 +725,7 @@
                     "type": "object"
                   },
                   "heightDepth": {
-                    "description": "Metres from the height map's white to its black; default 0.02 when a height map is set",
+                    "description": "Meters from the height map's white to its black; default 0.02 when a height map is set",
                     "maximum": 0.5,
                     "minimum": 0.0,
                     "type": "number"
@@ -855,7 +855,7 @@
                     },
                     "baseColor": {
                       "additionalProperties": false,
-                      "description": "Colour, sRGB, triplanar in world space",
+                      "description": "Color, sRGB, triplanar in world space",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -869,7 +869,7 @@
                     },
                     "height": {
                       "additionalProperties": false,
-                      "description": "Height map, white high and black low; needs baseColor (it rides in the colour map). Rock meets ground by height, and the ground is drawn with depth up close",
+                      "description": "Height map, white high and black low; needs baseColor (it rides in the color map). Rock meets ground by height, and the ground is drawn with depth up close",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -882,7 +882,7 @@
                       "type": "object"
                     },
                     "heightDepth": {
-                      "description": "Metres from the height map's white to its black; default 0.02",
+                      "description": "Meters from the height map's white to its black; default 0.02",
                       "maximum": 0.5,
                       "minimum": 0.0,
                       "type": "number"
@@ -924,7 +924,7 @@
                       "type": "object"
                     },
                     "tileMetres": {
-                      "description": "One tile's size in metres; default 4",
+                      "description": "One tile's size in meters; default 4",
                       "maximum": 1000.0,
                       "minimum": 0.1,
                       "type": "number"
@@ -943,7 +943,7 @@
                     },
                     "baseColor": {
                       "additionalProperties": false,
-                      "description": "Colour, sRGB, triplanar in world space",
+                      "description": "Color, sRGB, triplanar in world space",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -969,7 +969,7 @@
                     },
                     "height": {
                       "additionalProperties": false,
-                      "description": "Height map, white high and black low; needs baseColor (it rides in the colour map). Rock meets ground by height, and the ground is drawn with depth up close",
+                      "description": "Height map, white high and black low; needs baseColor (it rides in the color map). Rock meets ground by height, and the ground is drawn with depth up close",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -982,7 +982,7 @@
                       "type": "object"
                     },
                     "heightDepth": {
-                      "description": "Metres from the height map's white to its black; default 0.02",
+                      "description": "Meters from the height map's white to its black; default 0.02",
                       "maximum": 0.5,
                       "minimum": 0.0,
                       "type": "number"
@@ -1033,7 +1033,7 @@
                       "type": "array"
                     },
                     "tileMetres": {
-                      "description": "One tile's size in metres; default 4",
+                      "description": "One tile's size in meters; default 4",
                       "maximum": 1000.0,
                       "minimum": 0.1,
                       "type": "number"
@@ -1048,7 +1048,7 @@
               "additionalProperties": true,
               "properties": {
                 "baseHeight": {
-                  "description": "Metres added to every height; with a height image, the world height of black",
+                  "description": "Meters added to every height; with a height image, the world height of black",
                   "type": "number"
                 },
                 "biomes": {
@@ -1064,7 +1064,7 @@
                   "x-avgen-untyped": true
                 },
                 "heightImage": {
-                  "description": "A greyscale image in the project (16-bit PNG, or EXR: its R channel) read as the ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans `imageHeight` metres above `baseHeight`. Terrain heights, materials, ecology, the camera floor and the fog all follow it. A file that cannot be read refuses the load",
+                  "description": "A grayscale image in the project (16-bit PNG, or EXR: its R channel) read as the ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans `imageHeight` meters above `baseHeight`. Terrain heights, materials, ecology, the camera floor and the fog all follow it. A file that cannot be read refuses the load",
                   "type": "string"
                 },
                 "imageBlend": {
@@ -1074,7 +1074,7 @@
                   "type": "number"
                 },
                 "imageHeight": {
-                  "description": "Metres the image's 0..1 spans",
+                  "description": "Meters the image's 0..1 spans",
                   "maximum": 100000.0,
                   "minimum": 0.001,
                   "type": "number"
@@ -1095,7 +1095,7 @@
                   "type": "string"
                 },
                 "seaLevel": {
-                  "description": "Metres; the global water plane",
+                  "description": "Meters; the global water plane",
                   "type": "number"
                 },
                 "seed": {
@@ -1118,7 +1118,7 @@
                       "type": "array"
                     }
                   ],
-                  "description": "Metres the world covers, centred on the node's origin: a number or [x, z]"
+                  "description": "Meters the world covers, centered on the node's origin: a number or [x, z]"
                 }
               },
               "type": "object",
@@ -1214,7 +1214,7 @@
           "$ref": "#/$defs/material"
         },
         "name": {
-          "description": "Sanitised (`.`, `/` and space become `_`) and made unique.",
+          "description": "Sanitized (`.`, `/` and space become `_`) and made unique.",
           "type": "string"
         },
         "opacity": {
@@ -1506,7 +1506,7 @@
           "type": "string"
         },
         "normalStep": {
-          "description": "Metres.",
+          "description": "Meters.",
           "minimum": 0.0,
           "type": "number"
         },
@@ -1621,7 +1621,7 @@
                   "type": "integer"
                 },
                 "size": {
-                  "description": "Metres.",
+                  "description": "Meters.",
                   "items": {
                     "type": "number"
                   },
@@ -1935,7 +1935,7 @@
     },
     "creativeDirection": {
       "additionalProperties": true,
-      "description": "ADR-3203: five short texts (world, mood and story, look, movement, avoid), each {text, status}. Status \"yours\" is the person's own text; \"draft\" is an assistant's. Written only when some field has text. Not patchable: assistants use project.set_creative_direction.",
+      "description": "ADR-3203: five short texts (world, mood and story, look, movement, avoid), each {text, status}. Status \"yours\" is the person's own text, from an older project; \"draft\" is an assistant's. Written only when some field has text. Not patchable: assistants use project.set_creative_direction.",
       "properties": {
         "avoid": {
           "additionalProperties": true,
@@ -2138,7 +2138,7 @@
       "x-avgen-untyped": true
     },
     "palette": {
-      "description": "Named sets of colours and the parameters they colour (ADR-1043): {states: [{name, colors: {role: [r, g, b]}}], bindings: [{role, target}], selector: {select, transition, hold, lock, advance}}. With `selector` the state is chosen whole by palette/select (a number from 0) and fades over palette/transition seconds; a route may move it.",
+      "description": "Named sets of colors and the parameters they color (ADR-1043): {states: [{name, colors: {role: [r, g, b]}}], bindings: [{role, target}], selector: {select, transition, hold, lock, advance}}. With `selector` the state is chosen whole by palette/select (a number from 0) and fades over palette/transition seconds; a route may move it.",
       "x-avgen-untyped": true
     },
     "parameters": {
@@ -2287,7 +2287,7 @@
                             "type": "array"
                           },
                           "release": {
-                            "description": "With carry: what the thing does once let go. fall: it leaves with the hand's speed, falls, bounces a little and comes to rest. Or an object: to ([x, y, z] in the scene, where a throw first comes down; without it, it falls), height (metres a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what stays where it is; in water it sinks.",
+                            "description": "With carry: what the thing does once let go. fall: it leaves with the hand's speed, falls, bounces a little and comes to rest. Or an object: to ([x, y, z] in the scene, where a throw first comes down; without it, it falls), height (meters a throw rises over the hand), bounce (0 to 1, default 0.25), spin (turns a second, forwards). Only against what stays where it is; in water it sinks.",
                             "x-avgen-untyped": true
                           },
                           "to": {

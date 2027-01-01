@@ -48,9 +48,9 @@ constexpr EffectField kFields[] = {
         .tooltip("The film's mean thickness. 250-600 nm gives the saturated magentas, greens and golds\n"
                  "of a soap bubble; very thin is black, very thick washes to white."),
     storedFloat("variation", "Thickness variation", 220.0f, 0.0f, 2000.0f, 0.0f, 800.0f).fmt("%.0f nm").main().floorAt(0.0f)
-        .tooltip("How much the thickness swirls across the film: the width of the colour bands."),
+        .tooltip("How much the thickness swirls across the film: the width of the color bands."),
     storedFloat("iridescence", "Iridescence", 0.85f, 0.0f, 1.0f, 0.0f, 1.0f).main().clampTo(0.0f, 1.0f)
-        .tooltip("How strongly the film's colours show: 0 is a clear glass-like reflection."),
+        .tooltip("How strongly the film's colors show: 0 is a clear glass-like reflection."),
     storedFloat("reflectivity", "Reflection", 1.0f, 0.0f, 4.0f, 0.0f, 2.0f).main().floorAt(0.0f)
         .tooltip("How much of the sky the film reflects (1 is a real film)."),
     storedFloat("refraction", "Refraction", 0.1f, 0.0f, 4.0f, 0.0f, 2.0f).main().floorAt(0.0f)
@@ -58,13 +58,13 @@ constexpr EffectField kFields[] = {
                  "strongly."),
     storedColor("tint", "Tint", glm::vec3(1.0f)).main().sec("Body"),
     storedFloat("tintOpacity", "Tint opacity", 0.0f, 0.0f, 1.0f, 0.0f, 0.6f).sec("Body").clampTo(0.0f, 1.0f)
-        .tooltip("A body colour seen through the bubble: 0 for a soap film, higher for a water orb or a\n"
+        .tooltip("A body color seen through the bubble: 0 for a soap film, higher for a water orb or a\n"
                  "tinted protective bubble."),
     storedFloat("wobbleAmount", "Wobble", 0.03f, 0.0f, 0.3f, 0.0f, 0.12f).sec("Motion").clampTo(0.0f, 0.3f)
         .tooltip("How much the bubble's shape wobbles, as a fraction of its radius."),
     storedFloat("wobbleSpeed", "Wobble speed", 0.6f, 0.0f, 10.0f, 0.0f, 3.0f).fmt("%.2f Hz").floorAt(0.0f),
     storedFloat("drainage", "Film flow", 0.12f, 0.0f, 3.0f, 0.0f, 1.0f).floorAt(0.0f)
-        .tooltip("How fast the colour bands swirl and drain down the film."),
+        .tooltip("How fast the color bands swirl and drain down the film."),
     storedFloat("popTime", "Pop time", 0.16f, 0.02f, 3.0f, 0.05f, 1.0f).fmt("%.2f s").sec("Pop (Trigger activation)").clampTo(0.02f, 3.0f)
         .tooltip("With the Trigger activation each event pops the bubble: how long the hole takes to\n"
                  "race round it."),
@@ -77,7 +77,7 @@ constexpr EffectField kFields[] = {
     storedFloat("inside", "Far side", 0.6f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
         .tooltip("How much the inside of the far side of the film shows."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the bubble is. On an entity: an offset from its centre."),
+        .tooltip("On the World: where the bubble is. On an entity: an offset from its center."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
 };
@@ -301,8 +301,8 @@ EffectSchema buildSchema() {
     s.enumName = "Bubble";
     s.displayName = "Bubble";
     s.description = "A thin refracting, reflecting film -- a soap bubble, a protective orb, a water orb: "
-                    "nearly invisible face-on, swirling interference colours and a reflection of the sky "
-                    "towards its rim, a slight lens at its edge and a slow wobble. With the Trigger "
+                    "nearly invisible face-on, swirling interference colors and a reflection of the sky "
+                    "toward its rim, a slight lens at its edge and a slow wobble. With the Trigger "
                     "activation each event pops it and a new one inflates.";
     s.performance = PerformanceClass::Medium;
     s.primaryCost = CostFragment;

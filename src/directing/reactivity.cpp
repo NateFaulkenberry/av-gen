@@ -393,7 +393,7 @@ void validateReactivity(Plan& plan, const SceneFacts& facts, Validation& v) {
         if (hue && (startsWith(route.source, "audio.") || startsWith(route.source, "music.") ||
                     startsWith(route.source, "beat."))) {
             Issue& issue = add(Severity::Warning, IssueCode::RouteHazard, item.key, at + "/route/source",
-                               fmt::format("a hue driven by the audio ('{}') reads as noise: key the colour by "
+                               fmt::format("a hue driven by the audio ('{}') reads as noise: key the color by "
                                            "section instead",
                                            route.source));
             issue.suggestions = {"a timeline source keyed at the section boundaries"};
@@ -438,13 +438,13 @@ void validateReactivity(Plan& plan, const SceneFacts& facts, Validation& v) {
         if (share >= kOneSourceShare) {
             Issue& issue = add(Severity::Warning, IssueCode::OneSource, {}, "/routes",
                                fmt::format("{} of the plan's {} routes follow '{}': everything answering one signal "
-                                           "reads as a visualiser, not a world listening; give each layer of the "
+                                           "reads as a visualizer, not a world listening; give each layer of the "
                                            "music its own owner",
                                            top->second.size(), live.size(), top->first));
             issue.subject = top->first;
             issue.details = {{"source", top->first}, {"routes", top->second.size()}, {"of", live.size()}, {"share", share}};
             issue.suggestions = {"attacks on small things, the beat and the bar on heroes, section energy on "
-                                 "the light, the air and the colour"};
+                                 "the light, the air and the color"};
         }
     }
     const auto lag = [](const params::ModRoute* r) { return std::round(r->chain.delayMs + r->chain.attackMs); };

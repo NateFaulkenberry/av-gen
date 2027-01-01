@@ -314,11 +314,11 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
                    ImGui::GetItemRectMax().y};
     if (ImGui::IsItemHovered()) {
         tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, "
-                                    "which is beat 1 of a bar. It overrides the analysed grid; a running MIDI clock "
+                                    "which is beat 1 of a bar. It overrides the analyzed grid; a running MIDI clock "
                                     "still wins.\n\n"
                                     "Click to mark the playhead instead. Right-click to clear the mark."
                                   : "Mark the playhead as beat 1 of a bar. With the tempo, that makes a manual beat\n"
-                                    "clock that replaces the analysed grid (for a track the analysis gets wrong).\n"
+                                    "clock that replaces the analyzed grid (for a track the analysis gets wrong).\n"
                                     "Pause on a downbeat, then click. With no tempo set, the one shown is kept.");
     }
     if (anchor && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {

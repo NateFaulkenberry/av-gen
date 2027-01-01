@@ -570,7 +570,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .check("Show setup is offered while projecting", [](Driver& d) -> std::optional<std::string> {
                 const Item* item = d.find(in("##Popup_", "Show setup"));
                 if (item == nullptr || item->disabled) {
-                    return std::string("Show setup is greyed out while a projection is running");
+                    return std::string("Show setup is grayed out while a projection is running");
                 }
                 return std::nullopt;
             })

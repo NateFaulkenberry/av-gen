@@ -186,7 +186,7 @@ void SonicRuntime::declare(signals::SignalBus& bus) {
     ids_.phrase = bus.declare("notes.phrase");
     bus.setLabel(ids_.noteOn, "note on (MIDI; strength = velocity)");
     bus.setLabel(ids_.active, "notes sounding (a count)");
-    bus.setLabel(ids_.notePitch, "pitch centre of the notes (0 = C1, 1 = C8)");
+    bus.setLabel(ids_.notePitch, "pitch center of the notes (0 = C1, 1 = C8)");
     bus.setLabel(ids_.direction, "melodic direction (-1 falling, +1 rising)");
 
     // ADR-1062, appended so every id above is the one it was: the per-note facts, then the response model.

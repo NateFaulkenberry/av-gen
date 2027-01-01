@@ -44,8 +44,8 @@ namespace {
 using E = EffectInstance;
 
 constexpr EffectField kFields[] = {
-    storedColor("color", "Colour", glm::vec3(1.0f, 0.95f, 0.85f)).main()
-        .tooltip("The beam's colour. On a Light owner it is multiplied by the light's own colour."),
+    storedColor("color", "Color", glm::vec3(1.0f, 0.95f, 0.85f)).main()
+        .tooltip("The beam's color. On a Light owner it is multiplied by the light's own color."),
     storedFloat("intensity", "Brightness", 0.6f, 0.0f, 50.0f, 0.0f, 3.0f).main().floorAt(0.0f)
         .tooltip("HDR brightness through the core of the beam near its source. Kept near or below 1 the\n"
                  "cone reads as lit air; far above it, a glowing bar."),
@@ -66,7 +66,7 @@ constexpr EffectField kFields[] = {
     storedFloat("edgeSoftness", "Edge softness", 0.5f, 0.02f, 1.0f, 0.05f, 1.0f).clampTo(0.02f, 1.0f)
         .tooltip("How gradually the cone fades at its sides: small is a crisp edge."),
     storedFloat("falloff", "Falloff", 1.0f, 0.0f, 8.0f, 0.0f, 4.0f).floorAt(0.0f)
-        .tooltip("How much the beam dims towards its far end."),
+        .tooltip("How much the beam dims toward its far end."),
     storedFloat("endFade", "End fade", 0.25f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
         .tooltip("The fraction of its length over which the beam fades out at its end."),
     storedFloat("depthFade", "Soft contact", 0.8f, 0.0f, 20.0f, 0.0f, 4.0f).fmt("%.2f m").floorAt(0.0f)
@@ -96,7 +96,7 @@ constexpr EffectField kFields[] = {
                  "and scales with the node (and with Shake, Float and every other offset on it). The\n"
                  "offset is then a point in the node's local space (its mesh units, from the node's\n"
                  "origin), and the beam points along Heading (about the node's +Y, 0 = its +Z) and\n"
-                 "Pitch (up from the node's horizontal plane). Length and source radius stay in metres."),
+                 "Pitch (up from the node's horizontal plane). Length and source radius stay in meters."),
     storedFloat("pitch", "Pitch", 0.0f, -90.0f, 90.0f, -90.0f, 90.0f).fmt("%.1f deg").clampTo(-90.0f, 90.0f)
         .tooltip("Follow the owner only: how far the beam points up (+) or down (-) from the node's\n"
                  "horizontal plane."),

@@ -1,5 +1,8 @@
 #include "ui/kit/dock_tabs.hpp"
 
+#include "ui/kit/icons.hpp"
+#include "ui/kit/page.hpp"
+
 #include <imgui_internal.h>
 
 #include <algorithm>
@@ -29,16 +32,42 @@ TabFit fitTabs(const std::vector<TabNeed>& tabs, int open, float room, float men
         out.widths[static_cast<std::size_t>(open)] = std::min(needOf(open), std::max(1.0f, left));
         left -= needOf(open);
     }
-    for (int i = 0; i < count; ++i) {
+    // The ones after the open one first, so that what is at the bar's end is a name and not the gaps of those in the menu.
+    int shown = open >= 0 && open < count ? 1 : 0;
+    for (int step = 1; step <= count; ++step) {
+        const int i = (std::max(open, -1) + step) % count;
         if (i != open && needOf(i) <= left) {
             out.widths[static_cast<std::size_t>(i)] = needOf(i);
             left -= needOf(i);
+            ++shown;
+        }
+    }
+    // With the menu beside them, they fill the bar: the last one is as far from the menu as the menu is from the close mark.
+    left += out.menu ? static_cast<float>(shown) : 0.0f; // the point kept for each that turned out to be shown
+    if (out.menu && shown > 0 && left > 0.0f) {
+        const float more = std::floor(left / static_cast<float>(shown));
+        float rest = std::floor(left - more * static_cast<float>(shown));
+        for (float& w : out.widths) {
+            if (w > 0.0f) {
+                w += more + (rest >= 1.0f ? 1.0f : 0.0f);
+                rest -= 1.0f;
+            }
         }
     }
     return out;
 }
 
 namespace {
+
+// Where Dear ImGui puts the button of a group's menu: left of the group's close mark.
+ImRect menuButton(const ImGuiDockNode* node) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float side = ImGui::GetFontSize();
+    const float right = node->Pos.x + node->Size.x - style.WindowBorderSize - style.FramePadding.x -
+                        (node->HasCloseButton ? side + style.ItemInnerSpacing.x : 0.0f);
+    const float top = node->Pos.y + style.FramePadding.y;
+    return {right - side, top, right, top + side};
+}
 
 // Before the dockspace is drawn: whether each bar has the menu's button. After it: how wide each tab is in the next frame.
 // Dear ImGui forgets a tab's width as it draws it, and lays the bar out before that.
@@ -82,6 +111,27 @@ void fitNode(ImGuiDockNode* node, bool drawn) {
     }
 }
 
+// The menu's mark, over Dear ImGui's own: as thin as the close mark beside it, in a field of the same size.
+void drawMenuMark(ImGuiDockNode* node) {
+    if (node == nullptr) {
+        return;
+    }
+    drawMenuMark(node->ChildNodes[0]);
+    drawMenuMark(node->ChildNodes[1]);
+    if (!node->IsLeafNode() || !node->HasWindowMenuButton || node->HostWindow == nullptr || node->TabBar == nullptr) {
+        return;
+    }
+    const ImRect at = menuButton(node);
+    const ImGuiID id = ImGui::DockNodeGetWindowMenuButtonId(node);
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiCol under = g.HoveredId != id ? ImGuiCol_TitleBg : g.ActiveId == id ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered;
+    ImDrawList* dl = node->HostWindow->DrawList;
+    dl->PushClipRect(at.Min, at.Max, false);
+    dl->AddRectFilled(at.Min, at.Max, ImGui::GetColorU32(under));
+    markAt(dl, at.GetCenter(), icon::kChevronDown, ImGui::GetColorU32(ImGuiCol_Text), at.GetWidth());
+    dl->PopClipRect();
+}
+
 } // namespace
 
 ImGuiID dockSpace(ImGuiID id, const ImVec2& size, ImGuiDockNodeFlags flags) {
@@ -95,9 +145,13 @@ ImGuiID dockSpace(ImGuiID id, const ImVec2& size, ImGuiDockNodeFlags flags) {
     ImGuiStyle& style = ImGui::GetStyle();
     const ImGuiDir before = style.WindowMenuButtonPosition;
     style.WindowMenuButtonPosition = ImGuiDir_Right;
+    // One ground under all the tabs, used or not: the open tab and its line say which group has the keyboard.
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
     const ImGuiID out = ImGui::DockSpace(id, size, flags);
+    ImGui::PopStyleColor();
     style.WindowMenuButtonPosition = before;
     fitNode(ImGui::DockBuilderGetNode(id), true);
+    drawMenuMark(ImGui::DockBuilderGetNode(id));
     return out;
 }
 

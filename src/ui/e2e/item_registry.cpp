@@ -138,7 +138,7 @@ std::string ItemRegistry::near(const std::string& window, std::size_t max) const
             break;
         }
     }
-    return out.empty() ? "(nothing labelled)" : out;
+    return out.empty() ? "(nothing labeled)" : out;
 }
 
 } // namespace avgen::ui::e2e

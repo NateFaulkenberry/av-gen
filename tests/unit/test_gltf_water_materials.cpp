@@ -208,7 +208,7 @@ TEST_CASE("waterMaterials values are read by terrain.water's reader", "[composit
         CHECK(comp.error().message.find(words) != std::string::npos);
     };
     refused("range", R"(, "waterMaterials": {"Lake": {"ssrDistance": 8000}})",
-            "node 'environment': waterMaterials 'Lake': water: ssrDistance must be in [1, 2000] metres");
+            "node 'environment': waterMaterials 'Lake': water: ssrDistance must be in [1, 2000] meters");
     refused("type", R"(, "waterMaterials": {"Lake": {"ssr": "on"}})", "waterMaterials 'Lake': water:");
     refused("enabled", R"(, "waterMaterials": {"Lake": {"enabled": 1}})",
             "waterMaterials 'Lake': water 'enabled' must be a boolean");

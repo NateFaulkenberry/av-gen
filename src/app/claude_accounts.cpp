@@ -871,7 +871,7 @@ bool ClaudeAccounts::finish(Running& r, std::chrono::system_clock::time_point no
     case Op::Status: s = parseAuthStatus(out, code, now); break;
     case Op::Login:
         if (r.cancelled) {
-            message_ = "Sign-in for " + label + " cancelled.";
+            message_ = "Sign-in for " + label + " canceled.";
             s.state = AccountState::Unknown;
             checkStatus(r.id); // an earlier sign-in may still stand
         } else if (code == 0) {

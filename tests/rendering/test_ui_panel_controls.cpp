@@ -214,7 +214,7 @@ TEST_CASE("The plain controls, as a picture", "[.panel-controls-look]") {
         float amount = 0.4f;
         float place[3] = {1.0f, 2.0f, 3.0f};
         float colour[3] = {0.9f, 0.5f, 0.2f};
-        char name[32] = "Night Harbour";
+        char name[32] = "Night Harbor";
         p.body = [&] {
             if (kit::sectionBar("Recipe", ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::InputText("name", name, sizeof(name));

@@ -464,7 +464,7 @@ Result<void> RenderJob::startWarmEngine() {
     warmTime_ = engine_->tick(warmClock);
     engine_->setViewport(settings_.width, settings_.height);
     engine_->update(warmTime_);
-    return replay_.control().stop ? Result<void>(avgen::fail("render: cancelled")) : Result<void>{};
+    return replay_.control().stop ? Result<void>(avgen::fail("render: canceled")) : Result<void>{};
 }
 
 Result<void> RenderJob::startWarmTarget() {
@@ -635,7 +635,7 @@ Result<void> RenderJob::startSetup() {
         engine_->setDetailLimits(resolved);
         if (resolved.anyLifted()) {
             log::info("render: lifting live detail limits -- procedural distance cull {}, LOD rungs "
-                      "{}, rig pose rate {}, entity behaviour bands {}",
+                      "{}, rig pose rate {}, entity behavior bands {}",
                       resolved.proceduralDistanceCull ? "kept" : "off",
                       resolved.proceduralLodRungs ? "kept" : "off",
                       resolved.rigDistanceRate ? "kept" : "off",
@@ -1062,7 +1062,7 @@ Result<void> RenderJob::startPosition() {
         }
     }
 
-    return replay_.control().stop ? Result<void>(avgen::fail("render: cancelled")) : Result<void>{};
+    return replay_.control().stop ? Result<void>(avgen::fail("render: canceled")) : Result<void>{};
 }
 
 void RenderJob::startEncoders() {
@@ -1765,7 +1765,7 @@ Result<void> RenderJob::applySpawnBase(double atSeconds) {
     replay_.control().begin(last + 1);
     for (std::uint64_t k = 0; k <= last; ++k) {
         if (!replay_.control().proceed()) {
-            return avgen::fail("render: cancelled");
+            return avgen::fail("render: canceled");
         }
         const FrameTime time = engine_->tick(clock);
         if (light) {

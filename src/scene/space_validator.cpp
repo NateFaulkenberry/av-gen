@@ -1522,7 +1522,7 @@ void checkRelationships(SpCtx& ctx, const SpGroup& g, const std::string& gname) 
                 const float a = angleBetween(fr, to);
                 if (a > 100.0f) {
                     ctx.add({"WARNING", "orientation", {e.id},
-                             fmt::format("{} faces away from the room ({:.0f} degrees from its centre)", e.id, a), "faces room"},
+                             fmt::format("{} faces away from the room ({:.0f} degrees from its center)", e.id, a), "faces room"},
                             gname);
                 }
             }
@@ -2181,7 +2181,7 @@ void checkCameraPaths(SpCtx& ctx, const json& scene) {
         for (const auto& [oi, run] : inside) {
             const std::string ent = entityAt(oi, run.at);
             ctx.add({"ERROR", "cameraPath", {ch.name, ent.empty() ? ctx.objects[oi].name : ent},
-                     fmt::format("camera path of chapter '{}' passes through {} (path metres {:.1f}-{:.1f}, {} deep)", ch.name,
+                     fmt::format("camera path of chapter '{}' passes through {} (path meters {:.1f}-{:.1f}, {} deep)", ch.name,
                                  ent.empty() ? "'" + ctx.objects[oi].name + "'" : ent, run.s0, run.s1, fmtM(-run.worst)),
                      "navigation", "the camera stays inside the rooms' open space", "move the path points away from it",
                      json{{"depth", r3(-run.worst)}, {"from", r3(run.s0)}, {"to", r3(run.s1)}, {"at", vecJson(run.at)}}},
@@ -2191,7 +2191,7 @@ void checkCameraPaths(SpCtx& ctx, const json& scene) {
             if (inside.count(oi)) continue;
             const std::string ent = entityAt(oi, run.at);
             ctx.add({"WARNING", "cameraPath", {ch.name, ent.empty() ? ctx.objects[oi].name : ent},
-                     fmt::format("camera path of chapter '{}' grazes {} ({} away at path metres {:.1f}-{:.1f})", ch.name,
+                     fmt::format("camera path of chapter '{}' grazes {} ({} away at path meters {:.1f}-{:.1f})", ch.name,
                                  ent.empty() ? "'" + ctx.objects[oi].name + "'" : ent, fmtM(run.worst), run.s0, run.s1),
                      "navigation", "", "", json{{"distance", r3(run.worst)}, {"at", vecJson(run.at)}}},
                     ch.name);
@@ -2569,7 +2569,7 @@ void checkStructure(SpCtx& ctx, const SpGroup& g, const std::string& gname,
         if (!o.valid()) {
             if (e.note.value("blind", false)) continue;
             ctx.add({"ERROR", "opening", {e.id, room.id},
-                     fmt::format("{} has no opening behind it: wall {} of {} is solid at its centre", e.id, w.side, room.id),
+                     fmt::format("{} has no opening behind it: wall {} of {} is solid at its center", e.id, w.side, room.id),
                      opening == "door" ? "a door is contained by a wall opening" : "a window is contained by a wall opening",
                      "cut the opening (the generator's cut list), or mark the entity \"blind\": true",
                      fmt::format("cut an opening in wall {} at {} m along", w.side, r3(cu)), json{{"wall", w.side}}},
@@ -2684,7 +2684,7 @@ void checkStructure(SpCtx& ctx, const SpGroup& g, const std::string& gname,
                 glm::vec3 delta{0.0f};
                 delta[w.uAxis] = du;
                 delta.y = dv;
-                v.suggestion = fmt::format("move {} by {} to centre it on the opening, and size the frame and the cut alike "
+                v.suggestion = fmt::format("move {} by {} to center it on the opening, and size the frame and the cut alike "
                                            "(opening {:.2f} x {:.2f}m, frame {:.2f} x {:.2f}m)",
                                            e.id, vecJson(delta).dump(), o.u1 - o.u0, o.v1 - o.v0, frame.u1 - frame.u0,
                                            frame.v1 - frame.v0);
@@ -2980,7 +2980,7 @@ void checkContainment(SpCtx& ctx, const SpGroup& g, const std::string& gname) {
         const glm::vec3 ctr = b.centre();
         if (!e.room.empty() && !in.contains(ctr, 0.0f)) {
             ctx.add({"ERROR", "containment", {e.id, room.id},
-                     fmt::format("{} is outside its room {} (its centre is {} beyond the walls)", e.id, room.id,
+                     fmt::format("{} is outside its room {} (its center is {} beyond the walls)", e.id, room.id,
                                  fmtM(std::max({in.lo.x - ctr.x, ctr.x - in.hi.x, in.lo.z - ctr.z, ctr.z - in.hi.z, 0.0f}))),
                      "inside the room it belongs to"},
                     gname);

@@ -42,7 +42,7 @@ std::vector<std::string> notesOf(std::span<const std::uint8_t> bytes, const std:
                     profile += bytes[i] >= 32 && bytes[i] < 127 ? static_cast<char>(bytes[i]) : '?';
                 }
             } else if (type == "cICP" && length >= 1 && bytes[at + 8] != 1) { // 1 is sRGB's own primaries
-                profile = bytes[at + 8] == 12 ? "Display P3" : "a wide-colour profile";
+                profile = bytes[at + 8] == 12 ? "Display P3" : "a wide-color profile";
                 break; // it stands before iCCP
             }
             at += length + 12;
@@ -54,13 +54,13 @@ std::vector<std::string> notesOf(std::span<const std::uint8_t> bytes, const std:
             constexpr std::string_view kStandard = "sRGB";
             const auto last = bytes.end() - it > 4096 ? it + 4096 : bytes.end();
             if (std::search(it, last, kStandard.begin(), kStandard.end()) == last) {
-                profile = "a colour profile";
+                profile = "a color profile";
             }
         }
     }
     if (!profile.empty() && profile.find("sRGB") == std::string::npos) {
-        out.push_back(fmt::format("the file's colours are in {}, which is not read: they are drawn as sRGB and may look less "
-                                  "saturated. Export it as sRGB for exact colours",
+        out.push_back(fmt::format("the file's colors are in {}, which is not read: they are drawn as sRGB and may look less "
+                                  "saturated. Export it as sRGB for exact colors",
                                   profile));
     }
     return out;

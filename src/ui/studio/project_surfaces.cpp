@@ -21,10 +21,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cctype>
 #include <cfloat>
 #include <cstdio>
-#include <map>
 
 namespace avgen::ui::studio {
 
@@ -923,135 +921,6 @@ void drawOpening(const AppState& state) {
 
 // ---- Overview: docked into the shell's Overview tree ----
 
-// ---- the creative direction's boxes (ADR-3203) ----
-
-constexpr std::size_t kDirectionChars = 1000;
-constexpr double kDirectionWait = 3.0; // seconds a commit may take to come back before the box shows the engine's text
-
-std::size_t characters(std::string_view text) {
-    std::size_t n = 0;
-    for (const char c : text) {
-        n += (static_cast<unsigned char>(c) & 0xC0) != 0x80 ? 1 : 0;
-    }
-    return n;
-}
-
-// The box stops accepting at the limit: a typed character or a paste that goes past it is cut back at once.
-int directionEdited(ImGuiInputTextCallbackData* data) {
-    if (characters(std::string_view(data->Buf, static_cast<std::size_t>(data->BufTextLen))) <= kDirectionChars) {
-        return 0;
-    }
-    std::size_t seen = 0;
-    int at = 0;
-    for (; at < data->BufTextLen; ++at) {
-        if ((static_cast<unsigned char>(data->Buf[at]) & 0xC0) != 0x80 && ++seen > kDirectionChars) {
-            break;
-        }
-    }
-    data->DeleteChars(at, data->BufTextLen - at);
-    return 0;
-}
-
-bool blankText(std::string_view text) {
-    return std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
-}
-
-void commitDirection(ProjectController& c, DirectionBox& box, const std::string& key) {
-    const std::string text = box.buf.data();
-    if (!c.setDirection(key, text)) {
-        return;
-    }
-    box.edited = false;
-    box.expecting = true;
-    box.expect = blankText(text) ? std::string{} : text;
-    box.expectUntil = ImGui::GetTime() + kDirectionWait;
-}
-
-// What a box of the direction says of itself, kept for the on-screen suite: a page's words are drawn, not items.
-std::map<std::string, std::string>& directionWords() {
-    static std::map<std::string, std::string> words;
-    return words;
-}
-
-// The five boxes, each with its status word and Keep over it. They are always all five, in the same places: the status
-// word changes and Keep enables, nothing appears or moves.
-void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, const AppState& state,
-                   const std::vector<DirectionRow>& rows) {
-    const Palette& p = palette();
-    const bool editable = !state.readOnly && !c.busy() && store.availability.gate(session::tool::project_write_creative_direction).enabled();
-    const session::Gate readOnly = session::Gate{session::GateState::Disabled, state.readOnly ? "The project is read-only" : "Busy", {}};
-    const float boxH = 66.0f;
-    const float labelH = 28.0f;
-    for (std::size_t i = 0; i < rows.size() && i < ui.direction.size(); ++i) {
-        const DirectionRow& row = rows[i];
-        DirectionBox& box = ui.direction[i];
-        if (box.project != c.documentId()) { // another project: the buffer is read again
-            box = DirectionBox{};
-            box.project = c.documentId();
-        }
-        // What the engine holds reaches the box only while the person is not in it and has typed nothing uncommitted.
-        if (!box.wasActive && !box.edited) {
-            if (box.expecting && (row.text == box.expect || ImGui::GetTime() > box.expectUntil)) {
-                box.expecting = false;
-            }
-            if (!box.expecting && (!box.seeded || row.text != box.buf.data())) {
-                std::snprintf(box.buf.data(), box.buf.size(), "%s", row.text.c_str());
-                box.seeded = true;
-            }
-        }
-        // Its heading is drawn after it: what it says and whether Keep works follow this frame's typing.
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float width = ImGui::GetContentRegionAvail().x;
-        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + labelH));
-        const std::string id = "##direction-" + row.key;
-        ImGui::BeginDisabled(!editable);
-        const bool changed = ImGui::InputTextMultiline(id.c_str(), box.buf.data(), box.buf.size(), ImVec2(width, boxH),
-                                                       ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_WordWrap, directionEdited);
-        const bool active = ImGui::IsItemActive();
-        const bool left = ImGui::IsItemDeactivatedAfterEdit();
-        const ImVec2 bottom = ImGui::GetItemRectMax();
-        ImGui::EndDisabled();
-        box.edited = box.edited || changed;
-        if (left || (box.edited && box.wasActive && !active)) {
-            commitDirection(c, box, row.key);
-        }
-        box.wasActive = active;
-        box.drawnFrame = ImGui::GetFrameCount();
-        // Typing in a box makes it the person's, as soon as they type.
-        const std::string shownText = box.buf.data();
-        std::string status = row.status;
-        if (box.edited || (shownText != row.text && !box.expecting)) {
-            status = blankText(shownText) ? "Empty" : "Yours";
-        } else if (box.expecting) {
-            status = blankText(box.expect) ? "Empty" : "Yours";
-            if (row.text == box.expect) {
-                status = row.status;
-            }
-        }
-        directionWords()[row.key] = status;
-        const float midY = at.y + labelH * 0.5f;
-        kit::textAt(ImGui::GetWindowDrawList(), at.x, midY, row.label, p.text);
-        const std::string keep = "Keep##direction-" + row.key;
-        const ImVec2 keepSize = kit::buttonSize(keep.c_str());
-        kit::textAt(ImGui::GetWindowDrawList(), at.x + width - keepSize.x - 8.0f - textWidth(status), midY, status,
-                    status == "Draft" ? p.warning : p.textMuted);
-        ImGui::SetCursorScreenPos(ImVec2(at.x + width - keepSize.x, midY - keepSize.y * 0.5f));
-        const session::Gate canKeep = !editable                               ? readOnly
-                                      : status == "Empty"                     ? session::Gate{session::GateState::Disabled, "Nothing to keep yet", {}}
-                                      : status != "Draft"                     ? session::Gate{session::GateState::Disabled, "It is yours already", {}}
-                                      : box.edited || box.expecting           ? session::Gate{session::GateState::Disabled, "Busy", {}}
-                                                                              : session::Gate::ok();
-        if (kit::button(keep.c_str(), {.tooltip = "Makes this draft yours"}, canKeep)) {
-            (void)c.keepDirection(row.key);
-            box.expecting = true;
-            box.expect = row.text;
-            box.expectUntil = ImGui::GetTime() + kDirectionWait;
-        }
-        ImGui::SetCursorScreenPos(ImVec2(at.x, bottom.y + (i + 1 < rows.size() ? 10.0f : 0.0f) - ImGui::GetStyle().ItemSpacing.y));
-        ImGui::Dummy(ImVec2(width, 0.0f));
-    }
-}
-
 // ADR-3371: what the person said is right, each with a mark that takes it away.
 void drawApproved(ProjectController& c, StudioStore& store, const AppState& state, const std::vector<ApprovedRow>& rows) {
     const session::Gate may = state.readOnly ? session::Gate{session::GateState::Disabled, "The project is read-only", {}}
@@ -1065,20 +934,6 @@ void drawApproved(ProjectController& c, StudioStore& store, const AppState& stat
             (void)c.withdrawApproval(row.id);
         }
         first = false;
-    }
-}
-
-// Typing that was never committed because its box stopped being drawn (another workspace, the window closing): committed
-// here, once the box is a frame or two stale.
-void flushDirection(ProjectController& c, SurfaceState& ui, const AppState& state) {
-    static constexpr const char* kKeys[] = {"world", "mood", "look", "movement", "avoid"};
-    for (std::size_t i = 0; i < ui.direction.size(); ++i) {
-        DirectionBox& box = ui.direction[i];
-        if (box.edited && box.project == c.documentId() && box.drawnFrame < ImGui::GetFrameCount() - 2 &&
-            state.phase == AppPhase::Project) {
-            box.wasActive = false;
-            commitDirection(c, box, kKeys[i]);
-        }
     }
 }
 
@@ -1286,8 +1141,8 @@ void drawOverviewBar(ProjectController& c, StudioStore& store, const OverviewMod
     }
 }
 
-void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, const AppState& state,
-                  const SurfaceHost& host, ImGuiID dockspace) {
+void drawOverview(ProjectController& c, StudioStore& store, const AppState& state, const SurfaceHost& host,
+                  ImGuiID dockspace) {
     ImGuiWindowClass cls;
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar;
     ImGui::SetNextWindowClass(&cls);
@@ -1308,18 +1163,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
     const bool problems = !m.attention.empty() || (c.checkResult().is_object() && !c.failure());
     const float width = ImGui::GetWindowWidth();
     const int across = std::min(3, kit::columnsFor(width));
-    const auto direction = [&] {
-        const auto drafts = std::ranges::count(m.direction, std::string("Draft"), &DirectionRow::status);
-        const auto empty = static_cast<std::size_t>(std::ranges::count(m.direction, std::string("Empty"), &DirectionRow::status));
-        if (kit::beginCard({.id = "Creative direction", .title = "Creative direction",
-                            .state = {.text = drafts > 0                    ? std::to_string(drafts) + (drafts == 1 ? " draft" : " drafts")
-                                              : empty == m.direction.size() ? "Empty"
-                                                                            : ""}})) {
-            drawDirection(c, store, ui, state, m.direction);
-        }
-        kit::endCard();
-    };
-    const auto approved = [&] {
+    const auto approvedCard = [&] {
         if (kit::beginCard({.id = m.approved.empty() ? "Nothing approved" : "Approved", .title = "Approved",
                             .state = {.text = m.approved.empty() ? "None" : std::to_string(m.approved.size())}, .startsOpen = !m.approved.empty()})) {
             drawApproved(c, store, state, m.approved);
@@ -1327,17 +1171,19 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
         kit::endCard();
     };
     const auto rest = [&](bool attention) {
-        if (!problems) {
+        if (across < 3 && !problems) {
             drawHolds(c, m, host);
         }
         if (attention) {
             drawAttention(c, state, m, changes);
         }
         drawOutside(c, m, changes);
-        if (problems) {
+        if (across < 3 && problems) {
             drawHolds(c, m, host);
         }
-        approved();
+        if (across < 3) {
+            approvedCard();
+        }
     };
     if (kit::beginPageBody("##body")) {
         // What is wrong comes first: at the top of its column, or of the page when there is one column.
@@ -1347,11 +1193,13 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
                 drawAttention(c, state, m, changes);
             }
             drawResults(host);
-            if (across == 3) {
+            if (across > 1) {
                 kit::nextColumn();
             }
-            direction();
-            if (across > 1) {
+            if (across == 3) {
+                // Three columns: what is in it and what is approved have the middle one, what may need doing the last.
+                drawHolds(c, m, host);
+                approvedCard();
                 kit::nextColumn();
             }
             rest(across > 1 || !problems);
@@ -1386,17 +1234,12 @@ void openExportSheet(SurfaceState& ui, ProjectController& controller, app::expor
     ui.exporting.open(std::move(used), controller.suggestedLocation());
 }
 
-std::string directionWord(const std::string& key) {
-    const auto it = directionWords().find(key);
-    return it == directionWords().end() ? std::string() : it->second;
-}
-
-bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
+bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, const SurfaceHost& host,
                           shell::WorkspaceId id, ImGuiID dockspace) {
     if (id != shell::WorkspaceId::Overview) {
         return false;
     }
-    drawOverview(controller, store, ui, controller.appState(), host, dockspace);
+    drawOverview(controller, store, controller.appState(), host, dockspace);
     return true;
 }
 
@@ -1410,7 +1253,6 @@ void drawProjectSurfaces(ProjectController& controller, StudioStore& store, Surf
         drawHome(controller, state, ui, host);
     }
     drawOpening(state);
-    flushDirection(controller, ui, state);
     drawNewProjectSheet(controller, ui, host);
     drawSaveAsSheet(controller, ui, host);
     drawExportSheet(controller, ui, host);

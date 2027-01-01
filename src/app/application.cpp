@@ -294,7 +294,7 @@ std::string usageText() {
            "                      scene-file edits reach them again\n"
            "  --list-audio-devices, --list-midi   enumerate inputs and exit (audio: id, channels per\n"
            "                      Core Audio stream, rate)\n"
-           "  --input-sources <n>  analyse channels 1..n of the --input device as stem.in<c>.*; overrides\n"
+           "  --input-sources <n>  analyze channels 1..n of the --input device as stem.in<c>.*; overrides\n"
            "                      the saved channel map; or named: <key>@<channel>[:<role>],... (role drums, bass,\n"
            "                      synth, vocal, other; e.g. drums@2:drums: channel 2 as stem.drums.*)\n"
            "  --input-meter <device> [s]  every input channel's peak once a second for s seconds (default\n"
@@ -353,7 +353,7 @@ std::string usageText() {
            "  --save-project <f>  write the project on exit\n"
            "  --save-scene <f>    write the scene on exit (the camera collection and its shot\n"
            "                      track live here, not in the project)\n"
-           "  --play              start playback immediately\n"
+           "  --play              start playback immediately (a project otherwise opens stopped)\n"
            "  --start-at <s>      live editor: put the playhead at second s before the first\n"
            "                      frame, so a --profile-cpu or --ui-ab run measures that shot\n"
            "                      (a diagnostic; headless runs use --range)\n"
@@ -428,7 +428,7 @@ std::string usageText() {
            "                      last two render at the project's output aspect ratio\n"
            "  --aov <list>        offline render only: write auxiliary passes beside the frames as\n"
            "                      scene-linear EXRs. normal (xyz + roughness in alpha), emission,\n"
-           "                      depth (metres), velocity, id, shadow (directional visibility of\n"
+           "                      depth (meters), velocity, id, shadow (directional visibility of\n"
            "                      lights 0/1/2, recomputed at full resolution; refused\n"
            "                      on a scene with no directional light). Comma separated.\n"
            "  --post-stages <dir> offline render only: write every intermediate the post chain\n"
@@ -481,7 +481,7 @@ std::string usageText() {
            "                      shadowCascadeSlices, shadowCasters, lights (each light's\n"
            "                      emitter, direction and the sphere of influence past which the\n"
            "                      froxel pass stops evaluating it), lightClusters (the froxel\n"
-           "                      grid, coloured by how many lights reach each occupied froxel).\n"
+           "                      grid, colored by how many lights reach each occupied froxel).\n"
            "                      Works in --render, where there is no panel to switch them on\n"
            "  --debug-target <t>  display an auxiliary render target: normal|roughness|velocity|\n"
            "                      emission|ids|occlusion|depth|linear depth|depth edges|\n"
@@ -514,7 +514,7 @@ std::string usageText() {
            "                      frames, so it perturbs the wall clock and the record says so\n"
            "  --headless          no window: offline mode, fixed-step clock, precomputed analysis\n"
            "  --fps <n>           offline frame rate (default 60)\n"
-           "  --size <w>x<h>      window size in points (default: open maximised)\n"
+           "  --size <w>x<h>      window size in points (default: open maximized)\n"
            "  --log <level>       trace|debug|info|warn|error\n"
            "  --help\n" +
            liveProfileUsage();
@@ -4058,8 +4058,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
                 return true;
             }
             // ADR-2275 (A1): Overview.
-            return projectUi_ != nullptr && ui::studio::drawProjectWorkspace(*projectUi_, *store_, projectSurfaces_,
-                                                                             projectSurfaceHost(), id, dockspace);
+            return projectUi_ != nullptr && ui::studio::drawProjectWorkspace(*projectUi_, *store_, projectSurfaceHost(), id, dockspace);
         };
     }
     if (projectUi_ != nullptr) {
@@ -4834,7 +4833,7 @@ bool Application::installScriptedClaude() {
     ai::ClaudeSetup setup;
     setup.executable = fake;
     setup.configDir = aiScriptConfigDir_;
-    setup.account = "script";
+    setup.account = "Alex"; // a made-up name: pictures of the app show it
     setup.extraEnvironment = {{"AVGEN_FAKE_CLAUDE_SCRIPT", script.string()}};
     ai_->setClaude(std::move(setup));
     (void)ai_->setAssistant(ai::AssistantKind::Claude); // the script is a `claude`'s, whatever the person uses
@@ -4907,7 +4906,7 @@ int Application::runAiTask() {
         log::info("ai: changed {}", target);
     }
     log::info("ai: {} -- {} tool call(s), {} value(s) changed{}",
-              outcome.success ? "completed" : (outcome.cancelled ? "cancelled" : "failed"),
+              outcome.success ? "completed" : (outcome.cancelled ? "canceled" : "failed"),
               outcome.toolCalls, outcome.changedTargets.size(),
               outcome.rolledBack ? ", rolled back" : "");
     if (!outcome.summary.empty()) {
@@ -6251,11 +6250,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
     if (options.startAt && !options.headless) {
         engine_->seekSeconds(*options.startAt);
     }
-    if (options.autoplay && engine_->hasAudio()) {
-        if (auto r = engine_->play(); !r) {
-            log::warn("autoplay: {}", r.error().message);
-        }
-    }
+    playOnLaunch(*engine_, options.autoplay);
     if (!options.headless) {
         // Output windows from the project, then from --output flags (ADR-022).
         applyOutputsFromProject();
@@ -6474,14 +6469,12 @@ void Application::switchLiveScene(int index) {
         return;
     }
     resumePlayAfterSwitch_.reset();
+    // ADR-1342: loading a project parks its transport at 0. A switch made while the picture moves (playing, or
+    // projecting) resumes play once the next scene has loaded; any other open stays stopped (ADR-3389).
+    if (switchKeepsPlaying(*engine_, projection_.state() == Projection::State::Running)) {
+        resumePlayAfterSwitch_ = target;
+    }
     if (current >= 0 && panel_ != nullptr) {
-        // ADR-1342: loading a project parks its transport at 0, and live input is already on, so nothing restarted
-        // it: a camera scene switched to mid-set sat on its first frame. A switch made while the picture moves
-        // (playing, or projecting) resumes play once the next scene has loaded. (From any other project, live input
-        // turning on starts the transport, serviceLiveSonic.)
-        if (engine_->isPlaying() || projection_.state() == Projection::State::Running) {
-            resumePlayAfterSwitch_ = target;
-        }
         // From one listed project to another: straight in, with the performer's response carried. A performer mid-set is
         // not asked whether to save; anything else goes through the prompt, as every open does (ADR-440).
         carryResponse_ = captureResponse(engine_->params());
@@ -6530,13 +6523,9 @@ void Application::serviceLiveScenes() {
     }
     // ADR-1342: the scene a switch asked to keep playing has loaded (its load parked the transport): play it.
     if (resumePlayAfterSwitch_ && !pendingOpen_) {
-        if (setList_.indexOf(*resumePlayAfterSwitch_) == setList_.indexOf(engine_->projectPath()) &&
-            setList_.indexOf(engine_->projectPath()) >= 0 && !engine_->isPlaying()) {
-            if (auto r = engine_->play(); !r) {
-                log::warn("live scene switch: transport: {}", r.error().message);
-            }
-        }
-        resumePlayAfterSwitch_.reset(); // once: the open finished (or failed); either way the request is spent
+        const int loaded = setList_.indexOf(engine_->projectPath());
+        resumeAfterSwitch(*engine_, resumePlayAfterSwitch_,
+                          loaded >= 0 && setList_.indexOf(*resumePlayAfterSwitch_) == loaded);
     }
     // A program change from a device, or a mapped Next / Previous (ADR-1063, ADR-1705): the person's own hardware.
     if (const auto request = controlCue(engine_->control().takeProgramChange(), engine_->control().takeLiveSceneSteps(),
@@ -10976,7 +10965,7 @@ int Application::runLive() {
                    stderr);
         if (core::interactions().overlaps() > 0) {
             log::warn("latency: {} overlapping interaction(s) -- two were in flight at once, which "
-                      "the main thread's serialisation says cannot happen. The older record of each "
+                      "the main thread's serialization says cannot happen. The older record of each "
                       "pair was discarded rather than merged.",
                       core::interactions().overlaps());
         }
@@ -12212,12 +12201,10 @@ void Application::startProjection() {
     // input on when it loads, ADR-1025; the Live panel's Scene list opens any live scene, ADR-1341.)
     if (projection_.start() == Projection::Action::OpenWindow) {
         openProjectionWindow();
-        // ADR-1342: a live scene's camera and timeline move only while the transport plays, so Start projection
-        // also starts it: one step, not two. Its transport is endless, so it plays until Stop projection.
-        if (engine_ != nullptr && engine_->projectIsLive() && !engine_->isPlaying()) {
-            if (auto r = engine_->play(); !r) {
-                log::warn("projection: transport: {}", r.error().message);
-            }
+        // ADR-1342: Start projection also starts a live scene's transport: one step, not two. Its transport is
+        // endless, so it plays until Stop projection.
+        if (engine_ != nullptr) {
+            playOnStartProjection(*engine_);
         }
     }
 }
@@ -12838,51 +12825,23 @@ void Application::serviceLiveSonic() {
     if (panel_ == nullptr || watching_ != nullptr) {
         return;
     }
-    // ADR-3444: a show (Perform, or projection of a project with no song) opens what it needs and puts it back.
+    // ADR-3389: none of this starts the transport outside a show the person started.
     LiveShow& show = liveShow();
-    const bool wasShowing = show.active();
-    show.service(store_ != nullptr && store_->show.performanceMode, projection_.active());
+    // --midi overrides the saved MIDI filter for the run.
+    const bool justOn = serviceLiveInput(*engine_, show, store_ != nullptr && store_->show.performanceMode,
+                                         projection_.active(), liveSonicWasOn_,
+                                         options_.midi ? *options_.midi : settings_.live.midiInput,
+                                         settings_.live.smoothing);
     panel_->liveAudioProblem = show.problem();
-    if (show.active() || wasShowing) {
-        // The show did the opening and the closing; nothing below is to repeat or undo it.
-        liveSonicWasOn_ = engine_->liveSonic() && !engine_->liveSonicFromEdit();
-        return;
-    }
-    // ADR-3320: live input an edit switched on (the assistant's live mode, or its undo) is signals only: no MIDI input is
-    // chosen, no transport started and no capture device opened. A person's own switch still does all three.
-    if (engine_->liveSonicFromEdit() && !liveSonicWasOn_) {
-        engine_->setLiveSonicSmoothing(settings_.live.smoothing);
-    }
-    const bool on = engine_->liveSonic() && !engine_->liveSonicFromEdit();
-    if (on && !liveSonicWasOn_) {
-        // Just turned on (by the panel, a live project or --live): this machine's rig. The MIDI filter goes into
-        // the hub's map, where the Control tab shows it too; --midi overrides it for the run.
-        const std::string filter = options_.midi ? *options_.midi : settings_.live.midiInput;
-        auto& hub = engine_->control();
-        if (!hub.map().midiEnabled || hub.map().midiFilter != filter) {
-            hub.map().midiEnabled = true;
-            hub.map().midiFilter = filter;
-            hub.applyIo();
-        }
-        engine_->setLiveSonicSmoothing(settings_.live.smoothing);
-        // A live world keeps moving: with no audio file there is nothing to wait for, so the transport runs
-        // (with no duration it runs unbounded). A project with audio keeps its own transport.
-        if (!engine_->hasAudio() && !engine_->isPlaying()) {
-            if (auto r = engine_->play(); !r) {
-                log::warn("live sonic: transport: {}", r.error().message);
-            }
-        }
-        // ADR-1408: an audio file named on the command line (--audio) is the scene's audio for this run -- a live
-        // project measured or rendered against a known track -- so the saved capture device does not replace it
-        if (liveSonicOpensSavedInput(engine_->hasLiveInput(), options_.input.has_value(), options_.audio.has_value(),
-                                     settings_.live.audioInput)) {
-            if (auto r = openAudioInput(settings_.live.audioInput); !r) {
-                panel_->setStatus("live audio input '" + settings_.live.audioInput + "': " + r.error().message);
-                log::warn("live sonic: audio input '{}': {}", settings_.live.audioInput, r.error().message);
-            }
+    // ADR-1408: an audio file named on the command line (--audio) is the scene's audio for this run -- a live
+    // project measured or rendered against a known track -- so the saved capture device does not replace it
+    if (justOn && liveSonicOpensSavedInput(engine_->hasLiveInput(), options_.input.has_value(),
+                                           options_.audio.has_value(), settings_.live.audioInput)) {
+        if (auto r = openAudioInput(settings_.live.audioInput); !r) {
+            panel_->setStatus("live audio input '" + settings_.live.audioInput + "': " + r.error().message);
+            log::warn("live sonic: audio input '{}': {}", settings_.live.audioInput, r.error().message);
         }
     }
-    liveSonicWasOn_ = on;
 }
 
 std::string Application::inputDeviceId(const std::string& selector) {

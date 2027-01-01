@@ -1,5 +1,7 @@
 #include "ui/help_panel.hpp"
 
+#include "core/american.hpp"
+
 #include "ui/style.hpp"
 #include "core/log.hpp"
 #include "help/markdown.hpp"
@@ -170,7 +172,7 @@ void HelpPanel::registerPanelFeatures() {
         feature.kind = help::FeatureKind::Panel;
         feature.summary = std::string(panel.hint);
         feature.menuPath = "View > " + std::string(panel.label);
-        feature.availability = std::string("docked ") + dockRegionName(panel.region);
+        feature.availability = "docked " + american(dockRegionName(panel.region));
         db_.addFeature(std::move(feature));
     }
 }

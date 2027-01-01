@@ -25,7 +25,7 @@ using namespace xform_rows;
 
 constexpr EffectField kFields[] = {
     storedFloat("height", "Bob height", 0.35f, 0.0f, 50.0f, 0.0f, 3.0f).main().fmt("%.2f m").sec("Float")
-        .tooltip("How far up and down the owner bobs, in metres (the peak of the slow wave)."),
+        .tooltip("How far up and down the owner bobs, in meters (the peak of the slow wave)."),
     storedFloat("period", "Period", 4.0f, 0.2f, 120.0f, 0.5f, 20.0f).main().fmt("%.1f s").floorAt(0.2f)
         .tooltip("Seconds per slow bob. The motion never exactly repeats: a faster, smaller wave rides\n"
                  "on it at an unrelated rate."),
@@ -34,7 +34,7 @@ constexpr EffectField kFields[] = {
     storedFloat("yaw", "Yaw drift", 2.0f, 0.0f, 180.0f, 0.0f, 30.0f).main().fmt("%.1f deg")
         .tooltip("A slow turn back and forth about the vertical."),
     storedFloat("sway", "Sway", 0.06f, 0.0f, 20.0f, 0.0f, 1.0f).fmt("%.2f m").sec("Drift")
-        .tooltip("A slow sideways drift, in metres."),
+        .tooltip("A slow sideways drift, in meters."),
     storedFloat("seed", "Seed", 0.0f, 0.0f, 1000.0f, 0.0f, 100.0f).fmt("%.0f")
         .tooltip("Picks the phases. Two floaters with the same seed on the same owner name bob together."),
 };

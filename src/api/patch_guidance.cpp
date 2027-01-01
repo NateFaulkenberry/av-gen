@@ -532,7 +532,7 @@ const std::vector<BlockGuide>& blockGuides() {
         g.push_back(BlockGuide{
             "/clouds",
             "Volumetric clouds: the top-level scene key `clouds` (not under environment or sky), an object. It needs "
-            "`lobes`, an array of lobes, each {\"c\": [x, y, z] (centre, metres), \"r\": radius (metres)}; or a lobes "
+            "`lobes`, an array of lobes, each {\"c\": [x, y, z] (center, meters), \"r\": radius (meters)}; or a lobes "
             "file path; or a `sea` layer instead. Every other key has a default.",
             json{{"lobes", json::array({lobeA, lobeB})}},
             {"clouds:", "'clouds'"},
@@ -547,12 +547,12 @@ const std::vector<BlockGuide>& blockGuides() {
                  {"wisps", "Low wisps: {base, top, density, coverage, zones, layers, ...}"}}});
         g.push_back(BlockGuide{
             "/clouds/lobes/*",
-            "One cloud lobe, a soft ellipsoid: `c` (centre, [x, y, z] in metres) and `r` (radius in metres, > 0) are "
+            "One cloud lobe, a soft ellipsoid: `c` (center, [x, y, z] in meters) and `r` (radius in meters, > 0) are "
             "required; `scale` [x, y, z] (each > 0), `density` 0..1, `soft` (0, 1] and `erode` 0..1 are optional.",
             lobeA,
             {"clouds: a lobe"},
-            json{{"c", "Required: the centre, [x, y, z] in metres"},
-                 {"r", "Required: the radius in metres, > 0"},
+            json{{"c", "Required: the center, [x, y, z] in meters"},
+                 {"r", "Required: the radius in meters, > 0"},
                  {"scale", "[x, y, z], each > 0: stretches the lobe"},
                  {"density", "0..1"},
                  {"soft", "(0, 1]: edge softness as a fraction of the radius"},

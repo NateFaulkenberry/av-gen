@@ -55,12 +55,12 @@ constexpr EffectField kFields[] = {
         .tooltip("How far out the incoming motes start."),
     storedFloat("coreRadius", "Core radius", 0.35f, 0.02f, 50.0f, 0.05f, 3.0f).fmt("%.2f m").main().sec("Core").log().floorAt(0.02f)
         .tooltip("The core's radius at full charge."),
-    storedColor("coreColor", "Core colour", glm::vec3(0.9f, 0.95f, 1.0f)).main(),
+    storedColor("coreColor", "Core color", glm::vec3(0.9f, 0.95f, 1.0f)).main(),
     storedFloat("coreIntensity", "Core brightness", 3.0f, 0.0f, 100.0f, 0.0f, 10.0f).main().floorAt(0.0f)
-        .tooltip("HDR brightness at the core's centre at full charge."),
+        .tooltip("HDR brightness at the core's center at full charge."),
     storedFloat("flare", "Flare", 1.0f, 0.0f, 10.0f, 0.0f, 3.0f).sec("Core").floorAt(0.0f)
         .tooltip("The glare round the core as it nears full charge, and the release's flash."),
-    storedColor("particleColor", "Energy colour", glm::vec3(0.35f, 0.65f, 1.0f)).main().sec("Energy"),
+    storedColor("particleColor", "Energy color", glm::vec3(0.35f, 0.65f, 1.0f)).main().sec("Energy"),
     storedFloat("particleRate", "Motes", 220.0f, 0.0f, 5000.0f, 0.0f, 800.0f).fmt("%.0f /s").main().floorAt(0.0f)
         .tooltip("Motes streaming in per second at full charge (the rate follows the charge)."),
     storedFloat("swirl", "Swirl", 1.5f, -20.0f, 20.0f, -6.0f, 6.0f).sec("Energy")
@@ -70,7 +70,7 @@ constexpr EffectField kFields[] = {
     storedFloat("light", "Light", 150.0f, 0.0f, 100000.0f, 0.0f, 1000.0f).sec("Light").floorAt(0.0f)
         .tooltip("The core's light at full charge, in candela; it flashes on release. Shares the 16-light pool."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: the charging point. On an entity: an offset from its centre."),
+        .tooltip("On the World: the charging point. On an entity: an offset from its center."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
 };
@@ -330,7 +330,7 @@ EffectSchema buildSchema() {
     s.key = "chargeUp";
     s.enumName = "ChargeUp";
     s.displayName = "Charge-Up";
-    s.description = "The gather before a release: energy streams in towards the owner, whose core swells, "
+    s.description = "The gather before a release: energy streams in toward the owner, whose core swells, "
                     "brightens and crackles harder as it charges, holds at the peak, then releases in a flare "
                     "and a burst. Starts on its activation (a beat, a build, a marker).";
     s.performance = PerformanceClass::Low;

@@ -165,7 +165,7 @@ TEST_CASE("loudness: what cannot be measured is absent and named, never 0", "[mu
         tone(pcm, 2, 20.0, -23.0);
         const auto r = measureLoudness(pcm, 2, kRate, [](double) { return false; });
         REQUIRE_FALSE(r.has_value());
-        CHECK(r.error().message.find("cancelled") != std::string::npos);
+        CHECK(r.error().message.find("canceled") != std::string::npos);
     }
 }
 

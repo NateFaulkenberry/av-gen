@@ -169,7 +169,7 @@
           "type": "number"
         },
         "fogSkyDistance": {
-          "description": "Metres; 0 is automatic.",
+          "description": "Meters; 0 is automatic.",
           "minimum": 0.0,
           "type": "number"
         },
@@ -231,7 +231,7 @@
           "type": "number"
         },
         "shadowRange": {
-          "description": "How far from the camera the sun's or moon's shadows reach, in metres. Leave it unset (0): the engine picks a reach that keeps far shadows sharp enough. Set it only when the whole subject is farther away than the shadows reach. A longer reach makes every shadow coarser.",
+          "description": "How far from the camera the sun's or moon's shadows reach, in meters. Leave it unset (0): the engine picks a reach that keeps far shadows sharp enough. Set it only when the whole subject is farther away than the shadows reach. A longer reach makes every shadow coarser.",
           "type": "number"
         },
         "shadowResolution": {
@@ -364,7 +364,7 @@
               "type": "boolean"
             },
             "distance": {
-              "description": "Metres the froxel grid carries the air; clamped to 1..20000.",
+              "description": "Meters the froxel grid carries the air; clamped to 1..20000.",
               "maximum": 20000.0,
               "minimum": 1.0,
               "type": "number"
@@ -382,7 +382,7 @@
               "description": "A local volume: the environment's air exists only inside it (volumetrics B3).",
               "properties": {
                 "center": {
-                  "description": "World metres.",
+                  "description": "World meters.",
                   "items": {
                     "type": "number"
                   },
@@ -391,7 +391,7 @@
                   "type": "array"
                 },
                 "edge": {
-                  "description": "Metres over which the air fades out inward from the boundary; 0 is a hard edge.",
+                  "description": "Meters over which the air fades out inward from the boundary; 0 is a hard edge.",
                   "minimum": 0.0,
                   "type": "number"
                 },
@@ -842,7 +842,7 @@
                 "properties": {
                   "baseColor": {
                     "additionalProperties": false,
-                    "description": "Colour, sRGB",
+                    "description": "Color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -856,7 +856,7 @@
                   },
                   "emissive": {
                     "additionalProperties": false,
-                    "description": "Emission colour, sRGB",
+                    "description": "Emission color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -883,7 +883,7 @@
                     "type": "object"
                   },
                   "heightDepth": {
-                    "description": "Metres from the height map's white to its black; default 0.02 when a height map is set",
+                    "description": "Meters from the height map's white to its black; default 0.02 when a height map is set",
                     "maximum": 0.5,
                     "minimum": 0.0,
                     "type": "number"
@@ -1029,7 +1029,7 @@
                 "properties": {
                   "baseColor": {
                     "additionalProperties": false,
-                    "description": "Colour, sRGB",
+                    "description": "Color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -1043,7 +1043,7 @@
                   },
                   "emissive": {
                     "additionalProperties": false,
-                    "description": "Emission colour, sRGB",
+                    "description": "Emission color, sRGB",
                     "properties": {
                       "asset": {
                         "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -1070,7 +1070,7 @@
                     "type": "object"
                   },
                   "heightDepth": {
-                    "description": "Metres from the height map's white to its black; default 0.02 when a height map is set",
+                    "description": "Meters from the height map's white to its black; default 0.02 when a height map is set",
                     "maximum": 0.5,
                     "minimum": 0.0,
                     "type": "number"
@@ -1200,7 +1200,7 @@
                     },
                     "baseColor": {
                       "additionalProperties": false,
-                      "description": "Colour, sRGB, triplanar in world space",
+                      "description": "Color, sRGB, triplanar in world space",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -1214,7 +1214,7 @@
                     },
                     "height": {
                       "additionalProperties": false,
-                      "description": "Height map, white high and black low; needs baseColor (it rides in the colour map). Rock meets ground by height, and the ground is drawn with depth up close",
+                      "description": "Height map, white high and black low; needs baseColor (it rides in the color map). Rock meets ground by height, and the ground is drawn with depth up close",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -1227,7 +1227,7 @@
                       "type": "object"
                     },
                     "heightDepth": {
-                      "description": "Metres from the height map's white to its black; default 0.02",
+                      "description": "Meters from the height map's white to its black; default 0.02",
                       "maximum": 0.5,
                       "minimum": 0.0,
                       "type": "number"
@@ -1269,7 +1269,7 @@
                       "type": "object"
                     },
                     "tileMetres": {
-                      "description": "One tile's size in metres; default 4",
+                      "description": "One tile's size in meters; default 4",
                       "maximum": 1000.0,
                       "minimum": 0.1,
                       "type": "number"
@@ -1288,7 +1288,7 @@
                     },
                     "baseColor": {
                       "additionalProperties": false,
-                      "description": "Colour, sRGB, triplanar in world space",
+                      "description": "Color, sRGB, triplanar in world space",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -1314,7 +1314,7 @@
                     },
                     "height": {
                       "additionalProperties": false,
-                      "description": "Height map, white high and black low; needs baseColor (it rides in the colour map). Rock meets ground by height, and the ground is drawn with depth up close",
+                      "description": "Height map, white high and black low; needs baseColor (it rides in the color map). Rock meets ground by height, and the ground is drawn with depth up close",
                       "properties": {
                         "asset": {
                           "description": "An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id",
@@ -1327,7 +1327,7 @@
                       "type": "object"
                     },
                     "heightDepth": {
-                      "description": "Metres from the height map's white to its black; default 0.02",
+                      "description": "Meters from the height map's white to its black; default 0.02",
                       "maximum": 0.5,
                       "minimum": 0.0,
                       "type": "number"
@@ -1378,7 +1378,7 @@
                       "type": "array"
                     },
                     "tileMetres": {
-                      "description": "One tile's size in metres; default 4",
+                      "description": "One tile's size in meters; default 4",
                       "maximum": 1000.0,
                       "minimum": 0.1,
                       "type": "number"
@@ -1393,7 +1393,7 @@
               "additionalProperties": true,
               "properties": {
                 "baseHeight": {
-                  "description": "Metres added to every height; with a height image, the world height of black",
+                  "description": "Meters added to every height; with a height image, the world height of black",
                   "type": "number"
                 },
                 "biomes": {
@@ -1409,7 +1409,7 @@
                   "x-avgen-untyped": true
                 },
                 "heightImage": {
-                  "description": "A greyscale image in the project (16-bit PNG, or EXR: its R channel) read as the ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans `imageHeight` metres above `baseHeight`. Terrain heights, materials, ecology, the camera floor and the fog all follow it. A file that cannot be read refuses the load",
+                  "description": "A grayscale image in the project (16-bit PNG, or EXR: its R channel) read as the ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans `imageHeight` meters above `baseHeight`. Terrain heights, materials, ecology, the camera floor and the fog all follow it. A file that cannot be read refuses the load",
                   "type": "string"
                 },
                 "imageBlend": {
@@ -1419,7 +1419,7 @@
                   "type": "number"
                 },
                 "imageHeight": {
-                  "description": "Metres the image's 0..1 spans",
+                  "description": "Meters the image's 0..1 spans",
                   "maximum": 100000.0,
                   "minimum": 0.001,
                   "type": "number"
@@ -1440,7 +1440,7 @@
                   "type": "string"
                 },
                 "seaLevel": {
-                  "description": "Metres; the global water plane",
+                  "description": "Meters; the global water plane",
                   "type": "number"
                 },
                 "seed": {
@@ -1463,7 +1463,7 @@
                       "type": "array"
                     }
                   ],
-                  "description": "Metres the world covers, centred on the node's origin: a number or [x, z]"
+                  "description": "Meters the world covers, centered on the node's origin: a number or [x, z]"
                 }
               },
               "type": "object",
@@ -1559,7 +1559,7 @@
           "$ref": "#/$defs/material"
         },
         "name": {
-          "description": "Sanitised (`.`, `/` and space become `_`) and made unique.",
+          "description": "Sanitized (`.`, `/` and space become `_`) and made unique.",
           "type": "string"
         },
         "opacity": {
@@ -2248,7 +2248,7 @@
           "type": "string"
         },
         "normalStep": {
-          "description": "Metres.",
+          "description": "Meters.",
           "minimum": 0.0,
           "type": "number"
         },
@@ -2363,7 +2363,7 @@
                   "type": "integer"
                 },
                 "size": {
-                  "description": "Metres.",
+                  "description": "Meters.",
                   "items": {
                     "type": "number"
                   },
@@ -2822,7 +2822,7 @@
                       "description": "Specks thrown up from where it was touched. look sets the rest; give any of the others to change it.",
                       "properties": {
                         "color": {
-                          "description": "Their colour, red green blue, 0 to 1",
+                          "description": "Their color, red green blue, 0 to 1",
                           "items": {
                             "type": "number"
                           },
@@ -2866,13 +2866,13 @@
                           "type": "string"
                         },
                         "size": {
-                          "description": "Metres across",
+                          "description": "Meters across",
                           "maximum": 1.0,
                           "minimum": 0.0020000000949949026,
                           "type": "number"
                         },
                         "speed": {
-                          "description": "Metres a second as they leave",
+                          "description": "Meters a second as they leave",
                           "maximum": 20.0,
                           "minimum": 0.0,
                           "type": "number"
@@ -2892,7 +2892,7 @@
                       "description": "The surface lights up where it was touched and fades. It lies on whatever is there: ground, a floor, a rock. It does not light the things near it.",
                       "properties": {
                         "color": {
-                          "description": "Its colour, red green blue, 0 to 1",
+                          "description": "Its color, red green blue, 0 to 1",
                           "items": {
                             "type": "number"
                           },
@@ -2907,7 +2907,7 @@
                           "type": "number"
                         },
                         "grow": {
-                          "description": "Metres it spreads by as it fades",
+                          "description": "Meters it spreads by as it fades",
                           "maximum": 10.0,
                           "minimum": 0.0,
                           "type": "number"
@@ -2919,7 +2919,7 @@
                           "type": "number"
                         },
                         "radius": {
-                          "description": "Metres",
+                          "description": "Meters",
                           "maximum": 10.0,
                           "minimum": 0.05000000074505806,
                           "type": "number"
@@ -2942,7 +2942,7 @@
                           "type": "array"
                         },
                         "depth": {
-                          "description": "Metres it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand",
+                          "description": "Meters it is pressed in: 0.06 snow, 0.03 mud, 0.015 sand",
                           "maximum": 0.5,
                           "minimum": 0.0,
                           "type": "number"
@@ -2972,7 +2972,7 @@
                           "type": "number"
                         },
                         "rim": {
-                          "description": "Metres pushed up round it",
+                          "description": "Meters pushed up round it",
                           "maximum": 0.20000000298023224,
                           "minimum": 0.0,
                           "type": "number"
@@ -2994,13 +2994,13 @@
                           "type": "string"
                         },
                         "size": {
-                          "description": "Metres long, or wide for a trail; 0 as big as what made it",
+                          "description": "Meters long, or wide for a trail; 0 as big as what made it",
                           "maximum": 20.0,
                           "minimum": 0.0,
                           "type": "number"
                         },
                         "stain": {
-                          "description": "How much of the ground's own colour it takes the place of",
+                          "description": "How much of the ground's own color it takes the place of",
                           "maximum": 1.0,
                           "minimum": 0.0,
                           "type": "number"
@@ -3050,7 +3050,7 @@
                           "type": "number"
                         },
                         "radius": {
-                          "description": "Metres they reach",
+                          "description": "Meters they reach",
                           "maximum": 20.0,
                           "minimum": 0.20000000298023224,
                           "type": "number"
@@ -3408,7 +3408,7 @@
             "additionalProperties": true,
             "properties": {
               "a": {
-                "description": "[x, z] in metres",
+                "description": "[x, z] in meters",
                 "items": {
                   "type": "number"
                 },
@@ -3417,12 +3417,12 @@
                 "type": "array"
               },
               "approach": {
-                "description": "metres either side within which agents are managed",
+                "description": "meters either side within which agents are managed",
                 "minimum": 1.0,
                 "type": "number"
               },
               "b": {
-                "description": "[x, z] in metres",
+                "description": "[x, z] in meters",
                 "items": {
                   "type": "number"
                 },
@@ -3431,7 +3431,7 @@
                 "type": "array"
               },
               "holdBack": {
-                "description": "metres from the door a held agent waits",
+                "description": "meters from the door a held agent waits",
                 "minimum": 0.5,
                 "type": "number"
               },
@@ -3459,7 +3459,7 @@
                 "additionalProperties": true,
                 "properties": {
                   "center": {
-                    "description": "[x, z] in metres",
+                    "description": "[x, z] in meters",
                     "items": {
                       "type": "number"
                     },
@@ -3523,7 +3523,7 @@
                 "type": "array"
               },
               "face": {
-                "description": "[x, z] in metres",
+                "description": "[x, z] in meters",
                 "items": {
                   "type": "number"
                 },
@@ -3544,7 +3544,7 @@
                     "type": "string"
                   },
                   "spacing": {
-                    "description": "metres between slots",
+                    "description": "meters between slots",
                     "maximum": 10.0,
                     "minimum": 0.5,
                     "type": "number"
@@ -3558,13 +3558,13 @@
                 "type": "string"
               },
               "layer": {
-                "description": "the walkable layer (a height, metres) the destination is on; unset: the surface's default",
+                "description": "the walkable layer (a height, meters) the destination is on; unset: the surface's default",
                 "type": "number"
               },
               "points": {
                 "description": "Destination points, [x, z]",
                 "items": {
-                  "description": "[x, z] in metres",
+                  "description": "[x, z] in meters",
                   "items": {
                     "type": "number"
                   },
@@ -3675,7 +3675,7 @@
               "points": {
                 "description": "The polyline, [x, z] points",
                 "items": {
-                  "description": "[x, z] in metres",
+                  "description": "[x, z] in meters",
                   "items": {
                     "type": "number"
                   },
@@ -3708,7 +3708,7 @@
       "x-avgen-untyped": true
     },
     "effects": {
-      "description": "Authored world effects (ADR-702). A `volume` effect is a box holding a grid, with its own colour, glow and shadow beside the scene's fog (ADR-3176): `parameters.grid` names a field that reads a grid (`parameters.temperatureGrid` an optional second), and the box, density, colour, glow and self shadow are its other parameters.",
+      "description": "Authored world effects (ADR-702). A `volume` effect is a box holding a grid, with its own color, glow and shadow beside the scene's fog (ADR-3176): `parameters.grid` names a field that reads a grid (`parameters.temperatureGrid` an optional second), and the box, density, color, glow and self shadow are its other parameters.",
       "x-avgen-untyped": true
     },
     "entities": {
@@ -3791,19 +3791,19 @@
       "type": "string"
     },
     "navBodyRadius": {
-      "description": "Metres; 0 keeps the navigator's default.",
+      "description": "Meters; 0 keeps the navigator's default.",
       "maximum": 40.0,
       "minimum": 0.0,
       "type": "number"
     },
     "navCellSize": {
-      "description": "Metres; 0 disables pathfinding.",
+      "description": "Meters; 0 disables pathfinding.",
       "maximum": 64.0,
       "minimum": 0.0,
       "type": "number"
     },
     "navWadeDepth": {
-      "description": "Metres; 0 stops walkers at the water.",
+      "description": "Meters; 0 stops walkers at the water.",
       "maximum": 8.0,
       "minimum": 0.0,
       "type": "number"

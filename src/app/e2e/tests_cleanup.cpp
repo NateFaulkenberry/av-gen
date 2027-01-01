@@ -145,7 +145,7 @@ std::optional<std::string> rightPictures(Driver& d) {
         }
         const int shown = picture->data[(std::size_t{picture->height} / 2 * picture->width + picture->width / 2) * 4];
         if (const int wanted = fixture::grey(fixture::kMarks[i]); std::abs(shown - wanted) > 6) {
-            return fmt::format("{} shows another frame (grey {}, the marked frame is {})", cards[i].title, shown, wanted);
+            return fmt::format("{} shows another frame (gray {}, the marked frame is {})", cards[i].title, shown, wanted);
         }
         for (const int f : fixture::kMarks) {
             const std::string text = fmt::format("frame {}", f);

@@ -817,7 +817,7 @@ Result<void> SceneRenderer::initPart3() {
 Result<void> SceneRenderer::initTail() {
     sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_); // Mesh-mode objects draw as entities
     if (!initErrors_.clean()) {
-        return fail("renderer initialisation raised {} GPU error(s): {}", initErrors_.raised(),
+        return fail("renderer initialization raised {} GPU error(s): {}", initErrors_.raised(),
                     context_.lastError());
     }
     // Every subsystem's passes mark themselves on the one frame timeline, so the intervals
@@ -1898,7 +1898,7 @@ bool SceneRenderer::ensureTexturedLitPipelines() {
     auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, true);
     auto c = createLitPipeline(pbrModule_, LitVariant::Blend, nullptr, true);
     if (!a || !b || !c) {
-        log::warn("the textured lit pipelines failed ({}); entities whose program samples a texture draw it as colour 1 "
+        log::warn("the textured lit pipelines failed ({}); entities whose program samples a texture draw it as color 1 "
                   "(ADR-1642)",
                   (!a ? a : !b ? b : c).error().message);
         litTexturedFailed_ = true;
@@ -1923,7 +1923,7 @@ void SceneRenderer::warnUntexturedPaths(const scene::Scene& scene) {
     const auto check = [&](const std::string& surface, const scene::Material& material, const char* kind) {
         if (programSamplesTexture(material) && untexturedWarned_.insert(surface).second) {
             log::warn("{} '{}': material program '{}' samples a texture, which only entities (terrain, meshes) draw; "
-                      "here its texture ops read colour 1 and a flat normal (ADR-1642)",
+                      "here its texture ops read color 1 and a flat normal (ADR-1642)",
                       kind, surface, material.program);
         }
     };
@@ -2622,7 +2622,7 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
         {"nomultiscatter", [](QualitySettings& q) { q.multiScatter = false; },
          "multiScatter=false (single-scattering specular: the picture before ADR-1818)"},
         {"generallit", [](QualitySettings& q) { q.litGeneral = true; },
-         "litGeneral (the general lit shader, no specialised variant: what ADR-1815 buys)"},
+         "litGeneral (the general lit shader, no specialized variant: what ADR-1815 buys)"},
         {"aodepthnormals", [](QualitySettings& q) { q.aoDepthNormals = true; },
          "aoDepthNormals (GTAO normals from depth differences, no prepass normals: the picture before ADR-1813)"},
         {"interpreted", [](QualitySettings& q) { q.materialProgramsInterpreted = true; },
@@ -4122,7 +4122,7 @@ void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
     auto l = gpu::uploadTextureArray(context_, linear, false, {128, 128, 255, 255}, "program-textures-linear");
     bool uploaded = s && l;
     if (!s || !l) {
-        log::warn("program textures not uploaded: {} -- texture ops read colour 1 and a flat normal (ADR-1642)",
+        log::warn("program textures not uploaded: {} -- texture ops read color 1 and a flat normal (ADR-1642)",
                   !s ? s.error().message : l.error().message);
         programTextureLayers_.clear();
         s = gpu::uploadTextureArray(context_, {}, true, {255, 255, 255, 255}, "program-textures-srgb");
@@ -4556,7 +4556,7 @@ void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* e
 Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::Scene& scene, const FrameTime& time,
                                    const gpu::TargetView& target, const ShaderFrameInputs* shaderInputs) {
     if (!initialised_) {
-        return fail("renderer not initialised");
+        return fail("renderer not initialized");
     }
     frameSubmissions_ = 0;
     // The Layers switches that hide a thing by not drawing it (resolved once: draftTreatment builds the declarations).
@@ -6740,6 +6740,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             });
             draws.clear();
         };
+        // ADR-3446: with clouds in view the blended meshes get a layer of their own (below)
+        const bool seeThrough = !blended.empty() && needsDepthPrepass && clouds_->ready() && clouds_->wants(scene) &&
+                                clouds_->draftTreatment() != DraftTreatment::Hidden &&
+                                std::getenv("AVGEN_NO_CLOUD_SEETHROUGH") == nullptr;
         auto drawItems = [&](wgpu::RenderPassEncoder& rp, const std::vector<DrawItem>& items, bool lit) {
             bool skinnedBound = false;
             for (const auto& item : items) {
@@ -7168,16 +7172,18 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (particlesBoundGroup0 && !blended.empty()) {
             rp.SetBindGroup(0, frameBindGroup_);
         }
-        drawItems(rp, blended, true);
+        if (!seeThrough) {
+            drawItems(rp, blended, true);
+        }
         });
         endScenePass();
-        // ---- ADR-3446: the see-through meshes again, alone, for the clouds ----
-        // They write no depth, so the clouds are marched and composited as if they were not there. Their nearest
-        // distance (depth-only, into a buffer of its own) and their own colour and coverage (the same draws as above,
-        // over nothing, against the opaque depth) let the composite put them back in front of the cloud behind them.
-        // Nothing at all without clouds or without a blended mesh in view. AVGEN_NO_CLOUD_SEETHROUGH=1: the arm.
-        if (!blended.empty() && needsDepthPrepass && clouds_->wants(scene) &&
-            clouds_->draftTreatment() != DraftTreatment::Hidden && std::getenv("AVGEN_NO_CLOUD_SEETHROUGH") == nullptr) {
+        // ---- ADR-3446: the see-through meshes on their own, for the clouds ----
+        // They write no depth, so the clouds are marched and composited as if they were not there. With clouds in view
+        // they are therefore not drawn into the frame above: they are shaded once, over nothing, against the opaque
+        // depth, and the cloud composite lays them over the frame on the right side of the cloud at each pixel. Their
+        // nearest distance is a depth-only draw into a buffer of its own. Nothing at all without clouds or without a
+        // blended mesh in view. AVGEN_NO_CLOUD_SEETHROUGH=1: the arm.
+        if (seeThrough) {
             const std::uint32_t w = hdr_.width();
             const std::uint32_t h = hdr_.height();
             const auto make = [&](AuxTarget& target, wgpu::TextureFormat format, const char* label) {
@@ -7195,6 +7201,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             };
             make(seeColour_, kHdrFormat, "see-through-colour");
             make(seeLinear_, kLinearDepthFormat, "see-through-linear-depth");
+            // the lit pipelines write five targets; for a blended one the four auxiliary writes are masked (ADR-035).
+            // These stand in, cleared and thrown away, so the pass neither loads nor stores the frame's own.
+            const std::array<wgpu::TextureFormat, kAuxTargetCount> auxFormats = {kNormalFormat, kVelocityFormat,
+                                                                                kEmissionFormat, kIdFormat};
+            for (std::uint32_t i = 0; i < kAuxTargetCount; ++i) {
+                make(seeAux_[i], auxFormats[i], "see-through-unused");
+            }
             if (make(seeRawDepth_, kDepthFormat, "see-through-depth")) {
                 wgpu::BindGroupEntry entry{};
                 entry.binding = 0;
@@ -7251,16 +7264,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 rp.SetBindGroup(1, seeLinearGroup_);
                 rp.Draw(3);
             });
-            // the lit draws: the aux targets are masked for a blended pipeline (ADR-035), so the frame's own are bound
             std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> alone = attachments;
-            for (auto& attachment : alone) {
-                attachment.loadOp = wgpu::LoadOp::Load;
+            for (std::uint32_t i = 0; i < kSceneTargetCount; ++i) {
+                alone[i].view = i == 0 ? seeColour_.view : seeAux_[i - 1].view;
+                alone[i].loadOp = wgpu::LoadOp::Clear;
+                alone[i].clearValue = {0.0, 0.0, 0.0, 0.0};
+                alone[i].storeOp = i == 0 ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
             }
-            alone[0].view = seeColour_.view;
-            alone[0].loadOp = wgpu::LoadOp::Clear;
-            alone[0].clearValue = {0.0, 0.0, 0.0, 0.0};
             wgpu::RenderPassDepthStencilAttachment against = depth;
-            against.depthLoadOp = wgpu::LoadOp::Load;
+            against.depthReadOnly = true;
+            against.depthLoadOp = wgpu::LoadOp::Undefined;
+            against.depthStoreOp = wgpu::StoreOp::Undefined;
             wgpu::RenderPassDescriptor colour = pass;
             colour.label = "see-through-colour";
             colour.colorAttachments = alone.data();
@@ -8015,9 +8029,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                   sh.cameraPosition.y, sh.cameraPosition.z);
         for (std::uint32_t v = 0; v < sh.views && v < kMaxShadowViews; ++v) {
             const ShadowViewReport& r = sh.view[v];
-            log::info("  view {} {}: depth {:.2f}..{:.2f} m, centre ({:.2f}, {:.2f}, {:.2f}), "
+            log::info("  view {} {}: depth {:.2f}..{:.2f} m, center ({:.2f}, {:.2f}, {:.2f}), "
                       "half-extent {:.2f} m, texel {:.4f} m, depth range {:.2f} m, "
-                      "bias {:.4f} m = {:.6f} normalised, normal offset {:.4f} m, "
+                      "bias {:.4f} m = {:.6f} normalized, normal offset {:.4f} m, "
                       "{} draws, {} culled",
                       r.index, r.cascade ? "cascade" : (r.cube ? "cube face" : "spot"), r.nearDepth,
                       r.farDepth, r.center.x, r.center.y, r.center.z, r.orthoRadius,

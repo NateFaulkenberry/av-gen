@@ -411,8 +411,8 @@ void addLines(Credit& credit, const json& source) {
     if (!source.is_object()) {
         return;
     }
-    for (const auto& [key, label] : {std::pair{"credit", "Credit"}, {"author", "Author"}, {"licence", "Licence"}, {"license", "Licence"},
-                                     {"licenceUrl", "Licence page"}, {"pageUrl", "Page"}, {"url", "Address"}, {"site", "Site"}}) {
+    for (const auto& [key, label] : {std::pair{"credit", "Credit"}, {"author", "Author"}, {"licence", "License"}, {"license", "License"},
+                                     {"licenceUrl", "License page"}, {"pageUrl", "Page"}, {"url", "Address"}, {"site", "Site"}}) {
         if (const auto it = source.find(key); it != source.end() && it->is_string() && !it->get<std::string>().empty()) {
             const std::pair<std::string, std::string> line{label, it->get<std::string>()};
             if (std::ranges::find(credit.lines, line) == credit.lines.end()) {
@@ -875,7 +875,7 @@ Result<Report> run(const Order& order, const Hooks& hooks) {
     Report report;
     report.item = target;
     report.leftOut = leftOutOf(order.boxes);
-    say(0.62, "Adding credits and licences");
+    say(0.62, "Adding credits and licenses");
     std::vector<std::pair<fs::path, fs::path>> assetsUsed;
     for (const auto& pair : used) {
         if (!below(pair.second, copy / "takes")) {

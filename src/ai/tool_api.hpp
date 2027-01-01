@@ -202,7 +202,7 @@ inline constexpr std::string_view kLiveWhyKeyEdit = "a key edit rewrites the tim
 inline constexpr std::string_view kLiveWhyStructural = "a structural edit rebuilds the scene, which stalls the live frame";
 inline constexpr std::string_view kLiveWhyJob = "a job competes with the live frame for the GPU and the machine";
 inline constexpr std::string_view kLiveWhyProject = "a project call replaces or rewrites the show's project";
-inline constexpr std::string_view kLiveWhyWholeDocument = "it serialises the whole document";
+inline constexpr std::string_view kLiveWhyWholeDocument = "it serializes the whole document";
 
 // A copy of `a` with its show tier stated. `why` is required for Paused and Never, and empty for Safe.
 [[nodiscard]] inline ToolAnnotations withLive(ToolAnnotations a, LiveShow tier, std::string_view why = {}) {

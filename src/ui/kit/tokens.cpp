@@ -35,7 +35,7 @@ PaletteTokens darkTokens() {
     p.bar = c(14, 16, 20);
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
-    p.barLine = c(64, 72, 88);
+    p.barLine = c(84, 94, 113);
     p.track = c(46, 53, 66);
     p.scroll = p.raised;
     p.dialog = c(25, 29, 37);

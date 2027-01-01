@@ -678,7 +678,7 @@ void WorldEditPanel::drawParentOffset(app::Engine& engine, WorldEditor& editor, 
     glm::vec3 local = child->transform.position;
     (void)kit::fieldRow("Offset");
     const bool edited = kit::numbers("##offset", &local.x, 3, -1000.0f, 1000.0f, "%.2f", 0.01f);
-    const std::string about = "Metres from " + child->parent + ". It goes along when that moves. The line and the cross in the viewport mark the same.";
+    const std::string about = "Meters from " + child->parent + ". It goes along when that moves. The line and the cross in the viewport mark the same.";
     tip(about.c_str());
     // One undo step per drag, not per frame. The same `beginDrag` / `commitDrag` the gizmo uses,
     // rather than a second mechanism beside it: the drag opens a command, writes through it for as
@@ -867,7 +867,7 @@ void WorldEditPanel::drawObjectSettings(app::Engine& engine, WorldEditor& editor
     (void)kit::fieldRow("Look at");
     changed |= kit::numbers("##aim", &offset.x, 3, -1000.0f, 1000.0f, "%.2f", 0.05f);
     beginDrag();
-    tip("Where on it the camera looks, in metres from its own middle. The mark in the viewport is this point.");
+    tip("Where on it the camera looks, in meters from its own middle. The mark in the viewport is this point.");
     endDrag();
     hero.position = origin + offset;
 

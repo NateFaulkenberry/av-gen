@@ -1816,7 +1816,7 @@ TEST_CASE("blender.run returns a script's result whatever its JSON type, and ref
     CHECK(dict.result.at("output").at("result") == json{{"a", 1}});
     const api::CallResult bad = run("resultbad x\n");
     REQUIRE_FALSE(bad.success);
-    CHECK(bad.toWire().dump().find("JSON-serialisable") != std::string::npos);
+    CHECK(bad.toWire().dump().find("JSON-serializable") != std::string::npos);
     lane.stop();
 }
 

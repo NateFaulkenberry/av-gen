@@ -134,7 +134,6 @@ const std::map<std::string, std::string>& notTheScene() {
         {"signal.set_source", "sources"},
         {"signal.remove_source", "sources"},
         {"project.set_creative_direction", "creativeDirection"},
-        {"project.write_creative_direction", "creativeDirection"},
         {"nav.build", "builds from the scene and changes nothing in it"},
         {"timeline.create_group", "the timeline's groups"},
         {"timeline.move", "the timeline's groups"},

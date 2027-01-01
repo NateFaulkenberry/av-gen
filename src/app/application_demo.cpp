@@ -911,7 +911,7 @@ void DemoDriver::buildC2() {
                 } else if (!outcome->weeklyBefore && !outcome->weeklyAfter) {
                     // A rate_limit_event carries the seven-day utilisation per window (`unifiedWindows`); an account or
                     // a Claude Code that reports none gives no reading, and Studio rightly shows no share (ADR-2610).
-                    r.skip("10a", say + " (the account reported no seven-day utilisation during the iteration)");
+                    r.skip("10a", say + " (the account reported no seven-day utilization during the iteration)");
                 } else {
                     r.fail("10a", say + " (one reading was captured but no share is shown)");
                 }

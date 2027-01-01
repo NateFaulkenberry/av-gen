@@ -2902,7 +2902,7 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
             sliceItem("Split here", StripLane::Sections, at, -1);
             // Not "delete": the structure is gapless, so removing a section gives its time to a
             // neighbour rather than leaving a hole, and the label says which of those it is.
-            if (menuAction("Remove (merge into neighbour)", nullptr,
+            if (menuAction("Remove (merge into neighbor)", nullptr,
                            piece.sectionTimeline.sections.size() > 1)) {
                 if (song::removeSection(piece.sectionTimeline, index)) {
                     selection_ = Selection::None;
@@ -3752,7 +3752,7 @@ const audio::WaveformSummary& SequencePanel::waveform(const app::Engine& engine)
         // Logged because it is the one pass over the whole file this panel makes, and because a
         // line that appears once per load rather than once per frame is the cheapest possible proof
         // that the cache is a cache.
-        log::info("sequence: waveform for '{}' summarised in {:.1f} ms ({} buckets over {:.1f} s)",
+        log::info("sequence: waveform for '{}' summarized in {:.1f} ms ({} buckets over {:.1f} s)",
                   engine.audioPath().filename().string(),
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
                   waveCache_.bucketCount(), waveCache_.durationSeconds);
@@ -4102,9 +4102,9 @@ void SequencePanel::drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow
         (void)applyGroups(engine, group->locked ? "Unlock group" : "Lock group",
                           seq::setGroupLocked(groups, row.id, !group->locked));
     }
-    if (ImGui::BeginMenu("Colour")) {
-        if (menuToggle("No colour", !group->color)) {
-            (void)applyGroups(engine, "Change group colour", seq::setGroupColor(groups, row.id, std::nullopt));
+    if (ImGui::BeginMenu("Color")) {
+        if (menuToggle("No color", !group->color)) {
+            (void)applyGroups(engine, "Change group color", seq::setGroupColor(groups, row.id, std::nullopt));
         }
         for (std::size_t i = 0; i < seq::kGroupPalette.size(); ++i) {
             const std::uint32_t c = seq::kGroupPalette[i];
@@ -4116,7 +4116,7 @@ void SequencePanel::drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow
             ImGui::SetCursorScreenPos(ImVec2(at.x + side + 6.0f, at.y));
             const std::string label(seq::kGroupPaletteNames[i]);
             if (menuToggle(label.c_str(), group->color && *group->color == c)) {
-                (void)applyGroups(engine, "Change group colour", seq::setGroupColor(groups, row.id, c));
+                (void)applyGroups(engine, "Change group color", seq::setGroupColor(groups, row.id, c));
             }
         }
         ImGui::EndMenu();

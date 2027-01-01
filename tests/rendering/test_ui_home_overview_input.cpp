@@ -15,10 +15,10 @@ using ui::shell::WorkspaceId;
 TEST_CASE("Home: a press on a project's card opens that project", "[ui][studio][home][real-input][adr3453]") {
     Studio s({1440.0f, 900.0f}, WorkspaceId::Home);
     const fs::path older = s.recentProject("Slow Tide", 1'700'000'000);
-    (void)s.recent("Night Harbour", 1'700'000'100);
+    (void)s.recent("Night Harbor", 1'700'000'100);
     s.page.frames(4);
     REQUIRE(s.page.find("##recent", 1) != nullptr);
-    CHECK(s.page.shows("Night Harbour"));
+    CHECK(s.page.shows("Night Harbor"));
     CHECK(s.page.cut() == "");
     s.page.click("##recent", 1); // the newest is first
     REQUIRE(s.until([&] { return s.rig.store.session.projectOpen() && !s.rig.controller->busy(); }));
@@ -29,7 +29,7 @@ TEST_CASE("Home: every card says when its project was last opened", "[ui][studio
     Studio s({620.0f, 1500.0f}, WorkspaceId::Home);
     const std::int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     (void)s.recent("Slow Tide", now - 26 * 3600);
-    (void)s.recent("Night Harbour", now - 2 * 3600 - 60);
+    (void)s.recent("Night Harbor", now - 2 * 3600 - 60);
     s.page.frames(4);
     CHECK(s.page.shows("2 hours ago"));
     CHECK(s.page.shows("yesterday"));
@@ -116,7 +116,7 @@ TEST_CASE("Home asks for a picture only for the cards in sight", "[ui][studio][h
 
 TEST_CASE("Overview: Save says why it cannot, and saves when it can", "[ui][studio][overview][real-input][adr3453]") {
     Studio s({1440.0f, 900.0f}, WorkspaceId::Overview);
-    s.project("Night Harbour");
+    s.project("Night Harbor");
     REQUIRE_FALSE(s.rig.controller->appState().dirty);
     const std::size_t before = s.rig.store.notifications.history.size();
     s.rig.store.show.performanceMode = true; // a show runs
@@ -141,40 +141,30 @@ TEST_CASE("Overview: Save says why it cannot, and saves when it can", "[ui][stud
     CHECK(s.rig.store.workspace.current == WorkspaceId::Create);
 }
 
-TEST_CASE("Overview: what is typed in a box is kept when the box is left, and a draft by its button", "[ui][studio][overview][real-input][adr3453]") {
-    Studio s({1440.0f, 900.0f}, WorkspaceId::Overview);
-    s.project("Night Harbour");
-    CHECK(st::directionWord("world") == "Empty");
-    CHECK(s.page.find("Keep##direction-world")->disabled);
-    s.page.clickField("##direction-world");
-    s.page.type("a harbour at night");
-    CHECK(st::directionWord("world") == "Yours"); // as it is typed
-    s.page.clickField("##direction-mood");
-    const auto held = [&](const char* key) { return s.rig.engine.creativeDirection().toJson().value(key, json::object()); };
-    REQUIRE(s.until([&] { return held("world").value("text", std::string()) == "a harbour at night"; }));
-
-}
-
-TEST_CASE("Overview: a draft is kept by its button, and its text stays", "[ui][studio][overview][real-input][adr3453]") {
-    Studio s({1440.0f, 900.0f}, WorkspaceId::Overview);
-    s.project("Night Harbour", {{"creativeDirection", {{"look", {{"text", "deep blue"}, {"status", "draft"}}}}}});
-    CHECK(st::directionWord("look") == "Draft");
-    CHECK(s.page.shows("1 draft"));
-    REQUIRE(s.page.find("Keep##direction-look") != nullptr);
-    REQUIRE_FALSE(s.page.find("Keep##direction-look")->disabled);
-    s.page.click("Keep##direction-look");
-    REQUIRE(s.until([&] { return s.rig.engine.creativeDirection().toJson()["look"]["status"] == "yours"; }));
-    CHECK(s.rig.engine.creativeDirection().toJson()["look"]["text"] == "deep blue");
-    s.page.frames(10);
-    CHECK(st::directionWord("look") == "Yours");
-    CHECK(s.page.find("Keep##direction-look")->disabled);
+TEST_CASE("Overview: the creative direction is not on it, also when the project has one", "[ui][studio][overview][adr3203]") {
+    for (const ImVec2 size : {ImVec2{1440.0f, 1600.0f}, ImVec2{900.0f, 2400.0f}, ImVec2{620.0f, 3200.0f}}) {
+        Studio s(size, WorkspaceId::Overview);
+        s.project("Night Harbor", {{"creativeDirection", {{"world", {{"text", "a harbor at night"}, {"status", "yours"}}},
+                                                          {"look", {{"text", "deep blue"}, {"status", "draft"}}}}}});
+        s.page.frames(4);
+        INFO(size.x << " wide");
+        for (const char* there : {"Latest results", "What's in it", "Needs attention", "Outside", "Approved"}) {
+            CHECK(s.page.shows(there));
+        }
+        for (const char* gone : {"Creative direction", "Mood and story", "a harbor at night", "deep blue", "Keep"}) {
+            INFO(gone);
+            CHECK_FALSE(s.page.shows(gone));
+        }
+        CHECK(s.page.find("##direction") == nullptr);
+        CHECK(s.rig.engine.creativeDirection().toJson()["look"]["text"] == "deep blue"); // and it is still the project's
+    }
 }
 
 TEST_CASE("Overview: a cross takes an approved thing away", "[ui][studio][overview][real-input][adr3453]") {
     Studio s({1440.0f, 1200.0f}, WorkspaceId::Overview);
-    s.project("Night Harbour", {{"approved", json::array({{{"id", "a1"}, {"thing", "The lamp colour"}, {"words", "Yes, keep that orange."}, {"at", "2026-12-30T10:00:00Z"}},
+    s.project("Night Harbor", {{"approved", json::array({{{"id", "a1"}, {"thing", "The lamp color"}, {"words", "Yes, keep that orange."}, {"at", "2026-12-30T10:00:00Z"}},
                                                           {{"id", "a2"}, {"thing", "The opening shot"}, {"words", "Love this."}, {"at", "2026-12-30T10:00:00Z"}}})}});
-    CHECK(s.page.shows("The lamp colour"));
+    CHECK(s.page.shows("The lamp color"));
     CHECK(s.page.shows("Love this."));
     s.page.click("Remove##approved-a1");
     REQUIRE(s.until([&] { return s.page.find("Remove##approved-a1") == nullptr; }));
@@ -189,12 +179,12 @@ TEST_CASE("Overview: a result opens from its picture, and what is wrong comes fi
         r.known = true;
         r.count = 12;
         for (const char* job : {"j1", "j2", "j3", "j4", "j5"}) {
-            r.latest.push_back({.job = job, .name = "night-harbour", .what = "Still, yesterday 21:14"});
+            r.latest.push_back({.job = job, .name = "night-harbor", .what = "Still, yesterday 21:14"});
         }
         return r;
     };
     s.host.openResult = [&](const std::string& job) { opened.push_back(job); };
-    s.project("Night Harbour");
+    s.project("Night Harbor");
     fs::remove_all(s.rig.controller->appState().folder / "assets");
     REQUIRE(s.rig.controller->refreshAssets());
     REQUIRE(s.until([&] { return s.page.find("Make it") != nullptr; }));

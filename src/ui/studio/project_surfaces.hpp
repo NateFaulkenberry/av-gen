@@ -53,25 +53,8 @@ struct SurfaceHost {
     kit::ModalPolicy* modals = nullptr;
 };
 
-// One of Overview's creative direction boxes between frames (ADR-3203). `buf` is what the person sees and types; the engine's
-// text arrives through project.get_state, so the box takes it only while the person is not in it (their typing wins over an
-// assistant's draft that lands meanwhile) and has nothing typed that is not committed yet. A change commits when the person
-// leaves the box.
-struct DirectionBox {
-    std::array<char, 4001> buf{}; // 1000 characters of up to four bytes, and the end
-    std::uint64_t project = 0;    // the project the buffer belongs to (`documentId`); another one reseeds it
-    bool seeded = false;
-    bool edited = false;          // typed into since the last commit
-    bool wasActive = false;
-    bool expecting = false;       // a commit is on its way: the old text must not come back over it
-    std::string expect;
-    double expectUntil = 0.0;
-    int drawnFrame = -100;
-};
-
 // The surfaces' own state between frames: sheet buffers.
 struct SurfaceState {
-    std::array<DirectionBox, 5> direction;
     bool newSheet = false;
     std::array<char, 128> name{};
     std::array<char, 1024> description{};
@@ -100,11 +83,8 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& controller, St
 // Home, the Opening overlay and the sheets: after the shell has drawn, every frame.
 void drawProjectSurfaces(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host);
 
-// For the on-screen suite: what a box of the creative direction last said of itself ("Yours", "Draft", "Empty").
-[[nodiscard]] std::string directionWord(const std::string& key);
-
 // The shell's drawWorkspace hook for A1's workspaces (Overview). False when `id` is not one of them.
-bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,
+bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, const SurfaceHost& host,
                           shell::WorkspaceId id, ImGuiID dockspace);
 
 // Opens the New-project sheet (File > New Project, Home, Cmd+N).
