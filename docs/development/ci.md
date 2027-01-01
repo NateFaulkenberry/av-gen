@@ -184,13 +184,23 @@ they are skipped, and the Jobs table says so.
 
   *The preview.* `tools/ci/publish-preview.sh` replaces the rolling pre-release `preview`: the archive first, then the package, `preview.json`
   last. AV Gen 0.3.77 came out before there were releases of their own. Its `avgen update` knows only this address, so the preview
-  is replaced with every release too, and that takes those people to a version that updates itself. The `.pkg` link in
-  `docs/install.md` goes there as well, because it is always there. The installer asks Latest first and the preview when there is none.
+  is replaced with every release too, and that takes those people to a version that updates itself. The installer asks Latest first and the preview when there is none.
   The `preview` tag follows the build when GitHub allows it; `preview.json` and the notes name the commit built.
 
   *The two switches* are repository variables (Settings > Secrets and variables > Actions > Variables). `PUBLISH_PREVIEW` at `true`: main
   replaces the preview only, no key needed. `PUBLISH_UPDATES` at `true`: a release for each version, and the preview. With neither, main
-  signs and notarizes, and publishes nothing.
+  signs and notarizes, and publishes nothing; the signed app is not uploaded from the `sign` job either.
+
+  **Both are `false` at present: no installer and no ready-built app is published.** Building from the code
+  ([../build.md](../build.md)) is the way to get AV Gen. What is said here about releases and the preview describes how
+  publishing works when it is switched on.
+
+  *What a run leaves to download.* A run's artifacts are offered to every signed-in visitor of a public repository.
+  `bin-release` (the built programs) and `app-unsigned` are deleted by the `report` job at the end of every run
+  (`tools/ci/drop-artifacts.sh`). While a job of the run may still be rerun for want of a runner they are kept, and
+  `rerun-unacquired.yml` deletes them if it does not rerun. They can be downloaded while their run is going, and never
+  longer than a day (`retention-days: 1`). Rerunning a finished run's test jobs by hand needs "Re-run all jobs".
+  `tools/ci/test_artifacts.py` checks all this.
 
   *Taking a bad version back.* 1. Set `PUBLISH_UPDATES` and `PUBLISH_PREVIEW` to `false`. 2. On the Releases page open the last good release, Edit, tick "Set as
   the latest release", Update. Open the release `preview`, Edit, and remove `preview.json` and `AV-Gen-Installer.pkg`. From then on nobody is offered the bad one. Leave its release and tag where they are. 3. Repair or revert it on
