@@ -57,6 +57,8 @@ struct Palette {
     ImU32 playing = 0;  // under the playhead right now: a wash, not an outline
 
     // Meaning, not decoration.
+    ImU32 primary = 0;   // the fill of the one button that goes on with the work ...
+    ImU32 onPrimary = 0; // ... and the words on it
     ImU32 accent = 0;
     ImU32 accentMuted = 0;
     ImU32 processing = 0;

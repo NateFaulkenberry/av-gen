@@ -151,7 +151,7 @@ bool markButton(const char* id, const char* tooltip, const session::Gate& gate, 
     const Palette& p = palette();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (gate.enabled() && (ImGui::IsItemHovered() || ImGui::IsItemActive())) {
-        dl->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), ImGui::IsItemActive() ? p.active : p.hover, metrics().radiusFrame);
+        dl->AddRectFilled(at, ImVec2(at.x + box.x, at.y + box.y), ImGui::IsItemActive() ? p.active : p.hover, ImGui::GetStyle().FrameRounding);
     }
     draw(dl, ImVec2(at.x + box.x * 0.5f, at.y + box.y * 0.5f));
     if (!gate.enabled() && !gate.reason.empty()) {

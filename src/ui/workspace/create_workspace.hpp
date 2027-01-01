@@ -14,7 +14,7 @@
 //   │ (O) Orchestrator  3 min ago                       │ [thumb]                                                    │
 //   │     I added two groups ...                        │                                                            │
 //   │ 2 messages waiting for the orchestrator           │                                                            │
-//   │ [Attach] [ Message the orchestrator...  ] [Send]  │                                                            │
+//   │ [@ Message the orchestrator          (X) (Send) ] │                                                            │
 //   └───────────────────────────────────────────────────┴────────────────────────────────────────────────────────────┘
 //                                                       Details (a drawer over the right): Steps, What changed, Undo
 //
@@ -236,7 +236,7 @@ public:
         }
         return out;
     }
-    [[nodiscard]] float composerBoxHeightNow() const { return composerBoxH_; }
+    [[nodiscard]] float composerBoxHeightNow() const { return composerTextHeight(); }
     // ADR-3425: what the line above the message box says now ("": no line).
     [[nodiscard]] std::string accessLine() const;
 
@@ -270,7 +270,15 @@ private:
     void prepareDrawings(BriefingFacts& facts);
     // Undo steps for drawings that were sent, or whose result is gone, are taken out of the history (no dead steps).
     void pruneDrawingUndo(const std::set<std::string>* presentJobs);
-    void drawAttachments();
+    struct Pill { // where an attachment is drawn, from the first one's corner
+        ImVec2 at;
+        float width = 0.0f;
+        std::string text;
+    };
+    [[nodiscard]] std::vector<Pill> attachmentPills(float width) const;
+    void drawAttachments(ImVec2 at, const std::vector<Pill>& pills);
+    [[nodiscard]] float composerTextHeight(bool most = false) const; // `most`: the tallest it gets
+    void drawComposerLine(const ComposerFacts& facts);
     void drawAccessLine();
     [[nodiscard]] float accessLineHeight() const;
     // The same world under another name (Save As): the words and the attached files go with it.
@@ -432,11 +440,9 @@ private:
     std::map<std::string, bool> thumbsNow_;
     float resultsScrollY_ = 0.0f;
     bool resultsScrollReset_ = false;
-    // The composer box: its height as last drawn, and the wrapped height of the draft it was measured for.
-    float composerBoxH_ = 0.0f;
+    // The message box: its text's height as last laid out, and the height of all that is round the text.
     float draftTextH_ = 0.0f;
-    std::size_t draftMeasuredHash_ = 0;
-    float draftMeasuredW_ = 0.0f;
+    float composerRest_ = 80.0f;
 
     // The Results' last `output.list`.
     nlohmann::json outputs_;

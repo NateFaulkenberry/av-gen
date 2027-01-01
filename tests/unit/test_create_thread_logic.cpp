@@ -468,14 +468,18 @@ TEST_CASE("the thread follows new content at the bottom, and leaves a person who
     CHECK(threadFollows(300.0f, 500.0f, true));    // the person's own message always goes to the bottom
 }
 
-TEST_CASE("the message box grows from three lines to 40% of the panel", "[create][composer]") {
+TEST_CASE("the message box grows from one line to ten, or 40% of a small panel", "[create][composer]") {
     using avgen::ui::workspace::composerBoxHeight;
     const float line = 16.0f;
     const float pad = 4.0f;
-    const float three = line * 3.0f + pad * 2.0f;
-    CHECK(composerBoxHeight(0.0f, line, pad, 800.0f) == three);
-    CHECK(composerBoxHeight(line * 2.0f, line, pad, 800.0f) == three);          // two lines still get three
-    CHECK(composerBoxHeight(line * 10.0f, line, pad, 800.0f) == line * 10.0f + pad * 2.0f);
-    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 800.0f) == 320.0f);       // capped at 40%, then it scrolls inside
-    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 50.0f) == three);         // a tiny panel keeps the minimum
+    const float one = line + pad * 2.0f;
+    const float ten = line * 10.0f + pad * 2.0f;
+    CHECK(composerBoxHeight(0.0f, line, pad, 800.0f) == one);
+    CHECK(composerBoxHeight(line, line, pad, 800.0f) == one);
+    CHECK(composerBoxHeight(line * 2.0f, line, pad, 800.0f) == line * 2.0f + pad * 2.0f);
+    CHECK(composerBoxHeight(line * 10.0f, line, pad, 800.0f) == ten);
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 800.0f) == ten);  // then it scrolls inside
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 2000.0f) == ten); // the same in a taller panel
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 300.0f) == 120.0f);
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 50.0f) == one);
 }

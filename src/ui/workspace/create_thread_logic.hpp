@@ -271,9 +271,9 @@ struct LimitBanner {
 // there as rows appear, grow or are re-measured. Scrolled up to read, it is left alone.
 [[nodiscard]] bool threadFollows(float scrollY, float scrollMax, bool justSent);
 
-// The composer box's height: its text's `contentHeight` plus padding, but at least `minLines` lines and at most
-// `maxFraction` of the panel (then the box scrolls inside). Never below the minimum, even in a tiny panel.
+// The message box's text area: one line to begin with, as tall as its text (`contentHeight`, without the padding) up to
+// `maxLines` lines, or `maxFraction` of a small panel; then it scrolls. Never below one line.
 [[nodiscard]] float composerBoxHeight(float contentHeight, float lineHeight, float padY, float panelHeight,
-                                      int minLines = 3, float maxFraction = 0.4f);
+                                      int maxLines = 10, float maxFraction = 0.4f);
 
 } // namespace avgen::ui::workspace

@@ -38,6 +38,7 @@ struct PaletteTokens {
     Rgba border, borderStrong;
     Rgba text, textMuted, textDisabled;
     Rgba hover, selected, active, playing;
+    Rgba primary, onPrimary; // the fill of the one button that goes on with the work, and the words on it
     Rgba accent, accentMuted, processing, warning, error, success;
     Rgba playhead;
     // Added for the overhaul.
@@ -104,6 +105,10 @@ struct Metrics {
     float valueRowGap = 2.0f;
     float valueIndent = 12.0f;
     float valueAction = 22.0f;
+    // A field with its controls inside it (Create's message box): its corners, theirs, and the controls' height.
+    float radiusField = 8.0f;
+    float radiusFieldControl = 4.0f;
+    float fieldControl = 29.0f;
     float grid = 4.0f;
     float projectBarHeight = 32.0f;
     float statusBarHeight = 24.0f;

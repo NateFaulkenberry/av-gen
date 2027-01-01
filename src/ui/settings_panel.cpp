@@ -793,16 +793,6 @@ void SettingsPanel::drawClaudeFolders() {
 
 namespace {
 
-// "opus" -> "Opus"; a full model name is shown as it is.
-std::string modelLabel(std::string_view model) {
-    std::string out(model);
-    if (!out.empty() && std::find(app::claude::kAgentModels.begin(), app::claude::kAgentModels.end(), model) !=
-                            app::claude::kAgentModels.end()) {
-        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
-    }
-    return out;
-}
-
 std::string effortLabel(std::string_view effort) {
     if (effort == "xhigh") return "Extra high";
     std::string out(effort);
@@ -873,7 +863,7 @@ void SettingsPanel::drawClaudeAgents() {
                 ImGui::TextDisabled("always");
             }
             ImGui::TableNextColumn();
-            changed |= choiceCombo("##model", model, cl::kAgentModels, modelLabel);
+            changed |= choiceCombo("##model", model, cl::kAgentModels, cl::agentModelName);
             ImGui::TableNextColumn();
             changed |= choiceCombo("##effort", effort, cl::kAgentEfforts, effortLabel);
             ImGui::PopID();

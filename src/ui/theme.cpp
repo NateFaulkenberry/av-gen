@@ -61,6 +61,8 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.selected = col(t.selected);
     p.active = col(t.active);
     p.playing = col(t.playing);
+    p.primary = col(t.primary);
+    p.onPrimary = col(t.onPrimary);
     p.accent = col(t.accent);
     p.accentMuted = col(t.accentMuted);
     p.processing = col(t.processing);

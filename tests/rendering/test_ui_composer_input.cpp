@@ -1,6 +1,5 @@
-// The message box in Create by REAL ImGui mouse and keyboard input: one field with the text on top and its controls along
-// the bottom, how tall it is, what each control does, and that it holds together in a narrow column with a long account
-// name. Headless ImGui: no window, no GPU. Claude Code is the stand-in.
+// The message box in Create by REAL ImGui mouse and keyboard input: one field with its controls on its bottom row, how tall
+// it is, its scroll bar, what each control does, and that it holds together in a narrow column with a long account name. Headless ImGui: no window, no GPU. Claude Code is the stand-in.
 
 #include "rendering/create_studio.hpp"
 
@@ -49,7 +48,8 @@ ImGuiWindow* textWindow() {
 Area textArea() {
     const ImGuiWindow* w = textWindow();
     REQUIRE(w != nullptr);
-    return {w->Pos.x, w->Pos.y, w->Pos.x + w->Size.x, w->Pos.y + w->Size.y};
+    const ImRect& r = w->OuterRectClipped; // what shows of it
+    return {r.Min.x, r.Min.y, r.Max.x, r.Max.y};
 }
 
 std::string lines(int n) {
@@ -79,7 +79,7 @@ void stopTask(Studio& s) {
 
 } // namespace
 
-TEST_CASE("Create: the message box's controls are one row under the text, stop before Send", "[ui][composer][real-input]") {
+TEST_CASE("Create: the message box's controls are on one line with the text, the stop X before Send", "[ui][composer][real-input]") {
     Studio s;
     REQUIRE(s.clickBox());
     s.type("make it blue");
@@ -87,52 +87,115 @@ TEST_CASE("Create: the message box's controls are one row under the text, stop b
     const Area attach = areaOf(s, "Attach");
     const Area stop = areaOf(s, kStop.c_str());
     const Area send = areaOf(s, "Send");
-    CHECK(std::abs(attach.midY() - send.midY()) <= 1.0f);
-    CHECK(std::abs(stop.midY() - send.midY()) <= 1.0f);
-    CHECK(std::abs(attach.height() - send.height()) <= 1.0f);
-    CHECK(std::abs(stop.height() - send.height()) <= 1.0f);
-    CHECK(send.height() >= 24.0f);
     for (const Area& a : {attach, stop, send}) {
-        CHECK(a.y0 >= text.y1 - 1.0f); // under the text
-        CHECK(a.x0 >= text.x0 - 1.0f); // inside its left and right
-        CHECK(a.x1 <= text.x1 + 1.0f);
+        CHECK(std::abs(a.midY() - text.midY()) <= 1.5f);
+        CHECK(std::abs(a.height() - send.height()) <= 1.0f);
+        CHECK(a.height() >= 24.0f);
     }
-    CHECK(attach.x1 < stop.x0);
+    CHECK(attach.x1 <= text.x0 + 1.0f);
+    CHECK(text.x1 < stop.x0);
     CHECK(stop.x1 < send.x0);
 }
 
-TEST_CASE("Create: the message box starts three lines tall, grows with its words to a fixed height, then scrolls", "[ui][composer][real-input]") {
+TEST_CASE("Create: the message box starts one line tall, grows with its words to ten lines, then scrolls", "[ui][composer][real-input]") {
     Studio s;
     REQUIRE(s.clickBox());
-    const float line = ImGui::GetTextLineHeight();
+    const float line = ImGui::GetFontSize();
     const Area start = textArea();
-    CHECK(start.height() >= line * 3.0f);
-    CHECK(start.height() <= line * 4.0f);
+    const Area sendBefore = areaOf(s, "Send");
+    REQUIRE(s.clickBox());
+    CHECK(start.height() >= line);
+    CHECK(start.height() < line * 3.0f);
     s.type("one line");
     CHECK(textArea().height() == start.height());
     s.command(ImGuiKey_A);
-    s.type(lines(7).c_str());
-    s.frames(3);
-    const Area seven = textArea();
-    CHECK(seven.height() >= line * 7.0f);
-    CHECK(textWindow()->ScrollMax.y <= 1.0f);            // all of it shows
-    CHECK(std::abs(seven.y1 - start.y1) <= 1.0f);        // it grows upwards: the controls stay where they are
+    s.type(lines(5).c_str()); // and the empty one after it
+    const Area six = textArea();
+    CHECK(std::abs(six.height() - (start.height() + line * 5.0f)) <= 1.0f);
+    CHECK(textWindow()->ScrollMax.y <= 0.5f);     // all of it shows
+    CHECK(std::abs(six.y1 - start.y1) <= 1.0f);   // it grows upwards
     s.type(lines(30).c_str());
-    s.frames(3);
     const float most = textArea().height();
-    CHECK(most > seven.height());
-    CHECK(most <= line * 16.0f); // the same fixed height, however tall the window
+    CHECK(std::abs(most - (start.height() + line * 9.0f)) <= 1.0f);
     CHECK(textWindow()->ScrollMax.y > 100.0f);
     CHECK(textWindow()->Scroll.y > 100.0f); // what is being typed is in view
     s.type(lines(200).c_str());
-    s.frames(3);
     CHECK(textArea().height() == most);
+    const Area sendNow = areaOf(s, "Send"); // the bar is there, and nothing moved
+    CHECK(sendNow.x0 == sendBefore.x0);
+    CHECK(sendNow.x1 == sendBefore.x1);
+    CHECK(sendNow.y0 == sendBefore.y0);
     REQUIRE(s.click("Send"));
-    s.frames(4);
     CHECK(s.create.draft().empty());
     CHECK(textArea().height() == start.height());
     REQUIRE(s.sent());
     CHECK(textArea().height() == start.height());
+}
+
+TEST_CASE("Create: a new line in the message box is in sight at once, and nothing scrolls while the box grows", "[ui][composer][real-input]") {
+    Studio s;
+    REQUIRE(s.clickBox());
+    ImGuiIO& io = ImGui::GetIO();
+    for (int i = 0; i < 9; ++i) {
+        io.AddInputCharactersUTF8("x\n");
+        for (int k = 0; k < 3; ++k) {
+            s.frame();
+            CAPTURE(i, k);
+            CHECK(textWindow()->Scroll.y == 0.0f);
+        }
+    }
+}
+
+TEST_CASE("Create: long words wrap in the message box, and it grows for them too", "[ui][composer][real-input]") {
+    Studio s;
+    REQUIRE(s.clickBox());
+    const float start = textArea().height();
+    std::string words;
+    for (int i = 0; i < 60; ++i) {
+        words += "slower drift ";
+    }
+    s.type(words.c_str());
+    CHECK(textArea().height() > start + ImGui::GetFontSize());
+    CHECK(textWindow()->ScrollMax.y <= 0.5f);
+}
+
+TEST_CASE("Create: the message box scrolls by the wheel and by its bar, right of Send, and keeps the keyboard", "[ui][composer][real-input]") {
+    Studio s;
+    REQUIRE(s.clickBox());
+    s.type(lines(40).c_str());
+    const Area text = textArea();
+    const Area send = areaOf(s, "Send");
+    ImGuiIO& io = ImGui::GetIO();
+    const float bottom = textWindow()->Scroll.y;
+    REQUIRE(bottom > 100.0f);
+    // The wheel, over the words and then over Send.
+    io.AddMousePosEvent((text.x0 + text.x1) * 0.5f, text.midY());
+    s.frame();
+    io.AddMouseWheelEvent(0.0f, 1.0f);
+    s.frames(8);
+    const float wheeled = textWindow()->Scroll.y;
+    CHECK(wheeled < bottom);
+    // The bar: held at its bottom end and drawn to the top.
+    const float x = send.x1 + 6.0f;
+    io.AddMousePosEvent(x, send.y1 - 4.0f);
+    s.frames(2);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    s.frames(2);
+    CHECK(textWindow()->Scroll.y > wheeled);
+    io.AddMousePosEvent(x, text.midY());
+    s.frames(2);
+    const float middle = textWindow()->Scroll.y;
+    CHECK(middle < bottom);
+    CHECK(middle > 0.0f);
+    io.AddMousePosEvent(x, text.y0 - 20.0f);
+    s.frames(2);
+    CHECK(textWindow()->Scroll.y == 0.0f);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    s.frames(4);
+    CHECK(textWindow()->Scroll.y == 0.0f);
+    const std::string before = s.create.draft();
+    s.type("!");
+    CHECK(s.create.draft().size() == before.size() + 1);
 }
 
 TEST_CASE("Create: a tall window does not make the message box's limit taller", "[ui][composer][real-input]") {
@@ -198,12 +261,12 @@ TEST_CASE("Create: many attachments wrap inside the message box", "[ui][composer
     }
     REQUIRE(s.create.attachFiles(files));
     s.frames(4);
-    const Area text = textArea();
+    const Area send = areaOf(s, "Send");
     // Every one of them can be taken away again: none is past the edge.
     for (int left = 7; left > 0; --left) {
         REQUIRE(s.create.attachments().size() == static_cast<std::size_t>(left));
         REQUIRE(s.click(ui::kit::icon::kClose));
-        CHECK(ImGui::GetIO().MousePos.x <= text.x1);
+        CHECK(ImGui::GetIO().MousePos.x <= send.x1);
     }
     CHECK(s.create.attachments().empty());
 }
@@ -237,30 +300,29 @@ TEST_CASE("Create: Send and the stop X are always there, off when they can do no
 
 TEST_CASE("Create: a click on the empty part of the message box puts the keyboard in it", "[ui][composer][real-input]") {
     Studio s;
-    const Area attach = areaOf(s, "Attach");
-    const Area stop = areaOf(s, kStop.c_str());
+    REQUIRE(s.clickBox());
+    s.type(lines(6).c_str());
+    const Area send = areaOf(s, "Send");
+    ImGui::GetIO().AddMousePosEvent(send.x0, 60.0f); // the conversation
+    s.frame();
+    s.press();
+    const std::string before = s.create.draft();
     s.type("x");
-    REQUIRE(s.create.draft().empty());
-    ImGui::GetIO().AddMousePosEvent((attach.x1 + stop.x0) * 0.5f, attach.y0 - 1.0f); // between the text and the controls
+    REQUIRE(s.create.draft() == before);
+    ImGui::GetIO().AddMousePosEvent((send.x0 + send.x1) * 0.5f, send.y0 - 24.0f); // over Send, beside the words
     s.frame();
     s.press();
-    s.type("hello");
-    CHECK(s.create.draft() == "hello");
-    ImGui::GetIO().AddMousePosEvent(stop.x0 - 12.0f, attach.midY()); // beside the account
-    s.frame();
-    s.press();
-    s.type(" again");
-    CHECK(s.create.draft() == "hello again");
+    s.type("x");
+    CHECK(s.create.draft().size() == before.size() + 1);
 }
 
-TEST_CASE("Create: the message box says the account and the model, and nothing about keys", "[ui][composer][real-input]") {
+TEST_CASE("Create: the account and the model are under the message box, and the keys are in Send's tooltip", "[ui][composer][real-input]") {
     Studio s;
     longAccount(s, "work");
     s.frames(3);
     CHECK(s.shows("work \xc2\xb7 Opus"));
     CHECK_FALSE(s.shows("Runs Claude Code"));
     CHECK_FALSE(s.shows("Shift+Enter"));
-    // The keys are in Send's tooltip.
     REQUIRE(s.clickBox());
     s.type("go");
     REQUIRE(s.over("Send"));
@@ -279,12 +341,12 @@ TEST_CASE("Create: a narrow message box with a long account name keeps every con
         const Area attach = areaOf(s, "Attach");
         const Area stop = areaOf(s, kStop.c_str());
         const Area send = areaOf(s, "Send");
-        CHECK(attach.x0 >= text.x0 - 1.0f);
-        CHECK(attach.x1 < stop.x0);
+        CHECK(attach.x1 <= text.x0 + 1.0f);
+        CHECK(text.x1 < stop.x0);
         CHECK(stop.x1 < send.x0);
-        CHECK(send.x1 <= text.x1 + 1.0f);
+        CHECK(send.x1 < ImGui::FindWindowByName("###create.thread")->InnerRect.Max.x);
         CHECK(std::abs(stop.midY() - send.midY()) <= 1.0f);
-        CHECK(text.x1 - text.x0 >= 150.0f);
+        CHECK(text.x1 - text.x0 >= 40.0f);
     }
 }
 
