@@ -770,17 +770,17 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         left.push_back({frame.message, p.textMuted, 0, 7});
     }
 
-    // Right: the performance details, and the bell with its count in the corner. Part of the footer's line until the pointer is on them.
+    // Right: the bell, and the performance details in the corner. Nothing here changes its size. Part of the footer's line until the pointer is on them.
     const std::size_t unread = store.notifications.unread();
-    const std::string bell = (unread > 99 ? std::string("99+") : unread > 0 ? std::to_string(unread) : std::string()) + "###studio-bell";
+    const std::string bellTip = unread == 0 ? std::string("Notifications") : std::to_string(unread) + (unread == 1 ? " new notification" : " new notifications");
     const kit::ButtonLook bellLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Foot, .icon = kit::icon::kBell,
-                                   .tooltip = "Notifications", .on = notificationsOpen_};
+                                   .tooltip = bellTip.c_str(), .on = notificationsOpen_};
     const kit::ButtonLook infoLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Foot, .icon = kit::icon::kInfo,
                                    .tooltip = "Performance", .on = ImGui::IsPopupOpen("##fps-popover"),
                                    .ink = frame.fps >= 30.0f ? 0 : p.warning};
     const float infoWidth = kit::buttonSize("###studio-fps", infoLook).x;
-    const float bellWidth = kit::buttonSize(bell.c_str(), bellLook).x;
-    const float rightWidth = infoWidth + kFootGap + bellWidth + 8.0f;
+    const float bellWidth = kit::buttonSize("###studio-bell", bellLook).x;
+    const float rightWidth = bellWidth + kFootGap + infoWidth + 8.0f;
     const float available = ImGui::GetContentRegionAvail().x - rightWidth;
 
     std::vector<kit::StatusItemSize> sizes;
@@ -843,17 +843,27 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
 
     const float footTop = ImGui::GetWindowPos().y + std::round((m.statusBarHeight - m.footButton) * 0.5f);
     const float footRight = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - 8.0f;
-    const ImVec2 info(footRight - bellWidth - kFootGap - infoWidth, footTop);
+    const ImVec2 info(footRight - infoWidth, footTop);
+    const ImVec2 bell(info.x - kFootGap - bellWidth, footTop);
     ImGui::SetCursorScreenPos(info);
     if (kit::button("###studio-fps", infoLook)) {
         ImGui::OpenPopup("##fps-popover");
     }
-    kit::barLine(ImGui::GetWindowDrawList(), footRight - bellWidth - std::ceil(kFootGap * 0.5f), footMid);
-    ImGui::SetCursorScreenPos(ImVec2(footRight - bellWidth, footTop));
-    // A stable id under a changing label ("###"): the count changes while the button is pressed, and a press and release on
-    // two different ids is no click (ADR-2695).
-    if (kit::button(bell.c_str(), bellLook)) {
+    kit::barLine(ImGui::GetWindowDrawList(), info.x - std::ceil(kFootGap * 0.5f), footMid);
+    ImGui::SetCursorScreenPos(bell);
+    if (kit::button("###studio-bell", bellLook)) {
         toggleNotifications();
+    }
+    bellRight_ = bell.x + bellWidth;
+    if (unread > 0) { // on the bell's shoulder, parted from it by what is behind them both
+        studio::Severity worst = studio::Severity::Info;
+        for (const studio::Notification& n : store.notifications.history) {
+            worst = n.read || n.severity == studio::Severity::Success ? worst : std::max(worst, n.severity);
+        }
+        const ImVec2 at(bell.x + bellWidth * 0.5f + 4.5f, footMid - 4.0f);
+        const bool raised = bellLook.on || ImGui::IsItemHovered();
+        ImGui::GetWindowDrawList()->AddCircleFilled(at, 4.5f, raised ? p.raised : p.ground, 24);
+        ImGui::GetWindowDrawList()->AddCircleFilled(at, 3.0f, severityColour(worst), 24);
     }
     // On its own mark, whose end it keeps to.
     ImGui::SetNextWindowPos(ImVec2(info.x + infoWidth, ImGui::GetWindowPos().y - 4.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
@@ -1106,8 +1116,8 @@ void StudioShell::drawNotificationCentre(ShellHost& host) {
     studio::StudioStore& store = *host.store;
     const Palette& p = palette();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 8.0f, vp->WorkPos.y + vp->WorkSize.y - 8.0f),
-                            ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+    ImGui::SetNextWindowPos(ImVec2(std::max(bellRight_, vp->WorkPos.x + 428.0f), vp->WorkPos.y + vp->WorkSize.y - 8.0f),
+                            ImGuiCond_Always, ImVec2(1.0f, 1.0f)); // it ends where the bell does
     ImGui::SetNextWindowSize(ImVec2(420.0f, std::min(520.0f, vp->WorkSize.y * 0.7f)), ImGuiCond_Always);
     pushNoticeWindow();
     const bool open = ImGui::Begin("Notifications###studio-notifications", &notificationsOpen_,

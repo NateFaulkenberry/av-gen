@@ -22,7 +22,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace avgen;
@@ -229,13 +231,13 @@ TEST_CASE("The top bar: every page and button can be clicked, in a large window 
     }
 }
 
-TEST_CASE("The footer: the bell is at the far right, the performance mark before it, and each opens its window at itself", "[ui][shell][bars][real-input]") {
+TEST_CASE("The footer: the performance mark is at the far right, the bell before it, and each opens its window at itself", "[ui][shell][bars][real-input]") {
     Bars s(ImVec2(1280.0f, 700.0f));
     const auto items = s.along(kFoot);
     const auto info = items.at(s.idIn(kFoot, "###studio-fps"));
     const auto bell = items.at(s.idIn(kFoot, "###studio-bell"));
-    CHECK(info.x1 < bell.x0);
-    CHECK(bell.x1 == 1280.0f - 8.0f); // the margin the footer has on its right
+    CHECK(bell.x1 < info.x0);
+    CHECK(info.x1 == 1280.0f - 8.0f); // the margin the footer has on its right
     const float y = s.midOf(kFoot);
     // Three digits, two or one: nothing in the footer shows the number, so nothing changes width.
     for (const float fps : {120.0f, 24.0f, 7.0f}) {
@@ -256,28 +258,34 @@ TEST_CASE("The footer: the bell is at the far right, the performance mark before
     CHECK(popover->Pos.x >= 0.0f);
     s.click(ImVec2(300.0f, 300.0f));
     CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
-    // The count takes room to its left. The bell keeps the corner.
     s.tellOne();
     s.frames(2);
-    const auto wide = s.along(kFoot).at(s.idIn(kFoot, "###studio-bell"));
-    CHECK(wide.x0 < bell.x0);
-    CHECK(wide.x1 == bell.x1);
-    s.click(ImVec2(wide.mid(), y));
+    s.click(ImVec2(bell.mid(), y));
     s.frames(2);
     const ImGuiWindow* centre = ImGui::FindWindowByName("Notifications###studio-notifications");
     REQUIRE(centre != nullptr);
     CHECK(centre->WasActive);
-    CHECK(centre->Pos.x + centre->Size.x == wide.x1);
+    CHECK(centre->Pos.x + centre->Size.x == bell.x1);
 }
 
-TEST_CASE("The footer: a growing count moves no button off the edge or onto the words, and the line stays between them", "[ui][shell][bars][real-input]") {
+TEST_CASE("The footer: the bell shows a dot while something is unread, and nothing moves however much there is", "[ui][shell][bars][real-input]") {
     for (const float width : {1280.0f, 760.0f, 480.0f}) {
         Bars s(ImVec2(width, 700.0f));
         s.facts.message = "Saved the project, with as many words as the footer has room for";
-        int told = 0;
-        float infoWide = 0.0f;
-        for (const int count : {0, 1, 12, 130}) {
-            INFO("window " << width << ", count " << count);
+        std::size_t told = 0;
+        std::optional<std::tuple<float, float, float, float, std::vector<float>>> places;
+        // Where the dot is, in the colour of the worst thing unread. Nothing else on the bell has that colour.
+        const auto dot = [&](const Bars::Span& bell, ImU32 colour) {
+            ImRect box(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+            for (const ImDrawVert& v : s.bar(kFoot)->DrawList->VtxBuffer) {
+                if (v.pos.x >= bell.x0 && v.pos.x <= bell.x1 + 1.0f && v.col == colour) {
+                    box.Add(v.pos);
+                }
+            }
+            return box;
+        };
+        for (const std::size_t count : {0, 1, 130}) {
+            INFO("window " << width << ", " << count << " unread");
             for (; told < count; ++told) {
                 s.tellOne();
             }
@@ -287,15 +295,42 @@ TEST_CASE("The footer: a growing count moves no button off the edge or onto the 
             const auto bell = now.at(s.idIn(kFoot, "###studio-bell"));
             s.move(ImVec2(width * 0.5f, 300.0f)); // off them: only what is always there is drawn
             s.frames(2);
-            CHECK(bell.x1 == width - 8.0f);
-            CHECK(info.x1 < bell.x0);
-            CHECK(s.drawn(kFoot, info.x0 - 2.0f, info.x0 + 5.0f).empty()); // the words end before it
-            CHECK((infoWide == 0.0f || infoWide == info.x1 - info.x0));
-            infoWide = info.x1 - info.x0;
+            CHECK(info.x1 == width - 8.0f);
+            CHECK(bell.x1 < info.x0);
+            CHECK(s.drawn(kFoot, bell.x0 - 2.0f, bell.x0 + 1.0f).empty()); // the words end before it
             const std::vector<float> lines = s.uprights(kFoot);
             REQUIRE_FALSE(lines.empty());
-            // In the middle, and no part of either. The pointer is on a button from one point before it, so `bell.x0` is that.
-            CHECK(lines.back() - info.x1 == bell.x0 + 1.0f - (lines.back() + 1.0f));
+            // In the middle, and no part of either. The pointer is on a button from one point before it, so `info.x0` is that.
+            CHECK(lines.back() - bell.x1 == info.x0 + 1.0f - (lines.back() + 1.0f));
+            const std::tuple here{bell.x0, bell.x1, info.x0, info.x1, lines};
+            CHECK((!places || *places == here)); // the same pixels, whatever the count
+            places = here;
+            REQUIRE(s.store.notifications.unread() == std::min(count, studio::NotificationsSlice::kHistory));
+            const ImRect at = dot(bell, palette().accent);
+            CHECK((at.Min.x < at.Max.x) == (count > 0));
+            if (count > 0) { // on the upper right of the bell, and inside its button
+                CHECK(at.Min.x > bell.mid());
+                CHECK(at.Max.x < bell.x1);
+                CHECK(at.Max.y < s.midOf(kFoot));
+                CHECK(at.Min.y > s.midOf(kFoot) - kit::metrics().footButton * 0.5f);
+            }
+        }
+        // A problem is told apart, and nothing is there once all of it was read.
+        const auto bell = s.along(kFoot).at(s.idIn(kFoot, "###studio-bell"));
+        for (const auto& [severity, colour] : {std::pair{studio::Severity::Warning, palette().warning}, std::pair{studio::Severity::Error, palette().error}}) {
+            studio::Notification n;
+            n.severity = severity;
+            n.toast = false;
+            (void)s.store.notify(std::move(n), s.host.now);
+            s.move(ImVec2(width * 0.5f, 300.0f));
+            s.frames(2);
+            CHECK(dot(bell, colour).Min.x > bell.mid());
+            CHECK(dot(bell, palette().accent).Min.x == FLT_MAX);
+        }
+        s.store.markAllRead();
+        s.frames(2);
+        for (const ImU32 colour : {palette().accent, palette().warning, palette().error}) {
+            CHECK(dot(bell, colour).Min.x == FLT_MAX);
         }
     }
 }
@@ -469,7 +504,7 @@ TEST_CASE("The top bar and the footer: pictures", "[.shell-bars-look]") {
             const std::string name = width > 1000.0f ? "1-wide" : "2-small";
             s.frames(4);
             s.look.save(out / (name + tail));
-            if (width < 1000.0f) { // for a close look at the footer: two digits and everything on the left, then neither
+            if (width < 1000.0f) { // for a close look at the footer: something unread and everything on the left, then neither
                 for (int i = 0; i < 11; ++i) {
                     s.tellOne();
                 }
