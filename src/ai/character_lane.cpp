@@ -46,7 +46,8 @@ constexpr int kMostTakes = 999;
 constexpr const char* kLiveWhy = "Blender makes it, and a show needs the whole machine";
 
 const std::vector<std::string> kFindings{"foot_slide", "foot_moves", "hover", "turn", "jump", "shake", "head_step", "arm_turn", "wrist", "elbow", "elbow_round", "arms_part",
-                                         "inside", "behind", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through"};
+                                         "inside", "behind", "stretch", "floor", "reach", "loop", "length", "engine", "gaze", "face", "meet", "through",
+                                         "hand_rest", "hand_out", "hand_early"};
 const std::vector<std::string> kRoles = [] {
     std::vector<std::string> out{"hips", "neck", "head"};
     for (const char* s : {"L", "R"}) {
@@ -674,6 +675,10 @@ Palm palmOf(const Take& take, const Character& who, const std::string& side, con
 }
 
 // The arms, and what of the body they could go into.
+// How deep a hand may be in a leg, metres: a hand that lies there is about 5 mm in, one that goes through is as deep as a hand is thick (ADR-3388).
+constexpr float kLegGives = 0.025f;
+constexpr float kSleeve = 1.6f; // a forearm has a sleeve on
+
 std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& who) {
     std::map<std::string, BodyPart> arms;
     std::map<std::string, BodyPart> body;
@@ -690,8 +695,10 @@ std::pair<std::vector<BodyPart>, std::vector<BodyPart>> bodyOf(const Character& 
             put(arms, fmt::format("the {} hand", side), bone, limb == "hand");
         } else if (limb == "forearm") {
             put(arms, fmt::format("the {} forearm", side), bone, true);
+            arms.at(fmt::format("the {} forearm", side)).sleeve = kSleeve;
         } else if (limb == "thigh" || limb == "shin") {
             put(body, fmt::format("the {} leg", side), bone, limb == "thigh");
+            body.at(fmt::format("the {} leg", side)).gives = kLegGives;
         } else if (limb == "head") {
             put(body, "the head", bone, true);
         } else if (limb == "hips") {
@@ -759,6 +766,62 @@ struct Measured {
     json contacts = json::array(); // each meeting this take is in: who, joints, points
 };
 
+// From when to when a performance asks for a body that has no part in what its hands do (`"body": 0`, ADR-3387).
+std::vector<std::pair<double, double>> stillOnPurpose(const json& spec) {
+    std::vector<std::pair<double, double>> out;
+    const double all = spec.value("style", json::object()).value("body", 1.0);
+    double before = 0.0;
+    for (const json& p : spec.value("poses", json::array())) {
+        const double at = p.at("at").get<double>();
+        if (p.value("body", all) <= 0.0) {
+            out.emplace_back(before, at);
+        }
+        before = at;
+    }
+    return out;
+}
+
+// From when to when a hand is asked for that does not lie flat: said so, closed to a fist, or on the hip (ADR-3422).
+std::vector<std::pair<double, double>> notFlat(const json& spec, const std::string& side) {
+    std::vector<std::pair<double, double>> out;
+    constexpr double kFist = 0.45; // as FIST in lying.py
+    double curl = 0.0;
+    json hand = json::object();
+    bool was = false;
+    for (const json& p : spec.value("poses", json::array())) {
+        const double at = p.at("at").get<double>();
+        if (const auto c = p.find("curl"); c != p.end()) {
+            curl = c->is_object() ? c->value(side, curl) : c->get<double>();
+        }
+        if (const json hands = p.value("hands", json::object()); hands.contains(side)) {
+            hand = hands.at(side);
+        }
+        const bool now = !hand.value("flat", true) || curl > kFist || hand.value("on", std::string{}) == "hip";
+        if (now && !was) {
+            out.emplace_back(at - p.value("takes", 0.7), kPerformanceMaxSeconds);
+        } else if (!now && was) {
+            out.back().second = at;
+        }
+        was = now;
+    }
+    return out;
+}
+
+std::vector<HandAtRest> handsAtRest(const Character& who, const json& spec) {
+    std::vector<HandAtRest> out;
+    for (const ArmJoints& arm : armsOf(who)) {
+        HandAtRest one{.side = arm.side, .hand = {arm.side == "L" ? "the left hand" : "the right hand", {arm.hand}}, .thumb = {}, .index = arm.index, .middle = arm.middle,
+                       .pinky = arm.pinky, .meant = notFlat(spec, arm.side)};
+        for (const auto& [part, bone] : who.roles.at("joints").items()) {
+            if (part.ends_with("." + arm.side) && part.size() > 2 && std::isdigit(static_cast<unsigned char>(part[part.size() - 3])) != 0) {
+                (part.starts_with("thumb") ? one.thumb : one.hand.joints).push_back(bone.get<std::string>());
+            }
+        }
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
 // The take alone, and against the others of its stage.
 Measured measureTake(const Project& project, const Take& take, const std::string& who, const std::string& name) {
     Measured out;
@@ -794,10 +857,44 @@ Measured measureTake(const Project& project, const Take& take, const std::string
             out.report.notes.push_back(fmt::format("how the head moves cannot be measured: {}", held.error().message));
         }
     }
+    if (const TrunkJoints trunk{joints.value("hips", std::string{}), spine.empty() ? std::string{} : spine.back().get<std::string>(), joints.value("head", std::string{})};
+        !trunk.hips.empty() && !trunk.chest.empty() && !trunk.head.empty()) {
+        std::vector<BodyPart> hands;
+        for (const auto& [part, called] : {std::pair{"hand.L", "the left hand"}, std::pair{"hand.R", "the right hand"}}) {
+            if (const std::string hand = joints.value(part, std::string{}); !hand.empty()) {
+                hands.push_back({called, {hand}});
+            }
+        }
+        if (const auto held = findStillBody(out.report, take.glb, take.made, hands, trunk, stillOnPurpose(take.spec)); !held) {
+            out.report.notes.push_back(fmt::format("whether the body has a part in what the hands do cannot be measured: {}", held.error().message));
+        }
+    }
+    const json things = take.stage.is_object() ? take.stage.value("things", json::object()) : json::object();
+    {
+        const std::vector<HandAtRest> hands = handsAtRest(body, take.spec);
+        std::vector<RestLeg> legs;
+        for (const HandAndLeg& leg : handsAndLegs(body)) {
+            legs.push_back({leg.thigh, leg.knee, leg.left ? "L" : "R"});
+        }
+        std::vector<std::pair<std::string, StageBox>> boxes;
+        for (const auto& [thing, box] : things.items()) {
+            boxes.emplace_back(thing, boxOf(box));
+        }
+        const json alone{{"at", json::array({0.0, 0.0})}, {"heading", take.made.facing}, {"scale", 1.0}};
+        Palm stands = palmOf(take, body, "L", take.stage.is_object() ? take.stage.at("place").at(who) : alone);
+        stands.known = known;
+        if (const auto rests = measureRests(stands, hands, legs, boxes)) {
+            findRests(out.report, take.made, *rests);
+        } else {
+            out.report.notes.push_back(fmt::format("how the hands rest cannot be measured: {}", rests.error().message));
+        }
+        if (const auto early = findEarlyHands(out.report, take.glb, take.made, hands, legs); !early) {
+            out.report.notes.push_back(fmt::format("whether a hand holds the body as it sits down cannot be measured: {}", early.error().message));
+        }
+    }
     if (!take.stage.is_object()) {
         return out;
     }
-    const json things = take.stage.value("things", json::object());
     json through = json::object();
     for (const auto& [thing, box] : things.items()) { // a body leaning on a wall is not to be in it
         constexpr float kThrough = 0.01f;
@@ -887,6 +984,53 @@ Measured measureTake(const Project& project, const Take& take, const std::string
     return out;
 }
 
+struct Published {
+    std::string asset;
+    std::map<std::string, int> takes; // by performance
+};
+
+Published published(const Project& project, const std::string& who) {
+    Published p;
+    const fs::path below = fs::path("performances") / who;
+    if (!there(project, below / "published.json")) {
+        return p;
+    }
+    const json j = record(folderAt(project, below), "published.json", kRecordCap, "what is published");
+    try {
+        p.asset = j.at("asset").get<std::string>();
+        if (!plainAssetName(p.asset) || j.at("takes").size() > kMostPublished) {
+            throw std::runtime_error("a name is not a plain name");
+        }
+        for (const auto& [n, t] : j.at("takes").items()) {
+            if (!plainAssetName(n)) {
+                throw std::runtime_error("a name is not a plain name");
+            }
+            p.takes[n] = static_cast<int>(numberIn(t, 1, kMostTakes));
+        }
+    } catch (const std::exception& e) {
+        refuse(ToolErrorCode::FailedPrecondition, fmt::format("what is published for '{}' cannot be read: {}", who, e.what()));
+    }
+    return p;
+}
+
+// Which way a performance is made (ADR-3387). The tool gets better, and a published take was looked at and approved as it was: built again, it is made the
+// way it was then. A take says in its record which way it was made; one that does not is of the first.
+constexpr int kWay = 2;
+int wayOf(const Project& project, const std::string& who, const std::string& name, const json& performance) {
+    const auto says = [](const json& part) { return part.contains("body"); }; // a word of the new way asks for the new way
+    if (says(performance.value("style", json::object())) || std::ranges::any_of(performance.value("poses", json::array()), says)) {
+        return kWay;
+    }
+    const Published p = published(project, who);
+    const auto it = p.takes.find(name);
+    if (it == p.takes.end()) {
+        return kWay;
+    }
+    const std::string folder = fmt::format("take-{:03d}", it->second);
+    const json was = record(folderAt(project, fs::path("performances") / who / name / folder), "performance.json", kRecordCap, "what the take is");
+    return was.contains("way") ? static_cast<int>(numberIn(was.at("way"), 1, kWay)) : 1;
+}
+
 // One character, or several on one clock and one stage. Each of them gets its own take, all with the same number.
 api::CallResult build(const json& args, const Project& project, const CharacterRun& run) {
     onlyKeys(args, {"character", "name", "performance", "cast", "place", "meets", "things"});
@@ -968,6 +1112,7 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
     }
     std::vector<std::unique_ptr<RunFolder>> folders;
     std::vector<json> credits;
+    std::vector<int> ways;
     json jobs = json::array();
     for (std::size_t i = 0; i < cast.size(); ++i) {
         const Character& who = cast[i].first;
@@ -977,9 +1122,10 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
             motions[c] = c.starts_with("own:") ? json{{"own", true}, {"clip", c.substr(4)}} : motionJob(project, c, credit);
         }
         credits.push_back(std::move(credit));
+        ways.push_back(wayOf(project, who.name, name, checked[i].value));
         folders.push_back(std::make_unique<RunFolder>(project, fs::path("performances") / who.name / name));
         json one{{"character", who.name}, {"model", who.model.string()}, {"roles", who.roles}, {"skin", who.skin}, {"performance", checked[i].value},
-                 {"motions", motions}, {"name", name}, {"folder", folders.back()->path().string()}};
+                 {"motions", motions}, {"name", name}, {"folder", folders.back()->path().string()}, {"way", ways[i]}};
         one.update(stage.place.at(who.name));
         jobs.push_back(std::move(one));
     }
@@ -997,7 +1143,7 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
             refuse(ToolErrorCode::Internal, "the run made another clip than it was asked for");
         }
         (void)measure(folder.file("take.glb"), *made, checked[i].value); // the engine can read it, before anything is kept
-        json keep{{"version", 1}, {"character", who.name}, {"name", name}, {"modelSha256", who.sha}, {"performance", checked[i].value}, {"credit", credits[i]}};
+        json keep{{"version", 1}, {"character", who.name}, {"name", name}, {"modelSha256", who.sha}, {"performance", checked[i].value}, {"credit", credits[i]}, {"way", ways[i]}};
         if (together) {
             keep["stage"] = json{{"place", stage.place}, {"meets", stage.meets}, {"things", stage.things}};
         }
@@ -1014,6 +1160,10 @@ api::CallResult build(const json& args, const Project& project, const CharacterR
         open += m.report.findings.size();
         json one{{"character", who.name}, {"name", name}, {"take", number}, {"folder", "art/" + (fs::path("performances") / who.name / name / take).generic_string()},
                  {"check", reportJson(m.report)}};
+        if (ways[takes.size()] < kWay) {
+            one["madeAsBefore"] = "the published take was made before the tool changed how hands move: this one is built as that was, so it keeps its look. Under another name, or "
+                                  "with \"body\": 1 in its `style`, it is built the new way";
+        }
         if (const json about = got.value("cast", json::object()).value(who.name, json::object()); about.is_object()) {
             for (const char* k : {"seconds", "lowered", "travels"}) {
                 if (about.contains(k) && about.at(k).is_number()) {
@@ -1151,35 +1301,6 @@ api::CallResult check(const json& args, const Project& project) {
     json out = reportJson(report);
     out["take"] = take.number;
     return answer(std::move(out), report.findings.empty() ? "nothing measured is broken" : fmt::format("{} to mend", report.findings.size()));
-}
-
-struct Published {
-    std::string asset;
-    std::map<std::string, int> takes; // by performance
-};
-
-Published published(const Project& project, const std::string& who) {
-    Published p;
-    const fs::path below = fs::path("performances") / who;
-    if (!there(project, below / "published.json")) {
-        return p;
-    }
-    const json j = record(folderAt(project, below), "published.json", kRecordCap, "what is published");
-    try {
-        p.asset = j.at("asset").get<std::string>();
-        if (!plainAssetName(p.asset) || j.at("takes").size() > kMostPublished) {
-            throw std::runtime_error("a name is not a plain name");
-        }
-        for (const auto& [n, t] : j.at("takes").items()) {
-            if (!plainAssetName(n)) {
-                throw std::runtime_error("a name is not a plain name");
-            }
-            p.takes[n] = static_cast<int>(numberIn(t, 1, kMostTakes));
-        }
-    } catch (const std::exception& e) {
-        refuse(ToolErrorCode::FailedPrecondition, fmt::format("what is published for '{}' cannot be read: {}", who, e.what()));
-    }
-    return p;
 }
 
 api::CallResult publish(const json& args, const Project& project, const CharacterRun& run) {

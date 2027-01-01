@@ -19,7 +19,7 @@ const std::vector<std::pair<std::string, std::string>>& sentText() {
 
 const std::vector<std::pair<std::string, std::string>>& abilitiesText() {
     static const std::vector<std::pair<std::string, std::string>> kText{
-        {"Folders it can read", "Your project and Documents/AV Gen, and Downloads for files to bring into the project. You can add or "
+        {"Folders it can read", "Your project and Documents/AV Gen. You can add or "
                                 "remove folders in Settings > Claude > Readable folders. Passwords, keys and Claude's own sign-in folder "
                                 "stay closed."},
         {"Changes it makes", "It edits the open project and writes 3D files into that project. It has no general file editing and no "

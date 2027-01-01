@@ -17,7 +17,7 @@ never the answer, so the two cannot disagree. A job's result, `output.list` and 
 everywhere; it is null where it is not known yet or an older record does not say, and the panel then shows no label.
 
 **The reason names what the scene has.** When the pre-roll is skipped the render job still works out how long it would have been, and
-from what: the clouds, effects that use earlier frames, each particle system alive then, motion blur. Those words are `missing`. When
+from what: effects that use earlier frames, each particle system alive then, motion blur. Those words are `missing`. When
 nothing needed it, the picture is the same and it is Final. A thing that settles by itself is dropped from `missingFrom`'s input, and
 from nowhere else. A particle system is called by a plain word in its name (mist, rain, embers), else "particles".
 

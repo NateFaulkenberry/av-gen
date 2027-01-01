@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <set>
 #include <system_error>
 
 #include <unistd.h>
@@ -44,6 +45,27 @@ Result<fs::path> resolved(const fs::path& p, const char* what) {
 bool within(const fs::path& p, const fs::path& root) {
     const auto [r, q] = std::mismatch(root.begin(), root.end(), p.begin(), p.end());
     return r == root.end();
+}
+
+// The folders and links the kernel goes through to reach `p`, links followed, `p` itself among them.
+void onTheWay(const fs::path& p, std::set<fs::path>& out, int hops = 0) {
+    fs::path at = "/";
+    for (const fs::path& part : p.lexically_normal().relative_path()) {
+        if (part.empty()) {
+            continue;
+        }
+        at /= part;
+        out.insert(at);
+        std::error_code ec;
+        if (fs::is_symlink(fs::symlink_status(at, ec)) && hops < 16) {
+            const fs::path target = fs::read_symlink(at, ec);
+            if (ec) {
+                return;
+            }
+            onTheWay(target.is_absolute() ? target : at.parent_path() / target, out, hops + 1);
+            at = fs::weakly_canonical(at, ec);
+        }
+    }
 }
 
 std::string quoted(const fs::path& p) { return fmt::format("\"{}\"", p.string()); }
@@ -170,15 +192,42 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
     out += "(deny file-write*)\n";
     out += "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") "
            "(regex #\"^/dev/tty\") (regex #\"^/dev/fd/\"))\n";
-    out += ";; Reads: nothing under the home folder but what the lane needs. (The operation names must match: an allow of\n";
-    out += ";; file-read* does not undo a deny of file-read-data.)\n";
-    out += fmt::format("(deny file-read-data (subpath {}))\n", quoted(*home));
-    out += "(allow file-read-data";
-    for (const fs::path& r : reads) {
-        out += fmt::format(" (subpath {})", quoted(r));
+    // Where people's files are: this home folder, other accounts, other disks and the folders every program shares. Neither
+    // what is in a file there nor what is known about it (its size, its dates) is the run's, but for what the lane names; the
+    // folders above those are only passed through.
+    std::string personal = fmt::format(" (subpath {})", quoted(*home));
+    for (const char* place : {"/Users", "/Volumes", "/private/tmp", "/private/var/tmp", "/private/var/folders"}) {
+        personal += fmt::format(" (subpath \"{}\")", place);
     }
-    out += ")\n";
+    std::string mayRead;
+    std::set<fs::path> above;
+    reads.push_back(*scratch);
+    for (const fs::path& r : reads) {
+        mayRead += fmt::format(" (subpath {})", quoted(r));
+        onTheWay(r, above);
+    }
+    for (const auto* given : {&sandbox.readRoots, &sandbox.executables, &sandbox.names}) {
+        for (const fs::path& p : *given) {
+            onTheWay(p, above);
+        }
+    }
+    std::erase_if(above, [](const fs::path& p) { return !resolved(p, "link").has_value(); }); // one the profile cannot quote
+    out += ";; Reads: nothing of the person's but what the lane needs. (The operation names must match: an allow of\n";
+    out += ";; file-read* does not undo a deny of file-read-data.)\n";
+    out += "(deny file-read-data file-read-metadata" + personal + ")\n";
+    out += "(allow file-read-data file-read-metadata" + mayRead + ")\n";
+    if (!above.empty()) {
+        out += "(allow file-read-metadata";
+        for (const fs::path& p : above) {
+            out += fmt::format(" (literal {})", quoted(p));
+        }
+        out += ")\n";
+    }
     out += fmt::format("(allow file-read-data file-write* (subpath {}) (subpath {}))\n", quoted(*art), quoted(*scratch));
+    out += ";; No second name for a file from elsewhere, no copy of one that needs no reading, and no link in the project: a\n";
+    out += ";; link there would be followed later, by a program that may read more than this run.\n";
+    out += "(deny file-link file-clone)\n(allow file-link file-clone" + mayRead + ")\n";
+    out += fmt::format("(deny file-write-create (require-all (vnode-type SYMLINK) (subpath {})))\n", quoted(*art));
     out += ";; Exec: the server, its interpreter and Blender.\n";
     out += "(deny process-exec)\n";
     if (!execs.empty()) {

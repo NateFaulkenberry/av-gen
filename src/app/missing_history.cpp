@@ -52,9 +52,6 @@ std::vector<std::string> missingFrom(const UnplayedHistory& history) {
             out.push_back(std::move(word));
         }
     };
-    if (history.clouds) {
-        add("clouds");
-    }
     if (history.frames) {
         add("frame effects");
     }

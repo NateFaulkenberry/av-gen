@@ -1235,8 +1235,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()},
-                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its clouds and "
-                                                    "particles need (default true). false is quicker, for your own look: "
+                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its particles and "
+                                                    "frame history need (default true). false is quicker, for your own look: "
                                                     "where the scene has any, the result is a Preview and names them")}},
                        {"path"}),
         renderAnnotations(), submittedSchema(),
@@ -1454,7 +1454,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()},
                         {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
-                                                    "clouds and particles need (default true). false is quicker, for your own "
+                                                    "particles and frame history need (default true). false is quicker, for your own "
                                                     "look: where the scene has any, the result is a Preview and names them")}},
                        {"output", "path"}),
         renderAnnotations(), submittedSchema(),

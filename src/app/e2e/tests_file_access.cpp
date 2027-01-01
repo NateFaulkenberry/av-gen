@@ -328,11 +328,11 @@ std::vector<std::string> listedPaths(Driver& d, const std::string& tool, json ar
     return out;
 }
 
-// A path the agents may be offered: the open project's, or one of the person's folders (the scratch HOME's Desktop and
-// Downloads). Compared resolved, so a link into the app's tree is caught.
+// A path the agents may be offered: the open project's, and nothing else while no folder is named (ADR-3449). Compared
+// resolved, so a link into the app's tree is caught.
 bool offerable(Driver& d, const std::string& path) {
     const fs::path p = real(path);
-    std::vector<fs::path> allowed{real(home() / "Desktop"), real(home() / "Downloads")};
+    std::vector<fs::path> allowed;
     if (const fs::path file = d.projectFile(); !file.empty()) {
         allowed.push_back(real(file.parent_path()));
     }
@@ -365,21 +365,22 @@ fs::path appAssetFile() {
 
 void addFileAccessTests(std::vector<TestDef>& out) {
     // The owner's decision of 2026-12-19 (ADR-3101 amendment): Studio's agents are offered nothing that ships with the
-    // app. A listing and a search return only the open project's files and the person's folders; the assistant's session
+    // app. A listing and a search return only the open project's files; the assistant's session
     // (every role's calls go through it) refuses to read one of the app's asset files; the person's own session still can.
     out.push_back(
         T("regress.agents-offered-no-app-assets", "regress", "Studio's agents are offered none of the app's own assets")
             .screen("Create (the assistant's session)")
             .component("asset.list, asset.search, asset.get, asset.inspect")
-            .expect("asset.list (every page, every source) and asset.search return only the project's files and the "
-                    "person's folders; asset.get and asset.inspect of an app asset are refused for the assistant (and so "
+            .expect("asset.list (every page, every source) and asset.search return only the project's files, not "
+                    "those in Downloads; asset.get and asset.inspect of an app asset are refused for the assistant (and so "
                     "for every role); the person's session still reads it")
             .tag("regress")
             .tag("file-access")
             .step("project", needProject, 20.0)
-            .step("a file in Downloads",
-                  [](Driver&) {
+            .step("a file in the project, and one in Downloads",
+                  [](Driver& d) {
                       writeBytes(home() / "Downloads" / "my-sound.wav", "RIFF");
+                      writeBytes(d.projectFile().parent_path() / "assets" / "audio" / "ours.wav", "RIFF");
                       return StepResult::done();
                   })
             .check("listings never name an app asset",
@@ -406,7 +407,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                            seen += paths.size();
                        }
                        if (seen == 0) {
-                           return std::string("nothing was listed at all, not even my-sound.wav in Downloads");
+                           return std::string("nothing was listed at all, not even the project's ours.wav");
                        }
                        return std::nullopt;
                    })

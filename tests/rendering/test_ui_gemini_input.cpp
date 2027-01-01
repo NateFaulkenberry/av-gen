@@ -357,6 +357,62 @@ TEST_CASE("Settings: the Claude page ends with what goes to Anthropic and what C
     CHECK(s.gem.records("conversation").empty());
 }
 
+// ADR-3449: the list of what the assistants may read is complete, and each thing is changed in one place.
+TEST_CASE("Settings: the material library stands under Readable folders, and follows the field it is set in",
+          "[ui][gemini-ui][real-input][readable-library]") {
+    using Section = ui::SettingsPanel::Section;
+    Studio s("ui_library");
+    s.screen.body = [&] { s.drawSettings(); };
+    ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 6000.0f);
+    s.settings.claude.readableFolders.clear();
+    std::string chosen;
+    s.panel.pickFolder = [&](std::function<void(std::string)> done) { done(chosen); };
+    // The list as a person reads it: the words from its heading to the next one.
+    const auto list = [&](Section page) {
+        s.panel.show(page);
+        s.screen.frames(4);
+        const std::string words = s.screen.words();
+        const std::size_t from = words.find("Readable folders");
+        REQUIRE(from != std::string::npos);
+        return words.substr(from, words.find("What goes to", from) - from);
+    };
+    const auto field = [&](const std::string& path) { // typed over what is there
+        s.panel.show(Section::Claude);
+        s.screen.frames(4);
+        REQUIRE(s.screen.click("settings-content", "##material-library"));
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Super, true);
+        s.screen.key(ImGuiKey_A);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Super, false);
+        s.screen.key(ImGuiKey_Backspace);
+        if (!path.empty()) {
+            s.screen.type(path.c_str());
+        }
+        s.screen.key(ImGuiKey_Enter);
+        s.screen.frames(3);
+        REQUIRE(s.settings.claude.agents.materialLibrary == path);
+    };
+    for (const Section page : {Section::Claude, Section::Gemini}) {
+        CHECK_FALSE(has(list(page), "Material library")); // none is set
+    }
+    field("/Volumes/Work/Surfaces");
+    for (const Section page : {Section::Claude, Section::Gemini}) {
+        const std::string now = list(page);
+        INFO(now);
+        CHECK(has(now, "/Volumes/Work/Surfaces"));
+        CHECK(has(now, "Material library"));
+        CHECK_FALSE(has(now, "Remove")); // it is changed where it is set
+    }
+    chosen = "/Volumes/Work/Stone";
+    s.panel.show(Section::Claude);
+    s.screen.frames(4);
+    REQUIRE(s.screen.click("settings-content", "Choose...##material-library"));
+    CHECK(has(list(Section::Claude), "/Volumes/Work/Stone"));
+    CHECK_FALSE(has(list(Section::Claude), "Surfaces"));
+    field("");
+    CHECK_FALSE(has(list(Section::Claude), "Material library"));
+    CHECK_FALSE(has(list(Section::Gemini), "Stone"));
+}
+
 // `[.settings-notices-look]` (hidden): the bottom of both assistants' pages, at Settings' usual size and narrow, both themes.
 // AVGEN_LOOK_DIR=<folder> avgen_render_tests '[settings-notices-look]'.
 TEST_CASE("Settings: pictures of the notices", "[.settings-notices-look]") {

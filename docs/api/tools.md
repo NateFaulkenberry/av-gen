@@ -2003,7 +2003,7 @@ Output: not yet described (listed in `schemas/tools-without-output-schema.json`)
 
 MCP name `project_list`. Class `read`. Permissions: `read`. Requires: nothing. Since API 1. Flags: readOnly, idempotent.
 
-Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import a model from it), not to open or save. Use this before opening one rather than guessing a name.
+Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents read (Readable folders in Settings), by name: a folder holding <name>/<name>.json. `writable` says which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import a model from it), not to open or save. Use this before opening one rather than guessing a name.
 
 Input: none.
 
@@ -2375,7 +2375,7 @@ Render one frame of the project as it is in this session -- unsaved edits includ
 | `history` | string, one of `play`, `seek` |  |  | play (default up to 10 minutes in): render from 0 and keep the last frame; seek: jump to the frame |
 | `path` | string | yes |  | The image to write, .png or .exr; relative to the project folder; inside a write root |
 | `pathtrace` | object |  |  | renderer hybrid only: the trace settings, on top of the project's "pathtrace" block (render.renderers has the ranges and this project's defaults) |
-| `preRoll` | boolean |  |  | history: seek -- play the frames before it that its clouds and particles need (default true). false is quicker, for your own look: where the scene has any, the result is a Preview and names them |
+| `preRoll` | boolean |  |  | history: seek -- play the frames before it that its particles and frame history need (default true). false is quicker, for your own look: where the scene has any, the result is a Preview and names them |
 | `renderer` | string, one of `raster`, `hybrid`, `pathtrace` |  |  | raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace) |
 | `sameAs` | string |  |  | A render of this project (its picture, clip or folder of frames): the same moment, camera and renderer, at the project's own size and quality with the frames before it played. Give `time` too for a moment of a clip, in the song's seconds; `path` is where the new picture goes |
 | `tier` | string, one of `preview`, `realtime`, `high`, `offline` |  |  | Quality tier (default: the project's, normally offline) |
@@ -2402,7 +2402,7 @@ Render a range of the project as it is in this session (unsaved edits included; 
 | `output` | string, one of `png`, `exr`, `video` | yes |  | png or exr (a folder of frames) or video (a file) |
 | `path` | string | yes |  | The folder (png, exr) or movie file (video, .mp4 or .mov); relative to the project folder; inside a write root |
 | `pathtrace` | object |  |  | renderer hybrid only: the trace settings, on top of the project's "pathtrace" block (render.renderers has the ranges and this project's defaults) |
-| `preRoll` | boolean |  |  | history: seek -- play the frames before the range that its clouds and particles need (default true). false is quicker, for your own look: where the scene has any, the result is a Preview and names them |
+| `preRoll` | boolean |  |  | history: seek -- play the frames before the range that its particles and frame history need (default true). false is quicker, for your own look: where the scene has any, the result is a Preview and names them |
 | `range` | string |  |  | "start:end" in seconds, end exclusive, e.g. "0:4"; with `take` it may be left out, for the whole performance |
 | `renderer` | string, one of `raster`, `hybrid`, `pathtrace` |  |  | raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer draws the opaque surfaces and the raster draws everything else around them (sky, fog, blended surfaces, water, particles, post); render.coverage says what the trace drops. A hybrid frame takes minutes at production samples; job.status reports its trace stages and samples, and job.cancel stops it between sample batches. pathtrace (the tracer alone) is refused UNSUPPORTED: it is not a job renderer at this API level (avgen --pathtrace) |
 | `sameAs` | string |  |  | A render of this project: the same range, camera and renderer, at the project's own size and quality with the frames before it played. `output` and `path` say what to write |

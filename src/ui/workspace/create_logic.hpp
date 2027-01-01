@@ -318,6 +318,7 @@ struct ProjectAccessFacts {
     std::string followsWhen; // gone, and AV Gen goes on in its new place when this is so ("the render ends")
     bool closed = false;     // the folder is, or is inside, a place no agent may read (ai/file_access.hpp)
     bool readOnly = false;   // the folder cannot be written
+    bool tooWide = false;    // the project file lies loose in the home folder, Downloads, on the Desktop... (ADR-3449)
 };
 // What the message box shows about it.
 struct AgentAccess {

@@ -486,6 +486,44 @@ TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][perform
     CHECK(report.findings.front().code == "inside");
 }
 
+TEST_CASE("a hand that goes through its own leg on the way is found, though a hand is thin and is out again", "[ai][performance][adr3388]") {
+    // The boxes here are 6 cm wide, about as thick as a hand: nowhere is it 60 mm deep. It goes from in front of the thigh to behind it. The leg is two
+    // boxes beside each other, so that a hand can be in it by more than a corner.
+    const auto through = [](float beside) {
+        return [beside](double t) {
+            auto p = atEase(t);
+            const float u = std::clamp((static_cast<float>(t) - 0.7f) / 0.6f, 0.0f, 1.0f);
+            p[biped::ShinL].position = glm::vec3(0.05f, 0.0f, 0.0f);
+            p[biped::HandL].position = p[biped::ThighL].position + glm::vec3(0.025f + beside, 0.03f, 0.23f - (0.40f * u)) - p[biped::Spine].position - p[biped::ArmL].position;
+            return p;
+        };
+    };
+    const std::vector<ai::BodyPart> arms{{"the left hand", {"hand.l"}}};
+    const std::vector<ai::BodyPart> body{{.name = "the left leg", .joints = {"thigh.l", "shin.l"}, .gives = 0.015f}};
+    const auto measure = [&](const std::string& name, float beside) {
+        const auto glb = writeRigGlb("through_" + name, biped::joints(), {clipOf("act", through(beside), 61)});
+        const auto made = ai::readMadeTake(notesOf("act", through(beside), 61));
+        REQUIRE(made.has_value());
+        const auto r = ai::measureInside(glb, *made, {}, arms, body);
+        std::filesystem::remove(glb);
+        INFO((r ? std::string{} : r.error().message));
+        REQUIRE(r.has_value());
+        ai::PerformanceReport report;
+        ai::findInside(report, *made, *r);
+        return report;
+    };
+    const auto hit = measure("it", 0.0f);
+    REQUIRE(hit.findings.size() == 1);
+    INFO(hit.findings.front().what);
+    CHECK(hit.findings.front().code == "inside");
+    CHECK(hit.findings.front().what.find("the left leg") != std::string::npos);
+    CHECK(hit.findings.front().what.find("from ") != std::string::npos);
+    CHECK(hit.findings.front().at > 0.7);
+    CHECK(hit.findings.front().at < 1.3);
+    CHECK(measure("beside", 0.25f).findings.empty());
+    CHECK(measure("edge", 0.055f).findings.empty()); // only its edge goes into the leg
+}
+
 TEST_CASE("a hand that hangs behind its own leg is found, and one beside it or swinging past is not", "[ai][performance][adr3299]") {
     // The hand's place from its hip: out, up, forward.
     const auto measure = [](const std::string& name, bool left, const std::function<glm::vec3(double)>& from, float yaw = 0.0f) {
@@ -703,4 +741,232 @@ TEST_CASE("a head that steps from one way of looking to another in one frame is 
     CHECK(codes(steps) == std::set<std::string>{"head_step"});
     CHECK(steps.findings.front().joint == "head");
     CHECK(std::abs(steps.findings.front().at - 1.0) < 0.3);
+}
+
+TEST_CASE("a hand that goes somewhere while the rest of the body stands dead is pointed out, and is no fault", "[ai][performance][adr3387]") {
+    // Head, chest and hips one over the other, and an arm that swings from the chest: 0.6 m long.
+    const std::vector<RigJoint> joints{{"hips", -1, {0.0f, 0.9f, 0.0f}}, {"chest", 0, {0.0f, 0.4f, 0.0f}}, {"head", 1, {0.0f, 0.3f, 0.0f}},
+                                       {"arm.l", 1, {0.2f, 0.1f, 0.0f}}, {"hand.l", 3, {0.6f, 0.0f, 0.0f}}, {"arm.r", 1, {-0.2f, 0.1f, 0.0f}}, {"hand.r", 5, {-0.6f, 0.0f, 0.0f}}};
+    struct Body {
+        float left = 0.0f; // degrees each arm swings to the front
+        float right = 0.0f;
+        float lean = 0.0f;   // of the chest
+        float glance = 0.0f; // of the head
+        float aside = 0.0f;  // the hips, metres
+    };
+    const auto check = [&](const std::string& name, const std::function<Body(double)>& at, float unit = 1.0f, const std::vector<std::pair<double, double>>& meant = {}) {
+        const auto pose = [&](double t) {
+            std::vector<scene::Transform> p(joints.size());
+            for (std::size_t j = 0; j < joints.size(); ++j) {
+                p[j].position = joints[j].offset;
+            }
+            const Body b = at(t);
+            const auto turn = [](float degrees, const glm::vec3& axis) { return glm::angleAxis(glm::radians(degrees), axis); };
+            p[0].position.x += b.aside;
+            p[1].rotation = turn(b.lean, {1.0f, 0.0f, 0.0f});
+            p[2].rotation = turn(b.glance, {0.0f, 1.0f, 0.0f});
+            p[3].rotation = turn(-b.left, {0.0f, 1.0f, 0.0f});
+            p[5].rotation = turn(b.right, {0.0f, 1.0f, 0.0f});
+            return p;
+        };
+        const auto glb = writeRigGlb("still_" + name, joints, {clipOf("act", pose, 91)});
+        ai::MadeTake made;
+        made.clip = "act";
+        made.frames = 91;
+        made.seconds = 3.0;
+        made.unit = unit;
+        ai::PerformanceReport report;
+        const std::vector<ai::BodyPart> hands{{"the left hand", {"hand.l"}}, {"the right hand", {"hand.r"}}};
+        const auto done = ai::findStillBody(report, glb, made, hands, {"hips", "chest", "head"}, meant);
+        const auto unknown = ai::findStillBody(report, glb, made, hands, {"hips", "trunk", "head"});
+        std::filesystem::remove(glb);
+        CHECK(done.has_value());
+        CHECK_FALSE(unknown.has_value());
+        CHECK(report.findings.empty());
+        return report.notes;
+    };
+    const auto swing = [](double t) { return 90.0f * eased(t, 1.0, 1.6); }; // 0.85 m as the crow flies
+    const auto dead = check("dead", [&](double t) { return Body{.right = swing(t)}; });
+    CHECK(dead.size() == 1);
+    for (const std::string& note : dead) {
+        INFO(note);
+        CHECK(note.find("the right hand moved 0.8") != std::string::npos);
+        CHECK(note.find("nothing else did") != std::string::npos);
+    }
+    CHECK(check("breath", [&](double t) { return Body{.right = swing(t), .lean = 1.6f * static_cast<float>(std::sin(t * 1.85))}; }).size() == 1); // breathing is not taking part
+    CHECK(check("late", [&](double t) { return Body{.right = swing(t), .lean = 12.0f * eased(t, 2.3, 2.8)}; }).size() == 1);                      // nor is what comes long after
+    CHECK(check("both", [&](double t) { return Body{.left = swing(t), .right = swing(t)}; }).size() == 1);                                        // two dead arms are one remark
+    CHECK(check("there_and_back", [](double t) { return Body{.right = 90.0f * eased(t, 0.5, 1.0) * (1.0f - eased(t, 1.0, 1.5))}; }).size() == 1);
+    CHECK(check("leans", [&](double t) { return Body{.right = swing(t), .lean = 7.0f * eased(t, 0.9, 1.5)}; }).empty());
+    CHECK(check("glances", [&](double t) { return Body{.right = swing(t), .glance = 9.0f * eased(t, 0.8, 1.2)}; }).empty());
+    CHECK(check("shifts", [&](double t) { return Body{.right = swing(t), .aside = 0.04f * eased(t, 0.8, 1.4)}; }).empty());
+    CHECK(check("small", [](double t) { return Body{.right = 14.0f * eased(t, 1.0, 1.6)}; }).empty()); // 15 cm asks nothing of a body ...
+    CHECK(check("small_body", [](double t) { return Body{.right = 14.0f * eased(t, 1.0, 1.6)}; }, 0.3f).size() == 1); // ... unless it is a little one
+    CHECK(check("nothing", [](double) { return Body{}; }).empty());
+    CHECK(check("meant", [&](double t) { return Body{.right = swing(t)}; }, 1.0f, {{0.5, 1.6}}).empty()); // the performance says that it stands still there
+    CHECK(check("meant_later", [&](double t) { return Body{.right = swing(t)}; }, 1.0f, {{1.9, 2.5}}).size() == 1);
+}
+
+namespace {
+
+// Two level thighs and two hands of boxes 6 cm wide: what the resting hands are read from (ADR-3422). The thighs' top is 3 cm over the hips, so a hand
+// lies there with its joints 6 cm over them. It faces +Z, the body's left is +X.
+struct Lap {
+    float hips = 0.5f;
+    float down = 0.0f; // degrees the thighs hang from level
+    glm::vec3 hand{0.1f, 0.06f, 0.18f}; // of the left hand, from the hips when `rides`, else in the world
+    bool rides = true;
+    float out = 0.0f; // degrees the fingers point outward
+    float tips = 0.0f; // degrees they point down
+    float roll = 0.0f; // degrees about the fingers
+    float thumb = 0.0f; // metres the thumb goes under the hand
+    float feet = 0.4f; // metres they are in front of the hips
+};
+const std::vector<ai::RestLeg> kThighs{{{"the left thigh", {"thigh.l", "t1.l", "t2.l", "t3.l", "t4.l", "t5.l", "t6.l"}}, "knee.l", "L"},
+                                       {{"the right thigh", {"thigh.r", "t1.r", "t2.r", "t3.r", "t4.r", "t5.r", "t6.r"}}, "knee.r", "R"}};
+std::vector<ai::HandAtRest> leftHand() { return {{"L", {"the left hand", {"hand.l", "index.l", "middle.l", "pinky.l", "tip.l"}}, {"thumb.l"}, "index.l", "middle.l", "pinky.l", {}}}; }
+std::vector<RigJoint> lapped() {
+    std::vector<RigJoint> out{{"base", -1, {}}, {"hips", 0, {0.0f, 0.5f, 0.0f}}};
+    for (const char* s : {".l", ".r"}) {
+        const int thigh = static_cast<int>(out.size());
+        out.push_back({std::string("thigh") + s, 1, {s[1] == 'l' ? 0.1f : -0.1f, 0.0f, 0.0f}});
+        for (int i = 1; i <= 6; ++i) {
+            out.push_back({"t" + std::to_string(i) + s, thigh, {0.0f, 0.0f, 0.055f * static_cast<float>(i)}});
+        }
+        out.push_back({std::string("knee") + s, thigh, {0.0f, 0.0f, 0.4f}});
+    }
+    out.push_back({"foot.l", 0, {0.1f, 0.05f, 0.0f}});
+    const int hand = static_cast<int>(out.size());
+    out.push_back({"hand.l", 0, {0.1f, 0.56f, 0.1f}});
+    out.push_back({"index.l", hand, {-0.03f, 0.0f, 0.09f}});
+    out.push_back({"middle.l", hand, {0.0f, 0.0f, 0.09f}});
+    out.push_back({"pinky.l", hand, {0.03f, 0.0f, 0.09f}});
+    out.push_back({"tip.l", hand, {0.0f, 0.0f, 0.15f}});
+    out.push_back({"thumb.l", hand, {-0.02f, 0.0f, 0.04f}});
+    return out;
+}
+struct LapClip {
+    std::filesystem::path glb;
+    ai::MadeTake made;
+};
+LapClip lapClip(const std::string& name, const std::function<Lap(double)>& way) {
+    const std::vector<RigJoint> joints = lapped();
+    const auto pose = [&](double t) {
+        std::vector<scene::Transform> p(joints.size());
+        const Lap lap = way(t);
+        const glm::vec3 x(1.0f, 0.0f, 0.0f);
+        for (std::size_t j = 0; j < joints.size(); ++j) {
+            p[j].position = joints[j].offset;
+            if (joints[j].name.starts_with("thigh")) {
+                p[j].rotation = glm::angleAxis(glm::radians(lap.down), x);
+            } else if (joints[j].name == "hips") {
+                p[j].position.y = lap.hips;
+            } else if (joints[j].name == "foot.l") {
+                p[j].position.z = lap.feet;
+            } else if (joints[j].name == "hand.l") {
+                p[j].position = lap.hand + glm::vec3(0.0f, lap.rides ? lap.hips : 0.0f, 0.0f);
+                p[j].rotation = glm::angleAxis(glm::radians(lap.out), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(lap.tips), x) *
+                                glm::angleAxis(glm::radians(lap.roll), glm::vec3(0.0f, 0.0f, 1.0f));
+            } else if (joints[j].name == "thumb.l") {
+                p[j].position.y -= lap.thumb;
+            }
+        }
+        return p;
+    };
+    LapClip out{writeRigGlb("lap_" + name, joints, {clipOf("act", pose, 91)}), {}};
+    out.made.clip = "act";
+    out.made.frames = 91;
+    out.made.seconds = 3.0;
+    out.made.feet = {{"L", {"foot.l"}}};
+    return out;
+}
+ai::PerformanceReport restsOf(const std::string& name, const std::function<Lap(double)>& way, std::vector<ai::HandAtRest> hands = leftHand(),
+                              const std::vector<std::pair<std::string, ai::StageBox>>& things = {}, float heading = 0.0f) {
+    const LapClip clip = lapClip(name, way);
+    const auto r = ai::measureRests(ai::Palm{clip.glb, &clip.made, "hand.l", {"hand.l"}, {}, {}, heading, 1.0f}, hands, kThighs, things);
+    std::filesystem::remove(clip.glb);
+    INFO((r ? std::string{} : r.error().message));
+    REQUIRE(r.has_value());
+    ai::PerformanceReport report;
+    ai::findRests(report, clip.made, *r);
+    return report;
+}
+std::function<Lap(double)> lies(Lap lap) {
+    return [lap](double) { return lap; };
+}
+
+} // namespace
+
+TEST_CASE("a hand that rests is read off the skins: on its palm, or on its thumb, its edge or its fingertips", "[ai][performance][adr3422]") {
+    using Codes = std::set<std::string>;
+    for (const float heading : {0.0f, 90.0f}) {
+        const auto flat = restsOf("flat", lies({}), leftHand(), {}, heading);
+        INFO(flat.toJson().dump(1));
+        CHECK(flat.findings.empty());
+        REQUIRE(flat.measured.at("handsAtRest").size() == 1);
+        const json& one = flat.measured.at("handsAtRest").front();
+        CHECK(one.at("on") == "the left thigh");
+        CHECK(std::abs(one.at("palmMm").get<double>()) <= 1.0);
+        CHECK(std::abs(one.at("fingersMm").get<double>()) <= 1.0);
+        CHECK(std::abs(one.at("tiltDegrees").get<double>()) <= 1.0);
+        CHECK(std::abs(one.at("fingersOutDegrees").get<double>()) <= 1.0);
+        CHECK(codes(restsOf("out", lies({.out = 35.0f}), leftHand(), {}, heading)) == Codes{"hand_out"});
+    }
+    const auto thumb = restsOf("thumb", lies({.hand = {0.1f, 0.1f, 0.18f}, .thumb = 0.04f}));
+    REQUIRE(codes(thumb) == Codes{"hand_rest"});
+    CHECK(thumb.findings.front().what.contains("its thumb"));
+    CHECK(thumb.findings.front().joint == "hand.l");
+    const auto tips = restsOf("tips", lies({.hand = {0.1f, 0.12f, 0.14f}, .tips = 25.0f}));
+    INFO(tips.toJson().dump(1));
+    REQUIRE(codes(tips) == Codes{"hand_rest"});
+    CHECK(tips.findings.front().what.contains("fingertips"));
+    const auto edge = restsOf("edge", lies({.hand = {0.1f, 0.09f, 0.18f}, .roll = 85.0f}));
+    REQUIRE(codes(edge) == Codes{"hand_rest"});
+    CHECK(edge.findings.front().what.contains("on its edge"));
+    CHECK(restsOf("bent_over", lies({.out = 35.0f, .feet = 0.05f})).findings.empty()); // it stands and leans on its knees
+    CHECK(restsOf("in", lies({.out = -20.0f})).findings.empty()); // inward is how a hand lies in a lap
+
+    // What is meant, held in the air, in motion, or on a leg that stands is no rest.
+    auto fist = leftHand();
+    fist.front().meant = {{0.0, 3.0}};
+    CHECK(restsOf("meant", lies({.out = 35.0f, .roll = 85.0f}), fist).measured.at("handsAtRest").empty());
+    CHECK(restsOf("air", lies({.hand = {0.1f, 0.2f, 0.18f}})).measured.at("handsAtRest").empty());
+    CHECK(restsOf("strokes", [](double t) { return Lap{.hand = {0.1f, 0.06f, 0.05f + (0.08f * static_cast<float>(t))}}; }).measured.at("handsAtRest").empty());
+    CHECK(restsOf("stands", lies({.down = 80.0f})).measured.at("handsAtRest").empty());
+
+    // The same on a thing: a table is lain on, a rail is held.
+    const Lap beside{.hand = {0.6f, 0.03f, 0.1f}, .out = 35.0f};
+    const Lap propped{.hand = {0.6f, 0.07f, 0.1f}, .thumb = 0.04f};
+    const std::vector<std::pair<std::string, ai::StageBox>> table{{"table", ai::StageBox{.at = {0.6f, 0.15f}, .size = {0.5f, 0.5f, 0.5f}}}};
+    const std::vector<std::pair<std::string, ai::StageBox>> rail{{"rail", ai::StageBox{.at = {0.6f, 0.15f}, .size = {0.05f, 0.5f, 0.05f}}}};
+    const auto onTable = restsOf("table", lies(beside), leftHand(), table);
+    CHECK(onTable.findings.empty()); // which way fingers point on a table is nobody's business
+    CHECK(onTable.measured.at("handsAtRest").size() == 1);
+    CHECK(codes(restsOf("propped", lies(propped), leftHand(), table)) == Codes{"hand_rest"});
+    CHECK(restsOf("rail", lies(propped), leftHand(), rail).measured.at("handsAtRest").empty());
+}
+
+TEST_CASE("a hand that holds the body as it sits down and leaves too early is found", "[ai][performance][adr3422]") {
+    // Hips from 0.9 to 0.5 m between 0.5 and 1.5 s; the hand is on the seat beside them from 1.2 s until it comes up.
+    const auto sits = [](const std::string& name, double leaves, float low = 0.48f, float to = 0.5f, float feet = 0.4f) {
+        const LapClip clip = lapClip(name, [&](double t) {
+            const float u = eased(t, 0.5, 1.5);
+            const float h = 0.9f - (0.4f * eased(t, 0.6, 1.2)) - (0.02f * (1.0f - eased(t, 1.0, 1.2)));
+            return Lap{.hips = 0.9f + ((to - 0.9f) * u), .down = 80.0f * (1.0f - u), .hand = {0.35f, std::max(h, low) + (0.2f * eased(t, leaves, leaves + 0.7)), 0.0f}, .rides = false, .feet = feet};
+        });
+        ai::PerformanceReport report;
+        const auto r = ai::findEarlyHands(report, clip.glb, clip.made, leftHand(), kThighs);
+        std::filesystem::remove(clip.glb);
+        INFO((r ? std::string{} : r.error().message));
+        REQUIRE(r.has_value());
+        return report;
+    };
+    const auto early = sits("early", 1.2);
+    REQUIRE(codes(early) == std::set<std::string>{"hand_early"});
+    CHECK(early.findings.front().what.contains("the left hand"));
+    CHECK(codes(sits("as_it_lands", 1.45)) == std::set<std::string>{"hand_early"});
+    CHECK(sits("settled", 2.0).findings.empty());
+    CHECK(sits("never_down", 1.2, 0.8f).findings.empty());
+    CHECK(sits("crouches", 1.2, 0.48f, 0.5f, 0.05f).findings.empty()); // its hips are over its feet: nothing it sits on
+    CHECK(sits("only_dips", 1.2, 0.48f, 0.8f).findings.empty()); // it did not come down far enough to be a sit
 }

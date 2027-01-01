@@ -819,8 +819,8 @@ void RenderWorkspace::drawSettings() {
         kit::flow(checkboxWidth("pre-roll"));
         ImGui::Checkbox("pre-roll", &form_.preRoll);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("A range that starts after 0 plays the frames before it first, so clouds and particles "
-                              "match a render from 0. Off is a quick preview.");
+            ImGui::SetTooltip("A range that starts after 0 plays the frames before it first, so particles, motion blur "
+                              "and clouds match a render from 0. Off is a quick preview without the first two.");
         }
     }
 

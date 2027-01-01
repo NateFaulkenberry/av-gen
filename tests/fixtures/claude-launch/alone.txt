@@ -29,7 +29,7 @@ arg dontAsk
 arg --permission-prompts
 arg none
 arg --append-system-prompt
-arg <17138 bytes de81bd79c2c7c3fc>
+arg <17217 bytes d3bae71a98ceea35>
 arg --add-dir
 arg <ROOT>/projects/Tide
 arg --session-id

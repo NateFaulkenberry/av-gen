@@ -184,7 +184,7 @@ Result<void> SkinningRenderer::reload() {
 void SkinningRenderer::describePipeline(const wgpu::ShaderModule& module, const char* label, bool isBlend,
                                         bool doubleSided, bool depthOnly,
                                         const std::function<void(const wgpu::RenderPipelineDescriptor&)>& use,
-                                        bool writeNormal, std::uint32_t litFeatures) {
+                                        bool writeNormal, std::uint32_t litFeatures, bool everyFragment) {
     SkinnedVertexLayout vertex;
     wgpu::BlendState blend{};
     blend.color.operation = wgpu::BlendOperation::Add;
@@ -207,6 +207,9 @@ void SkinningRenderer::describePipeline(const wgpu::ShaderModule& module, const 
     std::vector<wgpu::ConstantEntry> constants; // ADR-1815: a specialised lit variant's closed features
     if (!depthOnly) {
         appendLitFeatureConstants(litFeatures, constants);
+    }
+    if (everyFragment) {
+        constants.push_back({nullptr, "DEPTH_DITHER", 0.0}); // ADR-3446
     }
     fragment.constantCount = constants.size();
     fragment.constants = constants.empty() ? nullptr : constants.data();
@@ -234,7 +237,7 @@ void SkinningRenderer::describePipeline(const wgpu::ShaderModule& module, const 
 
 Result<void> SkinningRenderer::createPipelines(const wgpu::ShaderModule& module) {
     const auto make = [&](const char* label, bool isBlend, bool doubleSided, bool depthOnly,
-                          bool writeNormal = false) -> Result<wgpu::RenderPipeline> {
+                          bool writeNormal = false, bool everyFragment = false) -> Result<wgpu::RenderPipeline> {
         wgpu::RenderPipeline pipeline;
         std::string error;
         describePipeline(module, label, isBlend, doubleSided, depthOnly, [&](const wgpu::RenderPipelineDescriptor& desc) {
@@ -248,7 +251,7 @@ Result<void> SkinningRenderer::createPipelines(const wgpu::ShaderModule& module)
                     }
                 });
             context_.waitFor(future);
-        }, writeNormal);
+        }, writeNormal, 0x3FFu, everyFragment);
         if (!error.empty() || !pipeline) {
             return fail("pipeline '{}' creation failed: {}", label, error);
         }
@@ -270,6 +273,9 @@ Result<void> SkinningRenderer::createPipelines(const wgpu::ShaderModule& module)
     if (!f) return std::unexpected(f.error());
     auto g = make("pbr-skinned-depth-normal-cull", false, false, true, true);
     if (!g) return std::unexpected(g.error());
+    auto h = make("pbr-skinned-depth-see", false, true, true, false, true); // ADR-3446
+    if (!h) return std::unexpected(h.error());
+    depthSee_ = *h;
     depthNormal_ = *e;
     depthCull_ = *f;
     depthNormalCull_ = *g;

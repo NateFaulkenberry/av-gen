@@ -370,8 +370,8 @@ void InspectModel::updateFind(Clock::time_point now) {
             args["query"] = findText_;
         }
         findCall_ = client_->call(tool::scene_find_nodes, std::move(args));
-    } else if (!findText_.empty()) { // asset.search refuses an empty query
-        findCall_ = client_->call(tool::asset_search, json{{"query", findText_}, {"limit", 50}});
+    } else if (!findText_.empty()) { // the project's own files, which is what Inspect can show (ADR-3442)
+        findCall_ = client_->call(tool::asset_list, json{{"query", findText_}, {"source", "project"}, {"limit", 50}});
     } else {
         found_.clear();
         foundMatched_ = 0;

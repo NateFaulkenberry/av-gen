@@ -7,8 +7,11 @@
 // Python can touch is what the profile allows.
 //
 //   writes   the project's `art/` folder and the lane's scratch folder only (and /dev/null and the terminal devices)
-//   reads    no file data under the person's home, except the project, the `blender-mcp` package and its interpreter,
-//            the Blender application and the scratch folder; everything outside the home stays readable (the system)
+//   reads    nothing of a file under the person's home, another account's, another disk or the shared temporary folders,
+//            except the project, the `blender-mcp` package and its interpreter, the Blender application and the scratch
+//            folder; the rest of the disk stays readable (the system). What cannot be hidden (ADR-3449): opening a file
+//            there answers "not allowed" when it exists and "no such file" when not, so a guessed name can be confirmed
+//   links    no hard link or clone of a file it may not read, and no symbolic link in the project
 //   exec     only the `blender-mcp` launcher, its interpreter and Blender
 //   network  none at all, localhost included (the person's own Blender listens there for its MCP add-on), except the
 //            localhost ports a lane names (Houdini's licence server)
@@ -45,6 +48,9 @@ struct ArtSandbox {
     std::filesystem::path scratch; // the lane's own folder: readable and writable (HOME, TMPDIR, Blender's user folders)
     // Folders (or files) whose contents may be read: the blender-mcp package, its interpreter, the Blender application.
     std::vector<std::filesystem::path> readRoots;
+    // Programs by the names the run starts them with, where those may be links (`~/.local/bin/blender-mcp`, a virtual
+    // environment's `python3`): each link on the way can be followed. Opens nothing by itself.
+    std::vector<std::filesystem::path> names;
     // What may be executed: a file is matched exactly, a folder by everything under it.
     std::vector<std::filesystem::path> executables;
     // Localhost TCP ports the run may connect to (a licence server). Empty: no network at all.

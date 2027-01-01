@@ -162,6 +162,6 @@ TEST_CASE("What a skipped history leaves out is named from what the scene has", 
     CHECK(app::particleWord("mistletoe") == "particles");
     CHECK(app::particleWord("") == "particles");
     CHECK(app::missingFrom({}).empty());
-    CHECK(app::missingFrom({.clouds = true, .frames = true, .particles = {"sys1", "mist_a", "mist_b"}, .motionBlur = true}) ==
-          Reasons{"clouds", "frame effects", "mist", "particles", "motion blur"});
+    CHECK(app::missingFrom({.frames = true, .particles = {"sys1", "mist_a", "mist_b"}, .motionBlur = true}) ==
+          Reasons{"frame effects", "mist", "particles", "motion blur"});
 }
