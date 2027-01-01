@@ -280,7 +280,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     const float lineH = kit::metrics().fieldHeight;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const std::string many = std::to_string(m.recent.size());
-    ImGui::PushFont(kit::strongFont(), 15.0f);
+    ImGui::PushFont(kit::strongFont(), kit::metrics().fontHeading + 2.0f);
     kit::textAt(dl, head.x, head.y + lineH * 0.5f, "Projects", p.text);
     const float after = head.x + textWidth("Projects") + 8.0f;
     ImGui::PopFont();
@@ -1121,7 +1121,8 @@ void drawResults(const SurfaceHost& host) {
 void drawOutside(ProjectController& c, const OverviewModel& m, const session::Gate& changes) {
     const std::size_t files = m.outside;
     const bool some = files > 0;
-    if (kit::beginCard({.id = "Outside this project", .title = "Outside this project",
+    // Two ids, here and for Approved: a card keeps how it was left, and one shut because it was empty would stay shut over what comes.
+    if (kit::beginCard({.id = some ? "Outside this project" : "Nothing outside", .title = "Outside this project",
                         .state = {.text = !some ? "None" : files == 1 ? "1 file" : std::to_string(files) + " files",
                                   .tooltip = some ? "The project uses these files where they are" : ""},
                         .startsOpen = some})) {
@@ -1299,7 +1300,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
         kit::endCard();
     };
     const auto approved = [&] {
-        if (kit::beginCard({.id = "Approved", .title = "Approved",
+        if (kit::beginCard({.id = m.approved.empty() ? "Nothing approved" : "Approved", .title = "Approved",
                             .state = {.text = m.approved.empty() ? "None" : std::to_string(m.approved.size())}, .startsOpen = !m.approved.empty()})) {
             drawApproved(c, store, state, m.approved);
         }

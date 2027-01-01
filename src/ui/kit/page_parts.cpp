@@ -22,7 +22,8 @@ namespace avgen::ui::kit {
 
 namespace {
 
-constexpr float kLine = 18.0f;
+// The height of a line of text, and the least of it.
+float lineHigh() { return std::max(18.0f, ImGui::GetFontSize() + 2.0f); }
 constexpr float kLineGap = 2.0f;
 constexpr float kRowPad = 8.0f;
 constexpr float kMark = 16.0f;
@@ -142,9 +143,9 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks, 
     const bool second = !row.under.empty() || row.progress >= 0.0f;
     const float wrap = std::max(40.0f, lineRight - x);
     const float underH = row.wraps && !row.under.empty()
-                             ? std::max(kLine, ImGui::CalcTextSize(row.under.data(), row.under.data() + row.under.size(), false, wrap).y)
-                             : kLine;
-    float words = kLine + (second ? kLineGap + underH : 0.0f) + (row.third.empty() && row.thirdEnd.empty() ? 0.0f : kLineGap + kLine);
+                             ? std::max(lineHigh(), ImGui::CalcTextSize(row.under.data(), row.under.data() + row.under.size(), false, wrap).y)
+                             : lineHigh();
+    float words = lineHigh() + (second ? kLineGap + underH : 0.0f) + (row.third.empty() && row.thirdEnd.empty() ? 0.0f : kLineGap + lineHigh());
     const float high = std::max({words, row.picture != nullptr ? kThumb.y : 0.0f, buttonsW > 0.0f ? m.fieldHeight : 0.0f});
     const float textTop = top + (high - words) * 0.5f;
     const float midY = top + high * 0.5f;
@@ -159,15 +160,15 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks, 
         const ImVec2 a(at.x, std::round(midY - kThumb.y * 0.5f));
         picture(dl, a, ImVec2(a.x + kThumb.x, a.y + kThumb.y), *row.picture, 3.0f);
     } else if (row.icon != nullptr) {
-        markAt(dl, ImVec2(at.x + kMark * 0.5f, buttonsW > 0.0f ? midY : textTop + kLine * 0.5f), row.icon, ink(toneColour(row.iconTone)), 15.0f);
+        markAt(dl, ImVec2(at.x + kMark * 0.5f, buttonsW > 0.0f ? midY : textTop + lineHigh() * 0.5f), row.icon, ink(toneColour(row.iconTone)), 15.0f);
     }
-    float y = textTop + kLine * 0.5f;
+    float y = textTop + lineHigh() * 0.5f;
     bool cut = lineAt(dl, x, right, y, row.name, ink(p.text));
     if (second) {
-        y += kLine * 0.5f + kLineGap;
+        y += lineHigh() * 0.5f + kLineGap;
         float ux = x;
         if (row.progress >= 0.0f) {
-            const float lineY = y + kLine * 0.5f;
+            const float lineY = y + lineHigh() * 0.5f;
             const std::string percent = fmt::format("{}%", static_cast<int>(std::lround(std::clamp(row.progress, 0.0f, 1.0f) * 100.0f)));
             const float percentW = 36.0f;
             const float gap = 10.0f;
@@ -184,21 +185,21 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks, 
             ux = x + bar + gap + percentW + gap;
         }
         if (row.wraps && row.progress < 0.0f) {
-            const ImVec2 to(ux, y + (kLine - ImGui::GetTextLineHeight()) * 0.5f);
+            const ImVec2 to(ux, y + (lineHigh() - ImGui::GetTextLineHeight()) * 0.5f);
             dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), to, ink(toneColour(row.underTone)), row.under.data(),
                         row.under.data() + row.under.size(), wrap);
             if (GImGui->LogEnabled) {
                 ImGui::LogRenderedText(&to, row.under.data(), row.under.data() + row.under.size());
             }
         } else {
-            cut = lineAt(dl, ux, lineRight, y + kLine * 0.5f, row.under, ink(toneColour(row.underTone))) || cut;
+            cut = lineAt(dl, ux, lineRight, y + lineHigh() * 0.5f, row.under, ink(toneColour(row.underTone))) || cut;
         }
         y += underH;
     } else {
-        y += kLine * 0.5f;
+        y += lineHigh() * 0.5f;
     }
     if (!row.third.empty() || !row.thirdEnd.empty()) {
-        y += kLineGap + kLine * 0.5f;
+        y += kLineGap + lineHigh() * 0.5f;
         cut = lineAt(dl, x, lineRight, y, row.third, ink(toneColour(row.thirdTone))) || cut;
         const float from = x + (row.third.empty() ? 0.0f : textWidth(row.third) + 10.0f);
         if (from < lineRight - 12.0f) {
@@ -222,7 +223,7 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks, 
 
     int out = -1;
     float ex = right + (marksW > 0.0f ? 4.0f + gapX : m.gapGroup);
-    const float marksY = row.picture != nullptr || buttonsW > 0.0f || !second ? midY : textTop + kLine * 0.5f;
+    const float marksY = row.picture != nullptr || buttonsW > 0.0f || !second ? midY : textTop + lineHigh() * 0.5f;
     for (std::size_t i = 0; i < marks.size(); ++i) {
         const RowMark& k = marks[i];
         if (!k.gate.visible()) {
@@ -416,7 +417,7 @@ int pictureCard(const char* id, float width, const PictureCard& card, std::span<
 
     const float left = at.x + pad;
     const float right = end.x - pad;
-    ImGui::PushFont(strongFont(), 14.0f);
+    ImGui::PushFont(strongFont(), m.fontHeading + 1.0f);
     lineAt(dl, left, right, at.y + pictureH + 10.0f + 10.0f, card.name, ink(gate.enabled() ? p.text : p.textDisabled));
     ImGui::PopFont();
     const float midY = at.y + pictureH + 30.0f + 10.0f;

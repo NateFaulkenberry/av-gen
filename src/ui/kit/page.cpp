@@ -381,7 +381,7 @@ bool runAt(float x, float right, float midY, const PageRun& run) {
     const float fixed = (run.icon != nullptr ? kMark + kRunGap : 0.0f) + kRunGap + percentW + (run.stop != nullptr ? kRunGap + m.valueAction : 0.0f);
     const float words = textWidth(run.text);
     const float restW = run.rest.empty() ? 0.0f : textWidth(run.rest) + kRunGap;
-    const bool rest = restW > 0.0f && fixed + words + restW + kRunMeter <= right - x;
+    const bool rest = restW > 0.0f && fixed + words + restW + 2.0f * kRunMeter <= right - x; // the meter comes before it
     const float free = right - x - fixed - (rest ? restW : 0.0f);
     const float bar = std::clamp(free - words, kRunMeter, 260.0f);
     const std::string shown = ellipsize(run.text, std::max(1.0f, free - bar), textWidth);

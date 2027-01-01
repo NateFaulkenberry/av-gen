@@ -71,7 +71,7 @@ TEST_CASE("Home: each of its buttons does what it says, at a first start too", "
             s.page.click("Open...");
             CHECK(opened == 1);
             s.page.click("Describe a world...");
-            CHECK(s.ui.newSheet);
+            CHECK(s.page.find("##name") != nullptr); // the New Project sheet
             CHECK(s.ui.start == static_cast<int>(st::StartingPoint::Describe));
         }
     }
@@ -80,7 +80,7 @@ TEST_CASE("Home: each of its buttons does what it says, at a first start too", "
     s.page.frames(4);
     CHECK(s.page.find("Describe a world...") == nullptr); // no assistants
     s.page.click("New project...");
-    CHECK(s.ui.newSheet);
+    CHECK(s.page.find("##name") != nullptr); // the New Project sheet
     CHECK(s.ui.start == static_cast<int>(st::StartingPoint::Empty));
 }
 
@@ -103,15 +103,18 @@ TEST_CASE("Home asks for a picture only for the cards in sight", "[ui][studio][h
     CHECK(s.page.shows("50"));
 }
 
-TEST_CASE("Overview: Save says why there is nothing to save, and saves when there is", "[ui][studio][overview][real-input][adr3453]") {
+TEST_CASE("Overview: Save says why it cannot, and saves when it can", "[ui][studio][overview][real-input][adr3453]") {
     Studio s({1440.0f, 900.0f}, WorkspaceId::Overview);
     s.project("Night Harbour");
     REQUIRE_FALSE(s.rig.controller->appState().dirty);
     const std::size_t before = s.rig.store.notifications.history.size();
+    s.rig.store.show.performanceMode = true; // a show runs
+    s.page.frames(2);
     REQUIRE(s.page.find("###save") != nullptr);
     CHECK(s.page.find("###save")->disabled);
     s.page.click("###save");
     CHECK(s.rig.store.notifications.history.size() == before + 1);
+    s.rig.store.show.performanceMode = false;
     s.rig.engine.bumpProjectRevision();
     REQUIRE(s.until([&] { return s.rig.controller->appState().dirty; }));
     CHECK(s.page.shows("unsaved changes"));
@@ -127,10 +130,10 @@ TEST_CASE("Overview: what is typed in a box is kept when the box is left, and a 
     s.project("Night Harbour");
     CHECK(st::directionWord("world") == "Empty");
     CHECK(s.page.find("Keep##direction-world")->disabled);
-    s.page.click("##direction-world");
+    s.page.clickField("##direction-world");
     s.page.type("a harbour at night");
     CHECK(st::directionWord("world") == "Yours"); // as it is typed
-    s.page.click("##direction-mood");
+    s.page.clickField("##direction-mood");
     const auto held = [&](const char* key) { return s.rig.engine.creativeDirection().toJson().value(key, json::object()); };
     REQUIRE(s.until([&] { return held("world").value("text", std::string()) == "a harbour at night"; }));
 

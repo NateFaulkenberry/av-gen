@@ -23,6 +23,7 @@ struct Studio {
     explicit Studio(ImVec2 size, WorkspaceId shown) : page(size), on(shown) {
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         rig.store.workspace.current = on;
+        rig.store.availability = us::AvailabilityCache(rig.op->session()); // as Studio does
         page.body = [this] {
             rig.service();
             const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);

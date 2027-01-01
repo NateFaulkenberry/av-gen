@@ -462,11 +462,16 @@ TEST_CASE("Render page: a number typed is this render's, and the mark beside it 
     p.click("##width");
     ImGui::GetIO().AddInputCharactersUTF8("1280");
     p.frames(3);
-    CHECK(p.page->form().width == 1280);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true); // a number field gives its number when it is entered or left
     p.frames(2);
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
     p.frames(2);
+    CHECK(p.page->form().width == 1280);
+    p.click("##height");
+    ImGui::GetIO().AddInputCharactersUTF8("720");
+    p.frames(3);
+    p.click("Add to queue");
+    CHECK(p.page->form().height == 720);
     p.click("##size.project");
     CHECK(p.page->form().width == 0);
     CHECK(p.page->form().height == 0);

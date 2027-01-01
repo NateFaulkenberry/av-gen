@@ -217,7 +217,7 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
         } else {
             json nodes = json::array();
             for (int i = 0; i < 48; ++i) {
-                nodes.push_back({{"name", fmt::format("pier {}", i)}, {"kind", "empty"}});
+                nodes.push_back({{"name", fmt::format("pier {}", i)}, {"kind", "group"}});
             }
             json lights = json::array();
             for (int i = 0; i < 5; ++i) {
@@ -228,7 +228,7 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
             for (int i = 0; i < 12; ++i) {
                 routes.push_back({{"source", "response.level"}, {"target", "post/bloom/intensity"}, {"amount", 0.01 * (i + 1)}});
             }
-            for (const char* target : {"post/bloom/intensity", "post/bloom/threshold", "post/grade/contrast", "post/grade/saturation", "camera/fov", "post/output/grain"}) {
+            for (const char* target : {"post/bloom/intensity", "post/bloom/threshold", "post/grade/contrast", "post/grade/saturation", "post/lens/chromaticAberration", "post/output/grain"}) {
                 tracks.push_back({{"target", target}, {"keys", json::array({{{"time", 0.0}, {"value", 1.0}}})}});
             }
             json more{{"routes", routes}, {"timeline", {{"enabled", true}, {"tracks", tracks}}},
