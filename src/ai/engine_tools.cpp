@@ -1802,11 +1802,28 @@ void registerCapabilityTools(ToolRegistry& registry) {
                         {"offset", schema::integer("Skip this many domains (a previous page's nextOffset)", 0)}}),
         readOnly(),
         [&registry](const json& args, ToolContext& ctx) -> ToolResult {
-            const std::string domain = args.value("domain", std::string{});
+            std::string domain = args.value("domain", std::string{});
+            // Effects have no tools of their own, but they are asked for here: answered, not refused.
+            if (domain == "effect" || domain == "effects") {
+                return ToolResult::ok(
+                    json{{"domain",
+                          {{"id", "effects"},
+                           {"supported", true},
+                           {"description",
+                            "Effects have no tools of their own. director.inspect_capabilities with part '/effects/types' "
+                            "lists the kinds and their fields; document.patch {document: project} adds and removes them "
+                            "under /effects; parameter.set changes one's settings, under fx/<id>/."}}}},
+                    "effects: no tools of their own; see the description");
+            }
             json doc = capabilityAnswer(registry, ctx.engine(), domain);
             if (doc.is_null()) {
+                std::string known;
+                const json all = capabilityAnswer(registry, ctx.engine(), {});
+                for (const json& d : all.at("domains")) {
+                    known += (known.empty() ? "" : ", ") + d.at("id").get<std::string>();
+                }
                 return ToolResult::failure(ToolErrorCode::NotFound, fmt::format("there is no domain '{}'", domain),
-                                           "call capability.list without a domain for the list", json{{"field", "domain"}});
+                                           fmt::format("the domains are: {}", known), json{{"field", "domain"}});
             }
             if (!domain.empty()) {
                 const std::size_t n = doc.at("domain").value("operations", json::array()).size();
