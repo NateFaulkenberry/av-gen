@@ -1707,6 +1707,9 @@ void Application::initControlPlane(api::SessionOptions session) {
     } else {
         settings_ = std::move(*loaded);
     }
+    if (imgui_) { // made before the settings were read; a headless run has none
+        imgui_->applyTheme(settings_.appearance);
+    }
     // ADR-2153: the assistant is a client of an `api::Session`, with permissions fixed here. The open
     // project's folder is readable and writable whichever project is open (owner decision 1), so a
     // project opened after this -- File > Open, a recent file, `project.open` -- needs no refresh.
