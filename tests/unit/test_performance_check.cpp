@@ -486,7 +486,7 @@ TEST_CASE("a hand that goes into the body is found, and how deep", "[ai][perform
     CHECK(report.findings.front().code == "inside");
 }
 
-TEST_CASE("a hand that goes through its own leg on the way is found, though a hand is thin and is out again", "[ai][performance][adr3441]") {
+TEST_CASE("a hand that goes through its own leg on the way is found, though a hand is thin and is out again", "[ai][performance][adr3388]") {
     // The boxes here are 6 cm wide, about as thick as a hand: nowhere is it 60 mm deep. It goes from in front of the thigh to behind it. The leg is two
     // boxes beside each other, so that a hand can be in it by more than a corner.
     const auto through = [](float beside) {

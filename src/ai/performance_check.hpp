@@ -89,7 +89,7 @@ struct Meant {
 struct BodyPart {
     std::string name;                // for a person: "the left hand"
     std::vector<std::string> joints; // whose skin it is
-    float gives = 0.060f;            // metres, of a body with 0.9 m legs: how deep fur and sleeves may go into this part. A leg gives less (ADR-3441)
+    float gives = 0.060f;            // metres, of a body with 0.9 m legs: how deep fur and sleeves may go into this part. A leg gives less (ADR-3388)
     float sleeve = 1.0f;             // how much more of that this arm's part may, for the cloth it has on
 };
 struct Inside {

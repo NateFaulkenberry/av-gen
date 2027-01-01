@@ -878,7 +878,7 @@ TEST_CASE("Real headless Blender: a hand that rests lies on its palm, on a bench
     CHECK(of(sits({{"on", "hip"}}, json::object(), {{"meet", "prop"}, {"flat", false}})).empty());
 }
 
-TEST_CASE("Real headless Blender: a hand goes round its own leg, and a reach over a thing is one movement", "[.blender][ai][art][character][adr3441]") {
+TEST_CASE("Real headless Blender: a hand goes round its own leg, and a reach over a thing is one movement", "[.blender][ai][art][character][adr3388]") {
     const char* blender = std::getenv("AVGEN_TEST_BLENDER");
     const char* mcp = std::getenv("AVGEN_TEST_BLENDER_MCP");
     if (blender == nullptr || mcp == nullptr) {

@@ -1,4 +1,4 @@
-# ADR-3441: A hand goes round its own leg, and a reach is one movement
+# ADR-3388: A hand goes round its own leg, and a reach is one movement
 
 - Status: Accepted
 - Date: 2026-12-31
@@ -6,7 +6,7 @@
   does), ADR-3422 (a hand that rests lies on its palm)
 - Code: `src/ai/character_motion/ways.py`, `rig.py` (`sample`, `_arm`), `takepart.py`, `src/ai/performance_check.cpp`
   (`measureInside`, `findInside`), `src/ai/character_lane.cpp` (`bodyOf`)
-- Tests: `[adr3441]` in `tests/unit/test_performance_check.cpp` and, with a real Blender,
+- Tests: `[adr3388]` in `tests/unit/test_performance_check.cpp` and, with a real Blender,
   `tests/integration/test_character_lane.cpp`
 
 ## Context

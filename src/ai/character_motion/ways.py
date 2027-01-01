@@ -1,4 +1,4 @@
-"""The way a hand goes (ADR-3441). Two things a person sees at once, and no pose says: a hand that goes through the leg it comes to lie on, and one that
+"""The way a hand goes (ADR-3388). Two things a person sees at once, and no pose says: a hand that goes through the leg it comes to lie on, and one that
 goes to a thing in strokes, over it, a stop, straight down.
 
 `flow`: the places on the way to a thing and from it are passed and not stopped at. Each stroke has a soft start and a soft end, and the next one begins

@@ -675,7 +675,7 @@ Palm palmOf(const Take& take, const Character& who, const std::string& side, con
 }
 
 // The arms, and what of the body they could go into.
-// How deep a hand may be in a leg, metres: a hand that lies there is about 5 mm in, one that goes through is as deep as a hand is thick (ADR-3441).
+// How deep a hand may be in a leg, metres: a hand that lies there is about 5 mm in, one that goes through is as deep as a hand is thick (ADR-3388).
 constexpr float kLegGives = 0.025f;
 constexpr float kSleeve = 1.6f; // a forearm has a sleeve on
 
