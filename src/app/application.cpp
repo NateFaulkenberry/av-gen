@@ -12001,11 +12001,13 @@ void Application::startProjection() {
     // general audiovisual engine projects what it is showing. (A `sonic.live` project turns its own live
     // input on when it loads, ADR-1025; the Live panel's Scene list opens any live scene, ADR-1341.)
     if (projection_.start() == Projection::Action::OpenWindow) {
-        // ADR-3459: a measured run has no opening, and its transport starts at once.
-        if (!options_.liveProfile.enabled) {
-            opening_.begin(openingFacts(), settings_.projection.showLogo);
-        }
         openProjectionWindow();
+        // ADR-3459: the logo's clock starts with the window there. A measured run has no opening, and its transport
+        // starts at once.
+        if (projection_.active() && !options_.liveProfile.enabled) {
+            opening_.begin(openingFacts(), settings_.projection.showLogo);
+            coverProjection();
+        }
         // ADR-1342: a live scene's camera and timeline move only while the transport plays, so Start projection
         // also starts it: one step, not two. Its transport is endless, so it plays until Stop projection. One that
         // plays already is left alone.
