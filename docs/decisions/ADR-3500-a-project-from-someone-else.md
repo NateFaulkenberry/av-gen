@@ -36,6 +36,11 @@ until a short timed run (ADR-3187's) found nothing. In a show that run waits for
 **What the person allows or adds is remembered on this Mac** (`from-elsewhere.json` in the preferences folder), for that
 project in that folder: files by name, shaders by content, sending by place. Never in the project, which could claim it.
 
+**On the page.** One line under the top bar counts the kinds that are off, with Review and Dismiss; Overview's Needs
+attention has one row for each kind, with Allow. In a show there is no line and Allow is grey. Allow is a button only: no
+tool has it, so the assistant cannot allow. It runs at the start of the next frame, because it reads the project again.
+Sending that is held stays on in the saved project, so that the next open asks again.
+
 **Copies.** A take, a render and a preview open a copy this program wrote. It carries the opening's random session, known only
 to this Mac, and gets the same fence. A copy with any other session is a project from elsewhere.
 

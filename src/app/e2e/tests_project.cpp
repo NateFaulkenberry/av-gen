@@ -37,6 +37,9 @@ constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
 constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
 
+constexpr const char* kBannerStrip = "##studio-banner-strip";
+constexpr const char* kOverviewPage = "###studio-overview";
+
 constexpr const char* kSettingsWindow = "Settings###studio-settings-window";
 
 // What settings.json in this run's own preferences folder says about autosave: "true", "false" or "<absent>".
@@ -122,6 +125,40 @@ StepResult makePackage(Driver& d, const std::string& name) {
                           {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}}.dump();
     d.vars["package"] = folder.string();
     return StepResult::done();
+}
+
+// ADR-3500: a package that another person made: it wants a scene of this Mac's, has an effect with a loop that has no
+// bound (refused before it is ever run), and wants to send.
+StepResult makeArrived(Driver& d, const std::string& name) {
+    const fs::path folder = projectsFolder() / (name + ".avgen");
+    const fs::path outside = projectsFolder().parent_path() / "E2E Scenes";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder / "shaders", ec);
+    fs::create_directories(outside, ec);
+    std::ofstream(outside / "Harbour.scene.json")
+        << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Harbour"}, {"camera", {{"fov", 50.0}}},
+                          {"nodes", nlohmann::json::array()}}.dump();
+    std::ofstream(folder / "shaders" / "ripple.wgsl")
+        << "/*{\n\"INPUTS\": []}*/\nfn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {\n    var n = 0;\n"
+           "    loop { n = n + 1; if (n > 0) { break; } }\n    return vec4<f32>(uv, f32(n), 1.0);\n}\n";
+    std::ofstream(folder / "Harbour.json")
+        << nlohmann::json{{"format", "avgen-project"}, {"version", 4}, {"arrived", {{"from", "elsewhere"}, {"id", "e2e-harbour"}}},
+                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "../../E2E Scenes/Harbour.scene.json"}}}}},
+                          {"shaders", nlohmann::json::array({{{"path", "shaders/ripple.wgsl"}, {"stage", "post"}}})},
+                          {"control", {{"osc", {{"feedback", true}, {"feedbackHost", "127.0.0.1"}, {"feedbackPort", 9}}}}}}.dump();
+    d.vars["package"] = folder.string();
+    return StepResult::done();
+}
+
+// How many of them are still off, and "" when it is as many as `want`.
+std::optional<std::string> stillOff(Driver& d, std::size_t want) {
+    const auto left = d.engine()->leftOut();
+    std::string names;
+    for (const auto& l : left) {
+        names += " " + l.kind + ":" + l.name;
+    }
+    return left.size() == want ? std::nullopt : std::optional<std::string>(fmt::format("{} are off, not {}:{}", left.size(), want, names));
 }
 
 // Renamed under Studio, as Finder does it.
@@ -337,6 +374,54 @@ void addProjectTests(std::vector<TestDef>& out) {
                 }
                 return d.store().session.dirty() ? std::nullopt : std::optional<std::string>("the edit is gone");
             });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.from-someone-else", "project", "A package from someone else: what it wants is off, and Allow turns it on");
+        t.home()
+            .screen("Home, Create, Overview")
+            .component("the line under the top bar, Needs attention")
+            .expect("the line says three things are off; Review goes to them; the sending, allowed, is on; Dismiss takes the line "
+                    "away and allows nothing; what was allowed is not asked again")
+            .step("Home", atHome, 20.0)
+            .step("a package that was sent", [](Driver& d) { return makeArrived(d, "Night Harbour"); })
+            .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the line", [](Driver& d) { return d.present(exactly(kBannerStrip, "Review")); }, "Review under the top bar", 5.0)
+            .check("three are off", [](Driver& d) { return stillOff(d, 3); })
+            .capture("arrived-line")
+            .click("Review", exactly(kBannerStrip, "Review"))
+            .waitFor("Overview", [](Driver& d) { return d.workspace() == "overview"; }, "Overview", 5.0)
+            .waitFor("three Allow", [](Driver& d) { return d.present(exactly(kOverviewPage, "Allow", 2)); }, "three Allow buttons", 5.0)
+            .frames("settle", 20)
+            .capture("arrived-rows")
+            .click("Dismiss", exactly(kBannerStrip, "Dismiss"))
+            .frames("it goes", 5)
+            .check("the line is gone, the rows are not", [](Driver& d) -> std::optional<std::string> {
+                if (d.present(exactly(kBannerStrip, "Dismiss"))) {
+                    return std::string("the line is still there");
+                }
+                return stillOff(d, 3);
+            })
+            .click("Allow the sending", exactly(kOverviewPage, "Allow", 2))
+            .frames("it is put in place", 10)
+            .check("the file and the effect are still off", [](Driver& d) { return stillOff(d, 2); })
+            .click("Allow the scene", exactly(kOverviewPage, "Allow", 0))
+            .frames("it is put in place", 30)
+            .check("only the effect is off", [](Driver& d) -> std::optional<std::string> {
+                const auto left = d.engine()->leftOut();
+                return left.size() == 1 && left[0].kind == "shader" ? std::nullopt
+                                                                    : std::optional<std::string>(stillOff(d, 1).value_or("the effect is not what is left"));
+            })
+            .capture("arrived-one-left")
+            .step("close", closeProject)
+            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0)
+            .step("double click again", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
+            .check("what was allowed still is", [](Driver& d) { return stillOff(d, 1); });
         backHome(t);
         out.push_back(t.take());
     }

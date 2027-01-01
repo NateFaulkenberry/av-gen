@@ -661,7 +661,12 @@ void StudioShell::drawBannerStrip(ShellHost& host) {
             kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, midY), warn ? kit::icon::kWarning : kit::icon::kInfo,
                         warn ? p.warning : p.accent, 16.0f);
             kit::textAt(ImGui::GetWindowDrawList(), at.x + 24.0f, midY, b.text, p.text);
-            ImGui::Dummy(ImVec2(24.0f + ImGui::CalcTextSize(b.text.c_str()).x + 4.0f, line));
+            const float said = 24.0f + ImGui::CalcTextSize(b.text.c_str()).x + 4.0f;
+            float buttons = 0.0f; // at the right end, or after the words when there is no room
+            for (const ShellBanner::Action& a : b.actions) {
+                buttons += kit::buttonSize(a.label.c_str()).x + m.itemSpacingX;
+            }
+            ImGui::Dummy(ImVec2(std::max(said, ImGui::GetContentRegionAvail().x - buttons), line));
             for (std::size_t a = 0; a < b.actions.size(); ++a) {
                 ImGui::SameLine();
                 ImGui::PushID(static_cast<int>(a));

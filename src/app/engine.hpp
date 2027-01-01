@@ -642,14 +642,16 @@ public:
     };
     [[nodiscard]] std::vector<UnresolvedReference> unresolvedReferences() const;
     // ADR-3500: whether the open project came from someone else, and what of it was left out or turned off for that.
-    // Empty for the person's own. `kind` is file, shader or sending; `name` is what a person calls it.
+    // Empty for the person's own. `kind` is file, shader or sending, and in a show "waiting", a shader that is tried when it
+    // is over; `name` is what a person calls it.
     struct LeftOut {
         std::string kind;
         std::string name;
         std::string detail; // the file's whole path; why the shader was refused
+        std::string file;   // the file's or the shader's whole path
     };
     [[nodiscard]] bool arrivedFromElsewhere() const { return arrival_ != nullptr; }
-    [[nodiscard]] std::vector<LeftOut> leftOut() const;
+    [[nodiscard]] std::vector<LeftOut> leftOut(bool inShow = false) const;
     // ADR-3500: a shader that came with the project and passed the check is installed but not drawn until `trial` has run it
     // briefly (rendering::probeShaderLayer; a test gives its own) and found nothing: it returns why not, or nothing. Once
     // per shader. On the thread that owns the GPU, and never in a show.

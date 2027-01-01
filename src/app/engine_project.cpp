@@ -1381,6 +1381,9 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
         if (tempoSource_ != TempoSource::Analysis) {
             control["tempoSource"] = tempoSourceName(tempoSource_);
         }
+        if (!forCopy && !sendingHeld_.empty() && !controlHub_.map().feedbackEnabled) {
+            control["osc"]["feedback"] = true; // ADR-3500: kept as it came, and held again at the next open
+        }
         if (!control.empty()) {
             doc["control"] = std::move(control);
         }
@@ -2145,21 +2148,26 @@ void Engine::rememberArrival() {
     });
 }
 
-std::vector<Engine::LeftOut> Engine::leftOut() const {
+std::vector<Engine::LeftOut> Engine::leftOut(bool inShow) const {
     std::vector<LeftOut> out;
     if (!arrival_) {
         return out;
     }
     for (const arrival::Outside& o : arrival_->outside) {
-        out.push_back({.kind = "file", .name = o.file.filename().string(), .detail = o.file.string()});
+        out.push_back({.kind = "file", .name = o.file.filename().string(), .detail = o.file.string(), .file = o.file.string()});
     }
     for (const auto& [file, why] : shaderProblems_) {
         if (!fence::refused(file)) {
-            out.push_back({.kind = "shader", .name = std::filesystem::path(file).filename().string(), .detail = why});
+            out.push_back({.kind = "shader", .name = std::filesystem::path(file).filename().string(), .detail = why, .file = file});
         }
     }
     if (!sendingHeld_.empty() && !controlHub_.map().feedbackEnabled) {
-        out.push_back({.kind = "sending", .name = sendingHeld_, .detail = {}});
+        out.push_back({.kind = "sending", .name = sendingHeld_, .detail = {}, .file = {}});
+    }
+    for (const auto& layer : shaderLayers_.layers()) {
+        if (inShow && layer->untried && !shaderProblems_.contains(normalKey(layer->path))) {
+            out.push_back({.kind = "waiting", .name = layer->path.filename().string(), .detail = {}, .file = layer->path.string()});
+        }
     }
     return out;
 }

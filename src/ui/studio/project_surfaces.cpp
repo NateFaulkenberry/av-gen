@@ -862,7 +862,7 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore
     for (const Banner& b : state.banners) {
         shell::ShellBanner row;
         const bool warn = b.kind == BannerKind::Degraded || b.kind == BannerKind::Warnings ||
-                          b.kind == BannerKind::ReadOnly;
+                          b.kind == BannerKind::ReadOnly || b.kind == BannerKind::Arrived;
         row.tone = warn ? shell::ShellBanner::Tone::Warning : shell::ShellBanner::Tone::Info;
         row.text = b.text;
         switch (b.kind) {
@@ -872,6 +872,10 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& c, StudioStore
             break;
         case BannerKind::Scratch:
             row.actions.push_back({"Save as a Project...", [&ui] { openSaveAsSheet(ui, "Untitled"); }});
+            break;
+        case BannerKind::Arrived:
+            row.actions.push_back({"Review", [&store] { (void)store.setWorkspace(shell::WorkspaceId::Overview); }});
+            row.actions.push_back({"Dismiss", [&c] { c.dismissArrived(); }});
             break;
         case BannerKind::Degraded:
         case BannerKind::Warnings:
@@ -1168,15 +1172,21 @@ void drawAttention(ProjectController& c, const AppState& state, const OverviewMo
         bool first = true;
         for (std::size_t i = 0; i < m.attention.size(); ++i) {
             const AttentionRow& row = m.attention[i];
-            const std::array<kit::PageAction, 1> fix{{{.label = row.fix.label.c_str(), .tooltip = row.fix.detail.empty() ? nullptr : row.fix.detail.c_str(), .gate = changes}}};
+            const bool allows = !row.allow.empty(); // ADR-3500
+            const std::array<kit::PageAction, 1> fix{{{.label = allows ? "Allow" : row.fix.label.c_str(), .tooltip = row.fix.detail.empty() ? nullptr : row.fix.detail.c_str(),
+                                                       .gate = allows ? gateOf(state.allow.enabled && !c.busy(), state.allow.enabled ? std::string("Busy") : state.allow.reason) : changes}}};
             ImGui::PushID(static_cast<int>(i));
-            const int pressed = kit::tallRow(row.fix.id.empty() ? "##line" : row.fix.id.c_str(),
+            const int pressed = kit::tallRow(allows ? row.allow.c_str() : row.fix.id.empty() ? "##line" : row.fix.id.c_str(),
                                              {.name = row.title, .under = row.under, .icon = kit::icon::kWarning, .iconTone = kit::Tone::Warning,
                                               .first = first, .wraps = true, .tooltip = row.text.empty() || row.text == row.title ? nullptr : row.text.c_str()},
-                                             {}, std::span<const kit::PageAction>(fix.data(), row.fix.id.empty() ? 0 : 1));
+                                             {}, std::span<const kit::PageAction>(fix.data(), row.fix.id.empty() && !allows ? 0 : 1));
             ImGui::PopID();
             if (pressed == 0) {
-                (void)c.applyFix(row.fix.id);
+                if (allows) {
+                    (void)c.allowLeftOut(row.allow);
+                } else {
+                    (void)c.applyFix(row.fix.id);
+                }
             }
             first = false;
         }

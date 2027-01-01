@@ -59,6 +59,10 @@ struct ProjectHooks {
     // The open project's load warnings and unresolved references, as project.open reports them, for a project made
     // current outside the controller (the legacy menus, --project): its degraded banner. Optional.
     std::function<OpenRecord()> currentOpenRecord;
+    // ADR-3500: what is off in the open project because it came from someone else (empty for the person's own), and the
+    // person's yes to all of one kind: "" when it is in place, otherwise why not. Never a Session call: a tool may not.
+    std::function<std::vector<LeftOut>()> leftOut;
+    std::function<std::string(const std::string& kind)> allowLeftOut;
     // ADR-3414: what to say when the open project's folder was renamed, moved or deleted, or "". Optional.
     std::function<std::string()> projectGone;
     // ADR-3414: goes on with the open project in its new place, when it was renamed or moved and is certainly the same one.
@@ -149,6 +153,8 @@ public:
     bool importOutside(std::vector<std::string> files);
     // A Fix button: project.apply_fix for one id from project.list_fixes. One undoable change, left unsaved.
     bool applyFix(const std::string& id);
+    // ADR-3500: Allow on one of the rows about a project that came from someone else. False when it may not be now.
+    bool allowLeftOut(const std::string& kind);
     // ADR-3203: the person's own writing of the creative direction. `setDirection` is what was typed into a box, committed
     // when the person leaves it (empty clears it); `keepDirection` is Keep on a draft. Each is one undoable change, left
     // unsaved. False when no project is open.
@@ -183,6 +189,7 @@ public:
     // The rule for every other landing (plan section 3), for StudioShell::landing.setRule.
     [[nodiscard]] shell::LandingRule landingRule();
     void dismissDegraded() { degradedDismissed_ = true; }
+    void dismissArrived() { arrivedDismissed_ = true; }
     void dismissClosedNotice() { closedBy_.reset(); }
 
     // ---- each frame ----
@@ -258,6 +265,10 @@ private:
     nlohmann::json check_ = nullptr;
     bool reopenSheet_ = false;
     bool degradedDismissed_ = false;
+    bool arrivedDismissed_ = false;
+    std::vector<LeftOut> leftOut_; // as of this frame
+    std::string allowing_;         // the kind allowed, until the next frame starts
+    void serviceAllowed();
     std::optional<std::string> closedBy_;
     bool closingOurselves_ = false;
     bool wasOpen_ = false;

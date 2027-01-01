@@ -1,9 +1,11 @@
 #include "ui/studio/app_state.hpp"
 
 #include "app/project_package.hpp"
+#include "core/file_fence.hpp"
 
 #include <cctype>
 #include <algorithm>
+#include <set>
 #include <utility>
 
 namespace avgen::ui::studio {
@@ -26,6 +28,7 @@ const char* bannerKindName(BannerKind kind) {
     case BannerKind::Scratch: return "scratch";
     case BannerKind::ReadOnly: return "readOnly";
     case BannerKind::Example: return "example";
+    case BannerKind::Arrived: return "arrived";
     case BannerKind::Degraded: return "degraded";
     case BannerKind::Warnings: return "warnings";
     }
@@ -130,6 +133,14 @@ std::string unresolvedLine(const AssetItem& u) {
     return line;
 }
 
+bool coveredByLeftOut(const std::string& said, const std::vector<LeftOut>& leftOut) {
+    return std::ranges::any_of(leftOut, [&](const LeftOut& l) {
+        return l.kind == "file"     ? said.find("'" + l.name + "' is " + fence::kOutside) != std::string::npos
+               : l.kind == "shader" ? !l.detail.empty() && said.find(l.detail) != std::string::npos
+                                    : false;
+    });
+}
+
 bool coveredByUnresolved(const std::string& warning, const std::vector<AssetItem>& unresolved) {
     return std::ranges::any_of(unresolved, [&](const AssetItem& u) {
         if (u.kind == "stem") { // "stem 'Bass' (bass.wav): cannot be decoded: ...", with the file's name alone
@@ -195,6 +206,20 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     const bool reported = member(project, "degraded").is_boolean();
     s.degraded = open && (reported ? flag(project, "degraded")
                                    : (s.unresolvedCount.value_or(0) > 0 || rootBad));
+    // ADR-3500: what was left out on purpose has its own rows, and is not "missing" beside them.
+    if (open) {
+        s.leftOut = facts.leftOut;
+        const std::size_t before = s.unresolved.size();
+        std::erase_if(s.unresolved, [&](const AssetItem& u) {
+            return std::ranges::any_of(s.leftOut, [&](const LeftOut& l) {
+                return fs::path(u.path).filename() == l.name && ((l.kind == "file" && u.message == fence::kOutside) || (l.kind == "shader" && u.message == l.detail));
+            });
+        });
+        if (const std::size_t gone = before - s.unresolved.size(); gone > 0) {
+            s.unresolvedCount = s.unresolvedCount.value_or(before) - std::min(gone, s.unresolvedCount.value_or(before));
+            s.degraded = *s.unresolvedCount > 0 || rootBad;
+        }
+    }
     if (open && rootBad) {
         s.issues.push_back(rootSentence(*s.assetRootState));
     }
@@ -206,7 +231,7 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
             s.warnings = facts.lastOpen->warnings;
         }
         for (const std::string& w : s.warnings) {
-            if (std::ranges::find(s.issues, w) == s.issues.end() && !coveredByUnresolved(w, s.unresolved)) {
+            if (std::ranges::find(s.issues, w) == s.issues.end() && !coveredByUnresolved(w, s.unresolved) && !coveredByLeftOut(w, s.leftOut)) {
                 s.issues.push_back(w);
             }
         }
@@ -268,6 +293,17 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         s.banners.push_back({BannerKind::Example, "Example: you are working in the example itself. Save a copy to "
                                                   "make it your own project."});
     }
+    if (!s.leftOut.empty() && !facts.arrivedDismissed && !s.showActive && !s.perform) { // quiet in a show
+        std::set<std::string> kinds;
+        for (const LeftOut& l : s.leftOut) {
+            kinds.insert(l.kind);
+        }
+        kinds.erase("waiting");
+        if (!kinds.empty()) {
+            s.banners.push_back({BannerKind::Arrived, "This project came from someone else. " +
+                                                          plural(kinds.size(), "thing in it is off.", "things in it are off.")});
+        }
+    }
     if (s.degraded && !facts.degradedDismissed) {
         std::size_t n = s.unresolvedCount.value_or(s.unresolved.size());
         std::string message;
@@ -299,6 +335,10 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     s.saveAs = hasWork ? enabled() : refused("No project is open");
     s.close = open ? enabled() : refused("No project is open");
     s.import = hasWork ? enabled() : refused("Open or create a project to import into");
+    s.allow = s.showActive || s.perform     ? refused("Stop the show first")
+              : s.saving                    ? refused("Saving...")
+              : facts.agentTasksActive > 0 ? refused("An agent is working on this project: stop it first")
+                                            : enabled();
     if (s.scratch) {
         s.save = refused("This work has never been saved: use Save As");
     } else if (s.readOnly) {

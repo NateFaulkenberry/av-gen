@@ -93,6 +93,52 @@ AttentionRow attentionRow(std::string line, const std::vector<AssetItem>& unreso
     return row;
 }
 
+// ADR-3500: what is off in a project that came from someone else, one row for each kind.
+std::vector<AttentionRow> leftOutRows(const AppState& state, const std::filesystem::path& home) {
+    std::vector<AttentionRow> rows;
+    for (const char* kind : {"file", "shader", "sending", "waiting"}) {
+        const std::string k = kind;
+        std::vector<const LeftOut*> of;
+        for (const LeftOut& l : state.leftOut) {
+            if (l.kind == k) {
+                of.push_back(&l);
+            }
+        }
+        if (of.empty()) {
+            continue;
+        }
+        const std::string n = std::to_string(of.size());
+        const bool one = of.size() == 1;
+        // In the project by its place there, elsewhere by its place on the Mac.
+        const auto place = [&](const LeftOut& l) {
+            const std::filesystem::path file = l.file;
+            const auto inside = file.lexically_relative(state.file.parent_path());
+            return k != "file" && !inside.empty() && *inside.begin() != ".." ? inside.generic_string()
+                                                                             : displayLocation(file.parent_path(), home) + "/" + file.filename().string();
+        };
+        AttentionRow row;
+        if (k == "sending") {
+            const std::string& to = of.front()->name;
+            const auto colon = to.rfind(':');
+            row.title = "It wants to send to another device";
+            row.under = colon == std::string::npos ? to : to.substr(0, colon) + ", port " + to.substr(colon + 1);
+        } else {
+            row.title = k == "file"     ? (one ? std::string("It wants another file on this Mac") : "It wants " + n + " other files on this Mac")
+                        : k == "shader" ? (one ? std::string("An effect could freeze this Mac") : n + " effects could freeze this Mac")
+                                        : (one ? std::string("A new effect is waiting for the show to end") : n + " new effects are waiting for the show to end");
+            row.under = place(*of.front()) + (one ? std::string() : " and " + std::to_string(of.size() - 1) + " more");
+            for (const LeftOut* l : of) {
+                if (!one || k == "shader") {
+                    row.text += (row.text.empty() ? "" : "\n") + place(*l) + (k == "shader" ? ": " + l->detail : std::string());
+                }
+            }
+        }
+        row.allow = k == "waiting" ? std::string() : k;
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 std::string fixLabel(const std::string& kind, const std::string& given) {
     return kind == "assets_folder" ? "Make it" : kind == "relink" ? "Use the one found" : given;
 }
@@ -195,15 +241,17 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
                 // seen twice; a line already shown is not shown again (owner report, 2026-11-30).
                 // And a line the structured report already covers (same kind, same path) is not shown twice.
                 if (line.is_string() && std::ranges::find(lines, line.get<std::string>()) == lines.end() &&
-                    !coveredByUnresolved(line.get<std::string>(), state.unresolved)) {
+                    !coveredByUnresolved(line.get<std::string>(), state.unresolved) &&
+                    !coveredByLeftOut(line.get<std::string>(), state.leftOut)) {
                     lines.push_back(line.get<std::string>());
                 }
             }
         }
     }
+    m.attention = leftOutRows(state, home);
     for (std::string& line : lines) {
         AttentionRow row = attentionRow(std::move(line), state.unresolved);
-        const auto same = std::ranges::find_if(m.attention, [&](const AttentionRow& r) { return r.title == row.title && r.under == row.under; });
+        const auto same = std::ranges::find_if(m.attention, [&](const AttentionRow& r) { return r.allow.empty() && r.title == row.title && r.under == row.under; });
         if (same == m.attention.end()) {
             m.attention.push_back(std::move(row));
         } else if (!same->text.contains(row.text)) {
@@ -224,7 +272,7 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
                                      : kind == "assets_folder"         ? row.text.starts_with("This project's assets folder is missing")
                                      : kind == "relink"                ? row.text.find(": " + target) != std::string::npos
                                                                          : false;
-                    if (hit && row.fix.id.empty()) {
+                    if (hit && row.fix.id.empty() && row.allow.empty()) {
                         row.fix = {id, fixLabel(kind, fix.value("label", std::string{"Fix"})), fix.value("detail", std::string{})};
                     }
                 }

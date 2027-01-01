@@ -211,6 +211,15 @@ TEST_CASE("Gap 3: a project from elsewhere sends nothing until the person turns 
     REQUIRE(engine.loadProject(write(p.in / "p.json", elsewhere({{"control", control}}))).has_value());
     CHECK_FALSE(engine.control().status().feedbackOpen);
     CHECK(engine.control().map().feedbackHost == "127.0.0.1"); // still there to be turned on
+
+    // A save keeps what the project asked for, so the next open asks again and does not lose it.
+    REQUIRE(engine.saveProject(p.in / "p.json").has_value());
+    CHECK(json::parse(std::ifstream(p.in / "p.json"))["control"]["osc"]["feedback"] == true);
+    app::Engine again(app::EngineMode::Offline);
+    again.control().setLiveOsc(true);
+    REQUIRE(again.loadProject(p.in / "p.json").has_value());
+    CHECK_FALSE(again.control().status().feedbackOpen);
+    CHECK(std::ranges::any_of(again.leftOut(), [](const auto& l) { return l.kind == "sending"; }));
 }
 
 // ---- how it is told ------------------------------------------------------------------------------------------------

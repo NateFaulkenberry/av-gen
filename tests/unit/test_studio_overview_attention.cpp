@@ -195,3 +195,26 @@ TEST_CASE("A scene that can't be read says which file it needs, and a warning sa
     CHECK(m.attention[0].title == "2 reactions don't work");
     CHECK(m.attention[0].text == state.issues[0] + "\n" + state.issues[1]);
 }
+
+TEST_CASE("Overview lists what is off in a project from someone else, one row for each kind", "[studio][overview][adr3500]") {
+    AppState state;
+    state.phase = AppPhase::Project;
+    state.file = "/p/Night Harbour/Night Harbour.json";
+    state.leftOut = {{"file", "tide.wav", "/home/someone/Music/tide.wav", "/home/someone/Music/tide.wav"},
+                     {"shader", "ripple.wgsl", "/p/Night Harbour/shaders/ripple.wgsl", "a loop with no end"},
+                     {"shader", "wave.wgsl", "/p/Night Harbour/shaders/wave.wgsl", "a loop with no end"},
+                     {"sending", "10.0.0.5:9000", "", ""},
+                     {"waiting", "glow.wgsl", "/p/Night Harbour/shaders/glow.wgsl", ""}};
+    const OverviewModel m = buildOverview(state, json::object(), "/home/someone", false);
+    REQUIRE(m.attention.size() == 4);
+    CHECK(m.attention[0].title == "It wants another file on this Mac");
+    CHECK(m.attention[0].under.ends_with("Music/tide.wav"));
+    CHECK(m.attention[0].allow == "file");
+    CHECK(m.attention[1].title == "2 effects could freeze this Mac");
+    CHECK(m.attention[1].under == "shaders/ripple.wgsl and 1 more");
+    CHECK(m.attention[1].allow == "shader");
+    CHECK(m.attention[2].title == "It wants to send to another device");
+    CHECK(m.attention[2].under == "10.0.0.5, port 9000");
+    CHECK(m.attention[3].title == "A new effect is waiting for the show to end");
+    CHECK(m.attention[3].allow.empty());
+}

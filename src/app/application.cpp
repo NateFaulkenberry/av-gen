@@ -4200,6 +4200,16 @@ void Application::initProjectExperience() {
         }
         return {};
     };
+    hooks.leftOut = [this] { // ADR-3500
+        std::vector<ui::studio::LeftOut> out;
+        if (engine_->arrivedFromElsewhere()) {
+            for (Engine::LeftOut& l : engine_->leftOut(currentShowState().active)) {
+                out.push_back({std::move(l.kind), std::move(l.name), std::move(l.file), std::move(l.detail)});
+            }
+        }
+        return out;
+    };
+    hooks.allowLeftOut = [this](const std::string& kind) { return allowLeftOut(kind); };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
     hooks.newerVersionOf = [](const std::filesystem::path& file) {
@@ -11270,6 +11280,21 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
     }
     log::info("view: {}{}", rendering::viewModeName(request.mode),
               reason == api::ViewReason::None ? "" : fmt::format(" ({})", api::viewReasonName(reason)));
+}
+
+std::string Application::allowLeftOut(const std::string& kind) {
+    if (currentShowState().active) {
+        return "stop the show first";
+    }
+    if (watching_ != nullptr) {
+        return "a take is playing";
+    }
+    std::error_code ec;
+    const std::filesystem::path scratch =
+        std::filesystem::temp_directory_path(ec) / fmt::format("avgen-allow-{}.json", static_cast<long long>(::getpid()));
+    const auto done = engine_->allowLeftOut(kind, scratch);
+    std::filesystem::remove(scratch, ec);
+    return done ? std::string() : done.error().message;
 }
 
 void Application::tryNewShaders() {
