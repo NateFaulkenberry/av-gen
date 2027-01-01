@@ -262,7 +262,7 @@ TEST_CASE("The header maps the state to one chip, one line, and Approve/Reject o
     it.task->append(step);
     f.newest = &it;
     h = headerFor(f);
-    CHECK(h.chip == "Iteration 3 \xc2\xb7 Working");
+    CHECK(h.chip == "Iteration 3 working");
     CHECK(h.role == ChipRole::Agent);
     CHECK(h.activity == "parameter.set: scene/volumeDensity");
     CHECK(h.agents == "Orchestrator working");
@@ -281,7 +281,7 @@ TEST_CASE("The header maps the state to one chip, one line, and Approve/Reject o
     done.outcome = o;
     f.newest = &done;
     h = headerFor(f);
-    CHECK(h.chip == "Iteration 4 \xc2\xb7 Failed");
+    CHECK(h.chip == "Iteration 4 failed");
     CHECK(h.role == ChipRole::Error);
     CHECK(h.activity == "the render failed");
     CHECK_FALSE(h.decision);

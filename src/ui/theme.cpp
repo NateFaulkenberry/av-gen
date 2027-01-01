@@ -142,10 +142,10 @@ void applyTheme(app::AppearanceTheme preference) {
     // `DockingSeparatorSize` is what is *drawn* between two docked panels, and
     // `WindowBorderHoverPadding` is how far either side of a border still counts as being on it --
     // the second is the one that actually matters, because it is the hit target rather than the
-    // picture of one. Four points of reach around a two-point line is a ten-point target, which is
+    // picture of one. Four and a half points of reach around a one-point line is a ten-point target, which is
     // comfortable without making the border ambiguous with the first widget inside the panel.
-    style.DockingSeparatorSize = 2.0f;
-    style.WindowBorderHoverPadding = 4.0f;
+    style.DockingSeparatorSize = 1.0f;
+    style.WindowBorderHoverPadding = 4.5f;
     // Slightly generous around every other widget too. ImGui's own note warns against growing this
     // far, because overlapping widgets resolve to whichever was submitted first -- one point is
     // below the size of any gap in this UI, so nothing can overlap that did not already.

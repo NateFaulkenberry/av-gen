@@ -95,8 +95,7 @@ TEST_CASE("Create: outside files are a warning that can be put away, and sending
     CHECK(s.shows(three));
     REQUIRE(s.click("Import into Project"));
     CHECK(s.imports == 1);
-    const std::string close = fmt::format("{}##outside-dismiss", ui::kit::icon::kClose);
-    REQUIRE(s.click(close.c_str()));
+    REQUIRE(s.click("##outside-dismiss"));
     CHECK_FALSE(s.shows(three));
     s.access.outside = 4; // another count: said again
     s.frames(3);

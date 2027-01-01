@@ -275,7 +275,7 @@ int actionsAt(float right, float midY, std::span<const PageAction> actions, Butt
         if (!a.gate.visible()) {
             continue;
         }
-        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip, .width = a.width};
+        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip, .on = a.on, .width = a.width};
         const ImVec2 box = buttonSize(a.label, look);
         ImGui::SetCursorScreenPos(ImVec2(x, midY - box.y * 0.5f));
         if (button(a.label, look, a.gate)) {
@@ -298,18 +298,18 @@ Edges windowEdges() {
 
 } // namespace
 
-int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions) {
+int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions, ImU32 dot) {
     const Metrics& m = metrics();
     const Palette& p = palette();
     const Edges e = windowEdges();
     const float top = ImGui::GetCursorScreenPos().y;
-    const float left = e.left + m.pageMargin;
+    const float left = e.left + m.pageMargin + (dot != 0 ? kDot + 9.0f : 0.0f);
     const float right = e.right - m.pageMargin;
     const float gapX = 10.0f;
     const float want = actionsWidth(actions, ButtonSize::Page, gapX);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::PushID(id);
-    ImGui::PushFont(strongFont(), m.fontTitle);
+    ImGui::PushFont(strongFont(), dot != 0 ? m.fontUi + 1.0f : m.fontTitle);
     const float titleW = textWidth(title);
     // No room for the title and the buttons on one line: the buttons go under it.
     const bool stacked = want > 0.0f && left + std::min(titleW, 120.0f) + 16.0f > right - want;
@@ -317,6 +317,9 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
     const std::string shown = ellipsize(title, room, textWidth);
     float midY = top + m.pageBarPad + m.pageButton * 0.5f;
     textAt(dl, left, midY, shown, p.text);
+    if (dot != 0) {
+        dl->AddCircleFilled(ImVec2(e.left + m.pageMargin + kDot * 0.5f, midY), kDot * 0.5f, dot, 16);
+    }
     const float titleEnd = left + textWidth(shown);
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(ImVec2(left, top + m.pageBarPad));

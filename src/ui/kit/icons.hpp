@@ -69,7 +69,20 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kPlay, "\xee\x85\x80", 0xE140, "play") \
     X(kTrash, "\xee\x86\x8e", 0xE18E, "trash-2") \
     X(kProjector, "\xee\x92\xb4", 0xE4B4, "projector") \
-    X(kStop, "\xee\x85\xab", 0xE16B, "square")
+    X(kStop, "\xee\x85\xab", 0xE16B, "square") \
+    X(kPause, "\xee\x84\xb2", 0xE132, "pause") \
+    X(kStepBack, "\xee\x8f\xad", 0xE3ED, "step-back") \
+    X(kStepForward, "\xee\x8f\xae", 0xE3EE, "step-forward") \
+    X(kSound, "\xee\x86\xab", 0xE1AB, "volume-2") \
+    X(kSoundOff, "\xee\x86\xac", 0xE1AC, "volume-x") \
+    X(kTimeNote, "\xee\x90\x91", 0xE411, "message-square-plus") \
+    X(kPerson, "\xee\x86\x9f", 0xE19F, "user") \
+    X(kDetails, "\xee\x90\xb6", 0xE436, "panel-right") \
+    X(kMore, "\xee\x82\xba", 0xE0BA, "ellipsis") \
+    X(kAsk, "\xee\x87\x97", 0xE1D7, "hand") \
+    X(kSnap, "\xee\x8a\xb5", 0xE2B5, "magnet") \
+    X(kUse, "\xee\x81\x8f", 0xE04F, "arrow-up-left") \
+    X(kFile, "\xee\x83\x84", 0xE0C4, "file")
 
 #define AVGEN_KIT_ICON_CONSTANT(name, utf8, codepoint, lucide) inline constexpr const char* name = utf8;
 AVGEN_KIT_ICONS(AVGEN_KIT_ICON_CONSTANT)

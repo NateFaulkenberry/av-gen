@@ -252,15 +252,14 @@ TEST_CASE("The thread shows a folded row per delegation from the journal, and th
     REQUIRE(agents.size() == 2);
     CHECK(orchestrator == 1); // the closing message of the iteration
     const DelegationCard& art = agents[0]->delegation;
-    CHECK(art.chip == "ART");
+    CHECK(art.chip == "Art");
     CHECK(art.description == "Carve the obelisk");
     CHECK(art.state == "done");
-    CHECK(art.headline == "Done \xc2\xb7 39 s");
-    CHECK(art.stats == "2 calls \xc2\xb7 2 files \xc2\xb7 18k tokens");
+    CHECK(art.summary == "2 steps, 2 files, 18k tokens, 39 s");
     CHECK(art.closing == "Two parts: body and seams.");
     CHECK(art.produced == std::vector<std::string>{"art/preview/obelisk.png", "art/out/obelisk.glb"});
     CHECK(art.steps.empty()); // steps are kept only while the run that made them is open
-    CHECK(agents[1]->delegation.chip == "ENGINE");
+    CHECK(agents[1]->delegation.chip == "Engine");
     CHECK(agents[1]->key != agents[0]->key);
 }
 
@@ -300,9 +299,9 @@ TEST_CASE("A live iteration puts each delegation's row where it began, with its 
     REQUIRE(a.steps.size() == 1);
     CHECK(a.steps[0].title == "asset.import");
     CHECK_FALSE(a.steps[0].running);
-    CHECK(a.stats == "1 call");
+    CHECK(a.summary.starts_with("1 step, "));
     CHECK(rows[4].delegation.steps[0].running);
-    CHECK(rows[4].delegation.headline.find("Working \xc2\xb7 route.add") == 0);
+    CHECK(rows[4].delegation.summary.find(", route.add, ") != std::string::npos);
     CHECK(rows[5].title == "scene.get"); // the orchestrator's call is still its own row
     const std::string& working = rows[6].text;
     CHECK(working.find("Art: working") != std::string::npos);
@@ -315,7 +314,7 @@ TEST_CASE("A live iteration puts each delegation's row where it began, with its 
     f.projectOpen = true;
     f.newest = log.newest();
     const HeaderState h = headerFor(f);
-    CHECK(h.chip == "Iteration 1 \xc2\xb7 Working");
+    CHECK(h.chip == "Iteration 1 working");
     CHECK(h.activity.find("Art: working") == 0);
     CHECK(h.activity.find("Engine: route.add") != std::string::npos);
     CHECK(h.agents.empty());
@@ -344,7 +343,7 @@ TEST_CASE("A held iteration says why on the agent's row, and a rolled-back one s
     }
     REQUIRE(d != nullptr);
     CHECK(d->delegation.state == "held");
-    CHECK(d->delegation.headline == "Held: show");
+    CHECK(d->delegation.summary.ends_with(", held while the show runs"));
 
     // Stopped: the iteration is rolled back, so what the agent did is too.
     auto stopped = std::make_shared<ai::AgentTask>("y");
@@ -363,7 +362,7 @@ TEST_CASE("A held iteration says why on the agent's row, and a rolled-back one s
     const auto it = std::find_if(rows2.begin(), rows2.end(), [](const ThreadRow& r) { return r.kind == ThreadRowKind::Delegation; });
     REQUIRE(it != rows2.end());
     CHECK(it->delegation.state == "rolledback");
-    CHECK(it->delegation.headline == "Rolled back \xc2\xb7 4 s");
+    CHECK(it->delegation.summary.ends_with(", rolled back after 4 s"));
 }
 
 TEST_CASE("Details > Steps offers a chip per agent only when an agent worked", "[ui][create][agents]") {
@@ -388,8 +387,8 @@ TEST_CASE("Details > Steps offers a chip per agent only when an agent worked", "
     CHECK(filterSteps(steps, "art").size() == 2);
     CHECK(filterSteps(steps, "engine").front().title == "route.add");
     CHECK(filterSteps(steps, "avgen").size() == 3);
-    CHECK(agentChip("art") == "ART");
-    CHECK(agentChip("avgen") == "ORCH");
+    CHECK(agentLabel("art") == "Art");
+    CHECK(agentLabel("avgen") == "Orchestrator");
     CHECK(agentLabel("engine") == "Engine");
 }
 

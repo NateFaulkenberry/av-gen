@@ -73,10 +73,11 @@ struct PageAction {
     const char* tooltip = nullptr;
     session::Gate gate = session::Gate::ok();
     float width = 0.0f; // 0: as wide as its words; a button whose words change says the widest, so nothing moves
+    bool on = false;    // what it opens is open
 };
 // The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
-// right. Returns the button pressed, or -1.
-int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {});
+// right. Returns the button pressed, or -1. `dot`: the colour of a dot before the title, when the title is a state.
+int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {}, ImU32 dot = 0);
 // A line that needs reading, in a box under the page bar. Returns the button pressed, or -1.
 int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions = {});
 

@@ -151,8 +151,6 @@ struct Iteration {
 [[nodiscard]] bool isOrchestratorRole(std::string_view role);
 // "Orchestrator", "Engine", "Art"; an unknown role is capitalised as written. "" is the orchestrator.
 [[nodiscard]] std::string agentLabel(std::string_view role);
-// The chip word: "ORCH", "ENGINE", "ART" (a role the build does not know: upper-cased).
-[[nodiscard]] std::string agentChip(std::string_view role);
 // "Orchestrator", "Engine agent", "Art agent": how a result card names who made it.
 [[nodiscard]] std::string agentAuthor(std::string_view role);
 

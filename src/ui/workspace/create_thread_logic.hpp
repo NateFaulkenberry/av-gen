@@ -68,12 +68,11 @@ struct DelegationStep {
 };
 struct DelegationCard {
     std::string agent;       // "art", "engine"
-    std::string chip;        // "ART", "ENGINE"
+    std::string chip;        // "Art", "Engine"
     std::string description; // what the orchestrator asked for
     // "working", "held", "done", "failed", "stopped", "rolledback": the dot's colour and the word.
     std::string state;
-    std::string headline;    // "Working · blender run · 41 s", "Done · 38 s", "Held: decision"
-    std::string stats;       // "3 calls · 2 files so far · 18k tokens"
+    std::string summary;     // "3 steps, 2 files so far, 18k tokens, blender run, 41 s", "2 steps, failed after 38 s"
     bool running = false;
     std::vector<DelegationStep> steps; // the newest `kVisibleSteps`
     std::size_t earlier = 0;           // steps folded into Details > Steps
@@ -204,7 +203,7 @@ struct HeaderFacts {
 };
 
 struct HeaderState {
-    std::string chip;     // "Iteration 3 · Working", "Paused: usage limit", "Ready"
+    std::string chip;     // "Iteration 3 working", "Paused: usage limit", "Ready"
     ChipRole role = ChipRole::Muted;
     std::string activity; // the orchestrator's current step, or what to do next
     std::string agents;   // "Orchestrator working", "Art: blender run 41 s \xc2\xb7 Engine: waiting", "" when idle

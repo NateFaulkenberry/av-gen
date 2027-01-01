@@ -187,7 +187,7 @@ TEST_CASE("Create's change rows reach their editor through the pointer table", "
     rp = ws::rowPointer(*g, *r, index);
     CHECK(ed::editorFor(rp.document, rp.pointer).section == ed::Section::Environment);
 
-    std::tie(g, r) = find("Reactivity", "audio.bass -> scene/volumeDensity");
+    std::tie(g, r) = find("Reactions", "audio.bass -> scene/volumeDensity");
     REQUIRE(r != nullptr);
     rp = ws::rowPointer(*g, *r, index);
     CHECK(ed::planGoTo(ed::editorFor(rp.document, rp.pointer)).kind == ed::GoToPlan::Kind::OpenModulation);
