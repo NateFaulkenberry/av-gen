@@ -378,7 +378,7 @@ TEST_CASE("The limit banner offers the plan's choices, and during a show only St
     CHECK(resetText(static_cast<double>(std::chrono::system_clock::to_time_t(at("2026-11-29T03:00:00Z"))), now, true) ==
           "Sun 03:00");
     CHECK(resetText(static_cast<double>(std::chrono::system_clock::to_time_t(at("2026-12-25T03:00:00Z"))), now, true) ==
-          "25 Dec 03:00");
+          "Dec 25, 03:00");
 }
 
 TEST_CASE("The usage meter says what Claude Code reported, and nothing without the seam", "[ui][create][thread]") {

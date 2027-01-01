@@ -72,7 +72,7 @@ TEST_CASE("A tall row says which of its marks and buttons was pressed", "[render
                 const std::array<kit::PageAction, 1> buttons{{{.label = "Find it..."}}};
                 const kit::Picture none{.mark = kit::icon::kNoPicture};
                 if (const int hit = kit::tallRow("file", {.name = "a-long-name-for-a-file-that-was-rendered.mp4", .under = "Video, 13,320 frames",
-                                                          .third = "30 Dec, 21:14", .thirdEnd = "older version", .picture = &none, .first = true},
+                                                          .third = "Dec 30, 21:14", .thirdEnd = "older version", .picture = &none, .first = true},
                                                  marks);
                     hit != -1) {
                     last = hit;

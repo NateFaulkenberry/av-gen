@@ -2,6 +2,7 @@
 
 #include "ai/control_plane.hpp"
 #include "ai/web_tools.hpp"
+#include "core/date_text.hpp"
 
 #include <fmt/format.h>
 
@@ -99,9 +100,7 @@ std::string relativeTime(std::string_view iso, std::chrono::system_clock::time_p
     const std::time_t tt = std::chrono::system_clock::to_time_t(*t);
     std::tm local{};
     localtime_r(&tt, &local);
-    char buf[32];
-    std::strftime(buf, sizeof(buf), "%d %b %Y", &local);
-    return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
+    return dateText(local, true);
 }
 
 // ---- the thread --------------------------------------------------------------------------------------------------
@@ -1238,9 +1237,12 @@ std::string resetText(double epochSeconds, std::chrono::system_clock::time_point
         localtime_r(&t, &tm);
     }
     const double ahead = epochSeconds - static_cast<double>(std::chrono::system_clock::to_time_t(now));
+    if (ahead < 0.0 || ahead >= 6.5 * 24 * 3600) {
+        return fmt::format("{}, {:02}:{:02}", dateText(tm), tm.tm_hour, tm.tm_min);
+    }
     char buf[32];
-    std::strftime(buf, sizeof(buf), ahead >= 0.0 && ahead < 6.5 * 24 * 3600 ? "%a %H:%M" : "%d %b %H:%M", &tm);
-    return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
+    std::strftime(buf, sizeof(buf), "%a %H:%M", &tm);
+    return buf;
 }
 
 LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std::vector<AccountChoice>& accounts,
