@@ -9,6 +9,7 @@
 //   AVGEN_FAKE_SAMPLER_PROBE  a localhost port it tries to connect to first; the outcome goes into the result file as
 //                             "network": "connected" | "refused: <errno>" (the lane's profile must refuse it)
 //   AVGEN_FAKE_SAMPLER_DETACH   a file: also start a helper of its own that leaves the process group, its pid in the file
+//   AVGEN_FAKE_WALL_FILE     a file it tries to read, to write and to add one beside; the log's "wall" says what it could
 //   AVGEN_FAKE_SAMPLER_LOG    a JSON file it writes: {"argv": [...], "pids": [...], "job": {...}}
 
 #include "detach.hpp"
@@ -152,12 +153,22 @@ int main(int argc, char** argv) {
         char* cargv[] = {sleepPath, forever, nullptr};
         (void)::posix_spawn(&child, sleepPath, nullptr, nullptr, cargv, environ);
     }
+    if (const std::string file = env("AVGEN_FAKE_WALL_FILE"); !file.empty()) { // a file of the person's: may it be opened?
+        const bool read = std::ifstream(file).good();
+        const bool write = std::ofstream(file, std::ios::app).good();
+        log["wall"] = json{{"read", read}, {"write", write}, {"beside", std::ofstream(file + ".new").good()}};
+        save();
+    }
     std::ifstream jf(env("AVGEN_SAMPLER_JOB"));
     const json job = json::parse(jf, nullptr, false);
     if (!job.is_object()) {
         return 3;
     }
     log["job"] = job;
+    { // the picture it was given: gone with the job's folder when the test looks
+        std::ifstream image(job.value("image", std::string{}), std::ios::binary | std::ios::ate);
+        log["imageBytes"] = image ? static_cast<long long>(image.tellg()) : -1;
+    }
     save();
     const std::string result = job.value("result", std::string{});
     const std::string mode = env("AVGEN_FAKE_SAMPLER_MODE", "ok");

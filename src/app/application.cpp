@@ -1788,12 +1788,12 @@ void Application::applyClaudeSettings() {
         // place). Neither is ever installed by Studio; without Designer the art agent has no designer tools.
         art.designer.app = ai::locateDesigner(c.agents.designer);
         art.designer.painterAssets = ai::locatePainterAssets({});
-        // ADR-3130: Substance 3D Painter, started per job, unsandboxed, driven only by Studio's fixed steps.
+        // ADR-3130: Substance 3D Painter, started per job, the person's files closed to it, driven only by Studio's fixed steps.
         art.painter.app = ai::locatePainter(c.agents.painter);
         art.painter.vramBudgetMb = c.agents.painterVramMb;
         // The person's own folder of Substance materials (Settings > Claude > Agents > Material library): read in place.
         art.materialLibrary = c.agents.materialLibrary;
-        // ADR-3131: Substance 3D Sampler, a normal launch with its network denied, Studio's fixed job only.
+        // ADR-3131: Substance 3D Sampler, a normal launch with its network denied and the person's files closed, Studio's fixed job only.
         art.sampler.app = ai::locateSampler({});
         ai_->setArtLane(std::move(art));
         if (const ai::ArtLaneStatus lane = ai_->artLaneStatus(); !lane.available) {

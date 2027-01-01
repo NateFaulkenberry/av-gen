@@ -26,6 +26,7 @@
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
+#include "api/project_places.hpp"
 #include "api/renderers.hpp"
 #include "api/session.hpp"
 #include "api/schema_types.hpp"
@@ -941,6 +942,13 @@ ToolResult outputsUnder(const fs::path& under, const fs::path& project, const st
     std::error_code ec;
     if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
         manifests.push_back(under);
+    } else if (sharedPlace(under)) { // ADR-3457: what lies beside the project file, and the project's own folders
+        findManifests(under, 0, manifests);
+        for (const fs::path& place : projectPlaces(under)) {
+            if (place.filename() != "assets") {
+                findManifests(place, 5, manifests);
+            }
+        }
     } else {
         findManifests(under, 6, manifests);
     }

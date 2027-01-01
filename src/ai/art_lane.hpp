@@ -172,7 +172,7 @@ struct ArtLaneConfig {
     // Substance 3D Designer's command-line tools (ai/designer_lane, ADR-3093): `designer.*`. Its home and temporary
     // folder are this config's.
     DesignerConfig designer;
-    // Substance 3D Painter (ai/painter_lane, ADR-3130): `painter.*`, unsandboxed, fixed actions only. Its temporary
+    // Substance 3D Painter (ai/painter_lane, ADR-3130): `painter.*`, behind the looser wall, fixed actions only. Its temporary
     // folder is this config's.
     PainterConfig painter;
     // The person's own folder of Substance materials (Settings > Claude > Agents > Material library), read in place by

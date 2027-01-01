@@ -104,6 +104,7 @@ private:
     double quietSince_ = -1.0;
     double notBefore_ = 0.0; // after a run that could not be done
     std::filesystem::path project_;
+    bool loose_ = false; // its file lies in a folder that holds far more than the project (ADR-3457)
     std::array<std::uint64_t, 5> startedAt_{}; // the state the work was planned for
     LinkCache links_;
     std::unique_ptr<Work> work_;
