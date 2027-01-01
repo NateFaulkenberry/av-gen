@@ -123,3 +123,38 @@ TEST_CASE("Overview says in plain words what the project holds, and that a new o
     CHECK(buildOverview(state, nullptr, "/home/someone", false).facts.empty()); // not read yet
     CHECK(buildOverview(state, full, "/home/someone", true).next[0].id == "save"); // no assistants
 }
+
+TEST_CASE("Overview says the engine's warnings in plain words, and keeps the engine's own for agents", "[studio][overview]") {
+    struct Case {
+        const char* line;
+        const char* title;
+        const char* under;
+    };
+    AppState state;
+    state.phase = AppPhase::Project;
+    for (const Case& c : {
+             Case{"stem 'Lamp' (lamp.wav): it does not match the mix within +-10 s of its offset (correlation 0.00): another song's stem, or "
+                  "an offset further out; check its offset",
+                  "Stem 'Lamp' (lamp.wav)", "This stem doesn't line up with the song. It may belong to another song, or start at another time."},
+             Case{"stem 'Lamp' (lamp.wav): it covers 0.000..10.000 s and the mix 0..20.000 s; outside its own span it publishes nothing (its "
+                  "signals read 0)",
+                  "Stem 'Lamp' (lamp.wav)", "This stem doesn't play for the whole song. Where it has no sound, nothing follows it."},
+             Case{"stem 'Lamp': the key 'a b' is not valid or is used twice; it is 'lamp' (routes on stem.lamp.* follow the key)", "Stem 'Lamp'",
+                  "Its short name was taken or can't be used, so it has a new one. Reactions that used the old name may follow another stem."},
+             Case{"the stems added together do not fit the mix (match 0.02) anywhere within 10 s of their offsets: they may belong to another song",
+                  "The stems", "They don't line up with the song. They may belong to another song or version, or start at another time."},
+             Case{"feeds.beat: no beat was found in stem 'lamp'; the beat clock follows the mix", "The beat follows the whole song",
+                  "No beat was found in the stem it was set to."},
+             Case{"route 29 (beat.source -> Lamp glow) does nothing: node 'lamp' names no emissiveField, so its light-wave depth multiplies nothing "
+                  "[no-field]",
+                  "A reaction does nothing", "beat.source -> Lamp glow"},
+             Case{"route 3: cannot open", "Route 3", "cannot open"}}) {
+        CAPTURE(c.line);
+        state.issues = {c.line};
+        const OverviewModel m = buildOverview(state, json::object(), "/home/someone", false);
+        REQUIRE(m.attention.size() == 1);
+        CHECK(m.attention[0].title == c.title);
+        CHECK(m.attention[0].under == c.under);
+        CHECK(m.attention[0].text == c.line); // what a repair is matched by, whole
+    }
+}

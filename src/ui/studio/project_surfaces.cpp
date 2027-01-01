@@ -1169,7 +1169,7 @@ void drawAttention(ProjectController& c, const AppState& state, const OverviewMo
             ImGui::PushID(static_cast<int>(i));
             const int pressed = kit::tallRow(row.fix.id.empty() ? "##line" : row.fix.id.c_str(),
                                              {.name = row.title, .under = row.under, .icon = kit::icon::kWarning, .iconTone = kit::Tone::Warning,
-                                              .first = first, .wraps = true, .tooltip = row.title == "Warning" ? nullptr : row.text.c_str()},
+                                              .first = first, .wraps = true},
                                              {}, std::span<const kit::PageAction>(fix.data(), row.fix.id.empty() ? 0 : 1));
             ImGui::PopID();
             if (pressed == 0) {
