@@ -269,8 +269,11 @@ TEST_CASE("The menus and the top bar: in dark a line that is plain to see parts 
             CHECK(linesUnder(top, palette().barLine) == 1);
             const kit::PaletteTokens t = dark ? kit::darkTokens() : kit::lightTokens();
             if (dark) {
-                CHECK(kit::contrast(t.menuLine, t.bar) >= 2.0);
-                CHECK(kit::contrast(t.barLine, t.bar) < kit::contrast(t.menuLine, t.bar) * 0.7); // one strong line
+                CHECK(kit::contrast(t.menuLine, t.ground) >= 2.0);
+                CHECK(kit::contrast(t.topBar, t.ground) >= 1.15); // the bar is lighter than the menus over it ...
+                CHECK(kit::contrast(t.topBar, t.panel) >= 1.1);   // ... and than the page under it
+                CHECK(t.bar == t.ground);                          // the bars over the picture are not
+                CHECK(kit::contrast(t.barLine, t.topBar) < kit::contrast(t.menuLine, t.topBar) * 0.7); // one strong line
             }
         }
     }
@@ -296,7 +299,7 @@ TEST_CASE("The menus and the top bar: the line in the drawn picture", "[ui][shel
             for (std::uint32_t x = 0; x < width; ++x) {
                 line += is(x, menus - 1, light ? t.ground : t.menuLine) && is(x, menus - 2, light ? t.ground : t.menuLine) ? 1 : 0;
                 above += is(x, menus - 3, t.ground) ? 1 : 0;
-                below += is(x, menus, t.bar) ? 1 : 0;
+                below += is(x, menus, t.topBar) ? 1 : 0;
             }
             CHECK(line == width);
             CHECK(above == width);

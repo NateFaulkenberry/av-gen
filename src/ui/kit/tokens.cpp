@@ -33,6 +33,8 @@ PaletteTokens darkTokens() {
     p.primary = c(60, 112, 180);
     p.onPrimary = c(255, 255, 255);
     p.bar = c(14, 16, 20);
+    p.topBar = c(28, 33, 41); // lighter than the menus over it and the page under it
+    p.performBar = p.topBar;
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
     p.barLine = p.line; // the strong line is above the bar, under the menus
@@ -84,6 +86,8 @@ PaletteTokens lightTokens() {
     p.primary = c(30, 106, 200);
     p.onPrimary = c(255, 255, 255);
     p.bar = c(250, 251, 253);
+    p.topBar = p.bar;
+    p.performBar = p.ground;
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
     p.barLine = c(206, 212, 221);
@@ -144,7 +148,6 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
     // carries meaning as a mark (WCAG 1.4.11), 2:1 for a divider that must be findable.
     std::vector<ContrastRule> r = {
         {"text on panel", p.text, p.panel, 7.0},
-        {"the line under the top bar", p.barLine, p.bar, 1.25},
         {"text on lane", p.text, p.lane, 7.0},
         {"text on control", p.text, p.control, 4.5},
         {"text on raised", p.text, p.raised, 4.5},
@@ -165,7 +168,14 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"text on a pop-up", p.text, p.dialog, 7.0},
         {"text on a pop-up's card", p.text, p.dialogCard, 7.0},
         {"text muted on a pop-up's card", p.textMuted, p.dialogCard, 4.5},
-        {"text muted on the top bar", p.textMuted, p.bar, 4.5},
+        {"text on the top bar", p.text, p.topBar, 7.0},
+        {"text muted on the top bar", p.textMuted, p.topBar, 4.5},
+        {"text disabled on the top bar", p.textDisabled, p.topBar, 3.0},
+        {"unsaved, on the top bar", p.dirty, p.topBar, 3.0},
+        {"text muted on Perform's bar", p.textMuted, p.performBar, 4.5},
+        {"text muted on a bar over the picture", p.textMuted, p.bar, 4.5},
+        {"the top bar beside the menus' row", p.topBar, p.ground, 1.15},
+        {"the top bar beside the page", p.topBar, p.panel, 1.1},
         {"words on the open tab", p.onPicked, p.picked, 4.5},
         {"white words on the danger fill", Rgba{255, 255, 255, 255}, p.danger, 4.5},
         {"white words on the agent's fill", p.onPrimary, p.agentFill, 4.5},
@@ -179,10 +189,11 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"focus ring on panel", p.focus, p.panel, 3.0},
     };
     if (p.menuLine.a != 0) { // seen from both sides (the owner chose how strong)
-        r.push_back({"the line under the menus, on the top bar", p.menuLine, p.bar, 2.0});
         r.push_back({"the line under the menus, on the menus' row", p.menuLine, p.ground, 2.0});
+        r.push_back({"the line under the menus, on the top bar", p.menuLine, p.topBar, 1.7});
+        r.push_back({"the line under the top bar, on the page", p.barLine, p.panel, 1.25}); // the page is the darker side
     } else {
-        r.push_back({"the menus' row beside the top bar", p.ground, p.bar, 1.2});
+        r.push_back({"the line under the top bar", p.barLine, p.topBar, 1.4});
     }
     for (const auto& [name, role] : {std::pair{"accent", p.accent}, std::pair{"warning", p.warning},
                                      std::pair{"error", p.error}, std::pair{"success", p.success},

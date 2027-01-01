@@ -354,7 +354,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const Palette& p = palette();
     studio::StudioStore& store = *host.store;
     const float margin = 16.0f;
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.bar);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.topBar);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(margin, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     const bool open = ImGui::BeginViewportSideBar("##studio-project-bar", ImGui::GetMainViewport(), ImGuiDir_Up,

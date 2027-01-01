@@ -42,7 +42,9 @@ struct PaletteTokens {
     Rgba primary, onPrimary; // the fill of the one button that goes on with the work, and the words on it
     // A page (ADR-3453): a section's card on the panel, the thin line round it and between its rows, the empty part of a
     // slider or a meter, a pop-up and the card in it, the tab that is open and the words on it.
-    Rgba bar; // the top bar
+    Rgba bar;        // a bar of buttons over the picture
+    Rgba topBar;     // the bar with the project's name and the pages
+    Rgba performBar; // the bar at the top of Perform, which has no menus over it
     Rgba menuLine; // under the row of menus where it has the top bar's own color; clear where the two colors part them
     Rgba card, line, barLine, track, dialog, dialogCard, picked, onPicked;
     Rgba scroll; // a scroll bar's handle
