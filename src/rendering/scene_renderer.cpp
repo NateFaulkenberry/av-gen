@@ -6235,7 +6235,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         color.loadOp = wgpu::LoadOp::Clear;
         color.storeOp = wgpu::StoreOp::Store;
         const auto& bg = scene.environment.backgroundColor;
-        color.clearValue = {static_cast<double>(bg.r), static_cast<double>(bg.g), static_cast<double>(bg.b), 1.0};
+        // ADR-3461: a flat background flashes too (a drawn sky covers this and adds its own, by direction).
+        const glm::vec3 clear = glm::vec3(bg) + scene.entityFx.lights.skyFlash * 0.2f;
+        color.clearValue = {static_cast<double>(clear.r), static_cast<double>(clear.g), static_cast<double>(clear.b), 1.0};
         wgpu::RenderPassDescriptor pass{};
         pass.label = "background-pass";
         pass.colorAttachmentCount = 1;
