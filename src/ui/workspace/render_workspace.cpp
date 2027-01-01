@@ -6,6 +6,7 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
 #include "ui/kit/page_parts.hpp"
+#include "ui/kit/sized_columns.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/edit/render_edit_logic.hpp"
 #include "ui/kit/widgets.hpp"
@@ -431,9 +432,19 @@ void RenderWorkspace::draw(ImGuiID dockspace) {
             (void)kit::pageNotice("##problem", kit::Tone::Bad, all);
         }
         kit::beginPageBody("##render.cards");
-        static constexpr std::array<float, 4> kShares{1.0f, 1.0f, 1.0f, 1.0f};
+        // The least each part takes: its longest row, as it is drawn.
+        constexpr float kSettings = 400.0f;
+        constexpr float kJobs = 320.0f;
+        constexpr float kFinished = 340.0f;
+        static constexpr std::array<kit::SizedColumn, 2> kTwo{{{1.0f, kSettings}, {1.0f, kSettings}}};
+        static constexpr std::array<kit::SizedColumn, 3> kThree{{{1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kSettings}}};
+        static constexpr std::array<kit::SizedColumn, 4> kFour{{{1.0f, kSettings}, {1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kFinished}}};
+        static constexpr std::array<kit::SizedColumn, 1> kOne{};
         const int columns = kit::columnsFor(ImGui::GetContentRegionAvail().x + 2.0f * kit::metrics().pageMargin);
-        if (kit::beginColumns("##cards", std::span(kShares).first(static_cast<std::size_t>(columns)))) {
+        if (kit::beginSizedColumns("##render.cards", columns == 4   ? std::span<const kit::SizedColumn>(kFour)
+                                                     : columns == 3 ? std::span<const kit::SizedColumn>(kThree)
+                                                     : columns == 2 ? std::span<const kit::SizedColumn>(kTwo)
+                                                                    : std::span<const kit::SizedColumn>(kOne))) {
             const bool four = columns == 4;
             const auto setup = [&] {
                 drawProject(f, four);
@@ -460,7 +471,7 @@ void RenderWorkspace::draw(ImGuiID dockspace) {
             if (columns == 3) {
                 setup();
             }
-            kit::endColumns();
+            kit::endSizedColumns();
         }
         kit::endPageBody();
     }
