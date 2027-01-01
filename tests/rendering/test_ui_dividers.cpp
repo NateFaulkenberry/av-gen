@@ -52,7 +52,7 @@ struct Docked {
                 ImGui::DockBuilderDockWindow("Under", bottom);
                 ImGui::DockBuilderFinish(dock);
             }
-            (void)kit::dockSpace(dock, ImVec2(0.0f, 0.0f));
+            (void)kit::dockSpace(dock, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
             inMenus = ImGui::GetStyleColorVec4(ImGuiCol_Separator);
             ImGui::End();
             for (const char* name : {"Left", "Right", "Under"}) {
