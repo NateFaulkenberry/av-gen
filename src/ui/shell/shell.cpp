@@ -8,6 +8,7 @@
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/shell/command_table.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h>
@@ -323,7 +324,7 @@ void StudioShell::drawMenuBar(ShellHost& host) {
             }
             if (gate.enabled() && !c->help.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 // G-2: an Advanced panel says why it is still one.
-                ImGui::SetTooltip("%s%s%s", c->help.c_str(), c->whyItStays.empty() ? "" : "\nStays in Advanced: ",
+                ui::tooltip("%s%s%s", c->help.c_str(), c->whyItStays.empty() ? "" : "\nStays in Advanced: ",
                                   c->whyItStays.c_str());
             }
             ImGui::PopID();
@@ -441,9 +442,9 @@ void StudioShell::drawProjectBar(ShellHost& host) {
         if (ImGui::IsItemHovered()) {
             const std::string& file = store.session.project.file;
             if (!file.empty()) {
-                ImGui::SetTooltip("%s", file.c_str());
+                ui::tooltip("%s", file.c_str());
             } else if (shown != title) {
-                ImGui::SetTooltip("%s", title.c_str());
+                ui::tooltip("%s", title.c_str());
             }
         }
         if (dirty) {
@@ -451,7 +452,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
             ImGui::SetCursorScreenPos(ImVec2(bar.x + margin + w + 5.0f, top));
             ImGui::Dummy(ImVec2(15.0f, m.barButton));
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Unsaved changes");
+                ui::tooltip("Unsaved changes");
             }
         }
     }
@@ -527,7 +528,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
                 (void)host.commands->invoke(id, host.gates);
             }
             if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !gate.reason.empty()) {
-                ImGui::SetTooltip("%s", gate.reason.c_str());
+                ui::tooltip("%s", gate.reason.c_str());
             }
         }
         ImGui::EndPopup();
@@ -554,7 +555,7 @@ void StudioShell::drawUsageMeter(const UsageMeter& meter) {
     }
     kit::textAt(dl, words, midY, meter.text, meter.tone == AccountTone::Good ? p.textMuted : toneColour(meter.tone));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !meter.tooltip.empty()) {
-        ImGui::SetTooltip("%s", meter.tooltip.c_str());
+        ui::tooltip("%s", meter.tooltip.c_str());
     }
 }
 
@@ -567,7 +568,7 @@ void StudioShell::drawAccountMenu(ShellHost& host) {
     const std::string label = accountButtonLabel(menu);
     const bool clicked = kit::button(label.c_str(), accountButtonLook(menu, ImGui::IsPopupOpen("##account-menu")));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsPopupOpen("##account-menu")) {
-        ImGui::SetTooltip("%s: %s (%s)", menu.what.c_str(), menu.label.c_str(), menu.state.c_str());
+        ui::tooltip("%s: %s (%s)", menu.what.c_str(), menu.label.c_str(), menu.state.c_str());
     }
     if ((clicked || accountMenuWanted_) && !modals_.any()) {
         accountMenuWanted_ = false;
@@ -810,7 +811,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
             ImGui::PopStyleColor();
         }
         if (!it.tip.empty() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", it.tip.c_str());
+            ui::tooltip("%s", it.tip.c_str());
         } else if (!it.tip.empty() && it.forceTip) {
             ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y - 6.0f), ImGuiCond_Always,
                                     ImVec2(0.0f, 1.0f));
@@ -940,7 +941,7 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
             (void)store.setWorkspace(WorkspaceId::Advanced);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save "
+            ui::tooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save "
                               "it as a project.");
         }
     }
@@ -1233,7 +1234,7 @@ void StudioShell::drawPalette(ShellHost& host) {
         ImGui::EndDisabled();
         kit::gateTooltip(item.gate);
         if (!item.whyItStays.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-            ImGui::SetTooltip("Stays in Advanced: %s", item.whyItStays.c_str()); // G-2
+            ui::tooltip("Stays in Advanced: %s", item.whyItStays.c_str()); // G-2
         }
         const std::string right = !item.keys.empty() ? item.keys : item.detail;
         if (!right.empty()) {

@@ -411,7 +411,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
                 // What the source is, in words, for a route whose name alone does not say it.
                 const auto id = bus.find(route.source);
                 const std::string label = id && !bus.info(*id).label.empty() ? route.source + ": " + bus.info(*id).label : route.source;
-                ImGui::SetTooltip("%s\n%s", label.c_str(), route.target.c_str());
+                ui::tooltip("%s\n%s", label.c_str(), route.target.c_str());
             }
 
             const auto drawAmount = [&](float w) {

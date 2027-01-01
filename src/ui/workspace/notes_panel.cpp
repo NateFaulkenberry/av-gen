@@ -9,6 +9,7 @@
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
 
@@ -435,7 +436,7 @@ bool NotesController::drawField(Surface surface, const ViewRect& bounds, ScreenP
         kit::caption(status);
         ImGui::PopTextWrapPos();
         if (!f.pickWhy.empty() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", f.pickWhy.c_str());
+            ui::tooltip("%s", f.pickWhy.c_str());
         }
     }
     ImGui::End();
@@ -492,7 +493,7 @@ void NotesController::drawListField() {
         active = active || ImGui::IsItemActive();
         deactivated = deactivated || ImGui::IsItemDeactivated();
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", tip);
+            ui::tooltip("%s", tip);
         }
         return changed;
     };
@@ -776,7 +777,7 @@ void NotesController::drawRow(const Note& n, float width) {
                 editFocus_ = true;
                 copyText(editText_, n.text);
             }
-            ImGui::SetTooltip("Double-click to edit the words");
+            ui::tooltip("Double-click to edit the words");
         }
     }
     if (!editing) {
@@ -799,7 +800,7 @@ void NotesController::drawRow(const Note& n, float width) {
             } else if (link == NodeLink::Removed) {
                 tip += fmt::format("\n\"{}\" is no longer in the scene. The note keeps its place and its words.", n.node);
             }
-            ImGui::SetTooltip("%s", tip.c_str());
+            ui::tooltip("%s", tip.c_str());
         }
     }
     std::function<void()> pressed;

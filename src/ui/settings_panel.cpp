@@ -14,6 +14,7 @@
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/settings_parts.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <fmt/format.h>
@@ -92,7 +93,7 @@ void say(std::string_view text, ImU32 colour, float width) {
     IMGUI_TEST_ENGINE_ITEM_INFO(id, whole.c_str(), g.LastItemData.StatusFlags);
     kit::textAt(ImGui::GetWindowDrawList(), at.x, at.y + h * 0.5f, shown, ImGui::GetColorU32(colour != 0 ? colour : palette().text));
     if (shown != whole && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", whole.c_str());
+        ui::tooltip("%s", whole.c_str());
     }
 }
 

@@ -8,6 +8,7 @@
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/tree_state.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -86,7 +87,7 @@ std::optional<std::string> ParamPicker::tree(app::Engine& engine, const std::str
                 std::string value = p == nullptr ? std::string{} : kit::formatRowValues({p->baseComponent(0)});
                 const std::string said = note ? note(line.row.path) : std::string{};
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s%s%s", line.row.path.c_str(), said.empty() ? "" : "\nOnly in ", said.c_str());
+                    ui::tooltip("%s%s%s", line.row.path.c_str(), said.empty() ? "" : "\nOnly in ", said.c_str());
                 }
                 if (!said.empty()) {
                     value = said + "   " + value;
@@ -114,7 +115,7 @@ bool ParamPicker::field(const char* id, app::Engine& engine, std::string& path, 
     ImGui::PopStyleColor();
     if (!opened) {
         if (!path.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-            ImGui::SetTooltip("%s", path.c_str());
+            ui::tooltip("%s", path.c_str());
         }
         return false;
     }

@@ -8,6 +8,7 @@
 #include "ui/theme.hpp"
 #include "app/engine.hpp"
 #include "core/log.hpp"
+#include "ui/style.hpp"
 
 #include <SDL3/SDL_filesystem.h>
 #include <fmt/format.h>
@@ -95,7 +96,7 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
     kit::fitText(none ? std::string("No asset library found") : fmt::format("{} asset{}, {}", libraryCount_, plural(libraryCount_), libraryLabel_),
                  none ? palette().warning : palette().textMuted);
     if (!none && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("%s", libraryPath_.string().c_str());
+        ui::tooltip("%s", libraryPath_.string().c_str());
     }
     if (!status_.empty()) {
         kit::cardNote(failed_ ? kit::Tone::Bad : kit::Tone::Good, status_);

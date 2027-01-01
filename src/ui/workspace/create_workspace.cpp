@@ -175,7 +175,7 @@ bool fieldButton(const char* label, const session::Gate& gate, ImVec2 size, bool
     if (!on) {
         kit::gateTooltip(gate);
     } else if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tooltip);
+        ui::tooltip("%s", tooltip);
     }
     return pressed && on;
 }
@@ -298,7 +298,7 @@ void rowHead(const char* mark, ImU32 colour, std::string_view who, const std::st
     const ImVec2 corner(at.x + width - w, at.y);
     kit::textAt(dl, corner.x, midY, when, p.textMuted);
     if (!exact.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(corner, ImVec2(at.x + width, at.y + h))) {
-        ImGui::SetTooltip("%s", exact.c_str());
+        ui::tooltip("%s", exact.c_str());
     }
 }
 
@@ -325,7 +325,7 @@ void stepRow(const char* mark, ImU32 colour, bool running, std::string_view titl
         kit::textAt(dl, at.x + kMarkRoom + used, midY, on, p.textMuted);
     }
     if ((what.size() != title.size() || on.size() != detail.size()) && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s%s%s", std::string(title).c_str(), detail.empty() ? "" : "\n", std::string(detail).c_str());
+        ui::tooltip("%s%s%s", std::string(title).c_str(), detail.empty() ? "" : "\n", std::string(detail).c_str());
     }
 }
 
@@ -910,7 +910,7 @@ void CreateWorkspace::drawAttachments(ImVec2 at, const std::vector<Pill>& pills)
         ImGui::SetCursorScreenPos(min);
         ImGui::InvisibleButton("attached", ImVec2(pill.width - kPillRemove, kPillHeight));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", a.relative.empty() ? a.name.c_str() : a.relative.c_str());
+            ui::tooltip("%s", a.relative.empty() ? a.name.c_str() : a.relative.c_str());
         }
         ImGui::GetWindowDrawList()->AddText(
             ImVec2(min.x + kPillLead, min.y + (kPillHeight - ImGui::GetTextLineHeight()) * 0.5f), p.text, pill.text.c_str());
@@ -1851,7 +1851,7 @@ void CreateWorkspace::drawRow(const ThreadRow& row, float width) {
             dl->AddLine(ImVec2(x, midY), ImVec2(at.x + width, midY), hovered ? p.borderStrong : p.line);
         }
         if (hovered) {
-            ImGui::SetTooltip("Iteration %d: show its steps and what it changed", row.n);
+            ui::tooltip("Iteration %d: show its steps and what it changed", row.n);
         }
         break;
     }
@@ -2049,7 +2049,7 @@ void CreateWorkspace::drawDelegationRow(const ThreadRow& row, float width) {
     kit::textAt(dl, summaryX, midY, summary, p.textMuted);
     kit::textAt(dl, x, midY, kit::ellipsize(d.description, std::max(1.0f, summaryX - x - 12.0f), textWidth), p.text);
     if (hovered && (summary.size() != d.summary.size() || textWidth(d.description) > summaryX - x - 12.0f)) {
-        ImGui::SetTooltip("%s\n%s", d.description.c_str(), d.summary.c_str());
+        ui::tooltip("%s\n%s", d.description.c_str(), d.summary.c_str());
     }
     ImGui::SetCursorScreenPos(ImVec2(detailsX, midY - detailsSize.y * 0.5f));
     if (kit::button("Details", details)) {
@@ -2538,7 +2538,7 @@ void CreateWorkspace::drawComposerLine(const ComposerFacts& facts) {
     ImGui::TextUnformatted(shown.c_str());
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered() && (!whole.empty() || shown != line)) {
-        ImGui::SetTooltip("%s", whole.empty() ? line.c_str() : whole.c_str());
+        ui::tooltip("%s", whole.empty() ? line.c_str() : whole.c_str());
     }
 }
 
@@ -2563,7 +2563,7 @@ void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
         model_.append(model_.review().setEnabled(on, app::journalTime(std::chrono::system_clock::now())));
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
+        ui::tooltip("Render a few fixed moments after each iteration, so iterations compare like for like.");
     }
     const Iteration* newest = model_.log().newestWork();
     const bool canRender = project && newest != nullptr && newest->outcome && newest->outcome->state == "completed" &&
@@ -2581,7 +2581,7 @@ void CreateWorkspace::drawResultsMenu(const std::string& whyNoReview) {
         notes_.beginTimeNote();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
+        ui::tooltip("A note on a moment of the timeline, at the playhead: type, then Enter.");
     }
     {
         // ADR-3271: the drawings on the picture shown (as the viewer's menu has it).

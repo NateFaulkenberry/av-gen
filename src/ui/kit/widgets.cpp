@@ -4,6 +4,7 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h> // the item info the on-screen tests read
@@ -93,7 +94,7 @@ bool chip(const char* id, std::string_view text, ImU32 fill, ImU32 textColour, c
     }
     dl->AddText(ImVec2(at.x + pad.x + lead, y + (box.y - size.y) * 0.5f), textColour, text.data(), text.data() + text.size());
     if (tip != nullptr && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tip);
+        ui::tooltip("%s", tip);
     }
     ImGui::PopID();
     return clicked;
@@ -109,9 +110,9 @@ void gateTooltip(const session::Gate& gate) {
         return;
     }
     if (gate.retry.empty()) {
-        ImGui::SetTooltip("%s", gate.reason.c_str());
+        ui::tooltip("%s", gate.reason.c_str());
     } else {
-        ImGui::SetTooltip("%s\n%s", gate.reason.c_str(), gate.retry.c_str());
+        ui::tooltip("%s\n%s", gate.reason.c_str(), gate.retry.c_str());
     }
 }
 
@@ -159,7 +160,7 @@ bool markButton(const char* id, const char* tooltip, const session::Gate& gate, 
     if (!gate.enabled() && !gate.reason.empty()) {
         gateTooltip(gate);
     } else if (tooltip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", tooltip);
+        ui::tooltip("%s", tooltip);
     }
     return pressed && gate.enabled();
 }
@@ -335,9 +336,9 @@ int segmented(const char* id, const Segment* segments, int count, int selected, 
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             if (!s.enabled && s.reason != nullptr) {
-                ImGui::SetTooltip("%s", s.reason);
+                ui::tooltip("%s", s.reason);
             } else if (s.tooltip != nullptr) {
-                ImGui::SetTooltip("%s", s.tooltip);
+                ui::tooltip("%s", s.tooltip);
             }
         }
         end = ImVec2(at.x + size.x, at.y + size.y);

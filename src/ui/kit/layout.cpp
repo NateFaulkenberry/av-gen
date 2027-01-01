@@ -5,6 +5,7 @@
 #include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h>
@@ -110,7 +111,7 @@ bool layoutRow(std::string_view text, float controlWidth, float column, float mi
             ImGui::PopStyleColor();
         }
         if (l.labelClipped && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%.*s", static_cast<int>(text.size()), text.data());
+            ui::tooltip("%.*s", static_cast<int>(text.size()), text.data());
         }
     }
     if (l.stacked) {
@@ -189,7 +190,7 @@ void fitText(std::string_view text, ImU32 colour) {
         ImGui::PopStyleColor();
     }
     if (shown.size() != text.size() && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%.*s", static_cast<int>(text.size()), text.data());
+        ui::tooltip("%.*s", static_cast<int>(text.size()), text.data());
     }
 }
 

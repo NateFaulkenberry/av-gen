@@ -6,6 +6,7 @@
 #include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
 #include "ui/workspace/notes_overlay.hpp"
@@ -192,7 +193,7 @@ void ResultViewer::picker(const char* id, char role, const std::vector<ResultGro
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", isA ? "The result shown as A. Clicking a result below also shows it as A."
+        ui::tooltip("%s", isA ? "The result shown as A. Clicking a result below also shows it as A."
                                     : "The result compared against A. Shift-clicking a result below also picks it.");
     }
 }
@@ -833,7 +834,7 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
     }
     dl.AddCircleFilled(ImVec2(tx, cy), ImGui::IsItemActive() ? 7.0f : 6.0f, p.text);
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-        ImGui::SetTooltip("Drag to scrub through the clip");
+        ui::tooltip("Drag to scrub through the clip");
     }
     ImGui::SameLine(0.0f, 14.0f);
     {
@@ -843,7 +844,7 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
         kit::textAt(&dl, where.x, cy, label, ready ? p.text : p.textMuted);
     }
     if (ready && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Frame %llu of %llu", static_cast<unsigned long long>(pl.frame() + 1), static_cast<unsigned long long>(pl.frames()));
+        ui::tooltip("Frame %llu of %llu", static_cast<unsigned long long>(pl.frame() + 1), static_cast<unsigned long long>(pl.frames()));
     }
     if (timeNote) {
         // A note on the moment under the playhead, in the row that shows it.

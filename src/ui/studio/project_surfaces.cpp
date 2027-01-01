@@ -10,6 +10,7 @@
 #include "ui/studio/project_assets.hpp"
 #include "ui/studio/overview_model.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -149,7 +150,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
             (void)c.openRecent(m.continueCard->file);
         }
         if (!m.continueCard->lastOpened.empty() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Last opened %s", m.continueCard->lastOpened.c_str());
+            ui::tooltip("Last opened %s", m.continueCard->lastOpened.c_str());
         }
     }
     ImGui::SameLine();
@@ -157,7 +158,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
         host.continueWithoutProject();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it as "
+        ui::tooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it as "
                           "a project.");
     }
     if (m.firstRun) {
@@ -218,7 +219,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
             ImGui::EndDisabled();
             kit::gateTooltip(gateOf(state.open));
             if (state.open.enabled && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", r.file.string().c_str());
+                ui::tooltip("%s", r.file.string().c_str());
             }
             const ImVec2 after = ImGui::GetCursorPos();
             ImGui::SetCursorPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
@@ -283,7 +284,7 @@ void locationRow(ProjectController& c, fs::path& location, const SurfaceHost& ho
     ImGui::InputTextWithHint("##location", "Choose a folder for the project", shown.data(), shown.size() + 1,
                              ImGuiInputTextFlags_ReadOnly);
     if (!location.empty() && ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", location.string().c_str());
+        ui::tooltip("%s", location.string().c_str());
     }
     ImGui::SameLine();
     if (kit::button("Choose...##location", look) && host.pickFolder) {
@@ -354,7 +355,7 @@ void drawAudioList(SurfaceState& ui, const SurfaceHost& host) {
             ImGui::TextUnformatted(kit::ellipsize(name, std::max(40.0f, room), textWidth).c_str());
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", ui.audio[i].c_str());
+            ui::tooltip("%s", ui.audio[i].c_str());
         }
         if (several) {
             kit::sameLineRight(ImGui::CalcTextSize(role).x, markX + ImGui::GetStyle().ItemSpacing.x);
@@ -1067,7 +1068,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", tip.c_str());
+            ui::tooltip("%s", tip.c_str());
         }
         for (const ElsewhereRow& row : m.elsewhere) {
             ImGui::BulletText("%s", row.text.c_str());
@@ -1082,7 +1083,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("%s", tip.c_str());
+                ui::tooltip("%s", tip.c_str());
             }
             ImGui::PopID();
         }
@@ -1107,7 +1108,7 @@ void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, co
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !fix.detail.empty()) {
-                ImGui::SetTooltip("%s", fix.detail.c_str());
+                ui::tooltip("%s", fix.detail.c_str());
             }
             ImGui::PopID();
         }

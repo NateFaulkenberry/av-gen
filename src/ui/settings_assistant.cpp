@@ -15,6 +15,7 @@
 #include "ui/kit/widgets.hpp"
 #include "ui/settings_parts.hpp"
 #include "ui/shell/account_menu_logic.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <fmt/format.h>
@@ -229,7 +230,7 @@ void SettingsPanel::accountRow(const cl::AccountRecord& a, bool first) {
         ask_.choose = a.id;
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("Use %s", a.label.c_str());
+        ui::tooltip("Use %s", a.label.c_str());
     }
     if (claudeRenameId_ == a.id) {
         room(claudeRenameLabel_, 64);
@@ -533,7 +534,7 @@ void SettingsPanel::drawAgents() {
                 changed();
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("%s", tip);
+                ui::tooltip("%s", tip);
             }
             ImGui::TableNextColumn();
             agentCombos(a, -1.0f, -1.0f, true);

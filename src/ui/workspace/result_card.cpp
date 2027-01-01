@@ -6,6 +6,7 @@
 #include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
 #include "ui/workspace/notes_panel.hpp"
@@ -199,7 +200,7 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         tip += (card.kind == ResultKind::Still && card.present) || playable
                    ? "\nClick shows it as A, Shift-click compares it as B."
                    : "\nA sequence of frames: its folder is on disk; it does not play in the viewer.";
-        ImGui::SetTooltip("%s", tip.c_str());
+        ui::tooltip("%s", tip.c_str());
     }
 }
 

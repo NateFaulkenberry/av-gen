@@ -2,6 +2,7 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/page.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
 
@@ -125,7 +126,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
     }
     if (!out.hovered.empty()) {
         if (const Note* n = model.find(out.hovered)) {
-            ImGui::SetTooltip("%d  %s\n%s  %s  %s", model.numberOf(n->id), n->text.c_str(), kindLabel(n->kind),
+            ui::tooltip("%d  %s\n%s  %s  %s", model.numberOf(n->id), n->text.c_str(), kindLabel(n->kind),
                               nodeLabel(*n, o.nodeExists).c_str(), momentLabel(*n).c_str());
         }
     }
