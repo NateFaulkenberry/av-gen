@@ -1927,6 +1927,18 @@ in_terminal() { # words for install.sh, run in a Terminal window of the person's
     chmod 700 "$f"
     open -a Terminal "$f" || tell "AV Gen is installed. The rest could not be started by itself: open Terminal, type avgen $2 and press Return."
 }
+# The one-time preparation (ADR-3454), so the first start is quick. macOS checks an app the first time it runs, and kills a
+# background one whose starter (this installer's script) has gone meanwhile: so wait until it has said its first line,
+# for 20 s at most. Whatever happens to it, the installation goes on; the first start then does the work.
+prepare_first_start() {
+    local log="$ST/prepare.log" i=0 pid
+    [ $REHEARSE = 0 ] || return 0
+    rm -f "$log"
+    nohup "$BIN" --prepare > "$log" 2>&1 < /dev/null &
+    pid=$!
+    while [ $i -lt 200 ] && [ ! -s "$log" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+    return 0
+}
 from_package() { # app | everything | add | claude | gemini | both | blackhole
     local said=""
     [ $AGREED = 1 ] && said=" agreed"
@@ -1941,7 +1953,8 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
             rm -f "$ST/going"
             make_command
             # Last, and only a help: macOS may guard Documents, and the installation does not depend on it.
-            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true ;;
+            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true
+            prepare_first_start ;;
         everything)
             SETUP=everything
             keep_setup

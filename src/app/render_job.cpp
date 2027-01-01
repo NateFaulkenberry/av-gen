@@ -2675,7 +2675,7 @@ void RenderJob::cancel() {
 
 std::string RenderJob::startPhase() const {
     if (stage_ == StartStage::Prime) {
-        return "compiling this render's shaders";
+        return "loading";
     }
     return replay_.started() && !started_ ? replay_.describe(settings_.startSeconds) : std::string{};
 }

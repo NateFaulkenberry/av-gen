@@ -5,6 +5,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <filesystem>
 #include <string_view>
 
 namespace avgen::log {
@@ -15,6 +16,11 @@ enum class Level { Trace, Debug, Info, Warn, Error, Off };
 void init(Level level = Level::Info);
 
 void setLevel(Level level);
+
+// ADR-3454: also write the log to this file (emptied first), until stopFile(). For a start that fails with no terminal
+// to read. Call before other threads log.
+void startFile(const std::filesystem::path& file);
+void stopFile();
 
 template <typename... Args>
 inline void trace(spdlog::format_string_t<Args...> fmt, Args&&... args) {

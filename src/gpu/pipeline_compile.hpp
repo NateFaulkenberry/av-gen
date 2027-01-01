@@ -6,7 +6,7 @@
 // ADR-1561), and the editor creates about 130 of them at startup. Two things follow:
 //   * Every pipeline, including the ones created through the synchronous `gpu::createRenderPipeline` and
 //     `gpu::createComputePipeline`, is compiled with Dawn's async creation, and the waiting thread calls the wait hook
-//     about every 30 ms. The editor's hook pumps the window and draws a "Compiling shaders" screen, so a cold launch
+//     about every 30 ms. The editor's hook pumps the window and moves the splash's bar (ADR-3454), so a cold launch
 //     is a progress screen, not a blank window the system marks as not responding. What the caller gets back is the
 //     same pipeline it always got; a creation that fails is retried synchronously, so its error object and its error
 //     scope are what they were.

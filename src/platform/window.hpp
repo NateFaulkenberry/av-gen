@@ -42,6 +42,9 @@ struct WindowDesc {
     // already configured its surface at the first size and has to do it twice.
     bool maximised = false;
     bool borderless = false;
+    // ADR-3454: there but not to be seen and letting clicks through, until reveal(): a start draws its first frames in
+    // it while the splash is up. Not hidden, so it has its real size and gets drawables.
+    bool concealed = false;
     std::optional<int> x;        // position in points (global desktop space); unset = centred on the display
     std::optional<int> y;
     bool alwaysOnTop = false;
@@ -76,6 +79,10 @@ class Window {
 public:
     static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
     ~Window();
+    // ADR-3454: brings the video system up before any window, for the splash. It stays up until the program ends.
+    static bool startVideo();
+    // Shows a window that was made `concealed`.
+    void reveal();
     // Takes the window off the screen; it is still there until destroyed.
     void hide();
     Window(const Window&) = delete;
