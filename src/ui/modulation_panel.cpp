@@ -1,6 +1,7 @@
 // The Modulation panel (ControlPanel's): what moves the values, and where else control and pictures go. One switch, and a
 // page for each: routes, sources, presets, shaders, the scene's objects, the keyed timeline, OSC and MIDI, outputs.
 
+#include "ui/warning_words.hpp"
 #include "ui/control_panel.hpp"
 
 #include "app/engine.hpp"
@@ -50,28 +51,6 @@ bool pickRow(const char* label, int* value, const char* const (&names)[N], const
     const bool changed = kit::combo((std::string("##") + label).c_str(), value, names, static_cast<int>(N));
     kit::rowTip(tip);
     return changed;
-}
-
-// A parameter's path in words, short enough for a row: "crane-a, position". The whole path is its tooltip.
-std::string inWords(std::string_view path) {
-    std::vector<std::string_view> parts;
-    for (std::size_t from = 0; from <= path.size();) {
-        const std::size_t slash = std::min(path.find('/', from), path.size());
-        parts.push_back(path.substr(from, slash - from));
-        from = slash + 1;
-    }
-    if (parts.size() < 2) {
-        return std::string(path);
-    }
-    std::string leaf = kit::readableLabel(std::string(parts.back()), std::string(path));
-    std::string out;
-    for (std::size_t i = parts.size() > 2 ? 1 : 0; i + 1 < parts.size(); ++i) {
-        out += (out.empty() ? "" : ", ") + std::string(parts[i]);
-    }
-    if (leaf.size() > 1 && leaf[0] >= 'A' && leaf[0] <= 'Z' && (leaf[1] < 'A' || leaf[1] > 'Z')) {
-        leaf[0] = static_cast<char>(leaf[0] - 'A' + 'a');
-    }
-    return out + ", " + leaf;
 }
 
 std::string clock(double seconds) {
@@ -406,7 +385,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             if (note.show) { // ADR-924: the plan's reason on hover
                 said(note.text, palette().textMuted, note.tooltip);
             }
-            kit::textAt(dl, x, midY, kit::ellipsize(inWords(route.target), std::max(20.0f, wordsEnd - x), measure), ink);
+            kit::textAt(dl, x, midY, kit::ellipsize(pathInWords(route.target), std::max(20.0f, wordsEnd - x), measure), ink);
             if (hovered && ImGui::GetIO().MousePos.x < wordsEnd) {
                 // What the source is, in words, for a route whose name alone does not say it.
                 const auto id = bus.find(route.source);
@@ -955,7 +934,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
         if (track.param == nullptr) {
             state = {.text = "Not in this project", .tone = kit::Tone::Warning, .tooltip = track.target};
         }
-        if (kit::beginCard({.id = "track", .title = inWords(track.target), .state = state, .startsOpen = false})) {
+        if (kit::beginCard({.id = "track", .title = pathInWords(track.target), .state = state, .startsOpen = false})) {
             kit::checkRow("On", &track.enabled);
             int mode = static_cast<int>(track.mode);
             if (pickRow("Does", &mode, modes)) {
@@ -1256,7 +1235,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                 ImGui::PushID(static_cast<int>(i));
                 const kit::RowMark remove{.id = "Remove", .glyph = kit::icon::kTrash, .tooltip = "Remove"};
                 bool removed = false;
-                const std::string moves = b.target.parameter.empty() ? b.target.signal : inWords(b.target.parameter);
+                const std::string moves = b.target.parameter.empty() ? b.target.signal : pathInWords(b.target.parameter);
                 if (kit::cardPart("control", b.address.empty() ? "No address" : b.address, {.text = moves, .tooltip = b.target.parameter}, false, &remove, &removed)) {
                     char addr[128];
                     std::snprintf(addr, sizeof(addr), "%s", b.address.c_str());

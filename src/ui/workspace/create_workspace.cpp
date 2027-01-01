@@ -2184,41 +2184,27 @@ void CreateWorkspace::drawHeldCard(const ThreadRow& row, float width) {
 // ---- the composer ------------------------------------------------------------------------------------------------
 
 void CreateWorkspace::drawNotConfigured(bool compact) {
-    const std::string reason = plane == nullptr ? std::string("This build has no assistant.")
-                                                : plane->unconfiguredReason();
-    if (compact) {
-        ImGui::AlignTextToFramePadding(); // R1: the text sits on the Open Settings button's baseline
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::TextUnformatted(kit::icon::kAgent);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::TextUnformatted("Sign in to a Claude account to send messages.");
-        if (plane != nullptr) {
-            ImGui::SameLine();
-            if (kit::button("Open Settings", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page}) && openSettings) {
-                openSettings();
-            }
-        }
-        if (!reason.empty()) {
-            muted(reason, true);
-        }
+    // What is missing is said once, in the page's header; the way to put it right is in the box at the bottom.
+    if (!compact) {
+        kit::emptyState(kit::icon::kAgent, plane == nullptr ? "This build has no assistant" : "Sign in to Claude",
+                        plane == nullptr ? "You can edit by hand in Inspect and Advanced."
+                                         : "Create runs on your own Claude account, and nothing is sent until you sign in. You can "
+                                           "still edit by hand in Inspect and Advanced.");
         return;
     }
-    kit::emptyState(kit::icon::kAgent, "Sign in to Claude",
-                    "Create sends your messages to an orchestrator that changes the project for you, one iteration "
-                    "at a time. It runs Claude Code on your own Claude account: sign in under Settings > Assistant; "
-                    "nothing is sent until you do. You can still edit by hand in Inspect and Advanced.");
-    const float w = 200.0f;
-    ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - w) * 0.5f));
-    if (plane != nullptr) {
-        if (kit::button("Open Settings", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page, .width = w}) && openSettings) {
-            openSettings();
-        }
+    ImGui::AlignTextToFramePadding(); // R1: the text sits on the Open Settings button's baseline
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+    ImGui::TextUnformatted(kit::icon::kAgent);
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (plane == nullptr) {
+        ImGui::TextUnformatted("This build has no assistant.");
+        return;
     }
-    if (!reason.empty()) {
-        const float rw = std::min(ImGui::CalcTextSize(reason.c_str()).x, ImGui::GetContentRegionAvail().x);
-        ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - rw) * 0.5f));
-        muted(reason, true);
+    ImGui::TextUnformatted("Sign in to a Claude account to send messages.");
+    ImGui::SameLine();
+    if (kit::button("Open Settings", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page}) && openSettings) {
+        openSettings();
     }
 }
 

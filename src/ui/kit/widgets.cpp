@@ -214,7 +214,7 @@ void emptyState(const char* glyph, std::string_view title, std::string_view body
     const float wrap = std::min(avail.x - 32.0f, kEmptyStateWidth);
     const ImVec2 titleSize = ImGui::CalcTextSize(title.data(), title.data() + title.size());
     const ImVec2 bodySize = ImGui::CalcTextSize(body.data(), body.data() + body.size(), false, wrap);
-    const float total = titleSize.y * 2.0f + bodySize.y + 24.0f;
+    const float total = titleSize.y * 2.0f + bodySize.y + 34.0f;
     const ImVec2 start = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(start.x + std::max(0.0f, (avail.x - wrap) * 0.5f),
                                start.y + std::max(0.0f, (avail.y - total) * 0.45f)));
@@ -225,13 +225,13 @@ void emptyState(const char* glyph, std::string_view title, std::string_view body
         ImGui::TextUnformatted(glyph);
         ImGui::PopFont();
         ImGui::PopStyleColor();
-        ImGui::SetCursorPosX(left);
+        ImGui::SetCursorPos(ImVec2(left, ImGui::GetCursorPosY() + 8.0f));
     }
     {
         StrongScope strong;
         ImGui::TextUnformatted(title.data(), title.data() + title.size());
     }
-    ImGui::SetCursorPosX(left);
+    ImGui::SetCursorPos(ImVec2(left, ImGui::GetCursorPosY() + 2.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, p.textMuted);
     ImGui::PushTextWrapPos(left + wrap);
     ImGui::TextUnformatted(body.data(), body.data() + body.size());

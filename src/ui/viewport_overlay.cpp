@@ -1,5 +1,7 @@
 #include "ui/viewport_overlay.hpp"
 
+#include "ui/kit/kit_logic.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/ui_logic.hpp"
@@ -681,44 +683,43 @@ void drawViewportHud(const WorldEditor& editor, const CanvasRect& canvas) {
     }
     const bool placing = editor.mode == EditorMode::Place;
     const BrushPreview& preview = editor.preview();
-    // Red when the next click would do nothing, green when it would place, neutral when selecting.
-    // The colour of the panel is the fastest thing in the frame to read, and "can I click here" is
-    // the question being asked every second.
-    ImU32 accent = IM_COL32(150, 160, 175, 255);
-    if (placing) {
-        accent = preview.placeable() ? IM_COL32(120, 225, 160, 255) : IM_COL32(240, 110, 100, 255);
-    }
-
-    const std::string title =
-        placing ? std::string("PLACE  ") + app::placementModeName(editor.brush.mode) : std::string("SELECT");
     const std::string& detail = editor.status();
+    if (!placing && detail.empty()) {
+        return; // nothing is selected: nothing to say
+    }
+    // One dark chip in the corner, as the view's own controls are: the tool, then what the next click does or what is
+    // selected. While placing, the tool's name is red when the next click would do nothing and green when it would place.
+    const OverPicture dark;
+    const Palette& p = palette();
+    const kit::Metrics& m = kit::metrics();
+    const auto wide = [](std::string_view s) { return ImGui::CalcTextSize(s.data(), s.data() + s.size()).x; };
+    const auto chip = [&](float top, const std::string& name, ImU32 nameInk, const std::string& words) {
+        const float pad = 10.0f;
+        const float nameWide = name.empty() ? 0.0f : wide(name) + 12.0f;
+        const std::string shown = kit::ellipsize(words, std::max(40.0f, canvas.width - 24.0f - 2.0f * pad - nameWide), wide);
+        const ImVec2 lo(canvas.x + 12.0f, top);
+        const ImVec2 hi(lo.x + 2.0f * pad + nameWide + wide(shown), top + kit::overHeight());
+        list->AddRectFilled(lo, hi, ImGui::GetColorU32(p.bar), m.radiusBar);
+        const float midY = (lo.y + hi.y) * 0.5f;
+        if (!name.empty()) {
+            kit::textAt(list, lo.x + pad, midY, name, nameInk);
+        }
+        kit::textAt(list, lo.x + pad + nameWide, midY, shown, p.text);
+        return hi.y;
+    };
+    std::string tool = placing ? app::placementModeName(editor.brush.mode) : "";
+    if (!tool.empty() && tool[0] >= 'a' && tool[0] <= 'z') {
+        tool[0] = static_cast<char>(tool[0] - 'a' + 'A');
+    }
+    const float under = chip(canvas.y + 12.0f, tool, preview.placeable() ? p.success : p.error, detail);
 
-    const ImVec2 titleSize = ImGui::CalcTextSize(title.c_str());
-    const ImVec2 detailSize = ImGui::CalcTextSize(detail.c_str());
-    const float width = std::max(titleSize.x, detailSize.x) + 20.0f;
-    const float height = titleSize.y + detailSize.y + 14.0f;
-    const ImVec2 lo(canvas.x + 12.0f, canvas.y + 12.0f);
-    const ImVec2 hi(lo.x + width, lo.y + height);
-    list->AddRectFilled(lo, hi, IM_COL32(14, 16, 20, 190), 4.0f);
-    list->AddRect(lo, hi, accent, 4.0f, 0, 1.5f);
-    list->AddText(ImVec2(lo.x + 10.0f, lo.y + 5.0f), accent, title.c_str());
-    list->AddText(ImVec2(lo.x + 10.0f, lo.y + 7.0f + titleSize.y), IM_COL32(225, 228, 232, 255),
-                  detail.c_str());
-
-    // The terrain facts, under the panel, while a brush is live: the four numbers §22 asks the
-    // preview to communicate, as numbers rather than as a colour.
+    // The ground under the brush, as numbers, while there is ground there.
     if (placing && preview.ground.valid) {
         char line[192];
-        std::snprintf(line, sizeof(line), "ground %.1f m   slope %.0f deg%s%s",
-                      static_cast<double>(preview.ground.position.y),
-                      static_cast<double>(preview.ground.slopeDegrees),
-                      preview.ground.submerged ? "   WATER" : "",
-                      preview.ground.insideWorld ? "" : "   OUTSIDE WORLD");
-        const ImVec2 size = ImGui::CalcTextSize(line);
-        const ImVec2 flo(lo.x, hi.y + 4.0f);
-        const ImVec2 fhi(flo.x + size.x + 20.0f, flo.y + size.y + 8.0f);
-        list->AddRectFilled(flo, fhi, IM_COL32(14, 16, 20, 165), 4.0f);
-        list->AddText(ImVec2(flo.x + 10.0f, flo.y + 4.0f), IM_COL32(190, 198, 208, 255), line);
+        std::snprintf(line, sizeof(line), "Ground %.1f m, slope %.0f deg%s%s", static_cast<double>(preview.ground.position.y),
+                      static_cast<double>(preview.ground.slopeDegrees), preview.ground.submerged ? ", under water" : "",
+                      preview.ground.insideWorld ? "" : ", outside the world");
+        (void)chip(under + 4.0f, "", 0, line);
     }
 }
 

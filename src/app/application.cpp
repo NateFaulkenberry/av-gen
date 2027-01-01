@@ -2,6 +2,7 @@
 #include "app/song_providers.hpp"
 #include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/warning_words.hpp"
 #include "ui/midi_input_setting.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
@@ -7369,8 +7370,10 @@ void Application::rememberProject(const std::filesystem::path& path) {
             panel_->setStatus("The project's scene did not load (what is showing is not it): " +
                               engine_->projectSceneError());
         } else if (!engine_->projectWarnings().empty()) {
-            panel_->setStatus(std::to_string(engine_->projectWarnings().size()) + " project warning(s): " +
-                              engine_->projectWarnings().front());
+            const std::vector<std::string>& all = engine_->projectWarnings();
+            const auto said = ui::warningWords(all.front());
+            panel_->setStatus((all.size() > 1 ? std::to_string(all.size()) + " things need attention. " : std::string()) +
+                              (said ? said->title + ": " + said->under : all.front()));
         }
     }
     refreshWindowTitle();

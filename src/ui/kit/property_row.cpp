@@ -170,7 +170,7 @@ void valueControl(const RowFacts& facts, const RowView& view, PropertyRowEnv& en
             shownName = value == current ? name : shownName;
         }
         ImGui::SetNextItemWidth(width);
-        if (!ImGui::BeginCombo("##v", shownName.c_str())) {
+        if (!beginCombo("##v", shownName)) {
             return;
         }
         for (const auto& [value, name] : choices) {

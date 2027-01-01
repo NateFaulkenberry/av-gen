@@ -1045,7 +1045,7 @@ HeaderState headerFor(const HeaderFacts& f) {
     HeaderState h;
     if (!f.hasPlane) {
         h.chip = "No assistant";
-        h.activity = "This build has no assistant. Edit and Advanced still work by hand.";
+        h.activity = "This build has no assistant. Inspect and Advanced still work by hand.";
         return h;
     }
     if (!f.configured) {
@@ -1053,6 +1053,9 @@ HeaderState headerFor(const HeaderFacts& f) {
         h.role = ChipRole::Warning;
         h.activity = f.unconfiguredReason.empty() ? std::string("The assistant is not set up yet.")
                                                   : firstLine(f.unconfiguredReason);
+        if (h.activity[0] >= 'a' && h.activity[0] <= 'z') {
+            h.activity[0] = static_cast<char>(h.activity[0] - 'a' + 'A');
+        }
         return h;
     }
     if (!f.projectOpen) {

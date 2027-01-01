@@ -148,6 +148,8 @@ TEST_CASE("Overview says the engine's warnings in plain words, and keeps the eng
              Case{"route 29 (beat.source -> Lamp glow) does nothing: node 'lamp' names no emissiveField, so its light-wave depth multiplies nothing "
                   "[no-field]",
                   "A reaction does nothing", "beat.source -> Lamp glow"},
+             Case{"route 30 (beat.source -> procedural/lamp/material/emissive) does nothing: the chain settles to one value [flat-chain]",
+                  "A reaction does nothing", "beat.source -> lamp, material, emissive"},
              Case{"route 3: cannot open", "Route 3", "cannot open"}}) {
         CAPTURE(c.line);
         state.issues = {c.line};

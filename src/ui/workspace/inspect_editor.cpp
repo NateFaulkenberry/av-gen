@@ -496,6 +496,9 @@ void InspectEditor::drawProblems() {
         }
         ImGui::SetCursorScreenPos(ImVec2(from.x, from.y));
         ImGui::Dummy(ImVec2(width, line - ImGui::GetStyle().ItemSpacing.y));
+        if (!row.engine.empty() && ImGui::IsItemHovered()) {
+            tooltip("%s", row.engine.c_str());
+        }
         ImGui::Indent(24.0f);
         if (!beside) {
             muted(row.message, true);

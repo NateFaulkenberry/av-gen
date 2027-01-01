@@ -36,8 +36,8 @@ studio::InspectedSubject sceneSubject(SelectionRef::Kind kind, std::string name)
 } // namespace
 
 TEST_CASE("A finding's code reads as plain words, and the route audit is its own group", "[ui][edit][problems]") {
-    CHECK(ed::problemKind("route.dead") == "Dead route");
-    CHECK(ed::problemKind("route.hazard") == "Route may not work");
+    CHECK(ed::problemKind("route.dead") == "A reaction does nothing");
+    CHECK(ed::problemKind("route.hazard") == "A reaction may not work");
     CHECK(ed::problemKind("asset.missing") == "Missing file");
     CHECK(ed::problemKind("schema.range") == "Wrong value");
     CHECK(ed::problemKind("something.new") == "Problem");
@@ -228,4 +228,14 @@ TEST_CASE("Every problem is its own row, however many there are or what kind", "
         warnings += r.kind == "Project warning" ? 1 : 0;
     }
     CHECK(warnings == 3);
+
+    // A warning there are plainer words for is said in them, and the engine's own sentence stays with the row.
+    const char* engine = "route 29 (beat.source -> procedural/lamp/material/emissive) does nothing: the chain settles to one value [flat-chain]";
+    m.reset();
+    m.setOpened({engine});
+    const auto said = ed::problemRows(m.problems({1, 1}));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].kind == "A reaction does nothing");
+    CHECK(said[0].message == "beat.source -> lamp, material, emissive");
+    CHECK(said[0].engine == engine);
 }
