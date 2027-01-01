@@ -1,0 +1,154 @@
+#pragma once
+
+// The parts every page is made of (ADR-3453): the page bar, section cards in columns, rows, buttons, sliders with their
+// number, meters, list rows. A page uses these and keeps no private copies, so how a page looks is changed once.
+//
+//   if (kit::pageBar("##bar", "Show setup", "Studio Display", actions) == 0) ...
+//   kit::beginPageBody("##body");
+//   if (kit::beginColumns("##columns", shares)) {       // kit::columnsFor(width) says how many fit
+//       if (kit::beginCard({.id = "Stage", .title = "Stage", .state = {.text = "Studio Display"}})) {
+//           kit::fieldRow("Display");
+//           if (kit::beginCombo("##display", name)) { ...; ImGui::EndCombo(); }
+//       }
+//       kit::endCard();                                 // always, open or not
+//       kit::nextColumn(); ...
+//       kit::endColumns();
+//   }
+//   kit::endPageBody();                                 // always
+//
+// Inside a card every ImGui control is `metrics().fieldHeight` tall, and -1 as a width ends at the card's padding.
+
+#include "ui/session/gates.hpp"
+
+#include <imgui.h>
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace avgen::ui::kit {
+
+enum class Tone : std::uint8_t { Plain, Muted, Good, Warning, Bad };
+[[nodiscard]] ImU32 toneColour(Tone t);
+
+// ---- drawing on a line: the marks and the capitals share one middle ----------------------------------------------------
+
+// A mark with the middle of what is drawn of it at `middle` (not the middle of its box). `size` 0: the interface size.
+void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, float size = 0.0f);
+// Text in the current font from `x`, its capitals centred on `midY`.
+void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
+
+// ---- buttons -----------------------------------------------------------------------------------------------------------
+
+// Primary: the one that goes on with the work. Danger: only what can't be undone. Quiet: no box until the pointer is on it.
+enum class ButtonKind : std::uint8_t { Normal, Primary, Danger, Quiet };
+// Row: in a card (24). Page: in the page bar and a pop-up (28). Bar: in the top bar (32). Foot: in the footer (20).
+enum class ButtonSize : std::uint8_t { Row, Page, Bar, Foot };
+enum class Join : std::uint8_t { None, Left, Right }; // two buttons as one: square where they meet
+
+struct ButtonLook {
+    ButtonKind kind = ButtonKind::Normal;
+    ButtonSize size = ButtonSize::Row;
+    const char* icon = nullptr;
+    const char* after = nullptr;   // a muted word or mark at the end: a shortcut, a chevron
+    const char* tooltip = nullptr;
+    bool wordless = false;         // its words are its id and name only: there is no room for them
+    bool on = false;               // the one chosen, or open now
+    ImU32 dot = 0;                 // a small dot before the words
+    ImU32 ink = 0;                 // the words' colour (0: the kind's)
+    float width = 0.0f;            // 0: as wide as its words
+    Join join = Join::None;
+};
+// `label` is the id and the words, as ImGui::Button's ("Words###id").
+bool button(const char* label, const ButtonLook& look = {}, const session::Gate& gate = session::Gate::ok());
+[[nodiscard]] ImVec2 buttonSize(const char* label, const ButtonLook& look = {});
+
+// ---- the page -----------------------------------------------------------------------------------------------------------
+
+struct PageAction {
+    const char* label = "";
+    ButtonKind kind = ButtonKind::Normal;
+    const char* icon = nullptr;
+    const char* tooltip = nullptr;
+    session::Gate gate = session::Gate::ok();
+};
+// The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
+// right. Returns the button pressed, or -1.
+int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {});
+// A line that needs reading, in a box under the page bar. Returns the button pressed, or -1.
+int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions = {});
+
+// The rest of the page: it scrolls, with the page's margins.
+bool beginPageBody(const char* id);
+void endPageBody();
+
+// How many columns of cards fit in `width`: 1 to 4.
+[[nodiscard]] int columnsFor(float width);
+// One share of the width per column.
+bool beginColumns(const char* id, std::span<const float> shares);
+void nextColumn();
+void endColumns();
+
+// ---- section cards -------------------------------------------------------------------------------------------------------
+
+// What a section says at the right of its heading, so a closed one still tells.
+struct Heading {
+    std::string text;
+    Tone tone = Tone::Muted;
+    int dot = -1;        // 1: a green dot, 0: a grey one, -1: none
+    std::string tooltip; // the whole of it, when `text` is short for something
+};
+struct Card {
+    const char* id = "";
+    std::string_view title;
+    Heading state;
+    bool folds = true;
+    bool startsOpen = true;
+    bool locked = false; // a lock in the heading, and nothing in it can be changed
+};
+// True when it is open. `endCard` always.
+bool beginCard(const Card& card);
+void endCard();
+// A part of a card that opens in place, under a line. Its rows follow when it is open; there is nothing to end.
+bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false);
+// Opens or closes a card or a part from outside (a test, a link to it). Call where it is drawn.
+void setOpen(const char* id, bool open);
+
+// ---- rows -----------------------------------------------------------------------------------------------------------------
+
+// A muted label in the card's label column, and the cursor where the control goes, its width set. True when the row is
+// too narrow and the control went under its label.
+bool fieldRow(std::string_view label, float controlWidth = -1.0f);
+// A value that is only read.
+void textRow(std::string_view label, std::string_view value, Tone tone = Tone::Plain);
+
+// A box to tick, in the height of a row.
+bool check(const char* label, bool* on);
+// ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
+bool beginCombo(const char* id, std::string_view preview);
+// A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
+bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0);
+// A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.
+void meter(float fraction, std::string_view number = {}, ImU32 colour = 0);
+
+struct RowMark {
+    const char* id = "";
+    const char* glyph = "";
+    const char* tooltip = nullptr;
+    session::Gate gate = session::Gate::ok();
+};
+struct ListRow {
+    std::string_view name;
+    int number = 0;          // 0: none
+    std::string_view detail; // right of the name, muted
+    bool chosen = false;
+    bool first = false;      // no line above it
+    const char* tooltip = nullptr;
+    Tone tone = Tone::Plain;
+};
+inline constexpr int kRowPressed = -2;
+// One line of a list with its buttons at the end. -1: nothing; kRowPressed: the row itself; else the button pressed.
+int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks = {});
+
+} // namespace avgen::ui::kit

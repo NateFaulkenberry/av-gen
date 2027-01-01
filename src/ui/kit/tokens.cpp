@@ -32,6 +32,15 @@ PaletteTokens darkTokens() {
     p.playing = c(82, 122, 172, 46);
     p.primary = c(60, 112, 180);
     p.onPrimary = c(255, 255, 255);
+    p.bar = c(14, 16, 20);
+    p.card = c(24, 28, 35);
+    p.line = c(38, 44, 55);
+    p.track = c(46, 53, 66);
+    p.dialog = c(25, 29, 37);
+    p.dialogCard = c(31, 36, 46);
+    p.picked = c(44, 79, 128);
+    p.onPicked = c(255, 255, 255);
+    p.danger = c(184, 67, 63);
     p.accent = c(82, 158, 245);
     p.accentMuted = c(60, 104, 158);
     p.processing = c(92, 164, 236);
@@ -69,6 +78,15 @@ PaletteTokens lightTokens() {
     p.playing = c(94, 140, 200, 40);
     p.primary = c(30, 106, 200);
     p.onPrimary = c(255, 255, 255);
+    p.bar = c(250, 251, 253);
+    p.card = c(250, 251, 253);
+    p.line = c(215, 220, 228);
+    p.track = c(215, 220, 228);
+    p.dialog = c(240, 242, 245);
+    p.dialogCard = c(255, 255, 255);
+    p.picked = c(219, 232, 250);
+    p.onPicked = c(19, 79, 153);
+    p.danger = c(194, 59, 54);
     p.accent = c(30, 106, 200);
     p.accentMuted = c(122, 160, 210);
     p.processing = c(38, 116, 208);
@@ -130,6 +148,19 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"border on ground", p.border, p.ground, 2.0},
         {"white text on the live fill", Rgba{255, 255, 255, 255}, p.live, 4.5},
         {"words on the primary fill", p.onPrimary, p.primary, 4.5},
+        {"text on card", p.text, p.card, 7.0},
+        {"text muted on card", p.textMuted, p.card, 4.5},
+        {"text disabled on card", p.textDisabled, p.card, 3.0},
+        {"text on a pop-up", p.text, p.dialog, 7.0},
+        {"text on a pop-up's card", p.text, p.dialogCard, 7.0},
+        {"text muted on a pop-up's card", p.textMuted, p.dialogCard, 4.5},
+        {"text muted on the top bar", p.textMuted, p.bar, 4.5},
+        {"words on the open tab", p.onPicked, p.picked, 4.5},
+        {"white words on the danger fill", Rgba{255, 255, 255, 255}, p.danger, 4.5},
+        {"warning on card", p.warning, p.card, 3.0},
+        {"error on card", p.error, p.card, 3.0},
+        {"success on card", p.success, p.card, 3.0},
+        {"a slider's handle on its track", p.accent, p.track, 3.0},
         {"playhead on lane", p.playhead, p.lane, 3.0},
         {"focus ring on panel", p.focus, p.panel, 3.0},
     };

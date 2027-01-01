@@ -2,6 +2,7 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/theme.hpp"
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace avgen::ui::kit {
 
@@ -176,9 +178,7 @@ bool iconButton(const char* id, const char* glyph, const char* tooltip, const se
         return false;
     }
     return markButton(id, tooltip, gate, size, [&](ImDrawList* dl, ImVec2 mid) {
-        const ImVec2 g = ImGui::CalcTextSize(glyph);
-        dl->AddText(ImVec2(std::round(mid.x - g.x * 0.5f), std::round(mid.y - g.y * 0.5f)),
-                    !gate.enabled() ? faint() : colour != 0 ? colour : palette().text, glyph);
+        markAt(dl, mid, glyph, !gate.enabled() ? faint() : colour != 0 ? colour : palette().text);
     });
 }
 
@@ -263,9 +263,19 @@ void errorBlock(std::string_view code, std::string_view message, std::string_vie
 
 int segmented(const char* id, const Segment* segments, int count, int selected) {
     const Palette& p = palette();
+    const Metrics& m = metrics();
     int clicked = -1;
+    int last = -1;
+    for (int i = 0; i < count; ++i) {
+        last = segments[i].visible ? i : last;
+    }
     ImGui::PushID(id);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float height = ImGui::GetFrameHeight();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    float end = start.x;
+    std::vector<float> lines; // between two of them
     bool first = true;
     for (int i = 0; i < count; ++i) {
         const Segment& s = segments[i];
@@ -273,21 +283,30 @@ int segmented(const char* id, const Segment* segments, int count, int selected) 
             continue;
         }
         if (!first) {
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 0.0f);
+            lines.push_back(end);
         }
-        first = false;
         const bool on = i == selected;
-        ImGui::PushStyleColor(ImGuiCol_Button, on ? p.selected : p.panel);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? p.selected : p.hover);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, p.active);
-        ImGui::BeginDisabled(!s.enabled);
+        const ImVec2 words = ImGui::CalcTextSize(s.label, nullptr, true);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImVec2 size(std::ceil(words.x) + 2.0f * std::max(10.0f, ImGui::GetStyle().FramePadding.x), height);
         ImGui::PushID(i);
-        if (ImGui::Button(s.label) && s.enabled) {
+        ImGui::BeginDisabled(!s.enabled);
+        const bool pressed = ImGui::InvisibleButton(s.label, size, ImGuiButtonFlags_EnableNav);
+        const bool hot = ImGui::IsItemHovered();
+        const ImDrawFlags corners = first && i == last ? ImDrawFlags_RoundCornersAll
+                                    : first            ? ImDrawFlags_RoundCornersLeft
+                                    : i == last        ? ImDrawFlags_RoundCornersRight
+                                                       : ImDrawFlags_RoundCornersNone;
+        const ImU32 fill = on ? p.selected : ImGui::IsItemActive() ? p.active : hot ? p.hover : p.raised;
+        dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(fill), m.radiusButton, corners);
+        ImGui::RenderText(ImVec2(at.x + (size.x - words.x) * 0.5f, at.y + (size.y - words.y) * 0.5f), s.label);
+        ImGui::RenderNavCursor(ImRect(at, ImVec2(at.x + size.x, at.y + size.y)), ImGui::GetItemID());
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        if (pressed && s.enabled) {
             clicked = i;
         }
-        ImGui::PopID();
-        ImGui::EndDisabled();
-        ImGui::PopStyleColor(3);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             if (!s.enabled && s.reason != nullptr) {
                 ImGui::SetTooltip("%s", s.reason);
@@ -295,13 +314,14 @@ int segmented(const char* id, const Segment* segments, int count, int selected) 
                 ImGui::SetTooltip("%s", s.tooltip);
             }
         }
-        if (on) {
-            // The one line that says which is live, as the tab overline does.
-            const ImVec2 a = ImGui::GetItemRectMin();
-            const ImVec2 b = ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x + 2.0f, b.y - 1.0f), ImVec2(b.x - 2.0f, b.y - 1.0f),
-                                                p.accent, 2.0f);
-        }
+        end = at.x + size.x;
+        first = false;
+    }
+    for (const float x : lines) {
+        dl->AddLine(ImVec2(x, start.y), ImVec2(x, start.y + height), ImGui::GetColorU32(p.border));
+    }
+    if (!first) {
+        dl->AddRect(start, ImVec2(end, start.y + height), ImGui::GetColorU32(p.border), m.radiusButton);
     }
     ImGui::PopStyleVar();
     ImGui::PopID();

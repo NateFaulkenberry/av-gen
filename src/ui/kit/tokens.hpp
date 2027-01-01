@@ -39,6 +39,11 @@ struct PaletteTokens {
     Rgba text, textMuted, textDisabled;
     Rgba hover, selected, active, playing;
     Rgba primary, onPrimary; // the fill of the one button that goes on with the work, and the words on it
+    // A page (ADR-3453): a section's card on the panel, the thin line round it and between its rows, the empty part of a
+    // slider or a meter, a pop-up and the card in it, the tab that is open and the words on it.
+    Rgba bar; // the top bar
+    Rgba card, line, track, dialog, dialogCard, picked, onPicked;
+    Rgba danger; // the fill of a button that does what can't be undone
     Rgba accent, accentMuted, processing, warning, error, success;
     Rgba playhead;
     // Added for the overhaul.
@@ -71,18 +76,18 @@ struct ContrastRule {
 //   gapGroup   8   between related blocks: a label and its content, cards in one group
 //   gapSection 20  before a section header, and above a dialog's buttons
 //   inset      12  inside every card, banner and decision box, all four sides
-//   dialogPad  20 x 16  inside every dialog
+//   dialogPad  20 x 20  inside every dialog
 struct Metrics {
     float fontUi = 13.0f;   // Inter
     float fontMono = 13.0f; // JetBrains Mono: values, paths, hashes, the playhead
     float fontHeading = 13.0f;
     float fontCaption = 11.0f; // Inter: timestamps, metadata, the hint under a field
-    float fontTitle = 16.0f;   // Inter SemiBold: dialog and empty-state titles
+    float fontTitle = 16.0f;   // Inter SemiBold: page, dialog and empty-state titles
     float gapGroup = 8.0f;
     float gapSection = 20.0f;
     float inset = 12.0f;
     float dialogPadX = 20.0f;
-    float dialogPadY = 16.0f;
+    float dialogPadY = 20.0f;
     float dialogButtonMinWidth = 88.0f; // every dialog button at least this wide, so a row of them reads as a row
     float dialogButtonPadX = 16.0f;     // a dialog button's text inset (a toolbar button keeps framePadX)
     float formLabelColumn = 96.0f;      // a dialog form's label column (labels right-aligned in it)
@@ -109,8 +114,29 @@ struct Metrics {
     float radiusField = 8.0f;
     float radiusFieldControl = 4.0f;
     float fieldControl = 29.0f;
+    // A page of section cards (ADR-3453; ui/kit/page.hpp).
+    float pageMargin = 20.0f;
+    float pageTop = 16.0f;
+    float pageBarPad = 12.0f;
+    float columnGap = 16.0f;
+    float cardGap = 12.0f;
+    float cardPad = 14.0f;
+    float cardHead = 36.0f;
+    float partHead = 32.0f;
+    float fieldHeight = 24.0f;
+    float fieldLabel = 104.0f;
+    float numberField = 68.0f;
+    float listRow = 28.0f;
+    float pageButton = 28.0f;
+    float barButton = 32.0f;
+    float footButton = 20.0f;
+    float radiusCard = 4.0f;
+    float radiusButton = 4.0f;
+    float radiusBar = 6.0f;
+    float radiusDialog = 10.0f;
+    float radiusDialogCard = 6.0f;
     float grid = 4.0f;
-    float projectBarHeight = 32.0f;
+    float projectBarHeight = 48.0f;
     float statusBarHeight = 24.0f;
     float minWindowWidth = 1280.0f;
     float minWindowHeight = 720.0f;

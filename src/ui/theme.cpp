@@ -63,6 +63,15 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.playing = col(t.playing);
     p.primary = col(t.primary);
     p.onPrimary = col(t.onPrimary);
+    p.bar = col(t.bar);
+    p.card = col(t.card);
+    p.line = col(t.line);
+    p.track = col(t.track);
+    p.dialog = col(t.dialog);
+    p.dialogCard = col(t.dialogCard);
+    p.picked = col(t.picked);
+    p.onPicked = col(t.onPicked);
+    p.danger = col(t.danger);
     p.accent = col(t.accent);
     p.accentMuted = col(t.accentMuted);
     p.processing = col(t.processing);
