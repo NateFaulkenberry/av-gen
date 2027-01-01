@@ -68,6 +68,8 @@ struct AgentChoice {
 // The aliases and effort levels Settings offers, in order. A model Settings does not list (a full name typed into the
 // settings file) is kept as it is.
 inline constexpr std::array<std::string_view, 4> kAgentModels{"fable", "opus", "sonnet", "haiku"};
+// "opus" as people read it, "Opus"; a full model name is shown as it is.
+[[nodiscard]] std::string agentModelName(std::string_view model);
 inline constexpr std::array<std::string_view, 5> kAgentEfforts{"low", "medium", "high", "xhigh", "max"};
 // Agents at once: Claude Code's CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS (plan section 6.5).
 inline constexpr int kAgentsAtOnceMin = 1;

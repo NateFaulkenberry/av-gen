@@ -286,7 +286,7 @@ TEST_CASE("Create: choosing Gemini and the first message, by hand, with nothing 
     s.screen.frames(4);
     CHECK(s.create.model().log().messages().back().text == "Hello from the stand-in.");
     words = s.screen.words();
-    CHECK(has(words, "Runs Antigravity CLI on your Google account"));
+    CHECK(has(words, "Google account \xc2\xb7 "));
     CHECK_FALSE(has(words, "Claude"));
 }
 

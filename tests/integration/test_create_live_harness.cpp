@@ -322,12 +322,10 @@ TEST_CASE("Create on the real Claude Code, driven without a person", "[.create-l
         bool copyOk = true;
         for (const ThreadRow& r : rows) {
             if (r.kind == ThreadRowKind::Person || r.kind == ThreadRowKind::Orchestrator) {
-                copyOk = copyOk && rowCopyable(r) && rowText(r) == r.text && !r.text.empty();
+                copyOk = copyOk && rowText(r) == r.text && !r.text.empty();
             }
         }
-        const std::string chat = conversationText(rows);
         step["copyVerbatim"] = copyOk;
-        step["copyChatHasRequest"] = chat.find("You: " + text) != std::string::npos;
 
         if (stepSpec.value("undo", false)) {
             const Iteration* it = model.log().newest();

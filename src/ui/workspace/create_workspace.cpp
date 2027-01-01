@@ -3,6 +3,7 @@
 #include "ui/workspace/change_set_logic.hpp"
 #include "ui/workspace/create_claude.hpp"
 #include "ai/gemini_roles.hpp"
+#include "app/claude_accounts.hpp"
 #include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/drawing_export.hpp"
 #include "ui/studio/project_assets.hpp"
@@ -22,6 +23,7 @@
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/shell/command_table.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h>
@@ -121,6 +123,102 @@ void heading(std::string_view text) {
     kit::StrongScope strong;
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
 }
+
+// The message box, in points: the space inside its edge, between its controls, and for the scroll bar at its right; the
+// text's inset; and an attachment's pill.
+constexpr float kFieldPad = 6.0f;
+constexpr float kFieldGap = 6.0f;
+constexpr float kFieldGutter = 14.0f;
+constexpr float kTextPadX = 6.0f;
+constexpr float kPillHeight = 25.0f;
+constexpr float kPillLead = 9.0f;
+constexpr float kPillRemove = 24.0f;
+constexpr float kPillWidest = 280.0f;
+
+float textWidth(std::string_view s) { return ImGui::CalcTextSize(s.data(), s.data() + s.size()).x; }
+
+// The text's inset above and below: one line is as tall as the controls beside it.
+float composerTextPad() { return std::floor((kit::metrics().fieldControl - ImGui::GetTextLineHeight()) * 0.5f); }
+
+// A button in the message box: Send (`primary`), or a quiet one. Always drawn; dim when it can do nothing.
+bool fieldButton(const char* label, const session::Gate& gate, ImVec2 size, bool primary, const char* tooltip) {
+    if (!gate.visible()) {
+        return false;
+    }
+    const Palette& p = palette();
+    const bool on = gate.enabled();
+    const ImU32 fill = !on ? withAlpha(p.text, 0.06f) : primary ? p.primary : withAlpha(p.text, 0.14f);
+    ImGui::PushStyleColor(ImGuiCol_Button, fill);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          primary ? mixColour(p.primary, p.onPrimary, 0.12f) : withAlpha(p.text, 0.22f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                          primary ? mixColour(p.primary, p.onPrimary, 0.24f) : withAlpha(p.text, 0.3f));
+    ImGui::PushStyleColor(ImGuiCol_Text, !on ? p.textDisabled : primary ? p.onPrimary : p.text);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.0f);
+    ImGui::BeginDisabled(!on);
+    bool pressed = false;
+    if (primary) {
+        const kit::StrongScope strong;
+        pressed = ImGui::Button(label, size);
+    } else {
+        pressed = ImGui::Button(label, size);
+    }
+    ImGui::EndDisabled();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(4);
+    if (!on) {
+        kit::gateTooltip(gate);
+    } else if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    return pressed && on;
+}
+
+// What is said beside the message box has buttons of its kind.
+struct NoticeStyle {
+    NoticeStyle() {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 5.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, kit::metrics().radiusFieldControl);
+    }
+    ~NoticeStyle() { ImGui::PopStyleVar(2); }
+    NoticeStyle(const NoticeStyle&) = delete;
+    NoticeStyle& operator=(const NoticeStyle&) = delete;
+};
+
+// The message box's outline round what stands in its place while there is nobody to write to.
+struct NoticeBox {
+    NoticeBox() : list(ImGui::GetWindowDrawList()), at(ImGui::GetCursorScreenPos()), width(ImGui::GetContentRegionAvail().x) {
+        split.Split(list, 2);
+        split.SetCurrentChannel(list, 1);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + inset));
+        ImGui::Indent(inset);
+        ImGuiWindow* w = ImGui::GetCurrentWindow();
+        w->WorkRect.Max.x -= inset;
+        w->ContentRegionRect.Max.x -= inset;
+    }
+    ~NoticeBox() {
+        ImGuiWindow* w = ImGui::GetCurrentWindow();
+        w->WorkRect.Max.x += inset;
+        w->ContentRegionRect.Max.x += inset;
+        ImGui::Unindent(inset);
+        const ImVec2 bottom(at.x + width, ImGui::GetCursorScreenPos().y - ImGui::GetStyle().ItemSpacing.y + inset);
+        split.SetCurrentChannel(list, 0);
+        list->AddRectFilled(at, bottom, palette().raised, kit::metrics().radiusField);
+        list->AddRect(at, bottom, palette().border, kit::metrics().radiusField);
+        split.Merge(list);
+        ImGui::SetCursorScreenPos(ImVec2(at.x, bottom.y));
+        ImGui::Dummy(ImVec2(width, 0.0f));
+    }
+    NoticeBox(const NoticeBox&) = delete;
+    NoticeBox& operator=(const NoticeBox&) = delete;
+    NoticeStyle roomy;
+    ImDrawList* list;
+    ImDrawListSplitter split;
+    ImVec2 at;
+    float width;
+    float inset = kit::metrics().inset;
+};
 
 void muted(std::string_view text, bool wrap = false) {
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
@@ -689,25 +787,51 @@ void CreateWorkspace::removeAttachment(std::size_t index) {
     attached_.erase(attached_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
-void CreateWorkspace::drawAttachments() {
-    pollUnpacking();
-    const Palette& p = palette();
-    for (std::size_t i = 0; i < attached_.size(); ++i) {
-        const Attached& a = attached_[i];
-        ImGui::PushID(static_cast<int>(a.id));
-        if (i > 0) {
-            ImGui::SameLine();
+std::vector<CreateWorkspace::Pill> CreateWorkspace::attachmentPills(float width) const {
+    // One pill a file, wrapping; a name too long for the row is cut short, and whole in its tooltip.
+    std::vector<Pill> out;
+    ImVec2 at(0.0f, 0.0f);
+    for (const Attached& a : attached_) {
+        Pill pill;
+        const std::string whole = a.relative.empty() ? a.name + (a.unpacking ? a.unpacking->doing : " (importing)") : a.name;
+        pill.text = kit::ellipsize(whole, std::max(20.0f, std::min(width, kPillWidest) - kPillLead - kPillRemove), textWidth);
+        pill.width = std::min(width, kPillLead + textWidth(pill.text) + kPillRemove);
+        if (at.x > 0.0f && at.x + pill.width > width) {
+            at = ImVec2(0.0f, at.y + kPillHeight + kFieldGap);
         }
-        const std::string label = a.relative.empty() ? a.name + (a.unpacking ? a.unpacking->doing : " (importing)") : a.name;
-        (void)kit::chip("attached", label, withAlpha(p.accentMuted, 0.6f), ImGui::GetColorU32(ImGuiCol_Text),
-                        a.relative.empty() ? nullptr : a.relative.c_str());
-        ImGui::SameLine(0.0f, 2.0f);
-        if (ImGui::Button(kit::icon::kClose)) {
-            removeAttachment(i);
-            ImGui::PopID();
-            return;
+        pill.at = at;
+        at.x += pill.width + kFieldGap;
+        out.push_back(std::move(pill));
+    }
+    return out;
+}
+
+void CreateWorkspace::drawAttachments(ImVec2 at, const std::vector<Pill>& pills) {
+    const Palette& p = palette();
+    std::optional<std::size_t> removed;
+    for (std::size_t i = 0; i < pills.size() && i < attached_.size(); ++i) {
+        const Pill& pill = pills[i];
+        const Attached& a = attached_[i];
+        const ImVec2 min(at.x + pill.at.x, at.y + pill.at.y);
+        const ImVec2 max(min.x + pill.width, min.y + kPillHeight);
+        ImGui::PushID(static_cast<int>(a.id));
+        ImGui::GetWindowDrawList()->AddRectFilled(min, max, withAlpha(p.text, 0.12f), kit::metrics().radiusFieldControl);
+        ImGui::SetCursorScreenPos(min);
+        ImGui::InvisibleButton("attached", ImVec2(pill.width - kPillRemove, kPillHeight));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", a.relative.empty() ? a.name.c_str() : a.relative.c_str());
+        }
+        ImGui::GetWindowDrawList()->AddText(
+            ImVec2(min.x + kPillLead, min.y + (kPillHeight - ImGui::GetTextLineHeight()) * 0.5f), p.text, pill.text.c_str());
+        ImGui::SetCursorScreenPos(ImVec2(max.x - kPillRemove, min.y));
+        if (kit::iconButton(kit::icon::kClose, kit::icon::kClose, "Remove", session::Gate::ok(), p.textMuted,
+                            ImVec2(kPillRemove, kPillHeight))) {
+            removed = i;
         }
         ImGui::PopID();
+    }
+    if (removed) {
+        removeAttachment(*removed);
     }
 }
 
@@ -1360,11 +1484,10 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     kit::chip("create-state", h.chip, withAlpha(role, 0.18f), role);
     ImGui::SameLine();
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    // Right: Approve and Reject only while a decision waits; Copy chat; Details. Stop is the composer's button while
+    // Right: Approve and Reject only while a decision waits; Details. Stop is the composer's button while
     // an iteration runs (owner, 2026-12-07: the Send button becomes Stop, as in a chat app).
     const float pad = style.FramePadding.x * 2.0f;
-    float right = ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy Chat").x + pad * 2.0f +
-                  style.ItemSpacing.x * 2.0f;
+    float right = ImGui::CalcTextSize("Details").x + pad + style.ItemSpacing.x;
     if (h.decision) {
         right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
                  style.ItemSpacing.x * 2.0f;
@@ -1406,20 +1529,6 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
             status_ = "Rejected; nothing was changed";
         }
         ImGui::EndDisabled();
-    }
-    nextRight();
-    if (ImGui::Button("Copy Chat")) {
-        ThreadInputs in;
-        in.log = &model_.log();
-        in.waiting = &model_.waiting();
-        in.notices = &notices_;
-    in.notes = &model_.notes().all();
-        in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
-        ImGui::SetClipboardText(conversationText(buildThread(in)).c_str());
-        status_ = "Copied the conversation";
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("Copy the whole conversation as plain text");
     }
     nextRight();
     {
@@ -1530,15 +1639,8 @@ void CreateWorkspace::drawThreadRegion() {
     }
     const ComposerFacts facts = composerFacts();
     stepMax_ = ImGui::GetContentRegionAvail().y * 0.7f;
-    const float composerH = facts.step != AssistantStep::None ? std::min(stepH_, stepMax_) + ImGui::GetStyle().ItemSpacing.y * 3.0f
-                                                              : (composerBoxH_ > 0.0f ? composerBoxH_
-                                                                                       : ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f) +
-                            ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 4.0f +
-                            (facts.waiting > 0 ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) + accessLineHeight() +
-                            // ADR-2451: the weekly guard's two lines (the sentence, then its buttons) sit above the box
-                            (!weeklyPrompt_.empty() && !facts.taskRunning
-                                 ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing()
-                                 : 0.0f);
+    // The message box keeps to the bottom: its text's height now, and all that is round it as last drawn.
+    const float composerH = composerRest_ + composerTextHeight() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
     // The open notes sit above the message box: the list grows with each note up to a third of the column (at most 240 pt),
     // then scrolls, and the conversation keeps the rest.
     const float availH = ImGui::GetContentRegionAvail().y;
@@ -1573,7 +1675,10 @@ void CreateWorkspace::drawThreadRegion() {
         drawThread(threadH);
     }
     notes_.drawList(notesH);
+    const float composerTop = ImGui::GetCursorPosY();
+    const float textH = composerTextHeight();
     drawComposer();
+    composerRest_ = ImGui::GetCursorPosY() - composerTop - textH;
     ImGui::End();
 }
 
@@ -2294,68 +2399,78 @@ void CreateWorkspace::drawAssistantStep(const ComposerFacts& facts) {
     ImGui::EndChild();
 }
 
+float CreateWorkspace::composerTextHeight(bool most) const {
+    const float words = most ? 1.0e6f : draft_.empty() ? 0.0f : draftTextH_;
+    return composerBoxHeight(words, ImGui::GetTextLineHeight(), composerTextPad(), ImGui::GetWindowHeight());
+}
+
 void CreateWorkspace::drawComposer() {
     const ComposerFacts facts = composerFacts();
     const Palette& p = palette();
-    const ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::Separator();
-    if (facts.step != AssistantStep::None) {
-        drawAssistantStep(facts);
+    ImGui::Dummy(ImVec2(0.0f, kit::metrics().itemSpacingY));
+    if (facts.step != AssistantStep::None || !facts.configured) {
+        const NoticeBox box;
+        if (facts.step != AssistantStep::None) {
+            drawAssistantStep(facts);
+        } else {
+            drawNotConfigured(true);
+        }
         return;
     }
-    if (!facts.configured) {
-        drawNotConfigured(true);
-        return;
-    }
-    if (facts.waiting > 0) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
-        ImGui::TextUnformatted(fmt::format("{} message{} waiting for the orchestrator", facts.waiting,
-                                           facts.waiting == 1 ? "" : "s")
-                                   .c_str());
-        ImGui::PopStyleColor();
-    }
+    const kit::Metrics& m = kit::metrics();
     if (facts.taskRunning) {
         weeklyPrompt_.clear(); // an iteration is running: whatever was held back no longer matters
     }
-    if (!weeklyPrompt_.empty()) {
-        drawWeeklyGuard();
+    {
+        const NoticeStyle roomy;
+        if (facts.waiting > 0) {
+            ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
+            ImGui::TextUnformatted(fmt::format("{} message{} waiting for the orchestrator", facts.waiting,
+                                               facts.waiting == 1 ? "" : "s")
+                                       .c_str());
+            ImGui::PopStyleColor();
+        }
+        if (!weeklyPrompt_.empty()) {
+            drawWeeklyGuard();
+        }
+        drawAccessLine();
     }
+    pollUnpacking();
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    // Send and Stop are always there, in fixed places: Send is enabled when there is something to send, and Stop (a pill with an
-    // X) while any agent of the request works (the status bar's "Claude working"); it stops the whole request. Sending while
-    // something works delivers the words into it.
-    const float sendW = ImGui::CalcTextSize("Send").x + style.FramePadding.x * 2.0f;
-    const float stopW = ImGui::CalcTextSize(kit::icon::kClose).x + style.FramePadding.x * 3.0f;
-    const shell::Command* stopCmd = commands != nullptr ? commands->find(cmd::kStop) : nullptr;
-    const float buttonsW = sendW + stopW + style.ItemSpacing.x;
-    // The box grows with what is in it, from three lines to 40% of the panel, then scrolls inside. The wrapped height is
-    // measured again only when the text or the width changed (a long paste is costly to wrap).
-    const float attachW = ImGui::CalcTextSize("Attach").x + style.FramePadding.x * 2.0f;
-    const float measureW = std::max(100.0f, ImGui::GetContentRegionAvail().x - attachW - buttonsW - style.ItemSpacing.x * 2.0f);
-    const std::size_t draftHash = std::hash<std::string>{}(draft_);
-    if (draftHash != draftMeasuredHash_ || measureW != draftMeasuredW_) {
-        draftMeasuredHash_ = draftHash;
-        draftMeasuredW_ = measureW;
-        draftTextH_ = draft_.empty() ? 0.0f
-                                     : ImGui::CalcTextSize(draft_.c_str(), draft_.c_str() + draft_.size(), false,
-                                                           measureW - style.FramePadding.x * 2.0f - style.ScrollbarSize)
-                                           .y;
+    // One field with everything in it. The controls keep to its bottom row, in fixed places: Attach at the left; at the right
+    // the X that stops the whole request, Send, and the scroll bar's gutter, reserved whether or not there is a bar. Send is
+    // enabled when there is something to send, the X while any agent of the request works; sending then delivers the words
+    // into it.
+    const float control = m.fieldControl;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float textH = composerTextHeight();
+    const std::vector<Pill> pills = attachmentPills(width - kFieldPad * 2.0f - kFieldGap);
+    const float pillsH = pills.empty() ? 0.0f : pills.back().at.y + kPillHeight + kFieldGap;
+    const ImRect field(at, ImVec2(at.x + width, at.y + kFieldPad * 2.0f + pillsH + textH));
+    const ImVec2 row(at.x + kFieldPad, field.Max.y - kFieldPad - control); // the bottom row's left and top
+    float sendW = 0.0f;
+    {
+        const kit::StrongScope strong;
+        sendW = ImGui::CalcTextSize("Send").x + 28.0f;
     }
-    const float lineH = ImGui::GetTextLineHeight();
-    const float h = composerBoxHeight(draftTextH_ + lineH, lineH, style.FramePadding.y, ImGui::GetWindowHeight());
-    composerBoxH_ = h;
-    drawAccessLine();
-    drawAttachments();
+    const float sendX = field.Max.x - kFieldGutter - sendW;
+    const float stopX = sendX - kFieldGap - control;
+    const float textX = row.x + control;
+    const ImRect text(ImVec2(textX, at.y + kFieldPad + pillsH),
+                      ImVec2(std::max(textX + 40.0f, stopX - kFieldGap), field.Max.y - kFieldPad));
+    const ImGuiID textId = ImGui::GetID("##message");
+    ImGui::GetWindowDrawList()->AddRectFilled(field.Min, field.Max, p.raised, m.radiusField);
+    drawAttachments(ImVec2(at.x + kFieldPad, at.y + kFieldPad), pills);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, m.radiusFieldControl);
     // Attach files: a model or sound joins the project; the rest is kept in its references/ (notes and results: later).
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
     const session::Gate attachGate = canAttach() ? session::Gate::ok()
                                                  : session::Gate{session::GateState::Disabled, "Save the project first", {}};
-    if (kit::gatedButton("Attach", attachGate) && pickFiles) {
+    ImGui::SetCursorScreenPos(row);
+    if (kit::iconButton("Attach", kit::icon::kAttach, "Attach files", attachGate, p.textMuted, ImVec2(control, control)) &&
+        pickFiles) {
         pickFiles([this](std::vector<std::string> chosen) { (void)attachFiles(chosen); });
     }
-    ImGui::EndGroup();
-    ImGui::SameLine();
     // A note entered with Enter hands the keyboard to the message box, so the next Enter sends. Only once that Enter is up:
     // a held key repeats, and one press does one thing.
     if (const int at = notes_.enteredAt(); at != noteEnterSeen_) {
@@ -2378,17 +2493,11 @@ void CreateWorkspace::drawComposer() {
             focusComposer_ = true;
             cursorToEnd_ = true;
         }
-        if (ImGuiInputTextState* typing = ImGui::GetInputTextState(ImGui::GetID("##message"))) {
+        if (ImGuiInputTextState* typing = ImGui::GetInputTextState(textId)) {
             typing->ReloadUserBufAndMoveToEnd();
         }
         endEdit_ = false;
     }
-    if (focusComposer_) {
-        ImGui::SetKeyboardFocusHere();
-        focusComposer_ = false;
-    }
-    // The draft stays editable while an iteration runs (Send then delivers it) and during a show.
-    const float boxW = std::max(100.0f, ImGui::GetContentRegionAvail().x - buttonsW - style.ItemSpacing.x);
     // Enter sends; Shift+Enter (and Ctrl+Enter) insert a new line. Enter validates the field, which then drops its
     // focus, so it is given back to keep typing.
     struct Box {
@@ -2400,15 +2509,60 @@ void CreateWorkspace::drawComposer() {
     if (pictureKeyHeld_ && !ImGui::IsKeyDown(ImGuiKey_V)) {
         pictureKeyHeld_ = false;
     }
-    if (!pictureKeyHeld_ && ImGui::GetActiveID() == ImGui::GetID("##message") &&
+    if (!pictureKeyHeld_ && ImGui::GetActiveID() == textId &&
         ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) { // Ctrl is Cmd here (ConfigMacOSXBehaviors)
         pictureKeyHeld_ = pasteAttachment();
     }
     if (pictureKeyHeld_) {
         ImGui::SetKeyOwner(ImGuiKey_V, ImGui::GetID("##message-paste"), ImGuiInputFlags_LockThisFrame);
     }
+    // The words' own scroll bar has no width. This one stands in for it at the field's edge under the same id, so the field
+    // takes a drag on it as its own and keeps the keyboard.
+    ImGuiWindow* words = ImGui::FindWindowByName(
+        fmt::format("{}/##message_{:08X}", ImGui::GetCurrentWindow()->Name, textId).c_str());
+    bool scrolling = false;
+    if (words != nullptr && words->ScrollMax.y > 0.0f) {
+        const ImGuiID barId = ImGui::GetWindowScrollbarID(words, ImGuiAxis_Y);
+        const auto visible = static_cast<ImS64>(words->SizeFull.y);
+        auto scroll = static_cast<ImS64>(words->Scroll.y);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, withAlpha(p.text, 0.06f));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, withAlpha(p.text, 0.35f));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, withAlpha(p.text, 0.45f));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, withAlpha(p.text, 0.55f));
+        const ImRect bar(ImVec2(field.Max.x - kFieldGutter + 2.0f, field.Min.y + kFieldPad),
+                         ImVec2(field.Max.x - 2.0f, field.Max.y - kFieldPad));
+        if (ImGui::ScrollbarEx(bar, barId, ImGuiAxis_Y, &scroll, visible, visible + static_cast<ImS64>(words->ScrollMax.y),
+                               ImDrawFlags_RoundCornersAll)) {
+            words->Scroll.y = static_cast<float>(scroll);
+        }
+        ImGui::PopStyleColor(4);
+        scrolling = ImGui::GetActiveID() == barId;
+        // The wheel over the rest of the field moves the words too; over the words they do it themselves.
+        const float wheel = ImGui::GetIO().MouseWheel;
+        if (wheel != 0.0f && ImGui::IsWindowHovered() && field.Contains(ImGui::GetIO().MousePos)) {
+            words->Scroll.y = std::clamp(words->Scroll.y - wheel * ImGui::GetTextLineHeight() * 5.0f, 0.0f, words->ScrollMax.y);
+        }
+    }
+    // The draft stays editable while an iteration runs (Send then delivers it) and during a show. In the frame a key is read
+    // the words may take another line, and the field grows in the next: for that frame they get all the room there can be,
+    // cut off at the field, so that nothing scrolls.
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool mayGrow = ImGui::GetActiveID() == textId &&
+                         (io.InputQueueCharacters.Size > 0 || io.KeySuper || io.KeyCtrl ||
+                          ImGui::IsKeyDown(ImGuiKey_Enter) || ImGui::IsKeyDown(ImGuiKey_KeypadEnter));
+    const float roomH = mayGrow ? composerTextHeight(true) : textH;
+    ImGui::SetCursorScreenPos(text.Min);
+    if (focusComposer_) {
+        ImGui::SetKeyboardFocusHere();
+        focusComposer_ = false;
+    }
+    ImGui::PushClipRect(text.Min, text.Max, true);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(kTextPadX, composerTextPad()));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, withAlpha(p.raised, 0.0f));
     const bool entered = ImGui::InputTextMultiline(
-        "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
+        "##message", draft_.data(), draft_.capacity() + 1, ImVec2(text.GetWidth(), roomH),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |
             ImGuiInputTextFlags_CtrlEnterForNewLine | ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize |
             ImGuiInputTextFlags_CallbackAlways,
@@ -2425,14 +2579,19 @@ void CreateWorkspace::drawComposer() {
         },
         &box);
     const bool typing = ImGui::IsItemActive();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImGui::PopClipRect();
+    if (words != nullptr && words->Active) {
+        draftTextH_ = words->DC.CursorMaxPos.y - words->DC.CursorStartPos.y - composerTextPad() * 2.0f; // as it was laid out
+    }
     if (entered && commands != nullptr) {
         (void)commands->invoke(cmd::kSend, ctx);
         focusComposer_ = true;
     }
     if (draft_.empty() && !typing) {
-        const ImVec2 min = ImGui::GetItemRectMin();
-        ImGui::GetWindowDrawList()->AddText(ImVec2(min.x + style.FramePadding.x, min.y + style.FramePadding.y),
-                                            p.textDisabled, "Message the orchestrator. Enter sends, Shift+Enter adds a line.");
+        ImGui::GetWindowDrawList()->AddText(ImVec2(text.Min.x + kTextPadX, text.Min.y + composerTextPad()), p.textMuted,
+                                            "Message the orchestrator");
     }
     // Cmd+Enter, resolved through the registry with the text field's focus, so it is the command the palette lists.
     if (typing && commands != nullptr &&
@@ -2447,56 +2606,63 @@ void CreateWorkspace::drawComposer() {
             (void)commands->invoke(c->id, ctx);
         }
     }
-    ImGui::SameLine();
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0.0f, h - ImGui::GetFrameHeight() - style.ItemSpacing.y));
     if (commands != nullptr) {
-        if (const shell::Command* c = commands->find(cmd::kSend)) {
-            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-            if (kit::gatedButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, 0.0f))) {
-                (void)commands->invoke(cmd::kSend, ctx);
-            }
-            ImGui::PopStyleColor();
-        }
-        if (stopCmd != nullptr) {
-            ImGui::SameLine();
-            const session::Gate stopGateNow = commands->gateOf(*stopCmd, ctx);
-            ImGui::PushStyleColor(ImGuiCol_Button, p.accentMuted);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ImGui::GetFrameHeight() * 0.5f);
-            ImGui::BeginDisabled(!stopGateNow.enabled());
-            const std::string label = fmt::format("{}##composer-stop", kit::icon::kClose);
-            const bool pressed = ImGui::Button(label.c_str(), ImVec2(stopW, 0.0f));
-            ImGui::EndDisabled();
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor();
-            if (stopGateNow.enabled()) {
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Stop the current request");
-                }
-            } else {
-                kit::gateTooltip(stopGateNow);
-            }
-            if (pressed && stopGateNow.enabled()) {
+        if (const shell::Command* c = commands->find(cmd::kStop)) {
+            ImGui::SetCursorScreenPos(ImVec2(stopX, row.y));
+            if (fieldButton(fmt::format("{}##composer-stop", kit::icon::kClose).c_str(), commands->gateOf(*c, ctx),
+                            ImVec2(control, control), false, "Stop the current request")) {
                 (void)commands->invoke(cmd::kStop, ctx);
             }
         }
+        if (const shell::Command* c = commands->find(cmd::kSend)) {
+            ImGui::SetCursorScreenPos(ImVec2(sendX, row.y));
+            if (fieldButton("Send", commands->gateOf(*c, ctx), ImVec2(sendW, control), true,
+                            "Enter sends, Shift+Enter adds a line")) {
+                (void)commands->invoke(cmd::kSend, ctx);
+            }
+        }
     }
-    ImGui::EndGroup();
+    ImGui::PopStyleVar();
+    ImGui::GetWindowDrawList()->AddRect(field.Min, field.Max, typing || scrolling ? p.focus : p.border, m.radiusField);
+    // Anywhere in the field that is not a control is the text's.
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() &&
+        field.Contains(io.MousePos)) {
+        focusComposer_ = true;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x + kFieldPad + 3.0f, field.Max.y + m.itemSpacingY));
+    drawComposerLine(facts);
+}
+
+// The line under the field: what just happened or why it waits, else whose assistant this is.
+void CreateWorkspace::drawComposerLine(const ComposerFacts& facts) {
+    const Palette& p = palette();
+    std::string line;
+    std::string whole;
+    ImU32 colour = p.textMuted;
     if (!status_.empty()) {
-        muted(status_);
+        line = status_;
     } else if (facts.taskRunning && currentPause()) {
-        muted("The iteration is paused. What you send now waits until it resumes or stops.");
+        line = "The iteration is paused. What you send now waits until it resumes or stops.";
     } else if (const std::string note = journalNote(model_.journalFacts()); !note.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
-        ImGui::TextUnformatted(note.c_str());
-        ImGui::PopStyleColor();
+        line = note;
+        colour = p.warning;
     } else if (plane->assistant() == ai::AssistantKind::Gemini) {
-        const ai::GeminiSetup setup = plane->gemini();
-        muted(fmt::format("Runs Antigravity CLI on your Google account \xc2\xb7 {}", ai::geminiModelName(setup.model)));
+        const std::string model = ai::geminiModelName(plane->gemini().model);
+        line = fmt::format("Google account \xc2\xb7 {}", model);
+        whole = fmt::format("Antigravity CLI on your Google account, {}", model);
     } else if (const ai::ClaudeSetup setup = plane->claude(); !setup.account.empty()) {
         const std::string label = accountLabel(setup.account);
-        muted(fmt::format("Runs Claude Code on {}{}{}", label.empty() ? setup.account : label,
-                          setup.model.empty() ? "" : " \xc2\xb7 ", setup.model));
+        const std::string& account = label.empty() ? setup.account : label;
+        const std::string model = app::claude::agentModelName(setup.model);
+        line = model.empty() ? account : fmt::format("{} \xc2\xb7 {}", account, model);
+        whole = fmt::format("Claude Code on {}{}{}", account, model.empty() ? "" : ", ", model);
+    }
+    const std::string shown = kit::ellipsize(line, ImGui::GetContentRegionAvail().x, textWidth);
+    ImGui::PushStyleColor(ImGuiCol_Text, colour);
+    ImGui::TextUnformatted(shown.c_str());
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered() && (!whole.empty() || shown != line)) {
+        ImGui::SetTooltip("%s", whole.empty() ? line.c_str() : whole.c_str());
     }
 }
 

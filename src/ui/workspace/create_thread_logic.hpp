@@ -146,12 +146,8 @@ private:
     std::uint64_t builds_ = 0;
 };
 
-// What "Copy chat" (and an error's copied text) uses: one row's text (a Person, Orchestrator or Waiting message, an error's title and
-// text, a status line), and the whole conversation as plain text with a speaker on each message and a heading per
-// iteration. Both are verbatim: nothing is rewritten for the clipboard.
-[[nodiscard]] bool rowCopyable(const ThreadRow& row);
+// One row as plain text, verbatim (an error: its title and text): what an error and a message are drawn and copied from.
 [[nodiscard]] std::string rowText(const ThreadRow& row);
-[[nodiscard]] std::string conversationText(const std::vector<ThreadRow>& rows);
 
 // The live events of one iteration, from its task's own steps, in the order they happened (the orchestrator's text as
 // its own message, one compact row per tool call, "Working" while it runs). `finalText` is the orchestrator's closing
@@ -271,9 +267,9 @@ struct LimitBanner {
 // there as rows appear, grow or are re-measured. Scrolled up to read, it is left alone.
 [[nodiscard]] bool threadFollows(float scrollY, float scrollMax, bool justSent);
 
-// The composer box's height: its text's `contentHeight` plus padding, but at least `minLines` lines and at most
-// `maxFraction` of the panel (then the box scrolls inside). Never below the minimum, even in a tiny panel.
+// The message box's text area: one line to begin with, as tall as its text (`contentHeight`, without the padding) up to
+// `maxLines` lines, or `maxFraction` of a small panel; then it scrolls. Never below one line.
 [[nodiscard]] float composerBoxHeight(float contentHeight, float lineHeight, float padY, float panelHeight,
-                                      int minLines = 3, float maxFraction = 0.4f);
+                                      int maxLines = 10, float maxFraction = 0.4f);
 
 } // namespace avgen::ui::workspace

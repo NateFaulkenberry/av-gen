@@ -262,10 +262,6 @@ TEST_CASE("The thread shows a folded row per delegation from the journal, and th
     CHECK(art.steps.empty()); // steps are kept only while the run that made them is open
     CHECK(agents[1]->delegation.chip == "ENGINE");
     CHECK(agents[1]->key != agents[0]->key);
-    // Copy chat carries the agents' rows, verbatim.
-    const std::string copied = conversationText(rows);
-    CHECK(copied.find("Art agent: Carve the obelisk") != std::string::npos);
-    CHECK(copied.find("Art agent: Two parts: body and seams.") != std::string::npos);
 }
 
 TEST_CASE("A live iteration puts each delegation's row where it began, with its calls inside it", "[ui][create][thread][agents]") {

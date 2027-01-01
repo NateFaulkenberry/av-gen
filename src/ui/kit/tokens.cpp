@@ -30,6 +30,8 @@ PaletteTokens darkTokens() {
     p.selected = c(42, 78, 126);
     p.active = c(56, 104, 168);
     p.playing = c(82, 122, 172, 46);
+    p.primary = c(60, 112, 180);
+    p.onPrimary = c(255, 255, 255);
     p.accent = c(82, 158, 245);
     p.accentMuted = c(60, 104, 158);
     p.processing = c(92, 164, 236);
@@ -65,6 +67,8 @@ PaletteTokens lightTokens() {
     p.selected = c(178, 203, 235);
     p.active = c(140, 178, 226);
     p.playing = c(94, 140, 200, 40);
+    p.primary = c(30, 106, 200);
+    p.onPrimary = c(255, 255, 255);
     p.accent = c(30, 106, 200);
     p.accentMuted = c(122, 160, 210);
     p.processing = c(38, 116, 208);
@@ -125,6 +129,7 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"border on panel", p.border, p.panel, 2.0},
         {"border on ground", p.border, p.ground, 2.0},
         {"white text on the live fill", Rgba{255, 255, 255, 255}, p.live, 4.5},
+        {"words on the primary fill", p.onPrimary, p.primary, 4.5},
         {"playhead on lane", p.playhead, p.lane, 3.0},
         {"focus ring on panel", p.focus, p.panel, 3.0},
     };
