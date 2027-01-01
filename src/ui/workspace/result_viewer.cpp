@@ -35,8 +35,9 @@ ViewRect lastItem() {
     return {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
 }
 
-// A square button that is only its icon: no box at rest. The icon's drawn shape is put in the middle, not its text cell:
-// Lucide's arrows do not fill theirs.
+// A square button that is only its icon: no box at rest. The middle of the icon's own square is put in
+// the button's. Every Lucide glyph starts at that square's lower left corner, with an empty strip beside the strokes, so
+// neither the glyph's box nor its text cell has the strokes in its middle.
 bool bareIcon(const char* id, const char* glyph, float side) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(id, ImVec2(side, side), ImGuiButtonFlags_EnableNav);
@@ -49,11 +50,11 @@ bool bareIcon(const char* id, const char* glyph, float side) {
     const int first = dl.VtxBuffer.Size;
     dl.AddText(at, ImGui::GetColorU32(hot ? p.text : p.textMuted), glyph);
     if (dl.VtxBuffer.Size == first + 4) { // on the screen's pixels, so the strokes stay sharp
-        const ImVec2 lo = dl.VtxBuffer[first].pos;
-        const ImVec2 hi = dl.VtxBuffer[first + 2].pos;
+        const float half = ImGui::GetFontSize() * 0.5f;
+        const ImVec2 mid(dl.VtxBuffer[first].pos.x + half, dl.VtxBuffer[first + 2].pos.y - half);
         const float pixel = 1.0f / std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
-        const float dx = std::round((at.x + side * 0.5f - (lo.x + hi.x) * 0.5f) / pixel) * pixel;
-        const float dy = std::round((at.y + side * 0.5f - (lo.y + hi.y) * 0.5f) / pixel) * pixel;
+        const float dx = std::round((at.x + side * 0.5f - mid.x) / pixel) * pixel;
+        const float dy = std::round((at.y + side * 0.5f - mid.y) / pixel) * pixel;
         for (int i = first; i < first + 4; ++i) {
             dl.VtxBuffer[i].pos.x += dx;
             dl.VtxBuffer[i].pos.y += dy;

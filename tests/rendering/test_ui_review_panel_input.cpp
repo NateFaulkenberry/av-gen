@@ -1581,9 +1581,15 @@ TEST_CASE("The viewer always shows Final or Preview, in one place", "[ui][verdic
 
 namespace {
 
-// The glyph drawn in the swap button this frame: the box of the one textured quad whose middle is on it.
-ViewRect swapMark(const ViewRect& button) {
-    ViewRect found;
+struct Mark {
+    ViewRect ink;      // the box of what it draws: a glyph's quad may have empty strips
+    ImVec2 middle{};   // the ink's centre of mass; two arrows that are each other turned round have it in their middle
+};
+
+// The glyph drawn in the swap button this frame: the one textured quad whose middle is on it.
+Mark swapMark(const ViewRect& button) {
+    Mark found;
+    const ImTextureData& atlas = *ImGui::GetIO().Fonts->TexData;
     int count = 0;
     for (const ImDrawList* dl : ImGui::GetDrawData()->CmdLists) {
         const ImVector<ImDrawVert>& v = dl->VtxBuffer;
@@ -1596,8 +1602,33 @@ ViewRect swapMark(const ViewRect& button) {
             const float x = (lo.x + hi.x) * 0.5f;
             const float y = (lo.y + hi.y) * 0.5f;
             if (glyph && x > button.x && x < button.x + button.w && y > button.y && y < button.y + button.h) {
-                found = {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
                 ++count;
+                const int x0 = static_cast<int>(std::lround(v[i].uv.x * static_cast<float>(atlas.Width)));
+                const int y0 = static_cast<int>(std::lround(v[i].uv.y * static_cast<float>(atlas.Height)));
+                const int w = static_cast<int>(std::lround(v[i + 2].uv.x * static_cast<float>(atlas.Width))) - x0;
+                const int h = static_cast<int>(std::lround(v[i + 2].uv.y * static_cast<float>(atlas.Height))) - y0;
+                const float px = (hi.x - lo.x) / static_cast<float>(w);
+                const float py = (hi.y - lo.y) / static_cast<float>(h);
+                int l = w, t = h, r = 0, b = 0;
+                double mass = 0.0, mx = 0.0, my = 0.0;
+                for (int row = 0; row < h; ++row) {
+                    for (int col = 0; col < w; ++col) {
+                        const unsigned char* p = const_cast<ImTextureData&>(atlas).Pixels + ((y0 + row) * atlas.Width + x0 + col) * atlas.BytesPerPixel;
+                        const double a = p[atlas.BytesPerPixel - 1] / 255.0;
+                        mass += a;
+                        mx += a * (col + 0.5);
+                        my += a * (row + 0.5);
+                        if (a > 0.1) {
+                            l = std::min(l, col);
+                            r = std::max(r, col + 1);
+                            t = std::min(t, row);
+                            b = std::max(b, row + 1);
+                        }
+                    }
+                }
+                REQUIRE(mass > 1.0);
+                found.ink = {lo.x + px * static_cast<float>(l), lo.y + py * static_cast<float>(t), px * static_cast<float>(r - l), py * static_cast<float>(b - t)};
+                found.middle = ImVec2(lo.x + px * static_cast<float>(mx / mass), lo.y + py * static_cast<float>(my / mass));
             }
         }
     }
@@ -1625,14 +1656,14 @@ TEST_CASE("The swap button's arrows sit in its middle, as far from A as from B, 
             r.h.frames(3);
             const CompareRects c = r.viewer.compareRects();
             REQUIRE(c.swap.w > 0.0f);
-            const ViewRect mark = swapMark(c.swap);
+            const auto [mark, middle] = swapMark(c.swap);
             REQUIRE(mark.w > 0.0f);
             CHECK(mark.x >= c.swap.x);
             CHECK(mark.y >= c.swap.y);
             CHECK(right(mark) <= right(c.swap));
             CHECK(mark.y + mark.h <= c.swap.y + c.swap.h);
-            CHECK(std::abs(mark.x + mark.w * 0.5f - (c.swap.x + c.swap.w * 0.5f)) <= 0.5f);
-            CHECK(std::abs(mark.y + mark.h * 0.5f - (c.swap.y + c.swap.h * 0.5f)) <= 0.5f);
+            CHECK(std::abs(middle.x - (c.swap.x + c.swap.w * 0.5f)) <= 0.5f);
+            CHECK(std::abs(middle.y - (c.swap.y + c.swap.h * 0.5f)) <= 0.5f);
             const float before = c.swap.x - right(c.a);
             const float after = c.b.x - right(c.swap);
             CHECK(std::abs(before - after) < 0.01f);
