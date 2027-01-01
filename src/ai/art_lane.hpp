@@ -99,6 +99,7 @@ struct BlenderMcpInstall {
     std::filesystem::path interpreter; // resolved
     std::vector<std::filesystem::path> readRoots;
     std::vector<std::filesystem::path> executables;
+    std::vector<std::filesystem::path> names; // the launcher and its interpreter as they are named (ArtSandbox::names)
     std::string problem;
 };
 [[nodiscard]] BlenderMcpInstall inspectBlenderMcp(const std::filesystem::path& launcher);
@@ -110,7 +111,8 @@ struct BlenderMcpInstall {
 struct ArtFileStamp {
     std::uint64_t bytes = 0;
     std::int64_t modified = 0; // nanoseconds, as the file system reports them
-    bool operator==(const ArtFileStamp&) const = default;
+    std::int64_t changed = 0;  // ... its last change of any kind, which no program can set; not part of being the same file
+    bool operator==(const ArtFileStamp& o) const { return bytes == o.bytes && modified == o.modified; }
 };
 using ArtFolderState = std::map<std::string, ArtFileStamp>; // path relative to the project ("art/out/a.glb")
 
@@ -122,7 +124,9 @@ struct ProducedFile {
 };
 // Regular files under `<project>/art`, recursively; symbolic links are not followed or listed.
 [[nodiscard]] ArtFolderState scanArtFolder(const std::filesystem::path& project);
-// New and changed files (hashed), and the paths that went away.
+// New and changed files (hashed), and the paths that went away. A model a run wrote that names files outside the project
+// is deleted (ADR-3449): the run itself could not read them, and the engine, which loads what a model names, could. It is
+// in `removed`, with why.
 [[nodiscard]] std::vector<ProducedFile> producedFiles(const std::filesystem::path& project, const ArtFolderState& before,
                                                       const ArtFolderState& after, std::vector<std::string>* removed = nullptr);
 // ---- a run's scratch ----

@@ -78,9 +78,6 @@ enum class ProjectAccess : std::uint8_t {
 struct SessionPermissions {
     std::vector<std::filesystem::path> readRoots;
     std::vector<std::filesystem::path> writeRoots; // implicitly readable
-    // Read roots only while the person's Readable folders cover them (ADR-3192): Studio's assistant has the Desktop here,
-    // so taking the Desktop out of Settings closes it to the engine tools too. Never in force without that source.
-    std::vector<std::filesystem::path> settingsReadRoots;
     // The open project's folder is a read AND write root, whichever folder that is at the moment of the
     // call (owner decision 1, for Studio's assistant). A rule rather than a path, so it follows every way a
     // project is opened -- File > Open, a recent file, `project.open`, `--project` -- without each of them
@@ -130,7 +127,7 @@ public:
     [[nodiscard]] std::vector<std::filesystem::path> readableFolders() const;
     // `file` is in a place that stays closed (false without the source). For a listing; a read asks forRead/forImport.
     [[nodiscard]] bool closed(const std::filesystem::path& file) const;
-    // What session.info reports: the permissions with the read roots in force now, and `readableFolders`.
+    // What session.info reports: the permissions, and `readableFolders`.
     [[nodiscard]] nlohmann::json permissionsJson() const;
     // A path the session may write (it need not exist). `PermissionDenied` outside every writable root.
     [[nodiscard]] PathResult forWrite(std::string_view given) const;
@@ -147,8 +144,6 @@ public:
     // The asset id of a file in the open project's assets folder (`asset://project/models/x.glb`), the form
     // `AssetRegistry::assetId` gives anchored to the project folder; empty for any other file or no project.
     [[nodiscard]] std::string assetIdFor(const std::filesystem::path& file) const;
-    // The explicit read roots, as given, and each settings read root in force now.
-    [[nodiscard]] std::vector<std::filesystem::path> readRoots() const;
     // The folders a listing walks (`asset.list_importable`, `world.list_recipes`): the read roots, then the
     // open project's folder when the session may read it. Write roots are readable but not walked: in
     // Studio the first one is every project the person has, and a listing of all of them is not "media
@@ -166,11 +161,15 @@ private:
     struct Access {
         std::vector<std::filesystem::path> folders;
         ai::ClosedPlaces closed;
+        std::vector<std::filesystem::path> shared;
     };
     [[nodiscard]] const Access* access() const; // null without a source
     [[nodiscard]] PathResult resolve(std::string_view given) const;
     [[nodiscard]] PathResult read(std::string_view given, Purpose purpose) const;
     [[nodiscard]] Admitted admitted(const std::filesystem::path& target, Purpose purpose) const;
+    // projectFolder(), or empty where the assistant may not have it: a project file loose in Downloads, on the Desktop or in
+    // the home folder does not open that folder (ADR-3449).
+    [[nodiscard]] std::filesystem::path openFolder() const;
     // The write root or project folder that holds `full`, or empty.
     [[nodiscard]] std::filesystem::path ownRoot(const std::filesystem::path& full, bool forWriting) const;
     // `asset://project/<p>` -> the project-anchored registry, held to `<project>/assets` (ADR-2156).

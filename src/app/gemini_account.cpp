@@ -123,7 +123,7 @@ const std::vector<std::pair<std::string, std::string>>& noticeText() {
                                        "it. Google asks you not to submit anything confidential."},
         {"Turning that off", "Run agy in Terminal, type /config and switch off Enable Telemetry. Google still uses your data to run the "
                              "service, handle feedback and keep it safe. Google doesn't say whether people can still view it."},
-        {"Folders it can read", "Your project and Documents/AV Gen, and Downloads for files to bring into the project. You can add or "
+        {"Folders it can read", "Your project and Documents/AV Gen. You can add or "
                                 "remove folders in Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed."},
         {"Changes it makes", "It edits the open project and writes 3D files into that project. It has no general file editing and no "
                              "Terminal. Undo works, but keep copies."},

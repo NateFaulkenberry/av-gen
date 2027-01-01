@@ -151,19 +151,17 @@ std::size_t installHeroReactions(Engine& engine, const world::HeroPoint& hero) {
 
 } // namespace
 
+std::filesystem::path recipeLibrary(const world::WorldRecipe& recipe, const std::filesystem::path& path) {
+    return recipe.assetLibrary.empty() ? (path.parent_path() / ".." / ".." / "assets" / "manifest.json").lexically_normal()
+                                       : recipe.assetLibrary;
+}
+
 Result<GeneratedWorld> composeFromRecipeFile(const std::filesystem::path& path) {
     auto recipe = world::WorldRecipe::loadFile(path);
     if (!recipe) {
         return std::unexpected(recipe.error());
     }
-    // A recipe may name its own library; otherwise the repository's manifest is the default, since
-    // that is the one curated list of things allowed to be placed procedurally.
-    auto libraryPath = recipe->assetLibrary;
-    if (libraryPath.empty()) {
-        libraryPath = path.parent_path() / ".." / ".." / "assets" / "manifest.json";
-        libraryPath = libraryPath.lexically_normal();
-    }
-    auto library = assets::AssetLibrary::loadFile(libraryPath);
+    auto library = assets::AssetLibrary::loadFile(recipeLibrary(*recipe, path));
     if (!library) {
         return std::unexpected(library.error());
     }

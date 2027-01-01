@@ -896,6 +896,7 @@ AgentAccess agentAccessFor(const ProjectAccessFacts& f) {
     }
     out.blocked = f.gone       ? "The agents can't work here: this project was moved or deleted."
                   : f.closed   ? "The agents can't work here: AV Gen keeps them out of this folder."
+                  : f.tooWide  ? ai::kProjectNeedsFolder
                   : f.readOnly ? "The agents can't work here: this folder can't be changed."
                                : "";
     out.offerSaveCopy = !out.blocked.empty();

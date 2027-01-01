@@ -167,7 +167,7 @@ TEST_CASE("The art sandbox profile denies the home folder, then allows only what
     CHECK(p.find("(deny network*)") != std::string::npos);
     CHECK(p.find("(deny file-write*)") != std::string::npos);
     CHECK(p.find("(deny process-exec)") != std::string::npos);
-    const std::size_t homeDeny = p.find("(deny file-read-data (subpath \"" + home.string() + "\"))");
+    const std::size_t homeDeny = p.find("(deny file-read-data file-read-metadata (subpath \"" + home.string() + "\") (subpath \"/Users\")");
     REQUIRE(homeDeny != std::string::npos);
     // The allows come after the home deny; the never-open locations come after every allow, so nothing re-opens them.
     const std::size_t lastAllow = p.rfind("(allow ");
@@ -268,6 +268,113 @@ TEST_CASE("The art sandbox gives no way to a take's audio: not by name, by a lin
         CHECK_FALSE(fs::exists(work / got));
     }
     CHECK(clone("$P/art", "$W/art") == 0); // other folders still clone
+    fs::remove_all(root);
+}
+
+TEST_CASE("The art sandbox shows a run nothing of a person's files, on this disk, another or in the shared temporary folders, "
+          "and lets none in by a link",
+          "[ai][art][adr3449][security]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox on this machine");
+    }
+    const fs::path root = freshDir("art_reach");
+    const fs::path project = root / "home" / "Downloads" / "Song";
+    const fs::path work = root / "scratch";
+    // Made here, in a place the system keeps for each account and in the one all share: neither is the run's.
+    const fs::path shared = fs::path("/private/tmp") / ("avgen-art-reach-" + std::to_string(::getpid()));
+    for (const fs::path& d : {project / "art", work, root / "home" / "Desktop", root / "app", shared}) {
+        fs::create_directories(d);
+    }
+    const std::vector<fs::path> closed{root / "home" / "Downloads" / "bank.txt", root / "home" / "Desktop" / "bank.txt",
+                                       root / "home" / "bank.txt", root / "beside.txt", shared / "bank.txt"};
+    for (const fs::path& f : closed) {
+        std::ofstream(f) << "private";
+    }
+    std::ofstream(project / "notes.txt") << "ours";
+    std::ofstream(root / "app" / "lib.txt") << "the program's";
+    ai::ArtSandbox box;
+    box.home = root / "home";
+    box.project = project;
+    box.art = project / "art";
+    box.scratch = work;
+    box.readRoots = {root / "app"};
+    box.executables = {"/bin", "/usr/bin", "/System", "/Library"};
+    const auto profile = ai::artSandboxProfile(box);
+    REQUIRE(profile.has_value());
+    const fs::path sb = root / "reach.sb";
+    std::ofstream(sb) << *profile;
+    const auto run = [&](const std::string& script) {
+        const fs::path file = root / "step.sh";
+        std::ofstream(file) << "W='" << work.string() << "'; P='" << project.string() << "'; cd \"$P/art\"; " << script << "\n";
+        return std::system(("/usr/bin/sandbox-exec -f '" + sb.string() + "' /bin/sh < '" + file.string() + "' >/dev/null 2>&1").c_str());
+    };
+    for (const fs::path& f : closed) {
+        INFO(f);
+        const std::string name = "'" + f.string() + "'";
+        CHECK(run("/bin/cat " + name) != 0);
+        CHECK(run("/bin/ls -l " + name) != 0); // nor its size and dates
+        CHECK(run("/bin/ls '" + f.parent_path().string() + "'") != 0);
+        CHECK(run("/bin/ln " + name + " \"$P/art/hard.txt\"") != 0);
+        CHECK(run("/bin/ln " + name + " \"$W/hard.txt\"") != 0);
+        CHECK(run("/usr/bin/perl -e 'exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)' " + name + " \"$W/clone.txt\"") != 0);
+        CHECK(run("/bin/ln -s " + name + " \"$P/art/soft.txt\"") != 0);
+        // A link made where it may be, then moved into the project.
+        CHECK(run("/bin/ln -s " + name + " \"$W/soft.txt\" && /bin/mv \"$W/soft.txt\" \"$P/art/soft.txt\"") != 0);
+        CHECK(run("/bin/cat \"$W/soft.txt\"") != 0);
+        fs::remove(work / "soft.txt");
+    }
+    CHECK(fs::is_empty(project / "art"));
+    CHECK(run("/bin/ls /Volumes") != 0);
+    CHECK(run("/bin/ls /Users") != 0);
+    // What a job needs works: the project, its own folder and its program.
+    CHECK(run("/bin/cat \"$P/notes.txt\" && /bin/ls -l \"$P\"") == 0);
+    CHECK(run("/bin/cat '" + (root / "app" / "lib.txt").string() + "'") == 0);
+    CHECK(run("echo a > \"$W/a\" && /bin/ln \"$W/a\" \"$P/art/a\" && /bin/ln -s a \"$W/b\" && /bin/cat \"$W/b\" && /bin/mv \"$W/a\" \"$P/art/c\"") == 0);
+    CHECK(run("cd \"$P/art\" && /bin/pwd -P") == 0);
+
+    // A program named by a chain of links in the home folder starts, and the links beside it stay unknown.
+    fs::create_directories(root / "home" / "bin");
+    fs::create_symlink("/bin/echo", root / "home" / "bin" / "one");
+    fs::create_symlink("one", root / "home" / "bin" / "two");
+    fs::create_symlink("/bin/echo", root / "home" / "bin" / "other");
+    box.names = {root / "home" / "bin" / "two"};
+    const auto named = ai::artSandboxProfile(box);
+    REQUIRE(named.has_value());
+    std::ofstream(sb, std::ios::trunc) << *named;
+    const std::string bin = (root / "home" / "bin").string();
+    CHECK(run("'" + bin + "/two' x") == 0);
+    CHECK(run("'" + bin + "/other' x") != 0);
+    fs::remove_all(root);
+    fs::remove_all(shared);
+}
+
+TEST_CASE("A model a run wrote that names files outside the project does not stay", "[ai][art][adr3449][security]") {
+    const fs::path root = freshDir("art_models");
+    const fs::path project = root / "proj";
+    const auto model = [](const std::string& uri) {
+        return json{{"asset", {{"version", "2.0"}}}, {"images", json::array({json{{"uri", uri}}})}}.dump();
+    };
+    const fs::path out = project / "art" / "out";
+    writeFile(out / "kept.gltf", model("../../../person.png")); // the person's own, not this run's
+    writeFile(out / "used.gltf", model("used.png"));
+    const auto stamp = fs::last_write_time(out / "used.gltf");
+    const auto before = ai::scanArtFolder(project);
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    writeFile(out / "abs.gltf", model("/Users/someone/Downloads/a.png"));
+    writeFile(out / "climb.GLTF", model("..%2f..%2f../a.png"));
+    writeFile(out / "good.gltf", model("../textures/a%20b.png"));
+    writeFile(out / "used.gltf", model("/a/b.png")); // the same size, and its date put back
+    fs::last_write_time(out / "used.gltf", stamp);
+    std::vector<std::string> removed;
+    const auto produced = ai::producedFiles(project, before, ai::scanArtFolder(project), &removed);
+    REQUIRE(produced.size() == 1);
+    CHECK(produced[0].path == "art/out/good.gltf");
+    CHECK(removed.size() == 3);
+    CHECK(fs::exists(out / "kept.gltf"));
+    for (const char* gone : {"abs.gltf", "climb.GLTF", "used.gltf"}) {
+        INFO(gone);
+        CHECK_FALSE(fs::exists(out / gone));
+    }
     fs::remove_all(root);
 }
 
@@ -1892,8 +1999,14 @@ TEST_CASE("Negative: Studio never follows a link a Blender run leaves for it, in
         CHECK(r.toWire().dump().find(secret) == std::string::npos);
     }
     SECTION("art/src, a symbolic link to a folder outside the project") {
-        const api::CallResult r =
-            run("symlink " + (root / "outside").string() + " " + (project / "art" / "src").string() + "\nglb out/e.glb 1 1 1\n", "e");
+        // A run cannot make the link itself (ADR-3449); one that is there already is followed no more than before.
+        const api::CallResult made =
+            run("symlink " + (root / "outside").string() + " " + (project / "art" / "src").string() + "\n", "e");
+        CHECK(made.toWire().dump().find("EPERM") != std::string::npos);
+        CHECK_FALSE(fs::is_symlink(project / "art" / "src"));
+        fs::remove_all(project / "art" / "src");
+        fs::create_directory_symlink(root / "outside", project / "art" / "src");
+        const api::CallResult r = run("glb out/e.glb 1 1 1\n", "e");
         INFO(r.toWire().dump());
         REQUIRE(r.success);
         CHECK(r.result.at("source").is_null());

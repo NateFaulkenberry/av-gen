@@ -159,8 +159,7 @@ TEST_CASE("Claude's roles are never offered the file, agent and web page tools",
     CHECK_FALSE(ai::isFileTool("asset.list_importable"));
 }
 
-// ADR-3400: Downloads is a root of Studio's session so that a file there can be brought into the project. Gemini's own
-// list and search tools send what they find to Google, so they have no more of it than Claude's file tools do.
+// ADR-3449: Downloads is a folder like any other. Gemini's own list and search tools send what they find to Google.
 TEST_CASE("files.list and files.search stay out of Downloads unless the person listed it", "[ai][gemini][files][adr3400]") {
     Rig r{"files_downloads"};
     const fs::path downloads = r.home / "Downloads";
@@ -169,9 +168,7 @@ TEST_CASE("files.list and files.search stay out of Downloads unless the person l
     gemini::put(downloads / "Song" / "lyrics.txt", "lantern");
     fs::create_symlink(downloads, r.project / "to downloads");
     app::Engine engine{app::EngineMode::Offline};
-    api::SessionOptions options = ai::studioSessionOptions();
-    options.permissions.readRoots = {downloads}; // as the application sets it
-    ai::ControlPlane plane(engine, nullptr, options);
+    ai::ControlPlane plane(engine, nullptr, ai::studioSessionOptions());
     const auto open = [&](const fs::path& folder) {
         plane.setProject({});
         engine.newComposition();
@@ -202,7 +199,7 @@ TEST_CASE("files.list and files.search stay out of Downloads unless the person l
     refused(r.project / "to downloads");
     CHECK(call("files.list", json::object()).success);
     CHECK(call("files.list", json{{"folder", r.shelf.string()}}).success);
-    CHECK(call("asset.list_importable", json{{"folder", downloads.string()}}).success); // to bring a file in
+    CHECK_FALSE(call("asset.list_importable", json{{"folder", downloads.string()}}).success);
     // agy's own read_file is allowed the project and the listed folders, and Downloads is neither.
     for (const fs::path& f : plane.readAccessNow().folders) {
         CHECK(f != downloads);
