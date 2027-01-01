@@ -12,6 +12,9 @@
 #include "ui/studio/project_surfaces.hpp"
 #include "ui/workspace/perform_workspace.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+#include <imgui_internal.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -125,6 +128,46 @@ TEST_CASE("Go live waits for its answers, one press each", "[ui][dialogs][perfor
     s.page.key(ImGuiKey_Escape);
     CHECK(s.perform->gate().state() == st::GoLiveState::Cancelled);
     CHECK_FALSE(s.page.shows("Going live without saving"));
+}
+
+TEST_CASE("Go live can be pressed whichever the song's project reacts to", "[ui][dialogs][perform][adr3444][real-input]") {
+    struct Case {
+        const char* what;
+        bool liveInput;    // what the project did last
+        const char* press; // the answer pressed first, if one is
+        bool gets;
+    };
+    const Case c = GENERATE(Case{"the song, as it was", false, nullptr, false}, Case{"live input, as it was", true, nullptr, true},
+                            Case{"the song, pressed", true, "The song", false}, Case{"live input, pressed", false, "My live input", true});
+    const bool small = GENERATE(false, true);
+    INFO(c.what << (small ? ", small window" : ""));
+    Show s(small ? ImVec2(900.0f, 420.0f) : ImVec2(1440.0f, 900.0f));
+    ui::kit::ModalPolicy modals;
+    s.perform->host.modals = &modals;
+    s.perform->host.songAnswer = [&] { return std::optional<bool>(c.liveInput); };
+    s.perform->requestGoLive();
+    s.page.frames(8);
+    CHECK(s.page.shows("This project has a song. React to"));
+    if (c.press != nullptr) {
+        s.page.click(c.press);
+    }
+    CHECK(s.perform->gate().reactsToInput() == std::optional<bool>(c.gets));
+    ui::e2e::Query q; // as the window tests ask for it: the sheet has the same name as its button
+    q.window = "###perform.golive";
+    q.label = "Go live";
+    q.exact = true;
+    const ui::e2e::Item* go = ui::e2e::ItemRegistry::get().find(q);
+    REQUIRE(go != nullptr);
+    CHECK_FALSE(go->disabled);
+    const ImGuiID id = go->id;
+    const ImVec2 at = go->centre();
+    ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+    s.page.frame();
+    CHECK(ImGui::GetCurrentContext()->HoveredId == id);
+    s.page.click(at);
+    s.page.frames(4);
+    CHECK(s.perform->gate().state() != st::GoLiveState::Prompting);
+    CHECK_FALSE(s.page.shows("This project has a song"));
 }
 
 TEST_CASE("Go live says why it cannot, until that is closed", "[ui][dialogs][perform][adr3453]") {
