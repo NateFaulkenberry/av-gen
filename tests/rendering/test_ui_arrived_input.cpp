@@ -121,7 +121,7 @@ struct Arrived {
 
 TEST_CASE("A project from someone else says so under the top bar, and Review shows what is off", "[ui][arrived][adr3500]") {
     Arrived a;
-    a.open(a.make("Night Harbour", true));
+    a.open(a.make("Night Harbor", true));
     (void)a.s.rig.store.setWorkspace(WorkspaceId::Create);
     a.s.page.frames(3);
     REQUIRE(a.host.banners.size() == 1);
@@ -138,7 +138,7 @@ TEST_CASE("A project from someone else says so under the top bar, and Review sho
 
 TEST_CASE("Dismiss takes the line away and leaves the rows", "[ui][arrived][adr3500]") {
     Arrived a;
-    a.open(a.make("Night Harbour", true));
+    a.open(a.make("Night Harbor", true));
     REQUIRE(a.banner());
     a.s.page.click("Dismiss");
     CHECK_FALSE(a.banner());
@@ -148,7 +148,7 @@ TEST_CASE("Dismiss takes the line away and leaves the rows", "[ui][arrived][adr3
 
 TEST_CASE("Each Allow puts its own kind in place and no other", "[ui][arrived][adr3500]") {
     Arrived a;
-    a.open(a.make("Night Harbour", true));
+    a.open(a.make("Night Harbor", true));
     a.engine().control().setLiveOsc(true);
     REQUIRE(a.allows() == 3);
     const auto rows = st::buildOverview(a.s.rig.controller->appState(), a.s.rig.controller->projectState(), a.s.rig.root, false).attention;
@@ -177,12 +177,12 @@ TEST_CASE("Each Allow puts its own kind in place and no other", "[ui][arrived][a
     CHECK(a.engine().shaderLayers().layers().size() == 2);
     CHECK(a.allows() == 0);
     CHECK(a.engine().leftOut().empty());
-    CHECK(a.engine().projectPath().filename() == "Night Harbour.json");
+    CHECK(a.engine().projectPath().filename() == "Night Harbor.json");
 }
 
 TEST_CASE("In a show nothing is said over it and nothing can be allowed", "[ui][arrived][adr3500]") {
     Arrived a;
-    a.open(a.make("Night Harbour", true));
+    a.open(a.make("Night Harbor", true));
     a.s.rig.inShow = true;
     CHECK_FALSE(a.banner());
     REQUIRE(a.allows() == 3);
@@ -215,7 +215,7 @@ TEST_CASE("The person's own project says nothing of this and has everything", "[
 
 TEST_CASE("Allow is remembered for that project, and asked again for what is new in it", "[ui][arrived][adr3500]") {
     Arrived a;
-    const fs::path first = a.make("Night Harbour", true);
+    const fs::path first = a.make("Night Harbor", true);
     a.open(first);
     while (a.allows() > 0) {
         a.allow(0);
@@ -229,7 +229,7 @@ TEST_CASE("Allow is remembered for that project, and asked again for what is new
     a.s.close();
 
     // Another project in another folder that says it is the same one.
-    a.open(a.make("Other Harbour", true));
+    a.open(a.make("Other Harbor", true));
     CHECK(a.banner());
     CHECK(a.allows() == 3);
     a.s.close();
@@ -261,7 +261,7 @@ TEST_CASE("A project from someone else: pictures", "[.arrived-look]") {
     for (const bool light : {false, true}) {
         for (const int which : {1, 2, 3}) {
             Arrived a;
-            a.open(a.make("Night Harbour", true));
+            a.open(a.make("Night Harbor", true));
             if (which == 2) {
                 a.allow(0);
             }

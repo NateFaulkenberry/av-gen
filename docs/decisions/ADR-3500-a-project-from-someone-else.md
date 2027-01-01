@@ -37,7 +37,7 @@ until a short timed run (ADR-3187's) found nothing. In a show that run waits for
 project in that folder: files by name, shaders by content, sending by place. Never in the project, which could claim it.
 
 **On the page.** One line under the top bar counts the kinds that are off, with Review and Dismiss; Overview's Needs
-attention has one row for each kind, with Allow. In a show there is no line and Allow is grey. Allow is a button only: no
+attention has one row for each kind, with Allow. In a show there is no line and Allow is gray. Allow is a button only: no
 tool has it, so the assistant cannot allow. It runs at the start of the next frame, because it reads the project again.
 Sending that is held stays on in the saved project, so that the next open asks again.
 

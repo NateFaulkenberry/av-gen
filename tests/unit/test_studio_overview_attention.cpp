@@ -97,8 +97,8 @@ TEST_CASE("Overview puts a Fix on the line a repair answers, and on no other", "
 TEST_CASE("Overview says in plain words what the project holds, and that a new one holds nothing", "[studio][overview]") {
     AppState state;
     state.phase = AppPhase::Project;
-    state.name = "Night Harbour";
-    state.file = "/home/someone/Documents/AV Gen/Night Harbour/Night Harbour.json";
+    state.name = "Night Harbor";
+    state.file = "/home/someone/Documents/AV Gen/Night Harbor/Night Harbor.json";
     state.dirty = true;
     state.hasComposition = true;
     const json full{{"nodeCount", 48}, {"hasAudio", true}, {"modulationRoutes", 1}, {"lights", 5}, {"timelineTracks", 6}};
@@ -199,12 +199,12 @@ TEST_CASE("A scene that can't be read says which file it needs, and a warning sa
 TEST_CASE("Overview lists what is off in a project from someone else, one row for each kind", "[studio][overview][adr3500]") {
     AppState state;
     state.phase = AppPhase::Project;
-    state.file = "/p/Night Harbour/Night Harbour.json";
+    state.file = "/p/Night Harbor/Night Harbor.json";
     state.leftOut = {{"file", "tide.wav", "/home/someone/Music/tide.wav", "/home/someone/Music/tide.wav"},
-                     {"shader", "ripple.wgsl", "/p/Night Harbour/shaders/ripple.wgsl", "a loop with no end"},
-                     {"shader", "wave.wgsl", "/p/Night Harbour/shaders/wave.wgsl", "a loop with no end"},
+                     {"shader", "ripple.wgsl", "/p/Night Harbor/shaders/ripple.wgsl", "a loop with no end"},
+                     {"shader", "wave.wgsl", "/p/Night Harbor/shaders/wave.wgsl", "a loop with no end"},
                      {"sending", "10.0.0.5:9000", "", ""},
-                     {"waiting", "glow.wgsl", "/p/Night Harbour/shaders/glow.wgsl", ""}};
+                     {"waiting", "glow.wgsl", "/p/Night Harbor/shaders/glow.wgsl", ""}};
     const OverviewModel m = buildOverview(state, json::object(), "/home/someone", false);
     REQUIRE(m.attention.size() == 4);
     CHECK(m.attention[0].title == "It wants another file on this Mac");

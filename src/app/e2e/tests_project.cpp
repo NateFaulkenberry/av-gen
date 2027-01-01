@@ -136,15 +136,15 @@ StepResult makeArrived(Driver& d, const std::string& name) {
     fs::remove_all(folder, ec);
     fs::create_directories(folder / "shaders", ec);
     fs::create_directories(outside, ec);
-    std::ofstream(outside / "Harbour.scene.json")
-        << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Harbour"}, {"camera", {{"fov", 50.0}}},
+    std::ofstream(outside / "Harbor.scene.json")
+        << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Harbor"}, {"camera", {{"fov", 50.0}}},
                           {"nodes", nlohmann::json::array()}}.dump();
     std::ofstream(folder / "shaders" / "ripple.wgsl")
         << "/*{\n\"INPUTS\": []}*/\nfn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {\n    var n = 0;\n"
            "    loop { n = n + 1; if (n > 0) { break; } }\n    return vec4<f32>(uv, f32(n), 1.0);\n}\n";
-    std::ofstream(folder / "Harbour.json")
-        << nlohmann::json{{"format", "avgen-project"}, {"version", 4}, {"arrived", {{"from", "elsewhere"}, {"id", "e2e-harbour"}}},
-                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "../../E2E Scenes/Harbour.scene.json"}}}}},
+    std::ofstream(folder / "Harbor.json")
+        << nlohmann::json{{"format", "avgen-project"}, {"version", 4}, {"arrived", {{"from", "elsewhere"}, {"id", "e2e-harbor"}}},
+                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "../../E2E Scenes/Harbor.scene.json"}}}}},
                           {"shaders", nlohmann::json::array({{{"path", "shaders/ripple.wgsl"}, {"stage", "post"}}})},
                           {"control", {{"osc", {{"feedback", true}, {"feedbackHost", "127.0.0.1"}, {"feedbackPort", 9}}}}}}.dump();
     d.vars["package"] = folder.string();
@@ -386,7 +386,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .expect("the line says three things are off; Review goes to them; the sending, allowed, is on; Dismiss takes the line "
                     "away and allows nothing; what was allowed is not asked again")
             .step("Home", atHome, 20.0)
-            .step("a package that was sent", [](Driver& d) { return makeArrived(d, "Night Harbour"); })
+            .step("a package that was sent", [](Driver& d) { return makeArrived(d, "Night Harbor"); })
             .step("double click", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
             .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project in the package", 30.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
