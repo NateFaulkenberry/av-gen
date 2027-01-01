@@ -169,7 +169,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
     REQUIRE(rig.until([&] { return rig.controller->projectState().is_object(); }));
     const OverviewModel m = buildOverview(rig.controller->appState(), rig.controller->projectState(), rig.root, false);
     CHECK(m.title == "Tide Garden");
-    CHECK(m.saveState == "Saved");
+    CHECK(m.state.empty()); // saved
     CHECK_FALSE(m.facts.empty());
 
     SECTION("the same name again is refused before anything is replaced") {

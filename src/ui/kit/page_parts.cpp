@@ -355,17 +355,43 @@ void wordmark(float width) {
         dl->AddRectFilledMultiColor(a, b, colour(c.x, c.y, 1.0f), colour(c.x + 1.0f, c.y, 1.0f), colour(c.x + 1.0f, c.y + 1.0f, 1.0f),
                                     colour(c.x, c.y + 1.0f, 1.0f));
     }
-    ImGui::Dummy(ImVec2(width, unit * 11.4f));
+    ImGui::Dummy(ImVec2(width, wordmarkHeight(width)));
+}
+
+float wordmarkHeight(float width) {
+    static const float units = makeShape().width + 1.2f;
+    return width / units * 11.4f;
 }
 
 // ---- a project's card --------------------------------------------------------------------------------------------------
+
+bool pictureButton(const char* id, float width, const Picture& shown, const char* tooltip) {
+    const Palette& p = palette();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec2 size(width, std::round(width * 9.0f / 16.0f));
+    const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+    const bool hot = ImGui::IsItemHovered();
+    const ImVec2 end(at.x + size.x, at.y + size.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    picture(dl, at, end, shown, 3.0f);
+    if (hot) {
+        dl->AddRect(at, end, p.accent, 3.0f);
+    }
+    ImGui::RenderNavCursor(ImRect(at, end), ImGui::GetItemID());
+    if (tooltip != nullptr && tooltip[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ui::tooltip("%s", tooltip);
+    }
+    return pressed;
+}
+
+float pictureCardHeight(float width) { return std::round(width * 9.0f / 16.0f) + 10.0f + 20.0f + 20.0f + 12.0f; }
 
 int pictureCard(const char* id, float width, const PictureCard& card, std::span<const PageAction> buttons, const session::Gate& gate) {
     const Metrics& m = metrics();
     const Palette& p = palette();
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float pictureH = std::round(width * 9.0f / 16.0f);
-    const float height = pictureH + 10.0f + 20.0f + 20.0f + 12.0f;
+    const float height = pictureCardHeight(width);
     const ImVec2 end(at.x + width, at.y + height);
     const float pad = 14.0f;
     int out = -1;

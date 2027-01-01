@@ -119,6 +119,7 @@ struct PageAction {
     float width = 0.0f; // 0: as wide as its words; a button whose words change says the widest, so nothing moves
     bool on = false;    // what it opens is open
     bool wordless = false; // where the bar is short of room it is its mark alone
+    bool* refused = nullptr; // set when it was pressed while it is greyed: the page says why
 };
 // The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
 // right. Returns the button pressed, or -1. `dot`: the colour of a dot before the title, when the title is a state.

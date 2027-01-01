@@ -1444,13 +1444,13 @@ void DemoDriver::buildJourneyReopen() {
             }
             const ui::studio::HomeModel home = a.projectUi_->home();
             r.capture("10-relaunch-home.png");
-            if (!home.continueCard) {
-                r.fail("10", "Home offers no Continue card");
+            const auto newest = std::ranges::find(home.recent, false, &ui::studio::RecentCard::missing);
+            if (newest == home.recent.end()) {
+                r.fail("10", "Home shows no project to go on with");
                 return true;
             }
-            const std::string say = fmt::format("Home offers Continue \"{}\" ({})", home.continueCard->name,
-                                                home.continueCard->file.string());
-            (expected.empty() || home.continueCard->file == std::filesystem::path(expected)) ? r.pass("10", say)
+            const std::string say = fmt::format("Home's first project is \"{}\" ({})", newest->name, newest->file.string());
+            (expected.empty() || newest->file == std::filesystem::path(expected)) ? r.pass("10", say)
                                                                                            : r.fail("10", say + "; expected " + expected);
             return true;
         }});

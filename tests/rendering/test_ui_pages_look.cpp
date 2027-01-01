@@ -1,9 +1,11 @@
-// Render as a whole page at the sizes of its drawings: no control runs over a side. Pictures of each too, with the GPU:
+// Render, Overview and Home as whole pages at the sizes of their drawings: no control runs over a side. Pictures of each too, with the GPU:
 // AVGEN_LOOK_DIR=<folder> [AVGEN_LOOK_ART=<folder of pictures>] avgen_render_tests '[pages-look]'.
 
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "rendering/studio_pages.hpp"
 #include "rendering/ui_page.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
@@ -171,6 +173,168 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
         CHECK(page.find("Render") != nullptr);
         if (kOut != nullptr) {
             page.look.save(fs::path(kOut) / "158-render-page" / "01-first-pass" / (std::string(shot.file) + ".png"));
+        }
+    }
+}
+
+TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look][overview-look]") {
+    struct Shot {
+        const char* file;
+        ImVec2 size;
+        bool fresh = false;
+        bool wrong = false;
+        bool light = false;
+    };
+    for (const Shot& shot : {Shot{"01-large-screen", {2560.0f, 1440.0f}}, Shot{"02-laptop", {1440.0f, 900.0f}},
+                             Shot{"03-new-project", {1440.0f, 900.0f}, true}, Shot{"04-with-problems", {1440.0f, 900.0f}, false, true},
+                             Shot{"05-narrow", {620.0f, 1620.0f}, false, true}, Shot{"06-light", {1440.0f, 900.0f}, false, false, true}}) {
+        CAPTURE(shot.file);
+        testui::Studio s(shot.size, ui::shell::WorkspaceId::Overview);
+        std::unique_ptr<ui::kit::ImageCache> images;
+        if (kOut != nullptr) {
+            s.page.look.open(shot.light);
+            ui::kit::ImageCache::Options o;
+            o.slotWidth = 1024;
+            o.slotHeight = 576;
+            images = std::make_unique<ui::kit::ImageCache>(o, ui::kit::makeGpuTextureSink(s.page.look.context()));
+        }
+        s.host.images = images.get();
+        s.host.results = [&] {
+            ui::studio::OverviewResults r;
+            r.known = true;
+            if (!shot.fresh) {
+                r.count = 12;
+                for (const char* one : {"night-harbour", "slow-tide", "radio-silence", "paper-birds", "glass-garden"}) {
+                    r.latest.push_back({.job = one, .name = std::string(one) + "-final", .what = "Video, yesterday 21:14", .picture = art(one), .version = "1"});
+                }
+            }
+            return r;
+        };
+        s.rig.projects = s.rig.root / "Documents" / "AV Gen";
+        fs::create_directories(s.rig.projects);
+        if (shot.fresh) {
+            s.project("Untitled Night");
+        } else {
+            json nodes = json::array();
+            for (int i = 0; i < 48; ++i) {
+                nodes.push_back({{"name", fmt::format("pier {}", i)}, {"kind", "empty"}});
+            }
+            json lights = json::array();
+            for (int i = 0; i < 5; ++i) {
+                lights.push_back({{"name", fmt::format("lamp {}", i)}, {"type", "point"}});
+            }
+            json routes = json::array();
+            json tracks = json::array();
+            for (int i = 0; i < 12; ++i) {
+                routes.push_back({{"source", "response.level"}, {"target", "post/bloom/intensity"}, {"amount", 0.01 * (i + 1)}});
+            }
+            for (const char* target : {"post/bloom/intensity", "post/bloom/threshold", "post/grade/contrast", "post/grade/saturation", "camera/fov", "post/output/grain"}) {
+                tracks.push_back({{"target", target}, {"keys", json::array({{{"time", 0.0}, {"value", 1.0}}})}});
+            }
+            json more{{"routes", routes}, {"timeline", {{"enabled", true}, {"tracks", tracks}}},
+                      {"creativeDirection",
+                       {{"world", {{"text", "A working harbour at night, cranes and wet stone, seen from the water."}, {"status", "yours"}}},
+                        {"mood", {{"text", "Lonely at first, then the lamps come on one by one."}, {"status", "yours"}}},
+                        {"look", {{"text", "Deep blue and sodium orange. Long reflections, light fog."}, {"status", "draft"}}},
+                        {"movement", {{"text", "Slow drift past the piers. The lamps answer the beat."}, {"status", "draft"}}}}},
+                      {"approved", json::array({{{"id", "a1"}, {"thing", "The lamp colour"}, {"words", "Yes, keep that orange."}, {"at", "2026-12-30T10:00:00Z"}},
+                                                {{"id", "a2"}, {"thing", "The opening shot"}, {"words", "Love this, don't touch it."}, {"at", "2026-12-30T10:00:00Z"}}})}};
+            const fs::path song = (shot.wrong ? s.rig.root / "Music" : s.rig.projects / "Night Harbour.avgen" / "audio") / "Night Harbour.wav";
+            testui::writeWav(song, 220.0);
+            more["assets"] = {{"audio", song.string()}};
+            if (shot.wrong) {
+                testui::writeWav(s.rig.root / "Downloads" / "lamp.wav", 110.0);
+                more["assets"]["stems"] = json::array({{{"key", "bass"}, {"label", "Bass"}, {"role", "bass"}, {"file", "stems/bass.wav"}},
+                                                       {{"key", "lamp"}, {"label", "Lamp"}, {"role", "other"}, {"file", (s.rig.root / "Downloads" / "lamp.wav").string()}}});
+                more["assets"]["environment"] = "assets/skies/dusk.hdr";
+            }
+            s.project("Night Harbour", more, {{"format", "avgen-scene"}, {"version", 1}, {"name", "harbour"}, {"nodes", nodes}, {"lights", lights}});
+            if (shot.wrong) {
+                fs::remove_all(s.rig.controller->appState().folder / "assets");
+                REQUIRE(s.rig.controller->refreshAssets());
+                REQUIRE(s.until([&] { return s.page.find("Make it") != nullptr || kOut != nullptr; }));
+            } else {
+                s.rig.engine.bumpProjectRevision();
+            }
+        }
+        s.page.move(ImVec2(-10.0f, -10.0f));
+        for (int i = 0; i < 40; ++i) {
+            if (images) {
+                images->waitIdle(std::chrono::seconds(10));
+                images->pump();
+            }
+            s.page.frame();
+        }
+        CHECK(s.page.cut() == "");
+        INFO(s.rig.controller->projectState().dump().substr(0, 3000));
+        if (!shot.fresh) {
+            CHECK(s.rig.controller->projectState().value("nodeCount", 0) == 48);
+            CHECK(s.rig.controller->projectState().value("lights", 0) == 5);
+            CHECK(s.rig.controller->projectState().value("modulationRoutes", 0) == 12);
+            CHECK(s.rig.controller->projectState().value("timelineTracks", 0) == 6);
+        }
+        if (kOut != nullptr) {
+            s.page.look.save(fs::path(kOut) / "159-overview-page" / "01-first-pass" / (std::string(shot.file) + ".png"));
+        }
+    }
+}
+
+TEST_CASE("Home is whole at every size", "[ui][studio][home][pages-look][home-look]") {
+    struct Shot {
+        const char* file;
+        ImVec2 size;
+        std::size_t projects;
+        bool light = false;
+    };
+    struct One {
+        const char* name;
+        const char* picture;
+        std::int64_t hours;
+    };
+    const std::array<One, 10> all{{{"Night Harbour", "night-harbour", 2}, {"Slow Tide", "slow-tide", 26}, {"Glass Garden", "glass-garden", 50},
+                                   {"Paper Birds", "paper-birds", 98}, {"Old Sketch", nullptr, 24 * 15}, {"First Light", "first-light", 24 * 31},
+                                   {"Red Dunes", "red-dunes", 24 * 38}, {"Radio Silence", "radio-silence", 24 * 44}, {"Small Hours", "", 24 * 51},
+                                   {"Long Exposure", "long-exposure", 24 * 60}}};
+    for (const Shot& shot : {Shot{"01-large-screen", {2560.0f, 1440.0f}, 10}, Shot{"02-laptop", {1440.0f, 900.0f}, 6}, Shot{"03-first-start", {1440.0f, 900.0f}, 0},
+                             Shot{"04-one-project", {1440.0f, 900.0f}, 1}, Shot{"05-many-projects-laptop", {1440.0f, 1180.0f}, 10},
+                             Shot{"06-narrow", {620.0f, 1560.0f}, 5}, Shot{"07-light", {1440.0f, 900.0f}, 6, true}}) {
+        CAPTURE(shot.file);
+        testui::Studio s(shot.size, ui::shell::WorkspaceId::Home);
+        std::unique_ptr<ui::kit::ImageCache> images;
+        if (kOut != nullptr) {
+            s.page.look.open(shot.light);
+            ui::kit::ImageCache::Options o;
+            o.atlas = 2560;
+            o.slotWidth = 640;
+            o.slotHeight = 360;
+            images = std::make_unique<ui::kit::ImageCache>(o, ui::kit::makeGpuTextureSink(s.page.look.context()));
+        }
+        const std::int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        for (std::size_t i = shot.projects; i-- > 0;) {
+            s.rig.projects = s.rig.root / (all[i].picture == nullptr ? "Shows" : "Documents/AV Gen");
+            (void)s.recentPackage(all[i].name, now - all[i].hours * 3600 - 60, all[i].picture != nullptr);
+        }
+        s.host.projectPicture = [&](const fs::path& project) {
+            ui::kit::Picture plain{.mark = ui::kit::icon::kBox};
+            for (const One& one : all) {
+                if (images && project.stem() == one.name && one.picture != nullptr && one.picture[0] != '\0') {
+                    return ui::kit::pictureOf(images->get(art(one.picture), "1"), plain.mark);
+                }
+            }
+            return plain;
+        };
+        s.page.frames(4);
+        s.page.move(ImVec2(-10.0f, -10.0f));
+        for (int i = 0; i < 12; ++i) {
+            if (images) {
+                images->waitIdle(std::chrono::seconds(10));
+                images->pump();
+            }
+            s.page.frame();
+        }
+        CHECK(s.page.cut() == "");
+        if (kOut != nullptr) {
+            s.page.look.save(fs::path(kOut) / "160-home-page" / "01-first-pass" / (std::string(shot.file) + ".png"));
         }
     }
 }

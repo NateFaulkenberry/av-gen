@@ -140,7 +140,8 @@ In SDL's preferences directory for AV Gen:
 
 | File | Holds |
 |---|---|
-| `recent.json` | the recent-projects list, up to ten entries |
+| `recent.json` | the recent-projects list, up to fifty entries |
+| `project-pictures/` | the small pictures of your projects on Home |
 | `editor-layout.ini` | the dock tree and window geometry (Dear ImGui's own format) |
 | `editor-layout.json` | which panels are open |
 

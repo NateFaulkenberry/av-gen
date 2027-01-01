@@ -707,7 +707,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("Home", [](Driver& d) {
                 return d.projectOpen() ? StepResult::skip("needs Home (run without --project)") : StepResult::done();
             })
-            .click("New Project...", exactly(kHome, "New Project..."))
+            .click("New project...", exactly(kHome, "New project..."))
             .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
             .key("Cmd+, (Settings)", "Cmd+,")
             .frames("let it open if it will", 6)

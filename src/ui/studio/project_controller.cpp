@@ -610,14 +610,21 @@ bool ProjectController::locate(const fs::path& from, const fs::path& to) {
         return false;
     }
     (void)recent_->save();
+    if (hooks_.recentMoved) {
+        hooks_.recentMoved(from, *found);
+    }
     return true;
 }
 
 bool ProjectController::removeRecent(const fs::path& file) {
-    if (!recent_->remove(file)) {
+    const fs::path gone = file; // `file` may be the entry's own
+    if (!recent_->remove(gone)) {
         return false;
     }
     (void)recent_->save();
+    if (hooks_.recentRemoved) {
+        hooks_.recentRemoved(gone);
+    }
     return true;
 }
 
@@ -950,6 +957,7 @@ HomeModel ProjectController::home() const {
     o.now = hooks_.now();
     o.home = settings_.home;
     o.manualOnly = settings_.manualOnly;
+    o.presence = hooks_.presence;
     return buildHome(recent_->entries(), o);
 }
 

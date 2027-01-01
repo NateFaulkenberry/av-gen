@@ -49,6 +49,9 @@ struct AssetItem {
     std::string message; // unresolved only: the loader's own words
 };
 
+// One line for it: "audio: song.wav (not found)".
+[[nodiscard]] std::string unresolvedLine(const AssetItem& item);
+
 // True when `warning` is the engine's free-text line for a reference that `unresolved` already lists: it opens with the
 // loader's own prefix for that kind ("audio: ", "scene: ", "environment: ") and names the reference's path. Anything
 // else is a different warning and stays (A1b follow-up: a missing file showed twice).

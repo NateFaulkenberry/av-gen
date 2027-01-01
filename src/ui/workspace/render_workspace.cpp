@@ -93,9 +93,15 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
         }
     }
     if (store_->workspace.current == shell::WorkspaceId::Render) {
-        refreshOutputs(now);
         refreshRenderers();
     }
+    // Overview shows the newest ones too. Elsewhere they are read when the project opens and when a job is over: Home's
+    // picture of it is made of the newest.
+    const bool shown = store_->workspace.current == shell::WorkspaceId::Render || store_->workspace.current == shell::WorkspaceId::Overview;
+    if (shown || (store_->session.projectOpen() && (!outputsKnown_ || outputsDirty_ || store_->jobs.unfinished < outputsUnfinished_))) {
+        refreshOutputs(now);
+    }
+    outputsUnfinished_ = std::max(outputsUnfinished_, store_->jobs.unfinished);
 }
 
 void RenderWorkspace::readOutputs() {
@@ -110,6 +116,16 @@ void RenderWorkspace::showOutputs(nlohmann::json outputs) {
     readOutputs();
     outputsKnown_ = outputsFed_ = true;
     outputsError_.clear();
+}
+
+studio::OverviewResults RenderWorkspace::overviewResults() const {
+    if (store_->session.generation != generation_) { // another project: these are not its own
+        return {};
+    }
+    studio::OverviewResults r = latestResults(cards_, std::chrono::system_clock::now());
+    r.known = outputsKnown_;
+    r.error = outputsError_;
+    return r;
 }
 
 void RenderWorkspace::nameJob(const std::string& job, const std::string& label, const std::string& doing) { started_[job] = {label, doing}; }

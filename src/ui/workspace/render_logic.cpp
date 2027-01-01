@@ -459,6 +459,39 @@ std::string madeLabel(const ResultCard& card) {
     return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
 }
 
+studio::OverviewResults latestResults(const std::vector<ResultCard>& cards, std::chrono::system_clock::time_point now) {
+    const auto local = [](std::chrono::system_clock::time_point at) {
+        const std::time_t t = std::chrono::system_clock::to_time_t(at);
+        std::tm out{};
+        localtime_r(&t, &out);
+        return out;
+    };
+    const auto sameDay = [](const std::tm& a, const std::tm& b) { return a.tm_year == b.tm_year && a.tm_yday == b.tm_yday; };
+    studio::OverviewResults out;
+    for (const ResultCard& card : cards) {
+        if (!card.present || card.reference || card.art) {
+            continue;
+        }
+        ++out.count;
+        if (out.latest.size() >= studio::kLatestResults) {
+            continue;
+        }
+        std::string when = madeLabel(card);
+        if (const auto at = parseIsoTime(card.at)) {
+            const std::tm made = local(*at);
+            const char* day = sameDay(made, local(now)) ? "today" : sameDay(made, local(now - std::chrono::hours(24))) ? "yesterday" : nullptr;
+            if (day != nullptr) {
+                when = fmt::format("{} {:02}:{:02}", day, made.tm_hour, made.tm_min);
+            }
+        }
+        std::string what = card.kind == ResultKind::Still ? "Still" : !card.sequence && !card.video.empty() ? "Video" : fileKindLabel(card);
+        out.latest.push_back({.job = card.job, .name = card.title, .what = what + (when.empty() ? std::string() : ", " + when),
+                              .tooltip = revealFile(card), .picture = card.image.empty() ? card.video : card.image,
+                              .version = card.imageHash.empty() ? card.at : card.imageHash});
+    }
+    return out;
+}
+
 bool canReview(const ResultCard& card) {
     return card.present && !card.image.empty();
 }

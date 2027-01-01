@@ -342,6 +342,10 @@ int actionsAt(float right, float midY, std::span<const PageAction> actions, Butt
         if (button(a.label, look, a.gate)) {
             pressed = static_cast<int>(i);
         }
+        if (a.refused != nullptr && !a.gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+            ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            *a.refused = true;
+        }
         x += box.x + gapX;
     }
     return pressed;

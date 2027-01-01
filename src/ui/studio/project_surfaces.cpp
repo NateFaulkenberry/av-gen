@@ -5,6 +5,7 @@
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
 #include "ui/kit/page.hpp"
+#include "ui/kit/page_parts.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/studio/project_assets.hpp"
@@ -17,10 +18,12 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <cfloat>
 #include <cstdio>
+#include <map>
 
 namespace avgen::ui::studio {
 
@@ -35,27 +38,6 @@ session::Gate gateOf(const ActionGate& a) {
 }
 
 session::Gate gateOf(bool enabled, const std::string& reason) { return gateOf(ActionGate{enabled, reason}); }
-
-// A section heading: a section gap above it (not at the top of its region), strong, a rule under it, and a group gap
-// before the rows it heads, so it groups with what it heads (ADR-2663).
-void heading(const char* text) {
-    if (ImGui::GetCursorPosY() > ImGui::GetStyle().WindowPadding.y + 1.0f) {
-        kit::gap(kit::Gap::Section);
-    }
-    kit::strong(text);
-    ImGui::Separator();
-    kit::gap(kit::Gap::Group);
-}
-
-void muted(const std::string& text, bool wrap = false) {
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    if (wrap) {
-        ImGui::TextWrapped("%s", text.c_str());
-    } else {
-        ImGui::TextUnformatted(text.c_str());
-    }
-    ImGui::PopStyleColor();
-}
 
 const char* choiceLabel(Choice c) {
     switch (c) {
@@ -91,16 +73,105 @@ float textWidth(std::string_view text) { return ImGui::CalcTextSize(text.data(),
 
 // ---- Home: the no-project state, in the shell's workspace area ----
 
+void openDescribed(SurfaceState& ui) {
+    openNewProjectSheet(ui);
+    ui.start = static_cast<int>(StartingPoint::Describe);
+}
+
+void openProject(ProjectController& c, const SurfaceHost& host) {
+    if (host.pickProjectFile) {
+        host.pickProjectFile([&c](std::string path) {
+            if (!path.empty()) {
+                (void)c.open(path);
+            }
+        });
+    }
+}
+
+// Home's less used ways on: one after another.
+void drawHomeMore(SurfaceState& ui, const SurfaceHost& host, const session::Gate& makes, bool describe) {
+    if (describe) {
+        if (kit::button("Describe a world...", {.icon = kit::icon::kCreate}, makes)) {
+            openDescribed(ui);
+        }
+        ImGui::SameLine();
+    }
+    if (kit::button("Learn the basics") && host.openHelp) {
+        host.openHelp();
+    }
+    ImGui::SameLine();
+    if (kit::button("Work without a project", {.tooltip = "Opens Advanced with the built-in scene. Nothing is saved until you save it as a project."}) &&
+        host.continueWithoutProject) {
+        host.continueWithoutProject();
+    }
+}
+float homeMoreWidth(bool describe) {
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    return kit::buttonSize("Learn the basics").x + gap + kit::buttonSize("Work without a project").x +
+           (describe ? kit::buttonSize("Describe a world...", {.icon = kit::icon::kCreate}).x + gap : 0.0f);
+}
+
+void drawHomeCards(ProjectController& c, const AppState& state, const SurfaceHost& host, const HomeModel& m, bool large) {
+    const float gap = 20.0f;
+    const float least = large ? 400.0f : 300.0f;
+    const float room = ImGui::GetContentRegionAvail().x;
+    const int across = std::max(1, static_cast<int>((room + gap) / (least + gap)));
+    const float width = std::floor((room - gap * static_cast<float>(across - 1)) / static_cast<float>(across));
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float height = kit::pictureCardHeight(width);
+    for (std::size_t i = 0; i < m.recent.size(); ++i) {
+        const RecentCard& r = m.recent[i];
+        const int column = static_cast<int>(i) % across;
+        const int row = static_cast<int>(i) / across;
+        ImGui::SetCursorScreenPos(ImVec2(at.x + static_cast<float>(column) * (width + gap), at.y + static_cast<float>(row) * (height + gap)));
+        ImGui::PushID(r.file.string().c_str());
+        kit::PictureCard card{.name = r.name, .under = r.location, .end = r.lastOpened, .picture = {.mark = kit::icon::kBox}};
+        const std::string place = r.missing ? "Not found in " + r.location : std::string();
+        const std::string tip = r.missing ? r.missingText + "\n" + r.file.string() : r.file.string();
+        card.tooltip = tip.c_str();
+        if (r.missing) {
+            card.under = place;
+            card.underTone = kit::Tone::Warning;
+            card.end = {};
+            card.picture.mark = kit::icon::kNoPicture;
+            const std::array<kit::PageAction, 2> ways{{{.label = "Find it..."}, {.label = "Remove"}}};
+            const int pressed = kit::pictureCard("##missing", width, card, ways);
+            if (pressed == 1) {
+                (void)c.removeRecent(r.file);
+            } else if (pressed != -1 && host.pickProjectFile) {
+                const fs::path from = r.file;
+                host.pickProjectFile([&c, from](std::string path) {
+                    if (!path.empty()) {
+                        (void)c.locate(from, path);
+                    }
+                });
+            }
+        } else {
+            // Only what is in sight asks for its picture.
+            if (host.projectPicture && ImGui::IsRectVisible(ImVec2(width, height))) {
+                card.picture = host.projectPicture(r.file);
+            }
+            if (kit::pictureCard("##recent", width, card, {}, gateOf(state.open)) == kit::kRowPressed) {
+                (void)c.openRecent(r.file);
+            }
+        }
+        ImGui::PopID();
+    }
+}
+
 void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, const SurfaceHost& host) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::SetNextWindowViewport(vp->ID);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, palette().ground);
+    const Palette& p = palette();
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.panel);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
     const bool open = ImGui::Begin("Home##studio", nullptr, flags);
+    ImGui::PopStyleVar();
     ImGui::PopStyleColor();
     if (!open) {
         ImGui::End();
@@ -112,146 +183,117 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     if (ImGui::IsWindowAppearing()) {
         ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
     }
-    const Palette& p = palette();
-    const kit::Metrics& km = kit::metrics();
     const HomeModel m = c.home();
-    const float pad = 32.0f;
-    ImGui::SetCursorPos(ImVec2(pad, pad));
-    ImGui::BeginGroup();
-    kit::title("AV Gen Studio");
-    if (state.closedFromElsewhere) {
-        kit::gap(kit::Gap::Group);
-        kit::row();
-        ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
-        ImGui::Text("%s The project was closed by %s.", kit::icon::kInfo, state.closedFromElsewhere->c_str());
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        if (ImGui::Button("Dismiss##closed")) {
+    const session::Gate makes = gateOf(state.newProject);
+    const session::Gate opens = gateOf(state.open);
+    const float width = ImGui::GetWindowWidth();
+    const bool narrow = width < 900.0f;
+    const float padX = narrow ? kit::metrics().pageMargin : 32.0f;
+    const float padY = 20.0f;
+    constexpr const char* kNew = "New project...";
+    constexpr const char* kOpen = "Open...";
+    constexpr const char* kDescribe = "Describe a world...";
+    const kit::ButtonLook newLook{.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Page, .icon = kit::icon::kAdd};
+    const kit::ButtonLook openLook{.size = kit::ButtonSize::Page, .icon = kit::icon::kFolderOpen};
+    const kit::ButtonLook describeLook{.size = kit::ButtonSize::Page, .icon = kit::icon::kCreate};
+    const float gap = 10.0f;
+    const auto closedNotice = [&] {
+        if (!state.closedFromElsewhere) {
+            return;
+        }
+        const std::array<kit::PageAction, 1> dismiss{{{.label = "Dismiss##closed"}}};
+        if (kit::pageNotice("##closed-notice", kit::Tone::Warning, "The project was closed by " + *state.closedFromElsewhere + ".", dismiss) == 0) {
             c.dismissClosedNotice();
         }
+    };
+
+    if (m.recent.empty()) { // a first start: the name, and the ways to begin
+        closedNotice();
+        const ImVec2 size = ImGui::GetWindowSize();
+        const float mark = std::min(520.0f, size.x - 2.0f * padX);
+        const float markH = kit::wordmarkHeight(mark);
+        const float button = kit::metrics().pageButton;
+        const float row = kit::metrics().fieldHeight;
+        const bool stacked = narrow;
+        float y = std::max(ImGui::GetCursorPosY() + padY, (size.y - 60.0f - markH - 30.0f - button - 30.0f - row) * 0.5f);
+        ImGui::SetCursorPos(ImVec2((size.x - mark) * 0.5f, y));
+        kit::wordmark(mark);
+        y += markH + 30.0f;
+        const bool third = m.describe && !stacked;
+        const float w = kit::buttonSize(kNew, newLook).x + gap + kit::buttonSize(kOpen, openLook).x +
+                        (third ? gap + kit::buttonSize(kDescribe, describeLook).x : 0.0f);
+        ImGui::SetCursorPos(ImVec2(std::round((size.x - w) * 0.5f), y));
+        if (kit::button(kNew, newLook, makes)) {
+            openNewProjectSheet(ui);
+        }
+        ImGui::SameLine(0.0f, gap);
+        if (kit::button(kOpen, openLook, opens)) {
+            openProject(c, host);
+        }
+        if (third) {
+            ImGui::SameLine(0.0f, gap);
+            if (kit::button(kDescribe, describeLook, makes)) {
+                openDescribed(ui);
+            }
+        }
+        y += button + 30.0f;
+        ImGui::SetCursorPos(ImVec2(std::round((size.x - homeMoreWidth(m.describe && stacked)) * 0.5f), y));
+        drawHomeMore(ui, host, makes, m.describe && stacked);
+        ImGui::End();
+        return;
     }
-    kit::gap(kit::Gap::Group);
-    // The actions, one row of full-height buttons: New Project is the primary one.
-    if (kit::dialogButton("New Project...", true, gateOf(state.newProject))) {
+
+    // The name and the buttons, over a line.
+    const float mark = narrow ? 150.0f : 210.0f;
+    const float markH = kit::wordmarkHeight(mark);
+    const ImVec2 corner = ImGui::GetWindowPos();
+    ImGui::SetCursorPos(ImVec2(padX, padY));
+    kit::wordmark(mark);
+    const float headH = padY * 2.0f + markH;
+    float x = width - padX - kit::buttonSize(kNew, newLook).x - gap - kit::buttonSize(kOpen, openLook).x;
+    const bool describe = m.describe && !narrow;
+    x -= describe ? gap + kit::buttonSize(kDescribe, describeLook).x : 0.0f;
+    ImGui::SetCursorPos(ImVec2(std::round(x), std::round((headH - kit::metrics().pageButton) * 0.5f)));
+    if (describe) {
+        if (kit::button(kDescribe, describeLook, makes)) {
+            openDescribed(ui);
+        }
+        ImGui::SameLine(0.0f, gap);
+    }
+    if (kit::button(kOpen, openLook, opens)) {
+        openProject(c, host);
+    }
+    ImGui::SameLine(0.0f, gap);
+    if (kit::button(kNew, newLook, makes)) {
         openNewProjectSheet(ui);
     }
-    ImGui::SameLine();
-    if (kit::dialogButton("Open...", false, gateOf(state.open)) && host.pickProjectFile) {
-        host.pickProjectFile([&c](std::string path) {
-            if (!path.empty()) {
-                (void)c.open(path);
-            }
-        });
-    }
-    if (m.continueCard) {
-        ImGui::SameLine();
-        const std::string label = "Continue " + m.continueCard->name + "##continue";
-        if (kit::dialogButton(label.c_str(), false, gateOf(state.open))) {
-            (void)c.openRecent(m.continueCard->file);
-        }
-        if (!m.continueCard->lastOpened.empty() && ImGui::IsItemHovered()) {
-            ui::tooltip("Last opened %s", m.continueCard->lastOpened.c_str());
-        }
-    }
-    ImGui::SameLine();
-    if (kit::dialogButton("Continue Without a Project") && host.continueWithoutProject) {
-        host.continueWithoutProject();
-    }
-    if (ImGui::IsItemHovered()) {
-        ui::tooltip("Work in the Advanced workspace on the built-in scene. Nothing is saved until you save it as "
-                          "a project.");
-    }
-    if (m.firstRun) {
-        kit::gap(kit::Gap::Group);
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 640.0f);
-        kit::muted(m.firstRunText);
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::EndGroup();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(corner.x, corner.y + headH), ImVec2(corner.x + width, corner.y + headH), p.line);
+    ImGui::SetCursorPos(ImVec2(0.0f, headH + 1.0f));
+    closedNotice();
 
-    const float top = ImGui::GetCursorPosY() + km.gapSection;
-    const float width = ImGui::GetWindowWidth() - pad * 2.0f;
-    const float leftWidth = std::floor(width * 0.38f);
-    const float gutter = 32.0f;
-    ImGui::SetCursorPos(ImVec2(pad, top));
-    ImGui::BeginChild("##home-left", ImVec2(leftWidth, -pad), ImGuiChildFlags_None);
-    heading("Recent");
-    if (m.recent.empty()) {
-        kit::muted("Projects you open appear here.");
+    ImGui::SetCursorPosX(0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padX, padY));
+    ImGui::BeginChild("##home-projects", ImVec2(width, std::max(1.0f, ImGui::GetWindowHeight() - ImGui::GetCursorPosY())),
+                      ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    const ImVec2 head = ImGui::GetCursorScreenPos();
+    const float lineH = kit::metrics().fieldHeight;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const std::string many = std::to_string(m.recent.size());
+    ImGui::PushFont(kit::strongFont(), 15.0f);
+    kit::textAt(dl, head.x, head.y + lineH * 0.5f, "Projects", p.text);
+    const float after = head.x + textWidth("Projects") + 8.0f;
+    ImGui::PopFont();
+    kit::textAt(dl, after, head.y + lineH * 0.5f, many, p.textMuted);
+    if (!narrow) {
+        ImGui::SetCursorScreenPos(ImVec2(std::round(head.x + ImGui::GetContentRegionAvail().x - homeMoreWidth(false)), head.y));
+        drawHomeMore(ui, host, makes, false);
     }
-    for (const RecentCard& r : m.recent) {
-        ImGui::PushID(r.file.string().c_str());
-        const std::string detail = r.location + (r.lastOpened.empty() ? std::string() : "  \xc2\xb7  " + r.lastOpened);
-        if (r.missing) {
-            kit::row();
-            ImGui::PushStyleColor(ImGuiCol_Text, p.textDisabled);
-            ImGui::TextUnformatted(r.name.c_str());
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            const std::string tip = r.missingText + "\n" + r.file.string();
-            kit::chip("missing", "Missing", 0, p.warning, tip.c_str());
-            // Locate and Remove at the row's right edge, full height.
-            const float locateW = ImGui::CalcTextSize("Locate...").x + 2.0f * km.framePadX;
-            const float removeW = ImGui::CalcTextSize("Remove").x + 2.0f * km.framePadX;
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - locateW - removeW -
-                                                                  ImGui::GetStyle().ItemSpacing.x));
-            if (ImGui::Button("Locate...") && host.pickProjectFile) {
-                const fs::path from = r.file;
-                host.pickProjectFile([&c, from](std::string path) {
-                    if (!path.empty()) {
-                        (void)c.locate(from, path);
-                    }
-                });
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Remove")) {
-                (void)c.removeRecent(r.file);
-            }
-            kit::caption(detail);
-        } else {
-            // One selectable over both lines: the name, and where it is and when it was opened under it.
-            const ImVec2 at = ImGui::GetCursorPos();
-            const float h = ImGui::GetTextLineHeight() + km.fontCaption + 6.0f;
-            ImGui::BeginDisabled(!state.open.enabled);
-            if (ImGui::Selectable("##recent", false, ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, h))) {
-                (void)c.openRecent(r.file);
-            }
-            ImGui::EndDisabled();
-            kit::gateTooltip(gateOf(state.open));
-            if (state.open.enabled && ImGui::IsItemHovered()) {
-                ui::tooltip("%s", r.file.string().c_str());
-            }
-            const ImVec2 after = ImGui::GetCursorPos();
-            ImGui::SetCursorPos(ImVec2(at.x + 4.0f, at.y + 1.0f));
-            ImGui::TextUnformatted(r.name.c_str());
-            ImGui::SetCursorPos(ImVec2(at.x + 4.0f, ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + 1.0f));
-            kit::caption(detail);
-            // Back below the selectable, ending on an item: a cursor move left last in the window is a Dear ImGui error.
-            ImGui::SetCursorPos(ImVec2(after.x, after.y - ImGui::GetStyle().ItemSpacing.y));
-            ImGui::Dummy(ImVec2(0.0f, 0.0f));
-        }
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-
-    ImGui::SetCursorPos(ImVec2(pad + leftWidth + gutter, top));
-    ImGui::BeginChild("##home-right", ImVec2(0.0f, -pad), ImGuiChildFlags_None);
-    heading("Start Here");
-    for (const StartHereCard& s : m.startHere) {
-        ImGui::PushID(s.id.c_str());
-        if (ImGui::Selectable(s.title.c_str())) {
-            if (s.id == "describe") {
-                openNewProjectSheet(ui);
-                ui.start = static_cast<int>(StartingPoint::Describe);
-            } else if (s.id == "basics" && host.openHelp) {
-                host.openHelp();
-            }
-        }
-        ImGui::Indent(4.0f);
-        kit::caption(s.body, true);
-        ImGui::Unindent(4.0f);
-        kit::gap(kit::Gap::Group);
-        ImGui::PopID();
+    ImGui::SetCursorScreenPos(ImVec2(head.x, head.y + lineH + 14.0f));
+    drawHomeCards(c, state, host, m, width > 2000.0f);
+    if (narrow) {
+        ImGui::SetCursorScreenPos(ImVec2(head.x, ImGui::GetItemRectMax().y + 20.0f));
+        drawHomeMore(ui, host, makes, m.describe);
     }
     ImGui::EndChild();
     ImGui::End();
@@ -915,16 +957,21 @@ void commitDirection(ProjectController& c, DirectionBox& box, const std::string&
     box.expectUntil = ImGui::GetTime() + kDirectionWait;
 }
 
-// The five boxes, each with its status word and Keep beside it. They are always all five, in the same places: the status
+// What a box of the direction says of itself, kept for the on-screen suite: a page's words are drawn, not items.
+std::map<std::string, std::string>& directionWords() {
+    static std::map<std::string, std::string> words;
+    return words;
+}
+
+// The five boxes, each with its status word and Keep over it. They are always all five, in the same places: the status
 // word changes and Keep enables, nothing appears or moves.
 void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, const AppState& state,
                    const std::vector<DirectionRow>& rows) {
     const Palette& p = palette();
     const bool editable = !state.readOnly && !c.busy() && store.availability.gate(session::tool::project_write_creative_direction).enabled();
-    const float colW = 96.0f;
-    const float lineH = ImGui::GetTextLineHeight();
-    const float boxH = lineH * 4.0f + ImGui::GetStyle().FramePadding.y * 2.0f;
-    const float boxW = std::max(200.0f, ImGui::GetContentRegionAvail().x - colW - ImGui::GetStyle().ItemSpacing.x);
+    const session::Gate readOnly = session::Gate{session::GateState::Disabled, state.readOnly ? "The project is read-only" : "Busy", {}};
+    const float boxH = 66.0f;
+    const float labelH = 28.0f;
     for (std::size_t i = 0; i < rows.size() && i < ui.direction.size(); ++i) {
         const DirectionRow& row = rows[i];
         DirectionBox& box = ui.direction[i];
@@ -942,13 +989,17 @@ void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, c
                 box.seeded = true;
             }
         }
-        ImGui::TextUnformatted(row.label.c_str());
+        // Its heading is drawn after it: what it says and whether Keep works follow this frame's typing.
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + labelH));
         const std::string id = "##direction-" + row.key;
         ImGui::BeginDisabled(!editable);
-        const bool changed = ImGui::InputTextMultiline(id.c_str(), box.buf.data(), box.buf.size(), ImVec2(boxW, boxH),
-                                                       ImGuiInputTextFlags_CallbackEdit, directionEdited);
+        const bool changed = ImGui::InputTextMultiline(id.c_str(), box.buf.data(), box.buf.size(), ImVec2(width, boxH),
+                                                       ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_WordWrap, directionEdited);
         const bool active = ImGui::IsItemActive();
         const bool left = ImGui::IsItemDeactivatedAfterEdit();
+        const ImVec2 bottom = ImGui::GetItemRectMax();
         ImGui::EndDisabled();
         box.edited = box.edited || changed;
         if (left || (box.edited && box.wasActive && !active)) {
@@ -967,44 +1018,43 @@ void drawDirection(ProjectController& c, StudioStore& store, SurfaceState& ui, c
                 status = row.status;
             }
         }
-        ImGui::SameLine();
-        ImGui::BeginGroup();
-        kit::chip(("direction-status-" + row.key).c_str(), status, 0, status == "Draft" ? p.warning : p.textMuted);
-        const bool canKeep = editable && status == "Draft" && !box.edited && !box.expecting;
-        ImGui::BeginDisabled(!canKeep);
-        if (ImGui::Button(("Keep##direction-" + row.key).c_str()) && canKeep) {
+        directionWords()[row.key] = status;
+        const float midY = at.y + labelH * 0.5f;
+        kit::textAt(ImGui::GetWindowDrawList(), at.x, midY, row.label, p.text);
+        const std::string keep = "Keep##direction-" + row.key;
+        const ImVec2 keepSize = kit::buttonSize(keep.c_str());
+        kit::textAt(ImGui::GetWindowDrawList(), at.x + width - keepSize.x - 8.0f - textWidth(status), midY, status,
+                    status == "Draft" ? p.warning : p.textMuted);
+        ImGui::SetCursorScreenPos(ImVec2(at.x + width - keepSize.x, midY - keepSize.y * 0.5f));
+        const session::Gate canKeep = !editable                               ? readOnly
+                                      : status == "Empty"                     ? session::Gate{session::GateState::Disabled, "Nothing to keep yet", {}}
+                                      : status != "Draft"                     ? session::Gate{session::GateState::Disabled, "It is yours already", {}}
+                                      : box.edited || box.expecting           ? session::Gate{session::GateState::Disabled, "Busy", {}}
+                                                                              : session::Gate::ok();
+        if (kit::button(keep.c_str(), {.tooltip = "Makes this draft yours"}, canKeep)) {
             (void)c.keepDirection(row.key);
             box.expecting = true;
             box.expect = row.text;
             box.expectUntil = ImGui::GetTime() + kDirectionWait;
         }
-        ImGui::EndDisabled();
-        ImGui::EndGroup();
+        ImGui::SetCursorScreenPos(ImVec2(at.x, bottom.y + (i + 1 < rows.size() ? 10.0f : 0.0f) - ImGui::GetStyle().ItemSpacing.y));
+        ImGui::Dummy(ImVec2(width, 0.0f));
     }
 }
 
-// ADR-3371: what the person said is right. Remove stays in reach however long the words are: they wrap beside it.
+// ADR-3371: what the person said is right, each with a mark that takes it away.
 void drawApproved(ProjectController& c, StudioStore& store, const AppState& state, const std::vector<ApprovedRow>& rows) {
-    const bool editable =
-        !state.readOnly && !c.busy() && store.availability.gate(session::tool::project_withdraw_approval).enabled();
-    const float buttonW = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const session::Gate may = state.readOnly ? session::Gate{session::GateState::Disabled, "The project is read-only", {}}
+                              : c.busy()     ? session::Gate{session::GateState::Disabled, "Busy", {}}
+                                             : store.availability.gate(session::tool::project_withdraw_approval);
+    bool first = true;
     for (const ApprovedRow& row : rows) {
-        const float left = ImGui::GetCursorPosX();
-        const float textW = std::max(120.0f, ImGui::GetContentRegionAvail().x - buttonW - ImGui::GetStyle().ItemSpacing.x);
-        ImGui::BeginGroup();
-        ImGui::PushTextWrapPos(left + textW);
-        ImGui::TextUnformatted(row.thing.data(), row.thing.data() + row.thing.size());
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-        ImGui::TextUnformatted(row.words.data(), row.words.data() + row.words.size());
-        ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
-        ImGui::EndGroup();
-        ImGui::SameLine(left + textW + ImGui::GetStyle().ItemSpacing.x);
-        ImGui::BeginDisabled(!editable);
-        if (ImGui::Button(("Remove##approved-" + row.id).c_str())) {
+        const std::string remove = "Remove##approved-" + row.id;
+        const std::array<kit::RowMark, 1> marks{{{.id = remove.c_str(), .glyph = kit::icon::kClose, .tooltip = "Remove", .gate = may}}};
+        if (kit::tallRow(row.id.c_str(), {.name = row.thing, .under = row.words, .first = first, .wraps = true}, marks) == 0) {
             (void)c.withdrawApproval(row.id);
         }
-        ImGui::EndDisabled();
+        first = false;
     }
 }
 
@@ -1022,153 +1072,272 @@ void flushDirection(ProjectController& c, SurfaceState& ui, const AppState& stat
     }
 }
 
+// The newest results: one large, the next in a row under it. A press opens it in Create.
+void drawResults(const SurfaceHost& host) {
+    const OverviewResults r = host.results ? host.results() : OverviewResults{};
+    const kit::Heading state{.text = !r.error.empty() ? "" : !r.known ? "Looking..." : r.count == 0 ? "None yet" : std::to_string(r.count)};
+    if (kit::beginCard({.id = "Latest results", .title = "Latest results", .state = state})) {
+        const float width = ImGui::GetContentRegionAvail().x;
+        const auto shown = [](kit::ImageCache* from, const OverviewResult& one) {
+            return from != nullptr && !one.picture.empty() && ImGui::IsRectVisible(ImVec2(40.0f, 40.0f))
+                       ? kit::pictureOf(from->get(one.picture, one.version), kit::icon::kImage)
+                       : kit::Picture{.mark = kit::icon::kImage};
+        };
+        const auto press = [&host](const OverviewResult& one, float w, const kit::Picture& picture, const std::string& tip) {
+            if (kit::pictureButton(("##result-" + one.job).c_str(), w, picture, tip.c_str()) && host.openResult) {
+                host.openResult(one.job);
+            }
+        };
+        if (!r.error.empty()) {
+            kit::cardNote(kit::Tone::Bad, r.error);
+        } else if (r.latest.empty()) {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImVec2 size(width, std::round(width * 9.0f / 16.0f));
+            kit::picture(ImGui::GetWindowDrawList(), at, ImVec2(at.x + size.x, at.y + size.y), {.mark = r.known ? kit::icon::kImage : nullptr}, 3.0f);
+            ImGui::Dummy(size);
+        } else {
+            const OverviewResult& newest = r.latest.front();
+            press(newest, width, shown(host.largeImages != nullptr ? host.largeImages : host.images, newest), newest.tooltip);
+            const float whatW = textWidth(newest.what);
+            kit::words(newest.name.size() > 0 ? kit::ellipsize(newest.name, std::max(40.0f, width - whatW - 12.0f), textWidth) : std::string(), palette().text);
+            if (const float at = width - whatW; at > ImGui::GetItemRectSize().x + 8.0f) {
+                ImGui::SameLine(0.0f, at - ImGui::GetItemRectSize().x);
+            }
+            kit::words(newest.what);
+            const float gap = 8.0f;
+            const float small = std::floor((width - 3.0f * gap) / 4.0f);
+            for (std::size_t i = 1; i < r.latest.size(); ++i) {
+                if (i > 1) {
+                    ImGui::SameLine(0.0f, gap);
+                }
+                const OverviewResult& one = r.latest[i];
+                press(one, small, shown(host.images, one), one.name + "\n" + one.what);
+            }
+        }
+    }
+    kit::endCard();
+}
+
+void drawOutside(ProjectController& c, const OverviewModel& m, const session::Gate& changes) {
+    const std::size_t files = m.outside;
+    const bool some = files > 0;
+    if (kit::beginCard({.id = "Outside this project", .title = "Outside this project",
+                        .state = {.text = !some ? "None" : files == 1 ? "1 file" : std::to_string(files) + " files",
+                                  .tooltip = some ? "The project uses these files where they are" : ""},
+                        .startsOpen = some})) {
+        constexpr const char* kTip = "Copies the file into the project and points the project at the copy. The original stays where it is.";
+        bool first = true;
+        for (const ElsewhereRow& row : m.elsewhere) {
+            const std::array<kit::PageAction, 1> import{{{.label = "Import", .tooltip = kTip, .gate = changes}}};
+            const int pressed = kit::tallRow(row.path.empty() ? "##more" : row.path.c_str(),
+                                             {.name = row.text, .under = row.folder, .first = first, .tooltip = row.path.empty() ? nullptr : row.path.c_str()},
+                                             {}, std::span<const kit::PageAction>(import.data(), row.importable ? 1 : 0));
+            if (pressed == 0) {
+                (void)c.importOutside({row.path});
+            }
+            first = false;
+        }
+        if (some && kit::button("Import all", {.tooltip = kTip}, changes)) {
+            (void)c.importOutside({});
+        }
+    }
+    kit::endCard();
+}
+
+void drawAttention(ProjectController& c, const AppState& state, const OverviewModel& m, const session::Gate& changes) {
+    const nlohmann::json none;
+    const nlohmann::json& check = c.failure() ? none : c.checkResult();
+    const bool checked = check.is_object();
+    std::size_t found = 0;
+    if (checked) {
+        if (const auto list = check.find("findings"); list != check.end() && list->is_array()) {
+            found = list->size();
+        }
+    }
+    const std::size_t count = m.attention.size() + found;
+    const bool clean = checked && check.value("valid", false);
+    if (kit::beginCard({.id = "Needs attention", .title = "Needs attention",
+                        .state = {.text = count == 0 ? "Nothing" : std::to_string(count), .tone = count == 0 ? kit::Tone::Muted : kit::Tone::Warning}})) {
+        bool first = true;
+        for (std::size_t i = 0; i < m.attention.size(); ++i) {
+            const AttentionRow& row = m.attention[i];
+            const std::array<kit::PageAction, 1> fix{{{.label = row.fix.label.c_str(), .tooltip = row.fix.detail.empty() ? nullptr : row.fix.detail.c_str(), .gate = changes}}};
+            ImGui::PushID(static_cast<int>(i));
+            const int pressed = kit::tallRow(row.fix.id.empty() ? "##line" : row.fix.id.c_str(),
+                                             {.name = row.title, .under = row.under, .icon = kit::icon::kWarning, .iconTone = kit::Tone::Warning,
+                                              .first = first, .wraps = true, .tooltip = row.title == "Warning" ? nullptr : row.text.c_str()},
+                                             {}, std::span<const kit::PageAction>(fix.data(), row.fix.id.empty() ? 0 : 1));
+            ImGui::PopID();
+            if (pressed == 0) {
+                (void)c.applyFix(row.fix.id);
+            }
+            first = false;
+        }
+        if (checked) {
+            if (found > 0) {
+                int i = 0;
+                for (const nlohmann::json& one : check.at("findings")) {
+                    const bool warns = one.value("severity", std::string{}) == "warning";
+                    const std::string said = one.value("message", std::string{});
+                    const std::string where = one.value("pointer", std::string{});
+                    const std::string code = one.value("code", std::string{});
+                    ImGui::PushID(i++);
+                    (void)kit::tallRow("##finding", {.name = warns ? "The check warns" : "The check found an error", .under = said, .third = where,
+                                                     .icon = kit::icon::kWarning, .iconTone = warns ? kit::Tone::Warning : kit::Tone::Bad,
+                                                     .first = first, .wraps = true, .tooltip = code.empty() ? nullptr : code.c_str()});
+                    ImGui::PopID();
+                    first = false;
+                }
+            }
+            if (found == 0 || clean) {
+                kit::cardNote(clean ? kit::Tone::Good : kit::Tone::Bad, clean ? "The check found no errors." : "The check found errors.");
+            }
+        }
+        for (const OverviewAction& a : m.next) {
+            if (a.id == "check" && kit::button((a.label + "###check").c_str(), {}, gateOf(a.enabled && !c.busy(), a.enabled ? std::string("Busy") : a.reason))) {
+                (void)c.check(state.file);
+            }
+        }
+        if (checked) {
+            ImGui::SameLine();
+            if (kit::button("Clear the check")) {
+                c.dismissCheck();
+            }
+        }
+    }
+    kit::endCard();
+}
+
+void drawHolds(ProjectController& c, const OverviewModel& m, const SurfaceHost& host) {
+    if (kit::beginCard({.id = "What's in it", .title = "What's in it", .state = {.text = m.facts.empty() ? "Reading the project..." : ""}})) {
+        for (const OverviewFact& f : m.facts) {
+            kit::textRow(f.label, f.value, f.none ? kit::Tone::Muted : kit::Tone::Plain);
+        }
+        for (const OverviewAction& a : m.next) {
+            if (a.id == "import" && kit::button((a.label + "###import").c_str(), {}, gateOf(a.enabled && !c.busy(), a.enabled ? std::string("Busy") : a.reason)) &&
+                host.pickImportFile) {
+                host.pickImportFile([&c](std::string path) {
+                    if (!path.empty()) {
+                        ImportRequest r;
+                        r.files = {path};
+                        (void)c.importFiles(std::move(r));
+                    }
+                });
+            }
+        }
+    }
+    kit::endCard();
+}
+
+void drawOverviewBar(ProjectController& c, StudioStore& store, const OverviewModel& m) {
+    std::array<kit::PageAction, 2> actions;
+    std::array<std::string, 2> ids;
+    std::size_t n = 0;
+    bool refused = false;
+    for (const char* id : {"save", "describe"}) {
+        const auto it = std::ranges::find(m.next, std::string(id), &OverviewAction::id);
+        if (it == m.next.end()) {
+            continue;
+        }
+        // Save follows the menu's rule; pressed while something else runs, or greyed, it says why nothing was saved.
+        const bool saves = it->id == "save";
+        ids[n] = it->label + "###" + it->id;
+        actions[n] = {.label = ids[n].c_str(),
+                      .kind = saves ? kit::ButtonKind::Normal : kit::ButtonKind::Primary,
+                      .icon = saves ? kit::icon::kSave : kit::icon::kCreate,
+                      .gate = gateOf(it->enabled && (saves || !c.busy()), it->enabled ? std::string("Busy") : it->reason),
+                      .wordless = saves,
+                      .refused = saves ? &refused : nullptr};
+        ++n;
+    }
+    const std::string summary = m.location.empty() ? m.state : m.state.empty() ? m.location : m.location + ", " + m.state;
+    const int pressed = kit::pageBar("##bar", m.title, summary, std::span<const kit::PageAction>(actions.data(), n));
+    if (refused) {
+        c.sayNotSaved();
+    }
+    if (pressed < 0) {
+        return;
+    }
+    if (ids[static_cast<std::size_t>(pressed)].ends_with("###save")) {
+        (void)c.save();
+    } else {
+        (void)store.setWorkspace(shell::WorkspaceId::Create);
+    }
+}
+
 void drawOverview(ProjectController& c, StudioStore& store, SurfaceState& ui, const AppState& state,
                   const SurfaceHost& host, ImGuiID dockspace) {
     ImGuiWindowClass cls;
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar;
     ImGui::SetNextWindowClass(&cls);
     ImGui::SetNextWindowDockID(dockspace, ImGuiCond_Always);
-    // A page, not a panel: the dialog padding all round. (It used to reserve a row per banner at its top as well,
-    // but the banners have had a strip of their own since ADR-2293: that was an empty band over the title.)
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kit::metrics().dialogPadX + 4.0f, kit::metrics().dialogPadX));
-    const bool open = ImGui::Begin("Overview###studio-overview", nullptr, ImGuiWindowFlags_NoCollapse);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const bool open = ImGui::Begin("Overview###studio-overview", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
     if (!open) {
         ImGui::End();
         return;
     }
-    const Palette& p = palette();
     const OverviewModel m = buildOverview(state, c.projectState(), c.settings().home, c.settings().manualOnly);
-    kit::title(m.title);
-    ImGui::SameLine(0.0f, 12.0f);
-    kit::chip("save-state", m.saveState, 0, state.dirty ? p.warning : p.textMuted);
-    kit::monoText(m.location, p.textMuted);
+    drawOverviewBar(c, store, m);
 
-    heading("What's in it");
-    if (m.facts.empty()) {
-        muted("Reading the project...");
-    }
-    for (const std::string& f : m.facts) {
-        ImGui::BulletText("%s", f.c_str());
-    }
-    heading("Creative direction");
-    drawDirection(c, store, ui, state, m.direction);
-    if (!m.approved.empty()) {
-        heading("Approved");
-        drawApproved(c, store, state, m.approved);
-    }
-    if (!m.elsewhere.empty()) {
-        heading("Outside this project");
-        muted("The project uses these files where they are.");
-        const bool idle = !c.busy() && !c.repairing() && !state.readOnly;
-        const std::string tip = "Copies the file into the project and points the project at the copy. The original stays where it is.";
-        ImGui::BeginDisabled(!idle);
-        if (ImGui::Button("Import all")) {
-            (void)c.importOutside({});
+    const session::Gate changes = state.readOnly                     ? session::Gate{session::GateState::Disabled, "The project is read-only", {}}
+                                  : c.busy() || c.repairing()        ? session::Gate{session::GateState::Disabled, "Busy", {}}
+                                                                     : session::Gate::ok();
+    const bool problems = !m.attention.empty() || (c.checkResult().is_object() && !c.failure());
+    const float width = ImGui::GetWindowWidth();
+    const int across = std::min(3, kit::columnsFor(width));
+    const auto direction = [&] {
+        const auto drafts = std::ranges::count(m.direction, std::string("Draft"), &DirectionRow::status);
+        const auto empty = static_cast<std::size_t>(std::ranges::count(m.direction, std::string("Empty"), &DirectionRow::status));
+        if (kit::beginCard({.id = "Creative direction", .title = "Creative direction",
+                            .state = {.text = drafts > 0                    ? std::to_string(drafts) + (drafts == 1 ? " draft" : " drafts")
+                                              : empty == m.direction.size() ? "Empty"
+                                                                            : ""}})) {
+            drawDirection(c, store, ui, state, m.direction);
         }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ui::tooltip("%s", tip.c_str());
+        kit::endCard();
+    };
+    const auto approved = [&] {
+        if (kit::beginCard({.id = "Approved", .title = "Approved",
+                            .state = {.text = m.approved.empty() ? "None" : std::to_string(m.approved.size())}, .startsOpen = !m.approved.empty()})) {
+            drawApproved(c, store, state, m.approved);
         }
-        for (const ElsewhereRow& row : m.elsewhere) {
-            ImGui::BulletText("%s", row.text.c_str());
-            if (!row.importable) {
-                continue;
+        kit::endCard();
+    };
+    const auto rest = [&](bool attention) {
+        if (!problems) {
+            drawHolds(c, m, host);
+        }
+        if (attention) {
+            drawAttention(c, state, m, changes);
+        }
+        drawOutside(c, m, changes);
+        if (problems) {
+            drawHolds(c, m, host);
+        }
+        approved();
+    };
+    if (kit::beginPageBody("##body")) {
+        // What is wrong comes first: at the top of its column, or of the page when there is one column.
+        const std::array<float, 3> shares{across == 3 ? 1.5f : 1.0f, 1.0f, 1.0f};
+        if (kit::beginColumns("##columns", std::span<const float>(shares.data(), static_cast<std::size_t>(across)))) {
+            if (across == 1 && problems) {
+                drawAttention(c, state, m, changes);
             }
-            ImGui::SameLine();
-            ImGui::PushID(row.path.c_str());
-            ImGui::BeginDisabled(!idle);
-            if (ImGui::Button("Import")) {
-                (void)c.importOutside({row.path});
+            drawResults(host);
+            if (across == 3) {
+                kit::nextColumn();
             }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ui::tooltip("%s", tip.c_str());
+            direction();
+            if (across > 1) {
+                kit::nextColumn();
             }
-            ImGui::PopID();
+            rest(across > 1 || !problems);
+            kit::endColumns();
         }
     }
-    heading("Needs attention");
-    if (m.attention.empty()) {
-        muted("Nothing needs attention.");
-    }
-    for (std::size_t i = 0; i < m.attention.size(); ++i) {
-        const std::string& a = m.attention[i];
-        ImGui::PushStyleColor(ImGuiCol_Text, p.warning);
-        ImGui::TextUnformatted(kit::icon::kWarning);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", a.c_str());
-        if (i < m.attentionFix.size() && !m.attentionFix[i].id.empty()) {
-            const OverviewFix& fix = m.attentionFix[i];
-            ImGui::PushID(fix.id.c_str());
-            ImGui::BeginDisabled(c.busy() || c.repairing() || state.readOnly);
-            if (ImGui::Button(fix.label.c_str())) {
-                (void)c.applyFix(fix.id);
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !fix.detail.empty()) {
-                ui::tooltip("%s", fix.detail.c_str());
-            }
-            ImGui::PopID();
-        }
-    }
-    if (c.checkResult().is_object() && !c.failure()) {
-        heading("Check");
-        const nlohmann::json& r = c.checkResult();
-        ImGui::TextUnformatted(r.value("valid", false) ? "No errors." : "Errors found:");
-        if (const auto list = r.find("findings"); list != r.end() && list->is_array()) {
-            for (const nlohmann::json& one : *list) {
-                kit::errorBlock(one.value("code", std::string{}), one.value("message", std::string{}), {},
-                                one.value("pointer", std::string{}));
-            }
-        }
-        if (ImGui::Button("Clear the Check")) {
-            c.dismissCheck();
-        }
-    }
-    heading("Latest results");
-    muted(m.resultsNote, true);
-    heading("Next");
-    for (std::size_t i = 0; i < m.next.size(); ++i) {
-        const OverviewAction& a = m.next[i];
-        if (i > 0) {
-            ImGui::SameLine();
-        }
-        // Save follows the menu's rule; pressed while something else runs, or greyed, it says why nothing was saved.
-        const bool saves = a.id == "save";
-        const session::Gate g =
-            gateOf(a.enabled && (saves || !c.busy()), a.enabled ? std::string("Busy") : a.reason);
-        ImGui::PushID(a.id.c_str());
-        const bool pressed = kit::gatedButton(a.label.c_str(), g);
-        ImGui::PopID();
-        if (saves && !g.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
-            ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-            c.sayNotSaved();
-        }
-        if (!pressed) {
-            continue;
-        }
-        if (a.id == "inspect") {
-            (void)store.setWorkspace(shell::WorkspaceId::Inspect);
-        } else if (a.id == "render") {
-            (void)store.setWorkspace(shell::WorkspaceId::Render);
-        } else if (a.id == "describe") {
-            (void)store.setWorkspace(shell::WorkspaceId::Create);
-        } else if (a.id == "save") {
-            (void)c.save();
-        } else if (a.id == "check") {
-            (void)c.check(state.file);
-        } else if (a.id == "import" && host.pickImportFile) {
-            host.pickImportFile([&c](std::string path) {
-                if (!path.empty()) {
-                    ImportRequest r;
-                    r.files = {path};
-                    (void)c.importFiles(std::move(r));
-                }
-            });
-        }
-    }
+    kit::endPageBody();
     ImGui::End();
 }
 
@@ -1194,6 +1363,11 @@ void openSaveAsSheet(SurfaceState& ui, const std::string& suggestedName) {
 
 void openExportSheet(SurfaceState& ui, ProjectController& controller, app::exporting::Used used) {
     ui.exporting.open(std::move(used), controller.suggestedLocation());
+}
+
+std::string directionWord(const std::string& key) {
+    const auto it = directionWords().find(key);
+    return it == directionWords().end() ? std::string() : it->second;
 }
 
 bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,

@@ -1608,6 +1608,7 @@ Application::~Application() {
     }
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
+    homeImageCache_.reset();
     viewerImageCache_.reset();
     clipTextures_.reset();
     exporting::Exporter::shared().stopAndWait(); // ADR-3413: its process ends with this one
@@ -4193,6 +4194,17 @@ void Application::initProjectExperience() {
     for (const ExampleInfo& ex : bundledExamples_) {
         exampleFiles.push_back(ex.file);
     }
+    homeFiles_ = std::make_unique<ui::studio::HomeFiles>(platform::preferencesDirectory() / "project-pictures");
+    {
+        std::vector<std::filesystem::path> known;
+        for (const RecentEntry& e : recent_.entries()) {
+            known.push_back(e.path);
+        }
+        homeFiles_->tidy(known);
+    }
+    hooks.presence = [this](const RecentEntry& e) { return homeFiles_->presence(e); };
+    hooks.recentMoved = [this](const std::filesystem::path& from, const std::filesystem::path& to) { homeFiles_->moved(from, to); };
+    hooks.recentRemoved = [this](const std::filesystem::path& file) { homeFiles_->removed(file); };
     projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_,
                                                                  std::move(exampleFiles), std::move(settings),
                                                                  std::move(hooks));
@@ -4357,6 +4369,17 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
         store_->setScratch(true);
         (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced);
     };
+    if (render_ != nullptr) {
+        host.results = [this] { return render_->overviewResults(); };
+        host.openResult = [this](const std::string& job) { render_->host.review({.a = job}); };
+    }
+    host.images = imageCache_.get();
+    host.largeImages = viewerImageCache_.get();
+    host.projectPicture = [this](const std::filesystem::path& project) {
+        ui::kit::Picture plain{.mark = ui::kit::icon::kBox};
+        const auto shown = homeFiles_->picture(project);
+        return shown && homeImageCache_ != nullptr ? ui::kit::pictureOf(homeImageCache_->get(shown->file, shown->version), plain.mark) : plain;
+    };
     host.modals = &shell_.modals();
     return host;
 }
@@ -4366,7 +4389,36 @@ void Application::drawProjectExperience() {
     if (projectUi_ == nullptr || store_ == nullptr || window_ == nullptr) {
         return;
     }
+    serviceHomeFiles();
     ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
+}
+
+// Home's own pictures (ADR-3453): uploaded while Home shows, and made of the open project's newest result.
+void Application::serviceHomeFiles() {
+    homeFiles_->pump();
+    if (!store_->session.projectOpen()) {
+        if (homeImageCache_ == nullptr && context_ != nullptr) {
+            ui::kit::ImageCache::Options o;
+            o.atlas = 2560;
+            o.slotWidth = ui::studio::HomeFiles::kWidth;
+            o.slotHeight = ui::studio::HomeFiles::kHeight;
+            homeImageCache_ = std::make_unique<ui::kit::ImageCache>(o, ui::kit::makeGpuTextureSink(*context_));
+        }
+        if (homeImageCache_ != nullptr) {
+            homeImageCache_->pump();
+        }
+        return;
+    }
+    // Not during a show: reading a video is work.
+    if (render_ == nullptr || store_->show.active || store_->show.performanceMode || store_->session.project.file.empty()) {
+        return;
+    }
+    for (const ui::studio::OverviewResult& one : render_->overviewResults().latest) {
+        if (!one.picture.empty()) {
+            homeFiles_->keep(store_->session.project.file, one.picture, one.version);
+            break;
+        }
+    }
 }
 
 void Application::restoreVersion(const std::string& name) {
@@ -4472,6 +4524,7 @@ ui::studio::ProjectHooks::Followed Application::followProject() {
             log::warn("recent files: {}", r.error().message);
         }
         panel_->recentProjects = recent_.presentPaths();
+        homeFiles_->moved(was, file);
     }
     bool settingsChanged = false;
     if (setList_.relocate(was, file)) {
@@ -5140,7 +5193,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
     initStart_ = std::chrono::steady_clock::now(); // ADR-1090: the profile's load time starts here
     executablePath_ = executablePath;              // ADR-1110: the Quality Lab is found beside this build
     if (!options.headless) {
-        recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json");
+        recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json", RecentFiles::kOnHome);
         if (auto r = recent_.load(); !r) {
             log::warn("recent files: {}", r.error().message);
         }

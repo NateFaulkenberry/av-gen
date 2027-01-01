@@ -16,10 +16,12 @@
 
 #include "core/project_folder.hpp"
 #include "ui/session/job_feed.hpp"
+#include "ui/studio/overview_model.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -182,6 +184,9 @@ enum class OutputStanding : std::uint8_t { Current, Older, Unknown };
 [[nodiscard]] std::string fileKindLabel(const ResultCard& card);
 // When it was made, on this machine's clock: "30 Dec, 21:14"; "" when that was not recorded.
 [[nodiscard]] std::string madeLabel(const ResultCard& card);
+
+// The newest of them for Overview: pictures that are there, renders only.
+[[nodiscard]] studio::OverviewResults latestResults(const std::vector<ResultCard>& cards, std::chrono::system_clock::time_point now);
 
 struct ReviewPair {
     std::string a;

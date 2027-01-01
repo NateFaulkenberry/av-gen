@@ -15,6 +15,7 @@
 #include "app/recent_files.hpp"
 #include "audio/audio_file.hpp"
 #include "ui/workspace/create_workspace.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/session_client.hpp"
@@ -30,6 +31,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -58,8 +60,12 @@ public:
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         fontsOk = ui::kit::loadFonts();
+        ui::e2e::ItemRegistry::get().enable(true);
     }
-    ~Screen() { ImGui::DestroyContext(ctx_); }
+    ~Screen() {
+        ui::e2e::ItemRegistry::get().enable(false);
+        ImGui::DestroyContext(ctx_);
+    }
     Screen(const Screen&) = delete;
     Screen& operator=(const Screen&) = delete;
     bool fontsOk = false;
@@ -118,32 +124,15 @@ public:
         ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
         frame();
     }
-    // The pointer is moved over the Overview window until ImGui says the item `id` is hovered, and left there.
-    // {-1, -1} when it is never found: the button is not drawn.
-    ImVec2 find(ImGuiID id) {
-        ImGuiWindow* w = ImGui::FindWindowByName("Overview###studio-overview");
-        if (w == nullptr) {
-            return ImVec2(-1.0f, -1.0f);
-        }
-        const ImVec2 lo = w->Pos;
-        const ImVec2 hi(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
-        for (float y = lo.y + 2.0f; y < hi.y; y += 3.0f) {
-            for (float x = lo.x + 2.0f; x < hi.x; x += 6.0f) {
-                move(ImVec2(x, y));
-                if (ImGui::GetCurrentContext()->HoveredId == id) {
-                    return ImVec2(x, y);
-                }
-            }
-        }
-        return ImVec2(-1.0f, -1.0f);
-    }
-    [[nodiscard]] ImGuiID idOf(const char* label) const {
-        return ImGui::FindWindowByName("Overview###studio-overview")->GetID(label);
-    }
-    // The Import button of the row for `path` (drawn under PushID(path)).
-    [[nodiscard]] ImGuiID rowImport(const std::string& path) const {
-        ImGuiWindow* w = ImGui::FindWindowByName("Overview###studio-overview");
-        return ImHashStr("Import", 0, w->GetID(path.c_str()));
+    // The nth control with these words on it, or {-1, -1} when it is not drawn.
+    [[nodiscard]] static ImVec2 find(const char* label, int index = 0) {
+        ui::e2e::Query q;
+        q.label = label;
+        q.exact = true;
+        q.index = index;
+        q.reachableOnly = true;
+        const ui::e2e::Item* item = ui::e2e::ItemRegistry::get().find(q);
+        return item == nullptr ? ImVec2(-1.0f, -1.0f) : item->centre();
     }
 
 private:
@@ -187,7 +176,11 @@ TEST_CASE("Overview: a real click on a row's Import, then on Import all, makes t
 
     SECTION("a click on a row's Import copies that file, rewrites its reference and leaves the original") {
         const std::string kick = (rig.songs / "Kick.wav").string();
-        const ImVec2 where = screen.find(screen.rowImport(fs::weakly_canonical(rig.songs / "Kick.wav").string()));
+        // The rows are in the order of the report: the one under the stem's name.
+        const std::vector<AssetItem> outside = rig.controller->appState().external;
+        const auto row = std::ranges::find_if(outside, [](const AssetItem& a) { return a.path.ends_with("Kick.wav"); });
+        REQUIRE(row != outside.end());
+        const ImVec2 where = Screen::find("Import", static_cast<int>(row - outside.begin()));
         INFO("Import for " << kick << " was found at " << where.x << "," << where.y);
         REQUIRE(where.x >= 0.0f);
         screen.click(where);
@@ -199,7 +192,7 @@ TEST_CASE("Overview: a real click on a row's Import, then on Import all, makes t
         CHECK(rig.engine.revisions().dirty());                     // an edit, unsaved
     }
     SECTION("a click on Import all copies everything, and the section goes") {
-        const ImVec2 where = screen.find(screen.idOf("Import all"));
+        const ImVec2 where = Screen::find("Import all");
         INFO("Import all was found at " << where.x << "," << where.y);
         REQUIRE(where.x >= 0.0f);
         screen.click(where);
@@ -214,7 +207,7 @@ TEST_CASE("Overview: a real click on a row's Import, then on Import all, makes t
         const OverviewModel m = buildOverview(rig.controller->appState(), rig.controller->projectState(), rig.root, false);
         CHECK(m.elsewhere.empty()); // nothing outside: the section does not appear
         screen.frames(4);
-        CHECK(screen.find(screen.idOf("Import all")).x < 0.0f);
+        CHECK(Screen::find("Import all").x < 0.0f);
     }
 }
 
@@ -233,7 +226,7 @@ TEST_CASE("Home and the New Project sheet offer no bundled examples", "[ui][stud
     screen.frames(4);
     const std::string home = screen.wordsDrawn();
     INFO(home);
-    CHECK(home.find("Start Here") != std::string::npos);
+    CHECK(home.find("Learn the basics") != std::string::npos);
     CHECK(home.find("xample") == std::string::npos);
     screen.newProjectSheet();
     screen.frames(4);

@@ -69,6 +69,12 @@ struct ProjectHooks {
     std::function<Followed()> followProject;
     // Seconds since the Unix epoch.
     std::function<std::int64_t()> now;
+    // Whether a recent project's file is there, without waiting for the disk (a drive may take seconds to answer). Unset:
+    // it is looked up at once.
+    std::function<app::RecentPresence(const app::RecentEntry&)> presence;
+    // The person found a recent project in another place, or took one off the list. Optional.
+    std::function<void(const std::filesystem::path& from, const std::filesystem::path& to)> recentMoved;
+    std::function<void(const std::filesystem::path&)> recentRemoved;
     // Does a path exist (Studio's own check before a create). Defaults to std::filesystem::exists.
     ExistsProbe exists;
     // ADR-2662: the folder the person chose for a new project (New Project, Save As, Save a Copy) is granted to the

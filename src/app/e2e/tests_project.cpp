@@ -12,6 +12,7 @@
 #include "audio/audio_file.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/shell/status_logic.hpp"
+#include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/create_workspace.hpp"
 
@@ -70,9 +71,9 @@ StepResult atHome(Driver& d) {
     return StepResult::done();
 }
 
-// New Project..., a name, a folder through Choose... (the OS dialog answered), An empty world.
+// New project..., a name, a folder through Choose... (the OS dialog answered), An empty world.
 void fillNewProject(T& t, const std::string& name) {
-    t.click("New Project...", exactly(kHome, "New Project..."))
+    t.click("New project...", exactly(kHome, "New project..."))
         .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
         .type("name", byId(kNewProject, "##name"), name)
         .step("the folder (the OS dialog's answer)",
@@ -612,7 +613,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("Home", atHome, 20.0);
         fillNewProject(t, "E2E Direction");
         const auto box = [](const char* key) { return byId("###studio-overview", std::string("##direction-") + key); };
-        const auto word = [](const char* key) { return ui::kit::chipDrawn((std::string("direction-status-") + key).c_str()).text; };
+        const auto word = [](const char* key) { return ui::studio::directionWord(key); };
         t.click("Create", exactly(kNewProject, "Create"))
             .step("the project opens",
                   [](Driver& d) { return d.projectOpen() ? StepResult::done() : StepResult::running("waiting for the new project"); },
@@ -746,7 +747,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .expect("Create stays disabled for an empty name, a leading dot, / \\ :, and over 120 characters")
             .tag("inputs")
             .step("Home", atHome, 20.0)
-            .click("New Project...", exactly(kHome, "New Project..."))
+            .click("New project...", exactly(kHome, "New project..."))
             .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
             .step("a folder",
                   [](Driver& d) {
@@ -1468,7 +1469,7 @@ void addProjectTests(std::vector<TestDef>& out) {
         T t("project.save-during-import", "project",
             "Cmd+S while a new project is still importing its music says that nothing was saved");
         t.home()
-            .screen("Home > New Project...")
+            .screen("Home > New project...")
             .component("Save, toasts")
             .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
             .tag("real-input")
@@ -1870,11 +1871,11 @@ void addProjectTests(std::vector<TestDef>& out) {
         // Self-contained: it opens a project of its own (a copy of the Audio Response Lab example in this test's own
         // folder) so it does not need project.create-save-reopen's project or the order the tests run in, and a missing
         // row some other test left in Recent cannot be the one it removes (it counts the Remove buttons).
-        T t("project.missing-recent", "project", "A Recent project whose file is gone says so, and Locate/Remove work");
+        T t("project.missing-recent", "project", "A Recent project whose file is gone says so, and Find it and Remove work");
         t.home()
             .screen("Home > Recent")
             .component("Recent list, missing file")
-            .expect("a recent project that was moved away shows as missing with Locate... and Remove; Remove takes it off "
+            .expect("a recent project that was moved away shows as missing with Find it... and Remove; Remove takes it off "
                     "the list")
             .tag("edge")
             .tag("last")
@@ -1911,13 +1912,15 @@ void addProjectTests(std::vector<TestDef>& out) {
                       fs::rename(d.vars["dir"], d.vars["dir"] + " (moved)", ec);
                       return ec ? StepResult::fail("could not move it: " + ec.message()) : StepResult::done();
                   })
-            .frames("Home notices", 30)
+            .waitFor("Home notices", // it looks every two seconds, without waiting for the disk
+                     [](Driver& d) { return static_cast<double>(d.items().findAll(exactly(kHome, "Remove")).size()) > d.num("missingBefore"); },
+                     "the card to be marked missing", 8.0)
             .capture("project-missing-recent")
-            .check("Home marks it missing (Locate... and Remove)", [](Driver& d) -> std::optional<std::string> {
+            .check("Home marks it missing (Find it... and Remove)", [](Driver& d) -> std::optional<std::string> {
                 const auto removes = d.items().findAll(exactly(kHome, "Remove")).size();
-                if (static_cast<double>(removes) != d.num("missingBefore") + 1.0 || !d.present(exactly(kHome, "Locate..."))) {
+                if (static_cast<double>(removes) != d.num("missingBefore") + 1.0 || !d.present(exactly(kHome, "Find it..."))) {
                     return fmt::format("{} Remove button(s) after the move, {} before: the moved project's row is not marked "
-                                       "missing with Locate... / Remove",
+                                       "missing with Find it... / Remove",
                                        removes, d.num("missingBefore"));
                 }
                 return std::nullopt;

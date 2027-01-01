@@ -48,6 +48,10 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks =
 
 // The studio's name in its own letters, `width` wide. An item.
 void wordmark(float width);
+[[nodiscard]] float wordmarkHeight(float width);
+
+// A picture that is a button, `width` wide and 16 by 9. True when it was pressed.
+bool pictureButton(const char* id, float width, const Picture& picture, const char* tooltip = nullptr);
 
 // A project on Home: its picture, its name, where it is, and a word at the end.
 struct PictureCard {
@@ -58,6 +62,7 @@ struct PictureCard {
     Picture picture;
     const char* tooltip = nullptr;
 };
+[[nodiscard]] float pictureCardHeight(float width);
 // `id` is the card's own, for a caller's PushID. kRowPressed: the card; else the button pressed, or -1.
 int pictureCard(const char* id, float width, const PictureCard& card, std::span<const PageAction> buttons = {},
                 const session::Gate& gate = session::Gate::ok());

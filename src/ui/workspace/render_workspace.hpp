@@ -122,6 +122,8 @@ public:
     [[nodiscard]] const RenderQueue& queue() const { return queue_; }
     [[nodiscard]] const std::string& problem() const { return problem_; }
     [[nodiscard]] const std::vector<ResultCard>& outputs() const { return cards_; }
+    // The same for Overview.
+    [[nodiscard]] studio::OverviewResults overviewResults() const;
     // A test's files in place of the project's own.
     void showOutputs(nlohmann::json outputs);
     // What a render that is listed under `job` is called on the page.

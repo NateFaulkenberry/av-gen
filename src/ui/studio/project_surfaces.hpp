@@ -6,11 +6,14 @@
 // decide comes from ProjectController and the pure models it builds; these functions only draw and forward clicks.
 // Sheets are app-modal through the shell's one ModalPolicy.
 
+#include "ui/kit/image_cache.hpp"
 #include "ui/kit/kit_logic.hpp"
+#include "ui/kit/page_parts.hpp"
 #include "ui/shell/shell.hpp"
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/export_model.hpp"
 #include "ui/studio/home_model.hpp"
+#include "ui/studio/overview_model.hpp"
 #include "ui/studio/project_controller.hpp"
 
 #include <imgui.h>
@@ -40,6 +43,13 @@ struct SurfaceHost {
     std::function<void()> openSettings; // from inside a sheet it opens nested over the sheet (ADR-2661)
     std::function<void()> openHelp;
     std::function<void()> continueWithoutProject; // the shell's scratch mode: Advanced on the built-in scene
+    // The open project's newest results, as the app already has them.
+    std::function<OverviewResults()> results;
+    std::function<void(const std::string& job)> openResult; // one of them, in Create's viewer
+    kit::ImageCache* images = nullptr;                      // the small pictures; null: a plain mark
+    kit::ImageCache* largeImages = nullptr;                 // ... and the newest one's
+    // A project's picture on Home, made while it was open. Asked only for the cards in sight.
+    std::function<kit::Picture(const std::filesystem::path& project)> projectPicture;
     kit::ModalPolicy* modals = nullptr;
 };
 
@@ -89,6 +99,9 @@ std::vector<shell::ShellBanner> projectBanners(ProjectController& controller, St
 
 // Home, the Opening overlay and the sheets: after the shell has drawn, every frame.
 void drawProjectSurfaces(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host);
+
+// For the on-screen suite: what a box of the creative direction last said of itself ("Yours", "Draft", "Empty").
+[[nodiscard]] std::string directionWord(const std::string& key);
 
 // The shell's drawWorkspace hook for A1's workspaces (Overview). False when `id` is not one of them.
 bool drawProjectWorkspace(ProjectController& controller, StudioStore& store, SurfaceState& ui, const SurfaceHost& host,

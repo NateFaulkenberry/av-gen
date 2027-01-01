@@ -83,23 +83,6 @@ std::vector<AssetItem> itemsOf(const json& project, const char* key) {
     return out;
 }
 
-// What a person reads for one broken reference: the kind and path, then why.
-std::string unresolvedLine(const AssetItem& u) {
-    std::string line = (u.kind.empty() ? std::string("file") : u.kind) + ": " + u.path;
-    std::string why = u.reason == "missing"       ? "not found"
-                      : u.reason == "undecodable" ? "can't be read"
-                      : u.reason == "refused"     ? "not allowed"
-                                                  : u.reason;
-    // "missing" already says it; the loader's words add something only for the other reasons.
-    if (!u.message.empty() && u.reason != "missing") {
-        why += why.empty() ? u.message : ": " + u.message;
-    }
-    if (!why.empty()) {
-        line += " (" + why + ")";
-    }
-    return line;
-}
-
 // The prefix the engine's loader puts on a free-text warning about a reference of this kind; empty when it has none.
 const char* warningPrefix(const std::string& kind) {
     if (kind == "audio" || kind == "audioClip") {
@@ -129,6 +112,23 @@ std::string rootSentence(const std::string& state) {
 }
 
 } // namespace
+
+// What a person reads for one broken reference: the kind and path, then why.
+std::string unresolvedLine(const AssetItem& u) {
+    std::string line = (u.kind.empty() ? std::string("file") : u.kind) + ": " + u.path;
+    std::string why = u.reason == "missing"       ? "not found"
+                      : u.reason == "undecodable" ? "can't be read"
+                      : u.reason == "refused"     ? "not allowed"
+                                                  : u.reason;
+    // "missing" already says it; the loader's words add something only for the other reasons.
+    if (!u.message.empty() && u.reason != "missing") {
+        why += why.empty() ? u.message : ": " + u.message;
+    }
+    if (!why.empty()) {
+        line += " (" + why + ")";
+    }
+    return line;
+}
 
 bool coveredByUnresolved(const std::string& warning, const std::vector<AssetItem>& unresolved) {
     return std::ranges::any_of(unresolved, [&](const AssetItem& u) {
