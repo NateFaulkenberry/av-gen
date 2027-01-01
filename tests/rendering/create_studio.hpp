@@ -203,8 +203,16 @@ struct Studio {
                 }
                 // A multi-line field is a window of its own, under its parent's id: any window's id of this name.
                 for (ImGuiWindow* w : g.Windows) {
-                    if (w->WasActive && g.HoveredId == w->GetID(label)) {
+                    if (!w->WasActive) {
+                        continue;
+                    }
+                    if (g.HoveredId == w->GetID(label)) {
                         return true;
+                    }
+                    for (int row = 0; row < 32; ++row) { // or one of a row of them, each under its number
+                        if (g.HoveredId == ImHashStr(label, 0, w->GetID(row))) {
+                            return true;
+                        }
                     }
                 }
             }
