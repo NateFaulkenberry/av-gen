@@ -120,7 +120,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
     const nlohmann::json& attribution = member(affected, "attribution");
 
     {
-        ChangeGroup g{"Objects", {}, {}};
+        ChangeGroup g{ChangeOf::Objects, "Objects", {}, {}};
         const nlohmann::json& nodes = member(affected, "nodes");
         std::vector<std::string> parts;
         for (const char* key : {"added", "removed", "changed"}) {
@@ -140,7 +140,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         }
     }
     {
-        ChangeGroup g{"Values", {}, {}};
+        ChangeGroup g{ChangeOf::Values, "Values", {}, {}};
         const nlohmann::json& params = member(affected, "parameters");
         std::map<std::string, std::size_t> byOwner;
         std::map<std::string, bool> ownerIsNode;
@@ -168,7 +168,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         }
     }
     {
-        ChangeGroup g{"Reactions", {}, {}};
+        ChangeGroup g{ChangeOf::Reactions, "Reactions", {}, {}};
         const nlohmann::json& routes = member(affected, "routes");
         std::vector<std::string> parts;
         for (const char* key : {"added", "removed", "changed"}) {
@@ -192,7 +192,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         }
     }
     {
-        ChangeGroup g{"Files", {}, {}};
+        ChangeGroup g{ChangeOf::Files, "Files", {}, {}};
         const nlohmann::json& files = member(affected, "files");
         for (const char* key : {"created", "replaced", "overwritten", "deleted"}) {
             for (const nlohmann::json& f : list(files, key)) {
@@ -206,7 +206,7 @@ std::vector<ChangeGroup> groupAffected(const nlohmann::json& affected) {
         }
     }
     {
-        ChangeGroup g{"Renders", {}, {}};
+        ChangeGroup g{ChangeOf::Renders, "Renders", {}, {}};
         for (const nlohmann::json& j : list(affected, "jobs")) {
             g.rows.push_back({text(j), "render", false, {}, false, actorsOf(attribution, "jobs", text(j))});
         }
@@ -294,7 +294,7 @@ std::vector<ChangeGroup> filterByAgent(const std::vector<ChangeGroup>& groups, s
     }
     std::vector<ChangeGroup> out;
     for (const ChangeGroup& g : groups) {
-        ChangeGroup kept{g.name, {}, {}};
+        ChangeGroup kept{g.of, g.name, {}, {}};
         for (const ChangeRow& r : g.rows) {
             if (std::any_of(r.actors.begin(), r.actors.end(), [&](const std::string& a) { return roleKey(a) == role; })) {
                 kept.rows.push_back(r);
@@ -344,10 +344,10 @@ RowPointer rowPointer(const ChangeGroup& group, const ChangeRow& row,
         const std::optional<std::size_t> i = nodeIndex(row.node);
         return i ? RowPointer{"scene", fmt::format("/nodes/{}", *i)} : RowPointer{};
     };
-    if (group.name == "Scene") {
+    if (group.of == ChangeOf::Objects) {
         return nodePointer();
     }
-    if (group.name == "Look") {
+    if (group.of == ChangeOf::Values) {
         if (!row.node.empty()) {
             return nodePointer();
         }
@@ -362,7 +362,7 @@ RowPointer rowPointer(const ChangeGroup& group, const ChangeRow& row,
         }
         return {};
     }
-    if (group.name == "Reactivity") {
+    if (group.of == ChangeOf::Reactions) {
         return {"project", "/routes"};
     }
     return {};

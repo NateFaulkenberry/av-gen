@@ -164,7 +164,7 @@ TEST_CASE("Create's change rows reach their editor through the pointer table", "
         return {nullptr, nullptr};
     };
 
-    auto [g, r] = find("Scene", "Glow");
+    auto [g, r] = find("Objects", "Glow");
     REQUIRE(r != nullptr);
     ws::RowPointer rp = ws::rowPointer(*g, *r, index);
     CHECK(rp.document == "scene");
@@ -175,14 +175,14 @@ TEST_CASE("Create's change rows reach their editor through the pointer table", "
     CHECK(node.section == ed::Section::Node);
 
     // A node the change removed has no editor.
-    std::tie(g, r) = find("Scene", "Old");
+    std::tie(g, r) = find("Objects", "Old");
     REQUIRE(r != nullptr);
     CHECK(ws::rowPointer(*g, *r, index).empty());
 
-    std::tie(g, r) = find("Look", "Fern");
+    std::tie(g, r) = find("Values", "Fern");
     REQUIRE(r != nullptr);
     CHECK(ws::rowPointer(*g, *r, index).pointer == "/nodes/7");
-    std::tie(g, r) = find("Look", "scene");
+    std::tie(g, r) = find("Values", "scene");
     REQUIRE(r != nullptr);
     rp = ws::rowPointer(*g, *r, index);
     CHECK(ed::editorFor(rp.document, rp.pointer).section == ed::Section::Environment);
