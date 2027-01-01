@@ -1292,7 +1292,7 @@ private:
     Result<void> createLightResources();
     // ADR-1813: `withNormal` builds the prepass variant that also writes `prepassNormal_` (fs_depth_normal).
     Result<wgpu::RenderPipeline> createDepthOnlyPipeline(const wgpu::ShaderModule& module, bool withNormal = false,
-                                                         bool cullBack = false);
+                                                         bool cullBack = false, bool everyFragment = false);
     Result<wgpu::RenderPipeline> createLinearDepthPipeline(const wgpu::ShaderModule& module);
     Result<void> createAuxDebugResources(const wgpu::ShaderModule& module);
     [[nodiscard]] Result<wgpu::RenderPipeline> auxDebugPipelineFor(wgpu::TextureFormat format);
@@ -1555,6 +1555,12 @@ private:
     AuxTarget ids_;
     AuxTarget linearDepth_;
     AuxTarget prepassNormal_; // ADR-1813
+    // ADR-3446: the see-through meshes alone, for the clouds' composite. Made the first frame that needs them.
+    AuxTarget seeColour_;
+    AuxTarget seeRawDepth_;
+    AuxTarget seeLinear_;
+    wgpu::BindGroup seeLinearGroup_;
+    wgpu::RenderPipeline seeDepthPipeline_; // every covering fragment of a blended mesh, undithered
     wgpu::Texture hdrOutput_;
     wgpu::BindGroupLayout frameLayout_;
     wgpu::BindGroupLayout objectLayout_;

@@ -139,6 +139,8 @@ private:
     wgpu::BindGroupLayout marchLayout_;
     wgpu::BindGroupLayout resolveLayout_;
     wgpu::BindGroupLayout compositeLayout_;
+    wgpu::BindGroupLayout compositeSeeLayout_; // ADR-3446
+    wgpu::RenderPipeline compositeSee_;        // ADR-3446: the composite over see-through surfaces
     wgpu::RenderPipeline march_;
     wgpu::RenderPipeline standIn_; // ADR-2202: the flat layer (fs_clouds_standin), built with the march
     DraftTreatment lastTreatment_ = DraftTreatment::Full;

@@ -71,6 +71,10 @@ struct EnvironmentFrame {
     bool convergeHistory = false;
     bool live = false; // a window's frames: a longer one is seen
     bool show = false; // people are watching: no frame is made longer
+    // ADR-3446: the frame's see-through meshes alone (premultiplied, alpha = coverage) and the nearest one's view
+    // distance (R32Float, 1e7 = none). Null unless an environment that needs them is active and the frame has some.
+    wgpu::TextureView seeThrough;
+    wgpu::TextureView seeThroughDepth;
 };
 
 class EnvironmentRenderer {

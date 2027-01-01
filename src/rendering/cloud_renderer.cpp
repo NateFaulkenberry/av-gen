@@ -407,6 +407,10 @@ Result<void> CloudRenderer::init(gpu::Context& context, gpu::ShaderLibrary& shad
     compositeLayout_ = makeLayout(device, "clouds-composite",
                                   {uniformEntry(0), uniformEntry(1), textureEntry(2, ST::Float),
                                    textureEntry(3, ST::UnfilterableFloat), textureEntry(4, ST::UnfilterableFloat)});
+    compositeSeeLayout_ = makeLayout(device, "clouds-composite-see",
+                                     {uniformEntry(0), uniformEntry(1), textureEntry(2, ST::Float),
+                                      textureEntry(3, ST::UnfilterableFloat), textureEntry(4, ST::UnfilterableFloat),
+                                      textureEntry(6, ST::Float), textureEntry(7, ST::UnfilterableFloat)});
     wgpu::BufferDescriptor bd{};
     bd.label = "clouds-uniforms";
     bd.size = sizeof(CloudUniformGpu);
@@ -482,7 +486,7 @@ Result<void> CloudRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
     colour.format = wgpu::TextureFormat::RGBA16Float;
     wgpu::ColorTargetState depth{};
     depth.format = wgpu::TextureFormat::RG32Float;
-    wgpu::RenderPipeline march, standIn, resolve, composite;
+    wgpu::RenderPipeline march, standIn, resolve, composite, compositeSee;
     if (auto r = build("clouds-march", *marchModule, "vs_clouds", "fs_clouds", marchLayout_, {colour, depth}, march);
         !r) {
         return r;
@@ -514,6 +518,12 @@ Result<void> CloudRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
         !r) {
         return r;
     }
+    if (auto r = build("clouds-composite-see", *resolveModule, "vs_cloud_fullscreen", "fs_cloud_composite_see",
+                       compositeSeeLayout_, {hdr}, compositeSee);
+        !r) {
+        return r;
+    }
+    compositeSee_ = compositeSee;
     march_ = march;
     standIn_ = standIn;
     resolve_ = resolve;
@@ -972,6 +982,20 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         enc.End();
     };
 
+    // the upsample over the frame; ADR-3446: with see-through surfaces in it, the one that keeps them in front
+    const auto composite = [&](const wgpu::TextureView& colour) {
+        std::vector<wgpu::BindGroupEntry> entries{bufferEntry(0, *f.frameUniforms), bufferEntry(1, uniforms_),
+                                                  viewEntry(2, colour), viewEntry(3, marchDepthView_),
+                                                  viewEntry(4, f.linearDepth)};
+        const bool see = f.seeThrough && f.seeThroughDepth;
+        if (see) {
+            entries.push_back(viewEntry(6, f.seeThrough));
+            entries.push_back(viewEntry(7, f.seeThroughDepth));
+        }
+        pass("clouds.composite", {f.hdr}, true, see ? compositeSee_ : composite_,
+             group("clouds-composite", see ? compositeSeeLayout_ : compositeLayout_, entries));
+    };
+
     // ADR-2380: nothing the march depends on has changed and it has converged: composite the cached result
     lastMarchSkipped_ = reuse;
     if (reuse) {
@@ -981,10 +1005,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
         lastTime_ = now;
         airColourView_ = cached; // ADR-2581
         drawn_ = true;
-        pass("clouds.composite", {f.hdr}, true, composite_,
-             group("clouds-composite", compositeLayout_,
-                   {bufferEntry(0, *f.frameUniforms), bufferEntry(1, uniforms_), viewEntry(2, cached),
-                    viewEntry(3, marchDepthView_), viewEntry(4, f.linearDepth)}));
+        composite(cached);
         return;
     }
     amortizeCached_ = amortize;
@@ -1184,10 +1205,7 @@ void CloudRenderer::encode(const EnvironmentFrame& f) {
     // 3. the upsample, composited into HDR
     airColourView_ = result; // ADR-2581
     drawn_ = true;
-    pass("clouds.composite", {f.hdr}, true, composite_,
-         group("clouds-composite", compositeLayout_,
-               {bufferEntry(0, frameBuf), bufferEntry(1, uniforms_), viewEntry(2, result),
-                viewEntry(3, marchDepthView_), viewEntry(4, f.linearDepth)}));
+    composite(result);
     cut("clouds.composite");
 }
 
