@@ -189,7 +189,7 @@ LineHit outlineLine(const char* id, const OutlineLine& line) {
 
 bool beginRegion(const char* name, bool* visible, ImGuiDockNodeFlags extra = 0, ImGuiWindowFlags flags = 0) {
     ImGuiWindowClass cls;
-    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | extra;
+    cls.DockNodeFlagsOverrideSet = extra;
     ImGui::SetNextWindowClass(&cls);
     const bool open = ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse | flags);
     if (visible != nullptr) {
@@ -324,7 +324,7 @@ void InspectWorkspace::buildLayout(ImGuiID dockspace) {
     ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.20f, &left, &centre);
     // The Layers panel sits under the outline, always in view: it is a quick switch, not a tab to go and find.
     ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.28f, &leftBelow, &left);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.30f, &right, &centre);
+    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.36f, &right, &centre);
     ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.30f, &bottom, &centre);
     ImGuiID strip = 0;
     ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.07f, &strip, &centre);

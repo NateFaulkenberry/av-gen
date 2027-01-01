@@ -278,7 +278,16 @@ int segmented(const char* id, const Segment* segments, int count, int selected, 
     const float height = ImGui::GetFrameHeight();
     const float room = std::floor(ImGui::CalcItemWidth());
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    const int across = perRow > 0 ? std::min(perRow, shown) : shown;
+    int across = perRow > 0 ? std::min(perRow, shown) : shown;
+    if (perRow > 0) { // fewer on a line when words would touch an edge
+        float widest = 0.0f;
+        for (int i = 0; i < count; ++i) {
+            widest = segments[i].visible ? std::max(widest, ImGui::CalcTextSize(segments[i].label, nullptr, true).x) : widest;
+        }
+        while (across > 1 && std::floor(room / static_cast<float>(across)) < std::ceil(widest) + 16.0f) {
+            --across;
+        }
+    }
     const int rows = (shown + across - 1) / across;
     ImVec2 end = start;
     std::vector<ImVec4> lines; // between two of them

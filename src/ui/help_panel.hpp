@@ -99,6 +99,8 @@ private:
     std::size_t historyPos_ = 0;         // where in it we are; history_.size() means the home page
     std::vector<std::string> recent_;    // most recent first, deduplicated, capped
 
+    bool listShown_ = true;              // a narrow panel shows the topics or the article, not both
+
     char search_[192] = {};
     std::vector<help::SearchResult> results_;
     std::string status_;

@@ -3,6 +3,7 @@
 #include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
 #include "ui/warning_words.hpp"
+#include "ui/frame_graph.hpp"
 #include "ui/midi_input_setting.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
@@ -3009,10 +3010,10 @@ void Application::serviceFrameTimeProbe(double frameIntervalMs) {
     const double budget = panel_ != nullptr && panel_->liveQuality.targetFrameMs > 0.0 ? panel_->liveQuality.targetFrameMs : 16.67;
     std::size_t missed = 0;
     for (const double ms : probeFrames_) {
-        missed += ms > budget * 1.5 ? 1 : 0; // a frame that took one and a half vsyncs or more was a visible miss
+        missed += ms >= budget * ui::kLateFrame ? 1 : 0; // a frame that took one and a half vsyncs or more was a visible miss
     }
     log::info("frame-time {}: {} frames, p50 {:.3f} ms, p99 {:.3f} ms, max {:.3f} ms, missed {} (> {:.2f} ms), show {}, workspace {}",
-              label, s.samples, s.median, s.p99, s.max, missed, budget * 1.5, store_->show.active ? "active" : "off",
+              label, s.samples, s.median, s.p99, s.max, missed, budget * ui::kLateFrame, store_->show.active ? "active" : "off",
               ui::shell::workspace(store_->workspace.current).key);
 }
 

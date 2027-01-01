@@ -606,7 +606,7 @@ void PerformWorkspace::drawGraph(float height) {
             const ImVec4 warn = ImGui::ColorConvertU32ToFloat4(p.warning);
             const ImPlotSpec spec(ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 4.0f,
                                   ImPlotProp_MarkerFillColor, warn, ImPlotProp_MarkerLineColor, warn);
-            ImPlot::PlotScatter("over budget", v.graph.missX.data(), v.graph.missY.data(),
+            ImPlot::PlotScatter("late", v.graph.missX.data(), v.graph.missY.data(),
                                 static_cast<int>(v.graph.missX.size()), spec);
         }
         ImPlot::EndPlot();

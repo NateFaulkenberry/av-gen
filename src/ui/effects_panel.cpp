@@ -629,8 +629,7 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
     case world::FieldType::Color: {
         float rgb[3] = {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2)};
         (void)kit::fieldRow(field.label);
-        if (ImGui::ColorEdit3("##v", rgb,
-                              ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_NoOptions)) {
+        if (kit::colour("##v", rgb, false, p->hardMax(0))) {
             for (std::size_t i = 0; i < 3; ++i) {
                 p->setBaseComponent(i, rgb[i]);
             }

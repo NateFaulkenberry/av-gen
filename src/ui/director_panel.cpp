@@ -274,7 +274,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 if (row.beamColor) {
                     ImGui::SameLine();
                     float rgb[3] = {(*row.beamColor)[0], (*row.beamColor)[1], (*row.beamColor)[2]};
-                    if (ImGui::ColorEdit3("##beam-colour", rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+                    if (kit::colour("##beam-colour", rgb, false, 16.0f)) {
                         row.beamColor = std::array<float, 3>{rgb[0], rgb[1], rgb[2]};
                     }
                     if (ImGui::IsItemDeactivatedAfterEdit()) {

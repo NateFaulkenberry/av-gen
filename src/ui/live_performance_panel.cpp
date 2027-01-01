@@ -172,7 +172,7 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
     }
     kit::muted(fmt::format("{} late, {} long", g.missX.size(), g.spikeX.size()));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        tooltip("Late: over the line. Long: half as long again as most, but under the line.");
+        tooltip("Late: the screen showed the frame before it again. Long: half as long again as most, but on time.");
     }
     helpMark("performance/diagnosis");
     kit::endCard();

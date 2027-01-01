@@ -1,5 +1,6 @@
 #include "ui/shell/shell.hpp"
 
+#include "ui/kit/dock_tabs.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -362,7 +363,8 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const float midY = std::round(bar.y + m.projectBarHeight * 0.5f);
     const float top = midY - m.barButton * 0.5f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), ImVec2(barRight, bar.y + m.projectBarHeight - 1.0f), p.line);
+    // A filled point, not a line: a line is drawn round its middle, and half of it was lost in the bar.
+    dl->AddRectFilled(ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), ImVec2(barRight, bar.y + m.projectBarHeight), p.barLine);
 
     // What is in the bar, measured first: the tabs are in the middle when there is room, and lose their words when not.
     const WorkspaceContext ctx = contextOf(store);
@@ -945,9 +947,9 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
                 ImGui::DockBuilderRemoveNodeChildNodes(id);
             }
             // The Advanced centre is the canvas's alone (editor_shell); the new workspaces set their own rules.
-            ImGui::DockSpace(id, ImVec2(0.0f, 0.0f), w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0);
+            kit::dockSpace(id, ImVec2(0.0f, 0.0f), w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0);
         } else {
-            ImGui::DockSpace(id, ImVec2(0.0f, 0.0f),
+            kit::dockSpace(id, ImVec2(0.0f, 0.0f),
                              (w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0) | ImGuiDockNodeFlags_KeepAliveOnly);
         }
     }

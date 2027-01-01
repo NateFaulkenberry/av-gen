@@ -35,6 +35,7 @@ PaletteTokens darkTokens() {
     p.bar = c(14, 16, 20);
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
+    p.barLine = c(64, 72, 88);
     p.track = c(46, 53, 66);
     p.scroll = p.raised;
     p.dialog = c(25, 29, 37);
@@ -84,6 +85,7 @@ PaletteTokens lightTokens() {
     p.bar = c(250, 251, 253);
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
+    p.barLine = c(206, 212, 221);
     p.track = c(215, 220, 228);
     p.scroll = c(178, 185, 197); // a white one would vanish beside the white cards
     p.dialog = c(240, 242, 245);
@@ -140,6 +142,7 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
     // carries meaning as a mark (WCAG 1.4.11), 2:1 for a divider that must be findable.
     std::vector<ContrastRule> r = {
         {"text on panel", p.text, p.panel, 7.0},
+        {"the line under the top bar", p.barLine, p.bar, 1.4},
         {"text on lane", p.text, p.lane, 7.0},
         {"text on control", p.text, p.control, 4.5},
         {"text on raised", p.text, p.raised, 4.5},

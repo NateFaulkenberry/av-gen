@@ -62,6 +62,7 @@ struct Palette {
     ImU32 bar = 0;       // the top bar
     ImU32 card = 0;      // a section's card on a page (ADR-3453) ...
     ImU32 line = 0;      // ... the thin line round it and between its rows
+    ImU32 barLine = 0;   // the line under the top bar, which parts it from every page: seen without looking for it
     ImU32 scroll = 0;    // a scroll bar's handle
     ImU32 track = 0;     // the empty part of a slider or a meter
     ImU32 dialog = 0;
