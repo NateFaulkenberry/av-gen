@@ -132,7 +132,43 @@ void drawMenuMark(ImGuiDockNode* node) {
     dl->PopClipRect();
 }
 
+// The line between two groups, over Dear ImGui's own, which has the color of a field's outline whatever the style says.
+// One that is pointed at or pulled keeps the color that says so.
+void drawDividers(const ImGuiDockNode* node, ImGuiWindow* host) {
+    if (node == nullptr || host == nullptr || node->IsLeafNode()) {
+        return;
+    }
+    const ImGuiDockNode* a = node->ChildNodes[0];
+    const ImGuiDockNode* b = node->ChildNodes[1];
+    if (a->IsVisible && b->IsVisible) {
+        const auto axis = static_cast<ImGuiAxis>(node->SplitAxis);
+        ImRect line(a->Pos, b->Pos);
+        line.Min[axis] += a->Size[axis];
+        line.Max[axis ^ 1] += b->Size[axis ^ 1];
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        const ImGuiID id = ImHashStr("##Splitter", 0, ImHashData(&node->ID, sizeof(node->ID), host->ID));
+        constexpr float kPointedAt = 0.04f; // seconds until Dear ImGui marks it
+        if (g.ActiveId != id && (g.HoveredId != id || g.HoveredIdTimer < kPointedAt)) {
+            host->DrawList->PushClipRect(line.Min, line.Max, false);
+            host->DrawList->AddRectFilled(line.Min, line.Max, palette().divider);
+            host->DrawList->PopClipRect();
+        }
+    }
+    drawDividers(a, host);
+    drawDividers(b, host);
+}
+
 } // namespace
+
+void floatingDividers() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    for (const ImGuiStoragePair& pair : g.DockContext.Nodes.Data) {
+        const auto* node = static_cast<const ImGuiDockNode*>(pair.val_p);
+        if (node != nullptr && node->IsFloatingNode() && node->IsVisible && node->LastFrameActive == g.FrameCount) {
+            drawDividers(node, node->HostWindow);
+        }
+    }
+}
 
 ImGuiID dockSpace(ImGuiID id, const ImVec2& size, ImGuiDockNodeFlags flags) {
     if ((flags & ImGuiDockNodeFlags_KeepAliveOnly) != 0) {
@@ -147,14 +183,16 @@ ImGuiID dockSpace(ImGuiID id, const ImVec2& size, ImGuiDockNodeFlags flags) {
     style.WindowMenuButtonPosition = ImGuiDir_Right;
     // One ground under all the tabs, used or not: the open tab and its line say which group has the keyboard.
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
-    ImGui::PushStyleColor(ImGuiCol_Separator, palette().divider); // between the groups; a menu's lines keep theirs
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f); // the line beside a group of fixed size is rounded by it, and soft
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f); // the line beside a group of fixed size is rounded by it, and too wide to cover
     const ImGuiID out = ImGui::DockSpace(id, size, flags);
     ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor();
     style.WindowMenuButtonPosition = before;
     fitNode(ImGui::DockBuilderGetNode(id), true);
     drawMenuMark(ImGui::DockBuilderGetNode(id));
+    if (const ImGuiDockNode* root = ImGui::DockBuilderGetNode(id)) {
+        drawDividers(root, root->HostWindow);
+    }
     return out;
 }
 

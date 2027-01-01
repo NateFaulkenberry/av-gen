@@ -79,6 +79,36 @@ TEST_CASE("Docked panels are parted by the divider, and a menu's lines keep thei
     }
 }
 
+TEST_CASE("The groups of a floating window are parted by the divider too", "[ui][dividers]") {
+    for (const app::AppearanceTheme theme : kThemes) {
+        CAPTURE(theme == app::AppearanceTheme::Light);
+        testui::Page page(ImVec2(900.0f, 600.0f));
+        applyTheme(theme);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGuiID group = 0;
+        page.body = [&] {
+            kit::floatingDividers();
+            if (group == 0) {
+                group = ImGui::DockBuilderAddNode(0, ImGuiDockNodeFlags_None);
+                ImGui::DockBuilderSetNodePos(group, ImVec2(50.0f, 50.0f));
+                ImGui::DockBuilderSetNodeSize(group, ImVec2(700.0f, 400.0f));
+                ImGuiID right = 0;
+                ImGuiID left = 0;
+                ImGui::DockBuilderSplitNode(group, ImGuiDir_Left, 0.4f, &left, &right);
+                ImGui::DockBuilderDockWindow("Left", left);
+                ImGui::DockBuilderDockWindow("Right", right);
+                ImGui::DockBuilderFinish(group);
+            }
+            for (const char* name : {"Left", "Right"}) {
+                ImGui::Begin(name);
+                ImGui::End();
+            }
+        };
+        page.frames(6);
+        CHECK(testui::dividers(nullptr, palette().divider).upright.size() == 1);
+    }
+}
+
 TEST_CASE("The line between the picture and the play controls is the divider's in every pixel", "[ui][dividers][gpu]") {
     for (const app::AppearanceTheme theme : kThemes) {
         const bool light = theme == app::AppearanceTheme::Light;
