@@ -62,6 +62,11 @@ file unless they already know it exists. That is a process control, not a techni
 is written down here rather than left as an assumption. Fixing it means an about box or an export
 manifest that lists the credits for the assets a render actually used.
 
+## AV Gen itself
+
+AV Gen needs no credit in your work. Its own terms are in LICENSE. Its scripts that run inside Blender are under the MIT
+license (Copyright (c) 2026 Nate Faulkenberry): `docs/licences/blender-scripts-MIT.txt` in the source repository.
+
 ## What is not here
 
 Libraries are not in this list. Every one AV Gen links is permissively licensed -- MIT, BSD, zlib,

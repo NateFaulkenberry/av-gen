@@ -1,21 +1,321 @@
-MIT License
+# AV Gen Source-Available License
+**Version 1.0 — January 1, 2027**
 
-Copyright (c) 2026 Nate Faulkenberry
+Copyright © 2026–2027 Nate Faulkenberry. All rights reserved, except as expressly granted below.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+## Important summary (not part of the legal terms)
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+AV Gen is free to access, study, compile, modify and use under this license.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+You may use AV Gen for personal or commercial creative work, including paid performances, client projects, installations, broadcasts and recordings.
+
+You own the creative work you produce with AV Gen.
+
+You may not redistribute, resell, sublicense or commercially distribute AV Gen itself, including modified versions or compiled copies.
+
+The official AV Gen Studio installer may be offered for purchase. Purchasing it supports the continued development of AV Gen and provides access to the official packaged application and updates for the purchased major version.
+
+This is a source-available license, not an open-source license.
+
+---
+
+## 1. Definitions and scope
+
+**1.1. AV Gen.** "AV Gen" means the software developed and published by the Licensor under the AV Gen name, including its source code, compiled applications, documentation, designs, examples, templates, shaders and other materials, except for Third-Party Materials defined below.
+
+**1.2. Licensor.** "We", "us" and "Licensor" refer to Nate Faulkenberry.
+
+**1.3. Licensee.** "You" and "Licensee" refer to the individual or legal entity exercising rights under this license.
+
+**1.4. Third-Party Materials.** These are components, libraries, models, textures, fonts, tools and other materials owned by third parties and identified as such in accompanying notices or documentation. They remain subject to their respective licenses.
+
+**1.5. Your Projects.** These are the scenes, projects, presets, performances, audiovisual works, recordings, images, videos, animations and other creative materials that you independently create using AV Gen. This includes works made with AV Gen's examples, templates and shaders, without giving you ownership of those materials.
+
+**1.6. Acceptance.** By affirmatively accepting this license, or by downloading, copying, compiling, modifying, installing or using AV Gen, you agree to these terms to the extent permitted by applicable law.
+
+## 2. Rights granted
+
+Subject to this license, we grant you a worldwide, non-exclusive, royalty-free, non-transferable license to:
+
+1. Access, download, read and study the AV Gen source code.
+2. Retain copies of the source code for personal use and backup purposes.
+3. Compile and build AV Gen from source.
+4. Install and use AV Gen on any number of computers that you own or control, and on a computer used for an installation under Section 2.5.
+5. Modify, adapt and create derivative versions of AV Gen for your own use.
+6. Use AV Gen for any lawful creative purpose, whether personal or commercial.
+7. Use AV Gen in paid performances, live events, installations (including those left in place under Section 2.5), client projects, educational activities, broadcasts, recordings and other commercial creative activities.
+8. Publish reasonable excerpts of source code for purposes of discussion, review, education, criticism or reporting problems, provided that such publication does not amount to redistribution of AV Gen or a substantial portion of its source code.
+
+**2.1. Commercial use.**
+
+There are no restrictions on the commercial nature of the creative work you produce with AV Gen.
+
+You may earn money from performances, commissions, client work, installations, recordings, broadcasts, teaching, exhibitions and other activities involving AV Gen.
+
+You do not owe us royalties, revenue shares, usage fees or additional payments for such activities.
+
+**2.2. Personal copies.**
+
+The rights granted to you are not limited to unpaid or non-commercial activities.
+
+Personal use means that you retain control of your copy of AV Gen and do not redistribute the software to others.
+
+**2.3. Computer installations.**
+
+You may install AV Gen on multiple computers that you own or control without device limits, activation requirements or additional license purchases.
+
+You are responsible for ensuring that your use of any computer complies with its owner's permissions and applicable law.
+
+**2.4. Groups.**
+
+Where you are a band, company, school, venue or other group, your members, staff, students, volunteers and contractors may use and modify your copies of AV Gen on your behalf, on computers that the group owns or controls.
+
+They may not keep a copy of AV Gen for other use under the group's license. Each may obtain their own copy under this license.
+
+**2.5. Installations at other sites.**
+
+You may leave a computer running AV Gen at the site of a client, gallery, venue or other host, for an installation you made. The computer may be yours, or one that the client or host owns or buys with the work. The host may operate that installation.
+
+The copy of AV Gen on that computer is only for that installation. Neither the client nor the host receives a right to copy or modify AV Gen, or to use it for anything else. When the installation ends, take your computer back, or remove AV Gen from a computer that belongs to the client or host.
+
+This is not redistribution, sale, rental or lending of AV Gen under Section 2.2 or Section 4.
+
+## 3. Ownership of creative work
+
+**3.1. Your work belongs to you.**
+
+We claim no ownership of Your Projects or creative works produced using AV Gen.
+
+Subject to the rights of third-party owners and applicable law, you retain whatever intellectual property rights you have in Your Projects.
+
+**3.2. Commercial exploitation.**
+
+You may freely:
+
+- Publish and distribute Your Projects.
+- Sell or license Your Projects.
+- Perform Your Projects publicly or commercially.
+- Distribute audiovisual recordings and rendered outputs.
+- Use Your Projects in commercial productions.
+- Modify, adapt or incorporate Your Projects into other works.
+
+No payment, attribution or permission from us is required.
+
+**3.3. Project files and embedded materials.**
+
+You may distribute project files, scenes, presets, shader layers and other creative materials that you have created.
+
+Such distribution may include AV Gen example materials where they are incorporated into a project as an incidental or integrated component necessary to use that project.
+
+You may not extract and redistribute AV Gen itself, or package its example materials as standalone collections for redistribution.
+
+Third-Party Materials remain subject to their respective licenses.
+
+## 4. Restrictions
+
+Except where expressly permitted by this license or authorized by us in writing, you may not:
+
+1. Redistribute, publish, upload, share or otherwise make the AV Gen source code available outside the permissions granted by this license.
+2. Distribute compiled versions, installers or other executable copies of AV Gen. An installation left in place under Section 2.5 is permitted.
+3. Sell, rent, lease, lend, sublicense or otherwise commercially exploit AV Gen itself.
+4. Offer AV Gen as part of another software product, service, distribution or commercial package.
+5. Provide third parties with access to AV Gen through a hosted service, remote-access service or similar arrangement. This does not prevent people who work with you from operating your own copy remotely on your behalf.
+6. Remove, obscure or alter copyright notices, license notices or other ownership notices.
+7. Represent AV Gen or a modified version of AV Gen as an officially authorized or endorsed product without our written permission.
+
+These restrictions apply to AV Gen itself and do not restrict the rights granted in Sections 2 and 3.
+
+**4.1. Modified versions.**
+
+You may modify AV Gen for your own use.
+
+However, modifications do not grant you additional rights to distribute, sell, sublicense or otherwise make those modified versions available to others.
+
+**4.2. GitHub repositories.**
+
+AV Gen may be hosted in a publicly accessible GitHub repository.
+
+Nothing in this license purports to remove rights that GitHub's Terms of Service grant to users of its platform, including the ability to fork public repositories within GitHub.
+
+Those platform permissions do not constitute a general grant under this license to distribute AV Gen outside GitHub, publish independent releases, distribute compiled applications or commercially redistribute the software.
+
+## 5. Official AV Gen Studio distribution
+
+**5.1. Official application.**
+
+We may offer an officially packaged version of AV Gen Studio free of charge or for purchase.
+
+Where it is purchased, the price covers access to the official packaged download and updates released for the purchased major version.
+
+**5.2. Pricing.**
+
+The official application may be offered for a one-time purchase price.
+
+We reserve the right to change pricing, introduce promotional pricing or offer discounts on subsequent major versions.
+
+**5.3. Updates.**
+
+Purchasers are entitled to updates released for their purchased major version at no additional charge.
+
+We do not guarantee that future major versions will be free. We may offer existing purchasers discounts or other preferential pricing for subsequent major versions.
+
+**5.4. No activation requirements.**
+
+To run, AV Gen does not require:
+
+- A license key.
+- Online activation.
+- A user account.
+- Purchase verification.
+- An activation server.
+- Periodic internet access to verify ownership.
+
+The application may be used offline without contacting our servers.
+
+**5.5. Equal usage rights.**
+
+The rights granted under Sections 2, 3 and 4 are the same whether you obtain AV Gen by compiling the public source code or by downloading or purchasing the official application.
+
+Purchasing the official application does not grant additional redistribution rights.
+
+## 6. Names, trademarks and branding
+
+"AV Gen", "AV Gen Studio" and associated logos, branding and visual identities are owned by or used under the authority of the Licensor.
+
+This license does not grant you ownership of, or a general right to use, these trademarks or branding. Copies you make for your own use may keep them as they appear in AV Gen.
+
+You may truthfully identify AV Gen as the software used to create a particular work, including statements such as "Made with AV Gen".
+
+You may not use our names, logos or branding in a manner that suggests your product, software, service or work is officially produced, sponsored, affiliated with or endorsed by us without written permission.
+
+Nothing in this section prevents you from making factual references to AV Gen.
+
+## 7. Third-party software and materials
+
+AV Gen may incorporate or interact with software, libraries, assets and other materials developed by third parties.
+
+Such materials remain subject to their respective licenses and ownership rights.
+
+Applicable third-party license notices will be provided in the repository, accompanying documentation or relevant source files.
+
+Where a component is identified as being subject to a different license, that license governs the component instead of this license.
+
+Nothing in this license is intended to restrict rights granted by third-party licenses.
+
+Content or services that we or others offer separately may have their own terms.
+
+In the event of a conflict between this license and an applicable third-party license, the third-party license governs the relevant third-party material.
+
+## 8. Earlier versions and license transition
+
+Versions of AV Gen published under the MIT license before 2027-01-01 20:52 UTC remain subject to the MIT license under which they were originally distributed.
+
+For identification purposes, the final version published under that license is:
+
+- **Last MIT commit:** cc438dc5408e8f0d456a583dc0b1a0c7cb1d17ae
+- **Tag:** last-mit
+- **Changeover:** 2027-01-01 20:52 UTC
+
+Nothing in this license revokes, limits or retroactively modifies rights previously granted under the MIT license.
+
+Changes to the repository or its history do not affect rights previously granted to recipients of earlier MIT-licensed versions.
+
+This license applies to subsequent versions and newly licensed materials, except where individual components or files are expressly identified as being subject to another license.
+
+Third-party materials are not relicensed by this section.
+
+## 9. Contributions and feedback
+
+We do not currently accept external source-code contributions unless we expressly agree otherwise in writing.
+
+Submitting bug reports, suggestions, feature requests or general feedback does not transfer ownership of your intellectual property to us.
+
+However, you grant us a perpetual, worldwide, royalty-free, non-exclusive right to use, reproduce, modify and incorporate general ideas, suggestions and feedback you voluntarily provide, without compensation or attribution.
+
+This permission does not extend to your confidential information or independently owned creative works unless you expressly authorize their use.
+
+## 10. Termination
+
+**10.1. Breach.**
+
+If you materially violate this license, your rights may be terminated.
+
+For a first breach capable of remedy, we will provide written notice describing the breach and allow you thirty (30) days from receipt of that notice to remedy it.
+
+If the breach is remedied within that period, your rights under this license will continue.
+
+**10.2. Repeated breaches.**
+
+The cure period does not apply to a repeated material breach following a previous breach for which you have already received notice and an opportunity to remedy.
+
+**10.3. Consequences of termination.**
+
+Upon termination, you must cease using AV Gen under this license and delete or destroy copies of AV Gen in your possession or control, except to the extent retention is required by law.
+
+**10.4. Previously created works.**
+
+Termination does not revoke rights in Your Projects or creative works that you lawfully created before termination.
+
+Section 3 continues to apply to those works.
+
+**10.5. Other rights.**
+
+Termination does not affect any rights or remedies available to either party under applicable law.
+
+## 11. Disclaimer of warranties and limitation of liability
+
+To the maximum extent permitted by applicable law, AV Gen is provided "AS IS" and "AS AVAILABLE", without warranties or conditions of any kind, whether express, implied or statutory.
+
+We disclaim implied warranties of merchantability, fitness for a particular purpose, title and non-infringement to the extent permitted by law.
+
+We do not warrant that AV Gen will be uninterrupted, error-free, compatible with every system or suitable for any particular purpose.
+
+To the maximum extent permitted by law, we will not be liable for indirect, incidental, special, consequential, exemplary or punitive damages, or for loss of profits, revenue, business, data or goodwill arising out of or relating to AV Gen or this license.
+
+Nothing in this section excludes or limits liability that cannot lawfully be excluded or limited, including any mandatory consumer rights or other non-waivable legal protections.
+
+## 12. General provisions
+
+**12.1. Entire agreement.**
+
+Except as stated in Section 8, this license constitutes the entire agreement between you and us concerning your use of AV Gen under these terms and supersedes previous agreements concerning the same subject matter.
+
+**12.2. Amendments.**
+
+We may publish revised versions of this license for future releases of AV Gen.
+
+Unless expressly agreed otherwise, a revised license does not retroactively remove rights already granted under an earlier version.
+
+**12.3. Transfer.**
+
+You may not assign or transfer your rights under this license to another party without our written permission.
+
+We may transfer our rights in AV Gen and this license to a successor. Your rights under this license then continue unchanged.
+
+**12.4. Independent rights.**
+
+We may grant separate licenses, permissions or commercial arrangements to other parties.
+
+**12.5. Severability.**
+
+If any provision of this license is found to be invalid or unenforceable, the remaining provisions will continue in effect to the maximum extent permitted by law.
+
+**12.6. No waiver.**
+
+Failure to enforce a provision of this license does not constitute a waiver of our right to enforce it later.
+
+**12.7. Applicable law.**
+
+This license is governed by the laws of the State of Connecticut, United States, without regard to its conflict-of-law principles.
+
+The state and federal courts located in Connecticut will have jurisdiction over disputes arising under this license, subject to any mandatory rights or jurisdictional protections provided by applicable consumer law.
+
+**12.8. Reservation of rights.**
+
+All rights not expressly granted under this license are reserved by the Licensor.
+
+---
+
+**End of license**
+
+Copyright © 2026–2027 Nate Faulkenberry. All rights reserved.
