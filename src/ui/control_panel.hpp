@@ -524,7 +524,8 @@ private:
     float previewToolbarWidth_ = 0.0f;
     // Takes the engine because the viewport-ownership control lives here: it has to ask the
     // composition which camera is live and be able to hand the viewport back.
-    void drawPreviewFrameControls(app::Engine& engine);
+    void drawPreviewControls(app::Engine& engine, const char*& wanted);
+    void drawPreviewMenus(app::Engine& engine, const char* wanted);
     void drawPreviewGuides(const PreviewFrame& frame);
     // The output resolution editor (presets + custom), shared by the toolbar and the Render panel
     // so the two cannot come to offer different sizes. Returns true when it changed the settings.

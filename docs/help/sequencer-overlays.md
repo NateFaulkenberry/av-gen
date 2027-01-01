@@ -49,7 +49,7 @@ slides. The entrance duration is capped at half the cue's length.
 
 ## Importing lyrics
 
-**Import Lyrics...** reads **LRC**, **SRT** or **WebVTT**. Each line becomes a text cue with the
+**Import lyrics...** reads **LRC**, **SRT** or **WebVTT**. Each line becomes a text cue with the
 `lyric` style, centred low in the frame, with a fade in and out.
 
 A re-import replaces rather than doubles: every existing cue whose id starts with `lyric` is
@@ -57,7 +57,7 @@ removed first.
 
 ## Shapes
 
-**Add Border** creates a rectangle cue drawn under everything else — a full-frame outline with a
+**Border** creates a rectangle cue drawn under everything else — a full-frame outline with a
 thin stroke. Shapes can be `rectangle`, `ellipse` or `line`, with a size, corner radius, stroke
 width and colour, and a glow.
 

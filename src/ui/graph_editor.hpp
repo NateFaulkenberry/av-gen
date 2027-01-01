@@ -28,6 +28,7 @@ public:
 private:
     void drawCanvas(graph::Graph& graph);
     void drawNodeInspector(graph::Graph& graph);
+    void drawNodeValues(graph::Node& node, const graph::NodeTypeInfo& info);
     void drawAddMenu(graph::Graph& graph);
     // Screen position of a pin, for the link curves.
     [[nodiscard]] glm::vec2 pinPosition(const graph::Graph& graph, const std::string& node, const std::string& pin,

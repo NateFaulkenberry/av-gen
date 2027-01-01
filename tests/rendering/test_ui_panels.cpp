@@ -8,6 +8,7 @@
 #include "app/world_builder.hpp"
 #include "control/midi.hpp"
 #include "control/midi_learn.hpp"
+#include "graph/graph.hpp"
 #include "rendering/ui_page.hpp"
 #include "ui/control_panel.hpp"
 #include "ui/studio/store.hpp"
@@ -110,6 +111,7 @@ TEST_CASE("Every docked panel of Advanced draws its controls and answers", "[ui]
             controls += item.rootWindow == entry.id && item.labelled && item.reachable() ? 1 : 0;
         }
         CHECK(controls > 0);
+        CHECK(p.page.cut() == "");
     }
 }
 
@@ -143,6 +145,21 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         p.engine.control().mappingsChanged();
         p.page.frames(4);
     };
+    const auto nodes = [](Panels& p) {
+        graph::Graph g;
+        g.name = "columns";
+        REQUIRE(g.addNode("generators/primitive", "column", {20.0f, 40.0f}));
+        REQUIRE(g.addNode("distributions/radial", "radial", {20.0f, 220.0f}));
+        REQUIRE(g.addNode("output/procedural", "columns", {300.0f, 100.0f}));
+        REQUIRE(g.connect("column", "mesh", "columns", "source"));
+        REQUIRE(g.connect("radial", "spec", "columns", "spec"));
+        REQUIRE(p.engine.composition() != nullptr);
+        REQUIRE(p.engine.composition()->setGraph(std::move(g)));
+        p.page.frames(4);
+        p.page.click("node", 1);
+        p.page.frames(4);
+    };
+    const auto aShot = [](Panels& p) { p.page.click(ImVec2(620.0f, 176.0f)); };
     const Shot shots[] = {
         {"World Builder", nullptr, "world-builder", {420.0f, 900.0f}},
         {"Edit", nullptr, "edit", {420.0f, 900.0f}},
@@ -172,7 +189,8 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         {"Modulation", "Timeline", "modulation-timeline", {900.0f, 620.0f}},
         {"Modulation", "Control", "modulation-control", {1300.0f, 620.0f}},
         {"Modulation", "Outputs", "modulation-outputs", {900.0f, 620.0f}},
-        {"Graph", nullptr, "graph", {900.0f, 520.0f}},
+        {"Sequence", nullptr, "sequence-shot", {1300.0f, 900.0f}, aShot},
+        {"Graph", nullptr, "graph", {900.0f, 520.0f}, nodes},
         {"Help", nullptr, "help", {520.0f, 900.0f}},
         {"Director", nullptr, "director", {460.0f, 900.0f}},
     };
@@ -189,6 +207,8 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         }
         p.page.move(ImVec2(-10.0f, -10.0f));
         p.page.frames(6);
+        INFO(s.file);
+        CHECK(p.page.cut() == "");
         p.page.look.save(std::filesystem::path(out) / (std::string(s.file) + (light ? "-light" : "") + ".png"));
     }
 }

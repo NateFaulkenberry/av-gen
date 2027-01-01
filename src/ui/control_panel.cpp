@@ -26,6 +26,8 @@
 #include "scene/composition.hpp"
 #include "app/job_system.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/menu.hpp"
 
 #include <SDL3/SDL_misc.h>
@@ -619,11 +621,10 @@ void ControlPanel::drawPanels(app::Engine& engine, const FrameStats& stats) {
         // than inside SequencePanel so that one TransportBar serves both places and the time format
         // a person picks in one is the format they get in the other.
         live([&] { transport.draw(engine); });
-        ImGui::Separator();
         // The sequencer joins the editor's one undo stack rather than keeping its own; see the note
         // on `SequencePanel::edits`.
         sequence.edits = edits;
-        sequence.draw(engine);
+        sequence.draw(engine, true);
     });
     // Measurement and performer panels: not project edits (MIDI is the performer's control, A5 O-A5-2).
     panel("Performance", ImVec2(560, 700), [&] { drawPerformanceDashboard(engine, stats); }, false);
@@ -654,7 +655,7 @@ void ControlPanel::drawGraphWindow(app::Engine& engine) {
     // harmless the day somebody adds a line to this function meaning the panel.
     scene::Composition* comp = engine.composition();
     if (comp == nullptr) {
-        ImGui::TextDisabled("The current scene is not a composition, so it cannot hold a graph.");
+        kit::muted("This scene cannot hold a graph.", true);
         return;
     }
     graphEditor.onChanged = [comp] { comp->markGraphDirty(); };
@@ -662,14 +663,14 @@ void ControlPanel::drawGraphWindow(app::Engine& engine) {
     if (!comp->graphWarnings().empty()) {
         ImGui::Separator();
         for (const std::string& warning : comp->graphWarnings()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "%s", warning.c_str());
+            kit::cardNote(kit::Tone::Warning, warning);
         }
     }
 }
 
 void ControlPanel::drawWorldBuilderWindow(app::Engine& engine) {
     if (jobs == nullptr || builder == nullptr) {
-        ImGui::TextDisabled("The world builder is not available in this session.");
+        kit::muted("The World Builder is not available here.", true);
         return;
     }
     // Installing is a scene mutation, so it happens here on the UI thread rather than on the
@@ -830,14 +831,14 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", aspectLabel(output.width, output.height).c_str());
+    kit::muted(aspectLabel(output.width, output.height));
     if (ImGui::IsItemHovered()) {
         tooltip("The output's aspect ratio, derived from its width and height.");
     }
 
     int custom[2] = {static_cast<int>(pendingOutputWidth_), static_cast<int>(pendingOutputHeight_)};
     ImGui::SetNextItemWidth(150.0f);
-    const bool edited = ImGui::InputInt2("custom", custom);
+    const bool edited = ImGui::InputInt2("Its own size", custom);
     const bool commit = edited && ImGui::IsItemDeactivatedAfterEdit();
     if (edited) {
         pendingOutputWidth_ = static_cast<std::uint32_t>(std::max(0, custom[0]));
@@ -861,10 +862,7 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
         }
     }
     if (!outputError_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette().error));
-        ImGui::TextWrapped("%s", outputError_.c_str());
-        ImGui::PopStyleColor();
-        ImGui::TextDisabled("still rendering at %u x %u", output.width, output.height);
+        kit::cardNote(kit::Tone::Bad, fmt::format("{} It stays {} x {}.", outputError_, output.width, output.height));
     }
     return changed;
 }
@@ -877,301 +875,218 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
 // collapses to a single chevron, and it is absent entirely in Workspace mode until the mode
 // selector is reached for.
 void ControlPanel::drawPreviewToolbar(app::Engine& engine, const CanvasRect& rect) {
-    static_cast<void>(engine);
     if (!rect.valid()) {
         return;
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(
-                                                (palette().panel & 0x00FFFFFFu) | IM_COL32(0, 0, 0, 205)));
-    const float height = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
-    // Bottom-centred. The width has to be measured rather than predicted -- the bar auto-sizes to
+    const float height = kit::overHeight();
+    // Bottom-centred. The width has to be measured rather than predicted -- the bar is as wide as
     // whichever controls the current mode shows -- so this uses what the last frame came out at.
     // Before the first measurement the collapsed width is the better guess of the two: it is exact
     // when the bar is collapsed, and when it is not, one frame of a too-far-right bar is less
     // visible than one frame of a bar centred as though it had no width at all.
-    const float measured = previewToolbarWidth_ > 0.0f ? previewToolbarWidth_ : 34.0f;
+    const float measured = previewToolbarWidth_ > 0.0f ? previewToolbarWidth_ : height;
     const ToolbarOrigin origin = previewToolbarOrigin(rect, measured, height);
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y));
-    if (ImGui::BeginChild("preview-toolbar", ImVec2(preview.toolbar ? 0.0f : 34.0f, height),
-                          ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AlwaysUseWindowPadding,
-                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
-        if (ImGui::SmallButton(preview.toolbar ? "<<" : ">>")) {
+    const ImVec2 at(origin.x, origin.y);
+    const char* wanted = nullptr; // the menu that was asked for: opened under the bar's own colours' end
+    ImVec2 end = at;
+    {
+        kit::Over over(at);
+        const kit::ButtonLook mark{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View,
+                                   .icon = preview.toolbar ? kit::icon::kChevronDown : kit::icon::kMonitor,
+                                   .tooltip = preview.toolbar ? "Put these away" : "The output's shape, guides and viewpoint", .wordless = true};
+        if (kit::button("Output preview###toolbar", mark)) {
             preview.toolbar = !preview.toolbar;
         }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Show or hide the output preview controls.");
-        }
         if (preview.toolbar) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(130.0f);
-            if (kit::beginCombo("##view-mode", previewViewModeLabel(preview.mode))) {
-                for (const auto mode : {PreviewViewMode::Workspace, PreviewViewMode::OutputFrame,
-                                        PreviewViewMode::OutputPreview}) {
-                    if (ImGui::Selectable(previewViewModeLabel(mode), mode == preview.mode)) {
-                        preview.mode = mode;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip(
-                    "Workspace -- the world fills the canvas, at the canvas's own shape.\n"
-                    "Output Frame -- the world is rendered at the output's shape and placed in the\n"
-                    "  canvas. This is the deliverable's framing: same camera, same projection.\n"
-                    "Preview -- the same frame with the editor's overlays out of the way.");
-            }
-
-            if (preview.showsOutputFrame()) {
-                ImGui::SameLine();
-                drawPreviewFrameControls(engine);
-            } else {
-                ImGui::SameLine();
-                ImGui::TextDisabled("the canvas's own shape, not the output's");
-            }
+            drawPreviewControls(engine, wanted);
         }
+        end = over.end();
     }
-    ImGui::EndChild();
-    // EndChild submits the child as an item, so this is the width the bar actually came out at.
-    // Fed back into the placement above on the next frame.
-    previewToolbarWidth_ = ImGui::GetItemRectSize().x;
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar();
+    previewToolbarWidth_ = end.x - at.x;
+    drawPreviewMenus(engine, wanted);
 }
 
-// The half of the toolbar that only means anything while a frame is on screen. Split out so the
-// mode selector above stays readable, not because it is a different concern.
-void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
-    app::RenderSettings* out = renderSettings;
-    if (out == nullptr) {
-        ImGui::TextDisabled("no render settings");
-        return;
+// The bar's buttons, on its dark ground. A menu is opened by `drawPreviewMenus`, once the bar is done.
+void ControlPanel::drawPreviewControls(app::Engine& engine, const char*& wanted) {
+    const auto gap = [] { ImGui::SameLine(0.0f, 2.0f); };
+    const auto apart = [] { ImGui::SameLine(0.0f, 14.0f); };
+    const auto menu = [&](const char* id, const std::string& words, const char* tip, ImU32 ink = 0) {
+        if (kit::button((words + "###" + id).c_str(),
+                        {.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .after = kit::icon::kChevronDown, .tooltip = tip, .ink = ink})) {
+            wanted = id;
+        }
+    };
+    const auto toggle = [](const char* words, bool& on, const char* tip) {
+        if (kit::button(words, {.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .tooltip = tip, .on = on})) {
+            on = !on;
+        }
+    };
+    const auto say = [](const std::string& words, ImU32 colour, const char* tip) {
+        const ImVec2 from = ImGui::GetCursorScreenPos();
+        const float tall = kit::metrics().fieldHeight;
+        kit::textAt(ImGui::GetWindowDrawList(), from.x, from.y + tall * 0.5f, words, colour);
+        ImGui::Dummy(ImVec2(ImGui::CalcTextSize(words.c_str()).x, tall));
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("%s", tip);
+        }
+    };
+    const Palette& p = palette();
+    gap();
+    menu("view-mode", previewViewModeLabel(preview.mode),
+         "Workspace: the world fills the viewport, at the viewport's own shape.\nOutput Frame: the world in the shape of the output, as it will be "
+         "rendered.\nPreview: the same without the editor's marks.");
+    const app::RenderSettings* out = renderSettings;
+    if (preview.showsOutputFrame() && out != nullptr) {
+        gap();
+        menu("output-size", fmt::format("{} x {}  {}", out->width, out->height, aspectLabel(out->width, out->height)),
+             "The size of the output, the same setting as in Render. It belongs to the project.");
+        gap();
+        menu("zoom", zoomLabel(preview.zoom, previewFrame_.fittedScale),
+             "How large the frame is shown. 100% is one pixel of the output on one of the screen's.");
+        gap();
+        menu("quality", previewQualityLabel(preview.quality), "How many pixels the frame is drawn with, whatever size it is shown at");
+        // ---- what is actually happening, said out loud (spec §8.1) ----
+        apart();
+        if (previewResizing) {
+            say("Changing size...", p.processing, "The picture is being made at its new size");
+        } else if (previewRender_.width == 0) {
+            say("No picture yet", p.textMuted, "Nothing has been drawn at this size yet");
+        } else {
+            say(previewRender_.describe(out->width, out->height), previewRender_.nativeOutput ? p.success : p.warning,
+                "What the picture on screen was drawn at.\n\nThe framing is the render's. A render can be smoother and shows more in the distance; "
+                "\"Viewport matches the render\" in Render shows that here too.");
+        }
+        if (!previewRender_.aspectMatches) {
+            apart();
+            say("The framing differs", p.error, "The output is larger than this Mac can draw at once, so this is not the final framing. A smaller output fixes it.");
+        }
+        apart();
+        const std::string safe = fmt::format("The areas that are safe for titles ({:.0f}%) and for action ({:.0f}%). Never in a render.",
+                                             static_cast<double>(preview.guides.safe.titleFraction) * 100.0,
+                                             static_cast<double>(preview.guides.safe.actionFraction) * 100.0);
+        toggle("Safe areas", preview.guides.safeAreas, safe.c_str());
+        gap();
+        toggle("Thirds", preview.guides.thirds, "Lines at the thirds. Never in a render.");
+        gap();
+        toggle("Centre", preview.guides.centreCross, "A cross in the middle. Never in a render.");
+        gap();
+        menu("outside", fmt::format("Outside: {}", outsideFrameName(preview.outside)), "What the viewport looks like outside the frame. Never in a render.");
     }
-    ImGui::SetNextItemWidth(120.0f);
-    const std::string size = fmt::format("{} x {}  {}", out->width, out->height,
-                                         aspectLabel(out->width, out->height));
-    if (kit::beginCombo("##output-size", size.c_str(), ImGuiComboFlags_HeightLarge)) {
-        static_cast<void>(drawOutputResolutionControls(*out));
-        ImGui::EndCombo();
+    // ---- what the viewport is looking through (ADR-391) -----------------------------------------
+    //
+    // The state has to be visible, and leaving it must not be a gesture you have to know about: this is the one control that
+    // says which of the two, the viewport's own viewpoint or the film's camera, is on screen. Always shown.
+    if (scene::Composition* comp = engine.composition(); comp != nullptr && preview.showsOutputFrame()) {
+        apart();
+        const scene::ViewportView view = viewportView;
+        const bool film = viewportViewForced || view.showsFilm();
+        std::string label = "Film camera";
+        if (!film) {
+            const scene::CameraRig* rig = comp->cameraDirection().find(view.camera);
+            label = view.mode == scene::ViewportCamera::Editor ? "Editor viewpoint" : rig != nullptr ? "Through: " + rig->name : "Through: (gone)";
+        }
+        const std::string& name = comp->activeCamera().name;
+        const std::string camera = name.empty() ? std::string("the main camera") : name;
+        const std::string tip =
+            viewportViewForced ? "The viewport shows the film because " + (viewportViewNote.empty() ? std::string("something else is watching it") : viewportViewNote) +
+                                     ".\nYour choice comes back when it does."
+            : film ? "The viewport shows " + camera + ", the camera this project renders. Moving the view here moves that camera and sets the Director aside."
+                   : "The viewport is yours: nothing you do here changes the camera or the render.\nThe film is on " + camera + ".";
+        menu("viewport-view", label, tip.c_str(), viewportViewForced ? p.warning : film ? 0 : p.success);
+        gap();
+        say(previewCameraLabel, p.textMuted, "The camera this picture was drawn through. A render always uses the film's.");
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("The output resolution, the same setting as in the Render workspace. It belongs to the project, not "
-                "the editor.");
+    if (preview.showsOutputFrame()) {
+        gap();
+        const bool full = preview.fullscreen;
+        if (kit::button("Full window", {.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .icon = kit::icon::kFill,
+                                        .tooltip = full ? "Bring the panels back (Esc)" : "Close the panels and give the viewport the whole window (Esc brings them back)",
+                                        .wordless = true, .on = full})) {
+            setFullscreenPreview(!full);
+        }
     }
+    if (preview.fullscreen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        setFullscreenPreview(false);
+    }
+}
 
-    // ---- zoom ----
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(110.0f);
-    const std::string zoom = zoomLabel(preview.zoom, previewFrame_.fittedScale);
-    if (kit::beginCombo("##zoom", zoom.c_str())) {
-        if (ImGui::Selectable("Fit", preview.zoom.fit)) {
+void ControlPanel::drawPreviewMenus(app::Engine& engine, const char* wanted) {
+    if (wanted != nullptr) {
+        ImGui::OpenPopup(wanted);
+    }
+    if (const kit::MenuLook look; ImGui::BeginPopup("view-mode")) {
+        for (const auto mode : {PreviewViewMode::Workspace, PreviewViewMode::OutputFrame, PreviewViewMode::OutputPreview}) {
+            if (ImGui::MenuItem(previewViewModeLabel(mode), nullptr, mode == preview.mode)) {
+                preview.mode = mode;
+            }
+        }
+        ImGui::EndPopup();
+    }
+    if (const kit::MenuLook look; ImGui::BeginPopup("output-size")) {
+        if (renderSettings != nullptr) {
+            static_cast<void>(drawOutputResolutionControls(*renderSettings));
+        }
+        ImGui::EndPopup();
+    }
+    if (const kit::MenuLook look; ImGui::BeginPopup("zoom")) {
+        if (ImGui::MenuItem("Fit", nullptr, preview.zoom.fit)) {
             preview.zoom.fit = true;
             preview.panX = 0.0f;
             preview.panY = 0.0f;
         }
         for (const float stop : zoomStops()) {
             const std::string label = fmt::format("{:.0f}%", static_cast<double>(stop) * 100.0);
-            const bool selected = !preview.zoom.fit && preview.zoom.scale == stop;
-            if (ImGui::Selectable(label.c_str(), selected)) {
+            if (ImGui::MenuItem(label.c_str(), nullptr, !preview.zoom.fit && preview.zoom.scale == stop)) {
                 preview.zoom.fit = false;
                 preview.zoom.scale = stop;
             }
         }
-        ImGui::EndCombo();
+        ImGui::EndPopup();
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("How large the frame is displayed. 100%% is one output pixel per screen pixel.\n"
-                "Zoom does not change the output resolution, the camera or the scene.");
-    }
-
-    // ---- preview quality ----
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(140.0f);
-    if (kit::beginCombo("##quality", previewQualityLabel(preview.quality))) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("quality")) {
         for (const auto q : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
-            if (ImGui::Selectable(previewQualityLabel(q), q == preview.quality)) {
+            if (ImGui::MenuItem(previewQualityLabel(q), nullptr, q == preview.quality)) {
                 preview.quality = q;
             }
         }
-        ImGui::EndCombo();
+        ImGui::EndPopup();
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("How many pixels the frame is rendered at, separate from how large it is shown.\n"
-                "Each step is a real render size at the output's aspect ratio.");
-    }
-
-    // ---- what is actually happening, said out loud (spec §8.1) ----
-    ImGui::SameLine();
-    if (previewResizing) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette().processing));
-        ImGui::TextUnformatted("rebuilding...");
-        ImGui::PopStyleColor();
-    } else if (previewRender_.width == 0) {
-        ImGui::TextDisabled("no frame");
-    } else {
-        const std::string what = previewRender_.describe(out->width, out->height);
-        const bool reduced = !previewRender_.nativeOutput;
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(
-                                                 reduced ? palette().warning : palette().success));
-        ImGui::TextUnformatted(what.c_str());
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) {
-            tooltip(
-                "What the frame on screen was rendered at.\n\n"
-                "The framing matches the final output. Two things this preview cannot show: an offline render may "
-                "supersample, and it lifts the distance detail limits that live playback keeps, so a wide shot has "
-                "more in it in the final. The Render panel's \"viewport matches the render\" applies those limits here.");
-        }
-    }
-    if (!previewRender_.aspectMatches) {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette().error));
-        ImGui::TextUnformatted("framing differs");
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) {
-            tooltip("The output is larger than this device can allocate, so the preview cannot use the output's exact "
-                    "shape and is not showing the final framing. Lower the output resolution to fix it.");
-        }
-    }
-
-    // ---- the toggles ----
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    kit::check("safe", &preview.guides.safeAreas);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Title-safe (%.0f%%) and action-safe (%.0f%%) areas (SMPTE ST 2046-1 / EBU R 95). Editor guides only; "
-                "they never appear in a render.",
-                          static_cast<double>(preview.guides.safe.titleFraction) * 100.0,
-                          static_cast<double>(preview.guides.safe.actionFraction) * 100.0);
-    }
-    ImGui::SameLine();
-    kit::check("thirds", &preview.guides.thirds);
-    ImGui::SameLine();
-    kit::check("centre", &preview.guides.centreCross);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(90.0f);
-    if (kit::beginCombo("##outside", outsideFrameName(preview.outside))) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("outside")) {
         for (const auto o : {OutsideFrame::Show, OutsideFrame::Dim, OutsideFrame::Hide}) {
-            if (ImGui::Selectable(outsideFrameName(o), o == preview.outside)) {
+            std::string name = outsideFrameName(o);
+            name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+            if (ImGui::MenuItem(name.c_str(), nullptr, o == preview.outside)) {
                 preview.outside = o;
             }
         }
-        ImGui::EndCombo();
+        ImGui::EndPopup();
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("What the canvas outside the frame looks like. Editor only; it never appears in a render.");
-    }
-
-    // ---- what the viewport is looking through (ADR-391) -----------------------------------------
-    //
-    // **The state has to be visible, and leaving it must not be a gesture you have to know about.**
-    // The viewport and the film's camera are two things now, and this is the one control that says
-    // which of them is on screen. In the canvas toolbar because that is where a person is looking
-    // when they wonder why the view will not move -- or why their drag did not stick.
-    //
-    // Always shown, unlike the free-roam toggle it replaces. That toggle appeared only on projects
-    // with more than one camera, which was right when the only thing it could do was stand a
-    // director down; it is wrong now, because on a one-camera project the difference between
-    // "flying" and "moving the camera this project renders" is exactly what a person needs told.
-    if (scene::Composition* comp = engine.composition(); comp != nullptr) {
-        ImGui::SameLine();
+    scene::Composition* comp = engine.composition();
+    if (const kit::MenuLook look; comp != nullptr && ImGui::BeginPopup("viewport-view")) {
         const scene::ViewportView view = viewportView;
-        const bool film = viewportViewForced || view.showsFilm();
-        const scene::ActiveCameraState& live = comp->activeCamera();
-        std::string label = "film camera";
-        if (!film) {
-            if (view.mode == scene::ViewportCamera::Editor) {
-                label = "editor view";
-            } else if (const scene::CameraRig* rig = comp->cameraDirection().find(view.camera)) {
-                label = "through: " + rig->name;
-            } else {
-                label = "through: (gone)";
+        if (ImGui::MenuItem("Editor viewpoint", nullptr, view.mode == scene::ViewportCamera::Editor)) {
+            if (onViewportView) {
+                onViewportView({scene::ViewportCamera::Editor, scene::kNoCamera});
             }
+            setStatus("The viewport is the editor's viewpoint: flying it changes nothing the project renders");
         }
-        if (!film) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 0.85f, 0.65f, 1.0f));
-        } else if (viewportViewForced) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.85f, 0.75f, 0.45f, 1.0f));
-        }
-        if (ImGui::SmallButton(label.c_str())) {
-            ImGui::OpenPopup("viewport-view");
-        }
-        if (!film || viewportViewForced) {
-            ImGui::PopStyleColor();
-        }
-        if (ImGui::IsItemHovered()) {
-            if (viewportViewForced) {
-                tooltip("The canvas is showing the film because %s.\n\nYour choice comes back when it does.",
-                        viewportViewNote.empty() ? "something else is watching it"
-                                                 : viewportViewNote.c_str());
-            } else if (film) {
-                tooltip("The canvas is showing '%s', the camera this project renders. Moving the view here MOVES THAT "
-                        "CAMERA: this is how a shot is composed, and it sets the Director aside (its cut is kept; "
-                        "Resume Director restores it).\n\nClick for the editor's own viewpoint.",
-                        live.name.empty() ? "the main camera" : live.name.c_str());
-            } else {
-                tooltip("The viewport is yours. Fly anywhere: nothing you do here changes the camera, the render or "
-                        "the file.\n\nThe film is still on '%s' and renders from it.",
-                        live.name.empty() ? "the main camera" : live.name.c_str());
+        if (ImGui::MenuItem("The film's camera", nullptr, view.showsFilm())) {
+            if (onViewportView) {
+                onViewportView({});
             }
+            setStatus("The viewport shows the film's camera");
         }
-        if (const kit::MenuLook look; ImGui::BeginPopup("viewport-view")) {
-            ImGui::TextDisabled("the canvas shows");
-            if (ImGui::MenuItem("Editor viewpoint", nullptr, view.mode == scene::ViewportCamera::Editor)) {
+        ImGui::Separator();
+        for (const scene::CameraRig& rig : comp->cameraDirection().cameras) {
+            const bool on = view.mode == scene::ViewportCamera::Through && view.camera == rig.id;
+            if (ImGui::MenuItem(("Through " + rig.name).c_str(), nullptr, on)) {
                 if (onViewportView) {
-                    onViewportView({scene::ViewportCamera::Editor, scene::kNoCamera});
+                    onViewportView({scene::ViewportCamera::Through, rig.id});
                 }
-                setStatus("the canvas is the editor's viewpoint -- flying it changes nothing the "
-                          "project renders");
+                setStatus("Looking through " + rig.name + "; the film is unchanged");
             }
-            if (ImGui::MenuItem("The film's camera", nullptr, view.showsFilm())) {
-                if (onViewportView) {
-                    onViewportView({});
-                }
-                setStatus("the canvas is showing the film's camera");
-            }
-            ImGui::Separator();
-            ImGui::TextDisabled("through a camera");
-            for (const scene::CameraRig& rig : comp->cameraDirection().cameras) {
-                const bool on = view.mode == scene::ViewportCamera::Through && view.camera == rig.id;
-                if (ImGui::MenuItem(rig.name.c_str(), nullptr, on)) {
-                    if (onViewportView) {
-                        onViewportView({scene::ViewportCamera::Through, rig.id});
-                    }
-                    setStatus("looking through '" + rig.name + "' -- the film is unchanged");
-                }
-            }
-            ImGui::EndPopup();
         }
-    }
-
-    // ---- fullscreen (spec §11) ----
-    ImGui::SameLine();
-    if (ImGui::SmallButton(preview.fullscreen ? "exit full" : "fullscreen")) {
-        setFullscreenPreview(!preview.fullscreen);
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Close the panels and leave the canvas the whole window. Everything that\n"
-                          "was open comes back when you leave. Esc also leaves.");
-    }
-    if (preview.fullscreen && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        setFullscreenPreview(false);
-    }
-
-    // ---- which camera (spec §8.1: "Camera/shot indicator") ----
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", previewCameraLabel.c_str());
-    if (ImGui::IsItemHovered()) {
-        // The old text here said "there is only one camera to look through, so the preview, the
-        // viewport and the deliverable cannot be looking through different ones". That stopped
-        // being true at ADR-245 (a shot can put an authored rig on screen) and is the opposite of
-        // true at ADR-391 (the viewport has its own viewpoint). A tooltip that states an invariant
-        // the code has since abandoned is worse than none: it is the sentence somebody reasons from.
-        tooltip("Which camera this frame was rendered through: the film's, unless the toolbar shows the editor's own "
-                "viewpoint or a pinned camera. A render always uses the film's.");
+        ImGui::EndPopup();
     }
 }
 
