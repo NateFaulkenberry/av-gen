@@ -142,36 +142,40 @@ void drawResultCard(const ResultCard& card, float width, const ResultCardEnv& en
         kit::textAt(dl, corner.x + 7.0f + lead, corner.y + plateH * 0.5f, shown, colour);
         return end;
     };
-    if (isA || isB) {
-        const ImVec2 b0(t1.x - 6.0f - plateH, t0.y + 6.0f);
-        dl->AddRectFilled(b0, ImVec2(b0.x + plateH, b0.y + plateH), isA ? p.primary : p.agent, 3.0f);
-        const kit::StrongScope strong;
-        const char* letter = isA ? "A" : "B";
-        kit::textAt(dl, b0.x + (plateH - ImGui::CalcTextSize(letter).x) * 0.5f, b0.y + plateH * 0.5f, letter, isA ? p.onPrimary : p.ground);
-    }
-    // Final or Preview keeps the bottom corner whatever else the card says.
-    float bottom = t1.y - 6.0f;
-    if (const std::string label = finalLabel(card, true); !label.empty()) {
-        // Its reason may take a second line: it is never cut off.
-        const float room = (t1.x - t0.x) - 12.0f - 14.0f;
-        const ImVec2 sz = ImGui::CalcTextSize(label.c_str(), nullptr, false, room);
-        const ImVec2 lo(t0.x + 6.0f, bottom - sz.y - 6.0f);
-        const ImVec2 hi(lo.x + sz.x + 14.0f, bottom);
-        dl->AddRectFilled(lo, hi, withAlpha(p.ground, 0.92f), 3.0f);
-        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(lo.x + 7.0f, lo.y + 3.0f), card.isFinal.value_or(false) ? p.text : p.warning,
-                    label.c_str(), nullptr, room + 1.0f);
-        if (env.labelsDrawn != nullptr) {
-            (*env.labelsDrawn)[card.job] = {label, lo.x, lo.y, hi.x, hi.y};
+    const ImU32 badge = isA ? p.primary : p.agentFill;
+    {
+        const OverPicture dark; // what is said on the picture is on dark, in both themes: `p` is the dark palette from here
+        if (isA || isB) {
+            const ImVec2 b0(t1.x - 6.0f - plateH, t0.y + 6.0f);
+            dl->AddRectFilled(b0, ImVec2(b0.x + plateH, b0.y + plateH), badge, 3.0f);
+            const kit::StrongScope strong;
+            const char* letter = isA ? "A" : "B";
+            kit::textAt(dl, b0.x + (plateH - ImGui::CalcTextSize(letter).x) * 0.5f, b0.y + plateH * 0.5f, letter, p.onPrimary);
         }
-        bottom = lo.y - 3.0f;
-    }
-    if (card.older) {
-        (void)plate(ImVec2(t0.x + 6.0f, bottom - plateH), "Older version", p.warning);
-    }
-    if (card.reference) { // a picture kept for reference, not something the engine rendered
-        (void)plate(ImVec2(t0.x + 6.0f, t0.y + 6.0f), "Reference", p.text);
-    } else if (card.kind == ResultKind::Clip) {
-        (void)plate(ImVec2(t0.x + 6.0f, t0.y + 6.0f), "Clip", p.text, kit::icon::kPlay);
+        // Final or Preview keeps the bottom corner whatever else the card says.
+        float bottom = t1.y - 6.0f;
+        if (const std::string label = finalLabel(card, true); !label.empty()) {
+            // Its reason may take a second line: it is never cut off.
+            const float room = (t1.x - t0.x) - 12.0f - 14.0f;
+            const ImVec2 sz = ImGui::CalcTextSize(label.c_str(), nullptr, false, room);
+            const ImVec2 lo(t0.x + 6.0f, bottom - sz.y - 6.0f);
+            const ImVec2 hi(lo.x + sz.x + 14.0f, bottom);
+            dl->AddRectFilled(lo, hi, withAlpha(p.ground, 0.92f), 3.0f);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(lo.x + 7.0f, lo.y + 3.0f), card.isFinal.value_or(false) ? p.text : p.warning,
+                        label.c_str(), nullptr, room + 1.0f);
+            if (env.labelsDrawn != nullptr) {
+                (*env.labelsDrawn)[card.job] = {label, lo.x, lo.y, hi.x, hi.y};
+            }
+            bottom = lo.y - 3.0f;
+        }
+        if (card.older) {
+            (void)plate(ImVec2(t0.x + 6.0f, bottom - plateH), "Older version", p.warning);
+        }
+        if (card.reference) { // a picture kept for reference, not something the engine rendered
+            (void)plate(ImVec2(t0.x + 6.0f, t0.y + 6.0f), "Reference", p.text);
+        } else if (card.kind == ResultKind::Clip) {
+            (void)plate(ImVec2(t0.x + 6.0f, t0.y + 6.0f), "Clip", p.text, kit::icon::kPlay);
+        }
     }
     const float nameY = t1.y + 7.0f;
     dl->AddText(ImVec2(at.x, nameY), card.present ? p.text : p.textMuted, fitLine(card.title, width).c_str());

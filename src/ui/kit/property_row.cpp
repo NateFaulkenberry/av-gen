@@ -39,14 +39,14 @@ Widget widgetFor(const RowFacts& f) {
     return Widget::Drag;
 }
 
-// The number beside a slider: room for "-12.34", and never more than the slider has.
-float numberPart(float width) { return std::min(52.0f, width * 0.45f); }
+// The number beside a slider: room for "-12.34", or for "-12.3 deg", and never more than the slider has.
+float numberPart(const RowFacts& f, float width) { return std::min(rowUnit(f).empty() ? 52.0f : 84.0f, width * 0.45f); }
 
 // Draws the value widget over `values` (the number of components the parameter has). True when the person changed it.
 bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width, bool logarithmic) {
     ImGui::PushItemWidth(width);
     bool changed = false;
-    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f.path, values);
+    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f, values);
     const char* fmtStr = fmtOwned.c_str();
     switch (w) {
     case Widget::Toggle: {
@@ -79,12 +79,12 @@ bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float 
     }
     case Widget::Slider:
         changed = slider("##v", values.data(), f.softMin, f.softMax, fmtStr,
-                         logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None, {f.hardMin, f.hardMax}, numberPart(width));
+                         logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None, {f.hardMin, f.hardMax}, numberPart(f, width));
         break;
     case Widget::Whole: {
         values[0] = std::round(values[0]);
         changed = slider("##v", values.data(), std::round(f.softMin), std::round(f.softMax), "%.0f", ImGuiSliderFlags_None, {f.hardMin, f.hardMax},
-                         numberPart(width));
+                         numberPart(f, width));
         values[0] = std::round(values[0]);
         break;
     }
@@ -205,7 +205,7 @@ void valueControl(const RowFacts& facts, const RowView& view, PropertyRowEnv& en
         const ImVec2 a = ImGui::GetItemRectMin();
         const ImVec2 b = ImGui::GetItemRectMax();
         const float t = std::clamp((facts.modulated[0] - facts.softMin) / (facts.softMax - facts.softMin), 0.0f, 1.0f);
-        const float track = b.x - a.x - numberPart(width) - metrics().itemInnerX;
+        const float track = b.x - a.x - numberPart(facts, width) - metrics().itemInnerX;
         const float x = a.x + 3.0f + t * (track - 6.0f);
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x - 1.0f, b.y - 5.0f), ImVec2(x + 1.0f, b.y - 1.0f), palette().accent);
     }

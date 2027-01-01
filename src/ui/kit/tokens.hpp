@@ -8,7 +8,8 @@
 //
 //   live     the only red FILL in Studio: a show is running (never "the transport is playing")
 //   draft    the Draft view's badge and anything labelled Draft
-//   agent    work an agent is doing or did
+//   agent    the orchestrator and the engine agent, and work an agent is doing or did; agentFill is its fill under white words
+//   art      the art agent
 //   dirty    unsaved changes
 //   held     a job or task that is held or paused (a state, never a failure)
 //   waiting  waiting for something outside (the GPU lock, another process)
@@ -47,7 +48,7 @@ struct PaletteTokens {
     Rgba accent, accentMuted, processing, warning, error, success;
     Rgba playhead;
     // Added for the overhaul.
-    Rgba live, draft, agent, dirty, held, waiting, focus;
+    Rgba live, draft, agent, agentFill, art, dirty, held, waiting, focus;
     Rgba pen, penOutline; // the review picture's pencil: bright red, and the dark line round it (the same in both themes)
 };
 

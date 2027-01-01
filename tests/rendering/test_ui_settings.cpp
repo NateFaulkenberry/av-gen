@@ -354,6 +354,14 @@ TEST_CASE("Settings: the live picture and the art programs", "[ui][settings-wind
     Settings s("live");
     s.page.click("Live picture");
     CHECK(s.page.shows("High, 60 fps"));
+    const auto middle = [&](const char* id) {
+        const auto* item = s.page.find(id);
+        REQUIRE(item != nullptr);
+        return (item->rect.y0 + item->rect.y1) * 0.5f;
+    };
+    CHECK(middle("##live-target") - middle("##live-quality") == 32.0f); // as far apart as in the drawing
+    CHECK(middle("##adaptive-canvas-floor") - middle("##live-target") == 32.0f);
+    CHECK(middle("##live-antialias") - middle("##adaptive-canvas-floor") == 32.0f);
     s.page.click("##live-target");
     CHECK(s.press("30 fps") == 1);
     CHECK(s.app.liveTargetFps == 30);

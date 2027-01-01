@@ -83,6 +83,8 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.live = col(t.live);
     p.draft = col(t.draft);
     p.agent = col(t.agent);
+    p.agentFill = col(t.agentFill);
+    p.art = col(t.art);
     p.dirty = col(t.dirty);
     p.held = col(t.held);
     p.waiting = col(t.waiting);

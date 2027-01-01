@@ -50,7 +50,9 @@ PaletteTokens darkTokens() {
     p.playhead = c(255, 196, 92);
     p.live = c(196, 44, 48);
     p.draft = c(186, 150, 255);
-    p.agent = c(120, 200, 220);
+    p.agent = c(180, 138, 232);
+    p.agentFill = c(124, 82, 184);
+    p.art = c(224, 160, 106);
     p.dirty = c(232, 180, 90);
     p.held = c(160, 150, 200);
     p.waiting = c(150, 165, 190);
@@ -96,7 +98,9 @@ PaletteTokens lightTokens() {
     p.playhead = c(176, 100, 0);
     p.live = c(184, 40, 44);
     p.draft = c(118, 72, 196);
-    p.agent = c(20, 116, 136);
+    p.agent = c(122, 70, 184);
+    p.agentFill = c(122, 70, 184);
+    p.art = c(154, 90, 28);
     p.dirty = c(160, 100, 8);
     p.held = c(100, 88, 150);
     p.waiting = c(88, 100, 124);
@@ -157,6 +161,9 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"text muted on the top bar", p.textMuted, p.bar, 4.5},
         {"words on the open tab", p.onPicked, p.picked, 4.5},
         {"white words on the danger fill", Rgba{255, 255, 255, 255}, p.danger, 4.5},
+        {"white words on the agent's fill", p.onPrimary, p.agentFill, 4.5},
+        {"the art agent's name on card", p.art, p.card, 4.5},
+        {"the agent's name on card", p.agent, p.card, 4.5},
         {"warning on card", p.warning, p.card, 3.0},
         {"error on card", p.error, p.card, 3.0},
         {"success on card", p.success, p.card, 3.0},
@@ -166,7 +173,7 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
     };
     for (const auto& [name, role] : {std::pair{"accent", p.accent}, std::pair{"warning", p.warning},
                                      std::pair{"error", p.error}, std::pair{"success", p.success},
-                                     std::pair{"draft", p.draft}, std::pair{"agent", p.agent},
+                                     std::pair{"draft", p.draft}, std::pair{"agent", p.agent}, std::pair{"art", p.art},
                                      std::pair{"dirty", p.dirty}, std::pair{"held", p.held},
                                      std::pair{"waiting", p.waiting}, std::pair{"live", p.live}}) {
         r.push_back({name, role, p.panel, 3.0});

@@ -206,6 +206,28 @@ void tipHere(const char* text) {
     }
 }
 
+// One row's room: 32 points from one to the next, and as much again under a card's last one as the drawing has.
+class RowRoom {
+public:
+    RowRoom() {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        at_ = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+    }
+    ~RowRoom() {
+        ImGui::EndGroup();
+        const float end = std::max(ImGui::GetItemRectMax().y, at_.y + ImGui::GetFrameHeight()) + 6.0f;
+        ImGui::SetCursorScreenPos(ImVec2(at_.x, end));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::SetCursorScreenPos(ImVec2(at_.x, end));
+    }
+    RowRoom(const RowRoom&) = delete;
+    RowRoom& operator=(const RowRoom&) = delete;
+
+private:
+    ImVec2 at_;
+};
+
 } // namespace
 
 // ---- every setting -----------------------------------------------------------------------------------------------------
@@ -288,6 +310,7 @@ void SettingsPanel::changed() {
 }
 
 void SettingsPanel::rowAs(const Entry& e, const char* name, bool marked) {
+    const RowRoom room;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float column = narrow_ ? kNarrowNames : kNames;
     if (marked) { // the words that were looked for
@@ -859,6 +882,7 @@ void SettingsPanel::drawArtPrograms() {
         if (!a.available && (a.installed || a.app == "blender")) {
             kit::cardNote(kit::Tone::Warning, "The art agent has no " + a.title + " tools: " + a.reason);
         } else if (a.available && a.app != "blender" && a.app != "designer" && a.app != "painter") {
+            const RowRoom room;
             (void)kit::formRow(a.title, -1.0f, narrow_ ? kNarrowNames : kNames);
             say("Found", palette().textMuted);
         }
@@ -1113,7 +1137,6 @@ void SettingsPanel::filmButtons() {
                       : filmReady_ && folder == settings->claude.agents.filmReader                   ? "It is installed."
                                                                                                      : nullptr;
     const session::Gate gate = why == nullptr ? session::Gate::ok() : session::Gate{session::GateState::Disabled, why, {}};
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
     if (kit::button("Install", {}, gate)) {
         filmTaken_ = false;
         filmInstaller_.install(folder, filmAgreed_);

@@ -401,7 +401,8 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
         dl.AddText(toIm(info.pane.x + (info.pane.w - sz.x) * 0.5f, info.pane.y + (info.pane.h - sz.y) * 0.5f),
                    card->present ? p.textMuted : p.warning, message.c_str());
     }
-    // Captions: which result this is, and where it came from; always on the pane's visible part.
+    // Captions: which result this is, and where it came from; always on the pane's visible part, and on dark in both themes.
+    const OverPicture dark;
     const bool right = rightAlign;
     const ImVec2 lo(info.pane.x, info.pane.y);
     const ImVec2 hi(info.pane.x + info.pane.w, info.pane.y + info.pane.h);
@@ -710,18 +711,18 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     // While two are side by side or wiped the corner is B's name, and D draws.
     if (mode == ViewMode::Single || mode == ViewMode::Flip) {
         const ImVec2 after = ImGui::GetCursorScreenPos();
-        const kit::ButtonLook look{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Bar, .icon = kit::icon::kEdit,
+        const OverPicture dark;
+        const kit::ButtonLook look{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .icon = kit::icon::kEdit,
                                    .tooltip = "Draw on the picture (or hold D). Shift draws an arrow.", .wordless = true, .on = pencilOn_,
-                                   .ink = pencilOn_ ? p.onPicked : p.text};
+                                   .ink = palette().text};
         const ImVec2 box = kit::buttonSize("Draw", look);
         const ViewRect area = panes_.empty() ? stage : captionArea(stage, panes_.front().image);
-        const ImVec2 corner(stage.x + stage.w - 10.0f - box.x, area.y + 10.0f);
-        dl.AddRectFilled(corner, ImVec2(corner.x + box.x, corner.y + box.y), withAlpha(p.ground, 0.92f), kit::metrics().radiusBar);
-        ImGui::SetCursorScreenPos(corner);
+        kit::Over over(ImVec2(stage.x + stage.w - 10.0f - box.x - (kit::overHeight() - box.y), area.y + 10.0f));
         if (kit::button("Draw", look)) {
             pencilOn_ = !pencilOn_;
         }
         pencilRect_ = lastItem();
+        (void)over.end();
         ImGui::SetCursorScreenPos(after);
         ImGui::Dummy(ImVec2(0.0f, 0.0f));
     } else {

@@ -52,6 +52,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
     if (list == nullptr || !image.valid()) {
         return out;
     }
+    const OverPicture dark; // on a picture, in both themes
     const Palette& p = palette();
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const ViewRect whole{image.x, image.y, image.width, image.height};
@@ -137,6 +138,7 @@ void drawDraftMark(ImDrawList* list, const CanvasRect& image, const NoteDraft& d
     if (list == nullptr || !image.valid() || (d.kind != "region" && d.kind != "pin")) {
         return;
     }
+    const OverPicture dark; // on a picture, in both themes
     const Palette& p = palette();
     list->PushClipRect(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height), true);
     if (visible.w > 0.0f) {
@@ -179,6 +181,7 @@ std::optional<NoteDraft> NoteTool::update(const CanvasRect& image, bool hovered,
         return std::nullopt;
     }
     const ImVec2 m = ImGui::GetIO().MousePos;
+    const OverPicture dark; // on a picture, in both themes
     const Palette& p = palette();
     ImDrawList* list = ImGui::GetWindowDrawList();
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {

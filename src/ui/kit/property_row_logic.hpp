@@ -52,7 +52,7 @@ struct RowFacts {
 
 // What the row draws.
 struct RowView {
-    std::string label;      // the engine's label, or the last path segment made readable
+    std::string label;      // the engine's label, or the last path segment made readable, without its unit
     std::string base;       // "0.42" or "(0.56, 0.66, 0.75)"
     std::string modulated;  // the value in effect, only when it differs from the base
     bool keyed = false;     // a track drives it
@@ -92,12 +92,13 @@ struct RowColumns {
 [[nodiscard]] std::vector<std::string> rowChoices(const std::string& path);
 // The same for a row, each with its value: the names it came with, else those above.
 [[nodiscard]] std::vector<std::pair<int, std::string>> rowChoices(const RowFacts& facts);
-// " K" for a colour temperature, "" for a parameter with no unit of its own.
-[[nodiscard]] const char* rowUnitSuffix(const std::string& path);
+// What is written after the number: " K" for a colour temperature, " deg" for "Azimuth (deg)", "" when it has no unit or is
+// several numbers (the name's tooltip says theirs).
+[[nodiscard]] std::string rowUnit(const RowFacts& facts);
 // The printf format a slider or drag shows `values` with: three significant digits, never scientific notation, plus the
 // unit ("%.0f K" for 6500).
-[[nodiscard]] std::string rowValueFormat(const std::string& path, const std::vector<float>& values);
-// The first note, capitalised, and how many more there are: "Modulation route 'a' -> 'b' replaces this value (and 1 more)".
+[[nodiscard]] std::string rowValueFormat(const RowFacts& facts, const std::vector<float>& values);
+// What overwrites the value every frame, in words for a person: the notes name paths, for an agent.
 [[nodiscard]] std::string overrideWarning(const std::vector<std::string>& notes);
 
 // The modulated value is polled at 10 Hz, never per frame (ADR-2366's rule for values that move without a revision).

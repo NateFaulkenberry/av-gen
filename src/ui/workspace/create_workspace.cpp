@@ -96,15 +96,11 @@ ImU32 colourFor(ChipRole r) {
     return p.textMuted;
 }
 
-// ADR-2420: one kit token per agent, so a row's chip reads by its word and its colour. The orchestrator is the agent token,
-// the art agent the draft one (the creative work), the engine agent the processing one.
+// ADR-2420: a row's chip reads by its word and its colour. The orchestrator and the engine agent share theirs.
 ImU32 agentColour(std::string_view role) {
     const Palette& p = palette();
     if (role == "art") {
-        return p.draft;
-    }
-    if (role == "engine") {
-        return p.processing;
+        return p.art;
     }
     if (role == ai::kReviewerRole) {
         return p.success; // ADR-3371

@@ -9,6 +9,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -157,4 +158,39 @@ TEST_CASE("Each card shows Final or Preview in one place, whatever else it says"
     CHECK(rig.labels.at("job-b").x0 == b.x0);
     CHECK(rig.labels.at("job-b").y0 == b.y0);
     CHECK(rig.labels.at("job-b").y1 == b.y1);
+}
+
+TEST_CASE("What is said on a picture is on dark in both themes, and B and the agents are one purple", "[ui][cardmenu][theme]") {
+    for (const auto theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
+        CardRig rig;
+        applyTheme(theme);
+        ResultCard full = card("job-a", "/proj/a.png", true);
+        full.isFinal = true;
+        ResultCard quick = card("job-b", "/proj/b.png", true);
+        quick.isFinal = false;
+        rig.cards = {full, quick};
+        rig.viewer.b = "job-b";
+        rig.frame();
+        rig.frame();
+        const ImGuiWindow* w = ImGui::FindWindowByName("rail");
+        REQUIRE(w != nullptr);
+        const auto colourAt = [&](ImVec2 from, ImVec2 to) { // of the first thing drawn there: what the words lie on
+            for (const ImDrawVert& v : w->DrawList->VtxBuffer) {
+                if (v.pos.x >= from.x && v.pos.x <= to.x && v.pos.y >= from.y && v.pos.y <= to.y) {
+                    return ImGui::ColorConvertU32ToFloat4(v.col);
+                }
+            }
+            return ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+        };
+        for (const char* job : {"job-a", "job-b"}) {
+            INFO(job << " " << static_cast<int>(theme));
+            const auto at = rig.labels.at(job);
+            const ImVec4 under = colourAt(ImVec2(at.x0 - 0.5f, at.y0 - 0.5f), ImVec2(at.x0 + 4.0f, at.y0 + 4.0f));
+            CHECK(std::max({under.x, under.y, under.z}) < 0.15f);
+            CHECK(under.w > 0.85f);
+        }
+        const ImU32 purple = palette().agentFill;
+        CHECK(std::any_of(w->DrawList->VtxBuffer.begin(), w->DrawList->VtxBuffer.end(), [&](const ImDrawVert& v) { return v.col == purple; }));
+    }
+    applyTheme(app::AppearanceTheme::Dark);
 }

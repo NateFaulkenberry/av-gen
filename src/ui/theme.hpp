@@ -84,6 +84,8 @@ struct Palette {
     ImU32 live = 0;    // the only red fill: a show is running
     ImU32 draft = 0;
     ImU32 agent = 0;
+    ImU32 agentFill = 0;
+    ImU32 art = 0;
     ImU32 dirty = 0;
     ImU32 held = 0;
     ImU32 waiting = 0;
