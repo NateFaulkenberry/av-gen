@@ -2422,6 +2422,11 @@ void CreateWorkspace::drawComposer() {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_FrameBg, withAlpha(p.raised, 0.0f));
+    // Esc leaves the box. The field would also put back the words it held when it was clicked, which loses the draft.
+    if (ImGui::GetActiveID() == textId && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        ImGui::SetKeyOwner(ImGuiKey_Escape, ImGui::GetID("##message-leave"), ImGuiInputFlags_LockThisFrame);
+        ImGui::ClearActiveID();
+    }
     const bool entered = ImGui::InputTextMultiline(
         "##message", draft_.data(), draft_.capacity() + 1, ImVec2(text.GetWidth(), roomH),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |

@@ -41,6 +41,29 @@ TEST_CASE("Create: with a folder the agents can't work in, words can be typed an
     CHECK(s.claude.userMessages()[0].find("make it blue") != std::string::npos);
 }
 
+TEST_CASE("Create: Esc leaves the message box and keeps what was written", "[ui][message-box][real-input]") {
+    Studio s;
+    REQUIRE(s.clickBox());
+    s.type("make it blue");
+    s.key(ImGuiKey_Escape);
+    CHECK(s.create.draft() == "make it blue");
+    CHECK(ImGui::GetActiveID() == 0);
+    s.key(ImGuiKey_Escape);
+    CHECK(s.create.draft() == "make it blue");
+
+    // Written in two goes: neither is lost.
+    REQUIRE(s.clickBox());
+    s.key(ImGuiKey_End);
+    s.type(" and wide");
+    s.key(ImGuiKey_Escape);
+    CHECK(s.create.draft() == "make it blue and wide");
+    REQUIRE(s.clickBox());
+    s.key(ImGuiKey_Enter);
+    REQUIRE(s.sent());
+    REQUIRE(s.claude.userMessages().size() == 1);
+    CHECK(s.claude.userMessages()[0].starts_with("make it blue and wide"));
+}
+
 TEST_CASE("Create: Save a Copy keeps the words and the attachments, and sending works at once", "[ui][chat-access][real-input]") {
     Studio s;
     REQUIRE(s.engine.saveProject(s.project / "project.json").has_value());
