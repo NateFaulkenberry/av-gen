@@ -146,6 +146,55 @@ TEST_CASE("A docked group in a side panel cuts no tab and covers none", "[ui][ta
     check("Director");
 }
 
+TEST_CASE("Whichever tab is open and however wide the group is, a panel with no tab to press is in the menu", "[ui][tabs][input]") {
+    static constexpr std::array<const char*, 5> kPanels = {"World", "Composition", "Performance", "Help", "Director"};
+    for (const float width : {230.0f, 304.0f, 360.0f, 420.0f, 480.0f, 700.0f}) {
+        testui::Page page(ImVec2(width, 500.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGuiID dock = 0;
+        const char* focus = nullptr;
+        page.body = [&] {
+            wholeScreen("host", width, [&] {
+                dock = ImGui::GetID("dock");
+                kit::dockSpace(dock, ImVec2(0.0f, 0.0f), 0);
+            });
+            for (const char* name : kPanels) {
+                ImGui::SetNextWindowDockID(dock, ImGuiCond_Always);
+                bool open = true;
+                ImGui::Begin(name, &open);
+                ImGui::End();
+            }
+            if (focus != nullptr) {
+                ImGui::SetWindowFocus(focus);
+                focus = nullptr;
+            }
+        };
+        page.frames(6);
+        for (const char* open : kPanels) {
+            INFO(open << " is open, " << width << " wide");
+            focus = open;
+            page.frames(4);
+            const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
+            REQUIRE(node != nullptr);
+            REQUIRE(node->TabBar->Tabs.Size == 5);
+            const bool hidden = std::ranges::any_of(node->TabBar->Tabs, [](const ImGuiTabItem& tab) { return tab.Width <= 1.0f; });
+            REQUIRE(node->HasWindowMenuButton == hidden);
+            if (!hidden) {
+                continue;
+            }
+            const ImGuiStyle& style = ImGui::GetStyle();
+            const float side = ImGui::GetFontSize();
+            page.click(ImVec2(node->Pos.x + node->Size.x - style.WindowBorderSize - style.FramePadding.x - side - style.ItemInnerSpacing.x - side * 0.5f,
+                              node->Pos.y + style.FramePadding.y + side * 0.5f));
+            for (const char* name : kPanels) {
+                INFO(name);
+                CHECK(page.find(name, 0, true, true) != nullptr);
+            }
+            page.key(ImGuiKey_Escape);
+        }
+    }
+}
+
 TEST_CASE("A value's whole name stands beside its slider in the inspector of a laptop", "[ui][inspector]") {
     testui::Page page(ImVec2(1440.0f, 900.0f));
     page.body = [&] { wholeScreen("w", 400.0f, [] {}); };
