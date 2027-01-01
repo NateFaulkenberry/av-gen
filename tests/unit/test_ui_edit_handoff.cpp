@@ -236,6 +236,6 @@ TEST_CASE("Every problem is its own row, however many there are or what kind", "
     const auto said = ed::problemRows(m.problems({1, 1}));
     REQUIRE(said.size() == 1);
     CHECK(said[0].kind == "A reaction does nothing");
-    CHECK(said[0].message == "beat.source -> lamp, material, emissive");
+    CHECK(said[0].message == "From the beat to lamp's Emissive. Its settings give the same value whatever it hears.");
     CHECK(said[0].engine == engine);
 }

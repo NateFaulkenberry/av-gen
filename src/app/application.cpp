@@ -7373,7 +7373,7 @@ void Application::rememberProject(const std::filesystem::path& path) {
             const std::vector<std::string>& all = engine_->projectWarnings();
             const auto said = ui::warningWords(all.front());
             panel_->setStatus((all.size() > 1 ? std::to_string(all.size()) + " things need attention. " : std::string()) +
-                              (said ? said->title + ": " + said->under : all.front()));
+                              (said ? said->sentence : all.front()));
         }
     }
     refreshWindowTitle();

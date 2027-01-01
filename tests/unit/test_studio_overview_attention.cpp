@@ -1,6 +1,7 @@
 // Overview's "Needs attention" lists each warning once (owner report, 2026-11-30): the open's warnings and the project
 // state's warnings are the engine's one list seen twice, so the route-29 warning appeared two times.
 
+#include "ui/warning_words.hpp"
 #include "ui/studio/app_state.hpp"
 #include "ui/studio/overview_model.hpp"
 
@@ -147,9 +148,9 @@ TEST_CASE("Overview says the engine's warnings in plain words, and keeps the eng
                   "No beat was found in the stem it was set to."},
              Case{"route 29 (beat.source -> Lamp glow) does nothing: node 'lamp' names no emissiveField, so its light-wave depth multiplies nothing "
                   "[no-field]",
-                  "A reaction does nothing", "beat.source -> Lamp glow"},
+                  "A reaction does nothing", "From the beat to Lamp glow"},
              Case{"route 30 (beat.source -> procedural/lamp/material/emissive) does nothing: the chain settles to one value [flat-chain]",
-                  "A reaction does nothing", "beat.source -> lamp, material, emissive"},
+                  "A reaction does nothing", "From the beat to lamp's Emissive. Its settings give the same value whatever it hears."},
              Case{"route 3: cannot open", "Route 3", "cannot open"}}) {
         CAPTURE(c.line);
         state.issues = {c.line};
@@ -159,4 +160,22 @@ TEST_CASE("Overview says the engine's warnings in plain words, and keeps the eng
         CHECK(m.attention[0].under == c.under);
         CHECK(m.attention[0].text == c.line); // what a repair is matched by, whole
     }
+}
+
+TEST_CASE("A reaction that does nothing is one sentence in the names a person sees", "[studio][overview]") {
+    const auto said = [](const char* line) {
+        const auto w = avgen::ui::warningWords(line);
+        return w ? w->sentence : std::string();
+    };
+    CHECK(said("route 29 (beat.source -> procedural/cManual/material/emissive) does nothing: the chain settles to one value [flat-chain]") ==
+          "A reaction from the beat to cManual's Emissive does nothing. Its settings give the same value whatever it hears.");
+    CHECK(said("route 2 (audio.bass -> scene/brightness) does nothing: something else [no-such-rule]") ==
+          "A reaction from the bass to the scene's Brightness does nothing.");
+    CHECK(said("route 2 (stem.vocals.rms -> nodes/heart/noiseAmount) does nothing: its amount is 0 [zero-amount]") ==
+          "A reaction from the stem vocals to heart's Noise amount does nothing. Its amount is zero.");
+    CHECK(said("track 4 (nodes/heart/noiseAmount) does nothing: it is written over [other]") ==
+          "A timeline track on heart's Noise amount does nothing.");
+    CHECK(said("modulation: 1 modulation route(s) could not be bound: route 0: no parameter 'nodes/gone/scale'") ==
+          "A reaction doesn't work: What it follows, or what it changes, is not in this project.");
+    CHECK(said("something nobody has plainer words for").empty());
 }

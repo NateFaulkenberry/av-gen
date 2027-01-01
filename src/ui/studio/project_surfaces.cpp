@@ -1,3 +1,4 @@
+#include "ui/warning_words.hpp"
 #include "ui/studio/project_surfaces.hpp"
 
 #include "app/project_package.hpp"
@@ -1170,7 +1171,7 @@ void drawAttention(ProjectController& c, const AppState& state, const OverviewMo
             ImGui::PushID(static_cast<int>(i));
             const int pressed = kit::tallRow(row.fix.id.empty() ? "##line" : row.fix.id.c_str(),
                                              {.name = row.title, .under = row.under, .icon = kit::icon::kWarning, .iconTone = kit::Tone::Warning,
-                                              .first = first, .wraps = true},
+                                              .first = first, .wraps = true, .tooltip = row.text.empty() || row.text == row.title ? nullptr : row.text.c_str()},
                                              {}, std::span<const kit::PageAction>(fix.data(), row.fix.id.empty() ? 0 : 1));
             ImGui::PopID();
             if (pressed == 0) {
@@ -1185,11 +1186,15 @@ void drawAttention(ProjectController& c, const AppState& state, const OverviewMo
                     const bool warns = one.value("severity", std::string{}) == "warning";
                     const std::string said = one.value("message", std::string{});
                     const std::string where = one.value("pointer", std::string{});
-                    const std::string code = one.value("code", std::string{});
+                    const auto plain = warningWords(said);
+                    std::string tip = one.value("code", std::string{}); // the engine's own words, for the one who looks for them
+                    for (const std::string& more : {where, plain ? said : std::string()}) {
+                        tip += (tip.empty() || more.empty() ? "" : "\n") + more;
+                    }
                     ImGui::PushID(i++);
-                    (void)kit::tallRow("##finding", {.name = warns ? "The check warns" : "The check found an error", .under = said, .third = where,
+                    (void)kit::tallRow("##finding", {.name = plain ? std::string_view(plain->title) : warns ? "The check warns" : "The check found an error", .under = plain ? plain->under : said,
                                                      .icon = kit::icon::kWarning, .iconTone = warns ? kit::Tone::Warning : kit::Tone::Bad,
-                                                     .first = first, .wraps = true, .tooltip = code.empty() ? nullptr : code.c_str()});
+                                                     .first = first, .wraps = true, .tooltip = tip.empty() ? nullptr : tip.c_str()});
                     ImGui::PopID();
                     first = false;
                 }

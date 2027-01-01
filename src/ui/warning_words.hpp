@@ -14,7 +14,8 @@ namespace avgen::ui {
 
 struct WarningWords {
     std::string title; // "A reaction does nothing"
-    std::string under; // what about it
+    std::string under; // "From the beat to lamp's Emissive": which one, and why where that is known
+    std::string sentence; // both as one, for a single line: "A reaction from the beat to lamp's Emissive does nothing."
 };
 // Empty when there are no plainer words for the line.
 [[nodiscard]] std::optional<WarningWords> warningWords(const std::string& line);
