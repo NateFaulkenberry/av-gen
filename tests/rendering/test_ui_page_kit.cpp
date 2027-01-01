@@ -16,10 +16,12 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 using namespace avgen;
 using namespace avgen::ui;
@@ -287,6 +289,70 @@ TEST_CASE("Page parts: what is in a locked card can't be changed", "[ui][kit][pa
     page.frames(2);
     page.click(box.mid());
     CHECK_FALSE(on);
+}
+
+TEST_CASE("Page parts: in a locked card only the controls are faint", "[ui][kit][page][real-input]") {
+    Page page;
+    bool locked = false;
+    bool open = false;
+    float gain = 0.5f;
+    std::vector<unsigned> strengths; // the alpha of what was drawn since the last look, without what was there before
+    ImVec2 part;
+    page.body = [&] {
+        strengths.clear();
+        const auto strongest = [&](int from) {
+            const ImDrawList* dl = ImGui::GetWindowDrawList();
+            unsigned most = 0;
+            for (int i = from; i < dl->VtxBuffer.Size; ++i) {
+                most = std::max(most, (dl->VtxBuffer[i].col >> IM_COL32_A_SHIFT) & 0xFFU);
+            }
+            strengths.push_back(most);
+        };
+        const auto drawn = [&](const auto& draw) {
+            const int from = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            draw();
+            strongest(from);
+        };
+        if (kit::beginCard({.id = "Sound in", .title = "Sound in", .locked = locked})) {
+            drawn([] { kit::textRow("Signal", "48 kHz"); });
+            drawn([] {
+                kit::fieldRow("Level");
+                kit::meter(0.5f, "-18 dBFS");
+            });
+            drawn([] { kit::cardNote(kit::Tone::Warning, "It is disconnected."); });
+            drawn([] { kit::listRow("song", {.name = "Slow One", .number = 3, .detail = "File not found", .detailTone = kit::Tone::Warning}); });
+            kit::fieldRow("Gain");
+            drawn([&] { kit::slider("##gain", &gain, 0.0f, 1.0f, "%.2f"); });
+            drawn([&] { kit::button("Add"); });
+            part = ImGui::GetCursorScreenPos();
+            open = kit::cardPart("more", "Separate channels", {}, false);
+            if (open) {
+                drawn([&] { kit::button("Use"); });
+            }
+        }
+        kit::endCard();
+        kit::textRow("After", "the card");
+        CHECK(ImGui::GetStyle().Alpha == 1.0f);
+    };
+    page.frames(3);
+    REQUIRE(strengths.size() == 6);
+    for (const unsigned s : strengths) {
+        CHECK(s == 255U);
+    }
+    locked = true;
+    page.frames(3);
+    REQUIRE(strengths.size() == 6);
+    for (std::size_t i = 0; i < 4; ++i) { // the words, the meter, the note and the name in the list
+        INFO("reading " << i);
+        CHECK(strengths[i] == 255U);
+    }
+    CHECK(strengths[4] < 200U);
+    CHECK(strengths[5] < 200U);
+    // A part of it still opens, and what is in that is locked too.
+    page.click(ImVec2(part.x + 40.0f, part.y + 16.0f));
+    REQUIRE(open);
+    REQUIRE(strengths.size() == 7);
+    CHECK(strengths[6] < 200U);
 }
 
 TEST_CASE("Page parts: a slider is dragged, its number is typed, and one edit ends once", "[ui][kit][page][real-input]") {

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace avgen::ui::kit {
@@ -71,6 +72,8 @@ void title(std::string_view text) {
 namespace {
 
 // The last form row's geometry, for formNext and flow (one UI thread; rows are laid out one after another).
+float g_readings = 0.0f; // readingStrength
+
 struct LastRow {
     bool stacked = false;
     float left = 0.0f;     // window-relative x of the row's left edge
@@ -102,6 +105,7 @@ bool layoutRow(std::string_view text, float controlWidth, float column, float mi
         ImGui::SetCursorPosX(left + std::max(0.0f, column - measure(shown)));
     }
     if (!text.empty()) {
+        const ReadingScope reading;
         ImGui::AlignTextToFramePadding();
         if (isMuted) {
             ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
@@ -129,6 +133,15 @@ bool layoutRow(std::string_view text, float controlWidth, float column, float mi
 }
 
 } // namespace
+
+ReadingScope::ReadingScope() : kept_(ImGui::GetStyle().Alpha) {
+    if (g_readings > 0.0f) {
+        ImGui::GetStyle().Alpha = g_readings;
+    }
+}
+ReadingScope::~ReadingScope() { ImGui::GetStyle().Alpha = kept_; }
+
+float readingStrength(float alpha) { return std::exchange(g_readings, alpha); }
 
 void formLabel(std::string_view text, float column, float controlWidth) {
     (void)layoutRow(text, controlWidth, column, -1.0f, true, false);
@@ -180,6 +193,7 @@ float fit(float want, float minimum) {
 }
 
 void fitText(std::string_view text, ImU32 colour) {
+    const ReadingScope reading;
     const float room = std::max(1.0f, ImGui::GetContentRegionAvail().x);
     const std::string shown = ellipsize(text, room, measure);
     if (colour != 0) {

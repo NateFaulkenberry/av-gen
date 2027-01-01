@@ -158,7 +158,7 @@ struct Card {
     Heading state;
     bool folds = true;
     bool startsOpen = true;
-    bool locked = false; // a lock in the heading, and nothing in it can be changed
+    bool locked = false; // a lock in the heading, and nothing in it can be changed; what is read in it stays bright
 };
 // True when it is open. `endCard` always.
 bool beginCard(const Card& card);
@@ -227,13 +227,14 @@ struct RowMark {
 struct ListRow {
     std::string_view name;
     int number = 0;          // 0: none
-    std::string_view detail; // right of the name, muted
+    std::string_view detail; // right of the name, muted, or as detailTone says: with a warning sign
     bool chosen = false;
     bool first = false;      // no line above it
     const char* tooltip = nullptr;
     Tone tone = Tone::Plain;
     const char* icon = nullptr; // before the name, muted
     bool* ticked = nullptr;     // a box before it, whose id is "##ticked"
+    Tone detailTone = Tone::Muted;
 };
 inline constexpr int kRowPressed = -2;
 inline constexpr int kRowTicked = -3;

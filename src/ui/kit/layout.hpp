@@ -39,6 +39,22 @@ void strong(std::string_view text);
 // 16 pt SemiBold: a dialog's or an empty state's title.
 void title(std::string_view text);
 
+// In a locked card only what can't be used is faint: what is read there (labels, values, meters, notes, names in a list) is as
+// strong as ever, since it is what a person watches during a show. The kit's own rows use this; a page needs it only for
+// readings that it draws itself. Outside a locked card it does nothing.
+class ReadingScope {
+public:
+    ReadingScope();
+    ~ReadingScope();
+    ReadingScope(const ReadingScope&) = delete;
+    ReadingScope& operator=(const ReadingScope&) = delete;
+
+private:
+    float kept_;
+};
+// How strong readings are from here on; 0: as everything else. Returns what it was. beginCard and endCard call it.
+float readingStrength(float alpha);
+
 // A form row's label, right-aligned in a column `column` points wide from the region's left, on the control baseline;
 // the cursor is left where the control goes, its width set to fill the row (`controlWidth` < 0) or to `controlWidth`.
 void formLabel(std::string_view text, float column, float controlWidth = -1.0f);
