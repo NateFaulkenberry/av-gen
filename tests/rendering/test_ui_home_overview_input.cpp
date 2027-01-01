@@ -22,7 +22,7 @@ TEST_CASE("Home: a press on a project's card opens that project", "[ui][studio][
     CHECK(s.page.cut() == "");
     s.page.click("##recent", 1); // the newest is first
     REQUIRE(s.until([&] { return s.rig.store.session.projectOpen() && !s.rig.controller->busy(); }));
-    CHECK(fs::path(s.rig.store.session.project.file) == older);
+    CHECK(fs::equivalent(s.rig.store.session.project.file, older)); // the app keeps a file's real path
 }
 
 TEST_CASE("Home: every card says when its project was last opened", "[ui][studio][home][adr3453]") {

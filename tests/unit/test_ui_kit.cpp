@@ -32,7 +32,7 @@ TEST_CASE("Every colour pair in use reaches its contrast, dark and light", "[ui]
 TEST_CASE("The only red fills are a running show and a button that can't be undone", "[ui][kit][contrast]") {
     const PaletteTokens p = darkTokens();
     CHECK(p.live.r > 2 * p.live.g);
-    CHECK_FALSE(p.live == p.danger);
+    CHECK(p.danger == p.live); // one red, as in the drawings
     for (const Rgba other : {p.primary, p.picked, p.accent, p.draft, p.agent, p.dirty, p.held, p.waiting, p.focus, p.selected}) {
         CHECK_FALSE((other.r > 2 * other.g && other.r > 2 * other.b)); // `error` is a text colour, not a fill
     }

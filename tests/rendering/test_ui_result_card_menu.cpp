@@ -192,5 +192,6 @@ TEST_CASE("What is said on a picture is on dark in both themes, and B and the ag
         const ImU32 purple = palette().agentFill;
         CHECK(std::any_of(w->DrawList->VtxBuffer.begin(), w->DrawList->VtxBuffer.end(), [&](const ImDrawVert& v) { return v.col == purple; }));
     }
+    CardRig last; // a theme needs a context; the next test starts dark
     applyTheme(app::AppearanceTheme::Dark);
 }
