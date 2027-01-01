@@ -124,26 +124,31 @@ EffectParameters registerEffectParameters(params::ParameterSet& params,
         // most of them would do nothing, which is worse than their being absent.
         p.values.reserve(schema->fields.size() + sharedEffectFields().size());
         const auto addRow = [&](const EffectField& field) {
+            // The name the effect's own rows show, so a value has one name wherever it is listed (ADR-3443).
+            const auto named = [&](auto desc) {
+                desc.label = field.label;
+                return desc;
+            };
             switch (field.type) {
             case FieldType::Float:
-                p.values.push_back(&params.add(f(path(field.leaf), fieldFloat(field, *schema, e),
-                                                 field.hardMin, field.hardMax, field.softMin,
-                                                 field.softMax)));
+                p.values.push_back(&params.add(named(f(path(field.leaf), fieldFloat(field, *schema, e),
+                                                       field.hardMin, field.hardMax, field.softMin,
+                                                       field.softMax))));
                 break;
             case FieldType::Color:
-                p.values.push_back(&params.add(col(path(field.leaf), fieldColor(field, *schema, e))));
+                p.values.push_back(&params.add(named(col(path(field.leaf), fieldColor(field, *schema, e)))));
                 break;
             // ADR-566: a Choice is a float index in the parameter table. That is what lets a
             // project parameter (ADR-264) and a modulation route reach it at all -- both speak
             // floats -- and the hard range the factory set is 0..count-1, so neither can select a
             // primitive that does not exist.
             case FieldType::Bool:
-                p.values.push_back(&params.add(b(path(field.leaf), fieldBool(field, *schema, e))));
+                p.values.push_back(&params.add(named(b(path(field.leaf), fieldBool(field, *schema, e)))));
                 break;
             case FieldType::Choice:
                 p.values.push_back(&params.add(
-                    i(path(field.leaf), static_cast<int>(fieldFloat(field, *schema, e) + 0.5f), 0,
-                      std::max(field.choiceCount - 1, 0))));
+                    named(i(path(field.leaf), static_cast<int>(fieldFloat(field, *schema, e) + 0.5f), 0,
+                            std::max(field.choiceCount - 1, 0)))));
                 break;
             }
         };

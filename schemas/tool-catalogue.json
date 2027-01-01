@@ -2758,6 +2758,10 @@
             "description": "Only parameters that can be a modulation target",
             "type": "boolean"
           },
+          "names": {
+            "description": "Only each match's path and label, all matches at once: `limit` and `offset` do not apply, and internal parameters are left out",
+            "type": "boolean"
+          },
           "offset": {
             "description": "Skip this many results",
             "minimum": 0.0,
@@ -2811,6 +2815,10 @@
                   "description": "Hard minimum (component 0)",
                   "type": "number"
                 },
+                "keyAtPlayhead": {
+                  "description": "It has a key at the playhead (within half a frame); absent when it has not",
+                  "type": "boolean"
+                },
                 "kind": {
                   "description": "float, int, bool, vec2, vec3, vec4, color, enum",
                   "type": "string"
@@ -2846,9 +2854,7 @@
                 }
               },
               "required": [
-                "path",
-                "kind",
-                "value"
+                "path"
               ],
               "type": "object"
             },
@@ -2951,6 +2957,10 @@
                 "hardMin": {
                   "description": "Hard minimum (component 0)",
                   "type": "number"
+                },
+                "keyAtPlayhead": {
+                  "description": "It has a key at the playhead (within half a frame); absent when it has not",
+                  "type": "boolean"
                 },
                 "kind": {
                   "description": "float, int, bool, vec2, vec3, vec4, color, enum",

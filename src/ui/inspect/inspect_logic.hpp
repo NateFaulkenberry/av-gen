@@ -39,13 +39,9 @@ struct SceneSummary {
 };
 [[nodiscard]] SceneSummary parseSummary(const nlohmann::json& result);
 
-// Parents with more children than this are opened a page at a time ("Show 50 more of 756").
-inline constexpr std::size_t kLazyChildren = 50;
-
 // What the person has done to the outline: panel-local state, kept per project.
 struct OutlineView {
     std::set<std::string, std::less<>> open;               // expanded parents
-    std::map<std::string, std::size_t, std::less<>> shown; // children shown so far, for a lazy parent
     std::string search;                                     // client-side, case-insensitive, on names
     std::set<std::string, std::less<>> kinds;               // kind chips on; empty = every kind
     bool rootsOpen = true;                                  // the "Objects" header
@@ -68,18 +64,15 @@ public:
     [[nodiscard]] std::vector<std::pair<std::string, std::size_t>> kindCounts() const;
 
     struct Row {
-        enum class Type : std::uint8_t { Node, More };
-        Type type = Type::Node;
-        std::size_t node = 0;       // Node: the node; More: the parent whose children continue
+        std::size_t node = 0;
         int depth = 0;
-        std::size_t childCount = 0; // Node: its children
-        bool open = false;          // Node: expanded
-        std::size_t remaining = 0;  // More: children not shown yet
+        std::size_t childCount = 0;
+        bool open = false;
     };
     // The rows to draw, in order. With a search or a kind filter the rows are the matching nodes, flat (depth 0); the
     // panel shows each one's breadcrumb. Otherwise the tree, expanded as `view` says.
     [[nodiscard]] std::vector<Row> rows(const OutlineView& view) const;
-    // Opens every ancestor of `name` (and pages a lazy parent far enough to show it), so the row can be scrolled to.
+    // Opens every ancestor of `name` so the row can be scrolled to.
     void reveal(std::string_view name, OutlineView& view) const;
 
 private:

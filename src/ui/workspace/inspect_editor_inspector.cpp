@@ -17,6 +17,7 @@
 #include "ui/inspect/selection_logic.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/property_row.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
@@ -29,6 +30,7 @@
 #include "ui/world_edit.hpp"
 
 #include <fmt/format.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cmath>
@@ -43,8 +45,6 @@ namespace tool = avgen::ui::session::tool;
 using nlohmann::json;
 
 namespace {
-
-constexpr std::size_t kMaxRows = 120;
 
 void muted(std::string_view text, bool wrap = true) {
     ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
@@ -79,14 +79,8 @@ std::string vec3Text(const json& v) {
 
 edit::Owner InspectEditor::inspectedOwner() const {
     const studio::ProjectWorkspaceState& project = store_->workspace.project;
-    if (!project.selection.empty()) {
-        const SelectionRef& primary = project.selection.primaryRef();
-        switch (primary.kind) {
-        case SelectionRef::Kind::Node: return {edit::OwnerKind::Node, primary.name};
-        case SelectionRef::Kind::Light: return {edit::OwnerKind::Light, primary.name};
-        case SelectionRef::Kind::Camera: return {edit::OwnerKind::Camera, primary.name};
-        }
-    }
+    // An element (the environment, the camera) chosen after an object is what is looked at: the object stays selected, and
+    // the subject goes back to it when the selection next changes (as worldSelectionOf has it).
     if (project.subject.kind == studio::InspectedSubject::Kind::Element) {
         if (project.subject.element == "environment") {
             return {edit::OwnerKind::Environment, {}};
@@ -95,66 +89,99 @@ edit::Owner InspectEditor::inspectedOwner() const {
             return {edit::OwnerKind::Camera, {}};
         }
     }
+    if (!project.selection.empty()) {
+        const SelectionRef& primary = project.selection.primaryRef();
+        switch (primary.kind) {
+        case SelectionRef::Kind::Node: return {edit::OwnerKind::Node, primary.name};
+        case SelectionRef::Kind::Light: return {edit::OwnerKind::Light, primary.name};
+        case SelectionRef::Kind::Camera: return {edit::OwnerKind::Camera, primary.name};
+        }
+    }
     return {};
 }
 
 // ---- the inspector -------------------------------------------------------------------------------------------------
 
-void InspectEditor::drawInspector(const std::function<void()>& about) {
+void InspectEditor::drawInspector(const std::function<void()>& about, const std::function<void()>& after) {
     if (!store_->session.projectOpen()) {
         kit::emptyState(kit::icon::kEdit, "No project", "Open a project to edit it.");
         return;
     }
     const edit::Owner subject = inspectedOwner();
     serviceLightOp();
+    index_.update();
     drawSearchBox();
-
-    kit::PropertyRowEnv env;
-    env.gesture = &gesture_;
-    env.reader = &reader_;
-    env.editGate = kit::rowEditGate(store_->availability);
-    env.gates.edit = env.editGate;
-    env.gates.addKey = store_->availability.gate(tool::sequencer_add_keyframe);
-    env.gates.midiAvailable = host.midiAvailable ? host.midiAvailable() : false;
-    env.now = now_;
-    readRoutes();
-
+    if (const std::string* note = rowNote_.live(now_)) {
+        warn(*note);
+    }
     if (const std::string* notice = gesture_.notice(now_)) {
         warn(*notice);
     }
-    const bool searching = searchBuf_[0] != 0 || !browseGroup_.empty();
-    if (searching) {
-        drawSearchResults(env);
+
+    // The search stays put; the rest scrolls under it, from the top when something else is looked at or looked for.
+    kit::gap(kit::Gap::Group);
+    const std::string looking = searching_ ? std::string("?") + searchBuf_ : fmt::format("{}/{}", static_cast<int>(subject.kind), subject.name);
+    if (looking != lookingAt_) {
+        lookingAt_ = looking;
+        ImGui::SetNextWindowScroll(ImVec2(0.0f, 0.0f));
+    }
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    const bool body = ImGui::BeginChild("##inspector.body", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+    ImGui::PopStyleColor();
+    if (body) {
+        kit::PropertyRowEnv env;
+        env.gesture = &gesture_;
+        env.reader = &reader_;
+        env.editGate = kit::rowEditGate(store_->availability);
+        env.gates.edit = env.editGate;
+        env.gates.addKey = store_->availability.gate(tool::sequencer_add_keyframe);
+        env.gates.midiAvailable = host.midiAvailable ? host.midiAvailable() : false;
+        env.now = now_;
+        env.left = ImGui::GetCursorPosX();
+        // The columns do not move when the scroll bar comes and goes.
+        const bool scrollbar = ImGui::GetCurrentWindowRead()->ScrollbarY;
+        env.width = std::max(1.0f, ImGui::GetContentRegionAvail().x - (scrollbar ? 0.0f : ImGui::GetStyle().ScrollbarSize));
+        env.midiOf = [this](const std::string& path) {
+            const auto it = midiTargets_.find(path);
+            return it == midiTargets_.end() ? std::string{} : it->second;
+        };
+        if (env.width != heightsWidth_) {
+            heightsWidth_ = env.width;
+            heights_.clear();
+        }
+        readRoutes();
+        readMidi();
+        if (searching_) {
+            drawAllValues(env, 0);
+        } else {
+            drawSubject(subject, about, after, env);
+        }
+    }
+    ImGui::EndChild();
+}
+
+// What the selection holds, then every value there is.
+void InspectEditor::drawSubject(const edit::Owner& subject, const std::function<void()>& about, const std::function<void()>& after,
+                                kit::PropertyRowEnv& env) {
+    if (subject.kind == edit::OwnerKind::None) {
+        drawLightActions(subject);
+        kit::gap(kit::Gap::Group);
+        drawAllValues(env, 0);
         return;
     }
-    // What the selection's own feed asks for.
-    std::string query;
-    std::string group;
-    switch (subject.kind) {
-    case edit::OwnerKind::Node: query = edit::nodePrefix(subject.name); break;
-    case edit::OwnerKind::Light: query = edit::lightPrefix(edit::lightIdOf(subject.name)); break;
-    case edit::OwnerKind::Camera: group = isRigName(subject.name) ? std::string{} : std::string("camera"); break;
-    default: break;
-    }
-    const std::string key = query + "|" + group;
-    if (key != searchedFor_) {
-        searchedFor_ = key;
-        search_.setQuery(query, now_);
-        search_.setGroup(group, now_);
-    }
-    search_.update(now_);
-
     drawInspectorHeader(subject);
     // Inspect's read-only facts (kind, parent, materials, Driven by, Where in frame), under the name, closed until asked.
-    if (about && subject.kind != edit::OwnerKind::None && ImGui::CollapsingHeader("About")) {
+    if (about && drawHeading("About", "section/about", 0, env, false)) {
+        ImGui::Indent(kit::metrics().valueIndent);
         about();
+        ImGui::Unindent(kit::metrics().valueIndent);
     }
     if (!focusPath_.empty()) {
         edit::InspectorSection opened;
         opened.title = "Opened from Problems";
         opened.groups.push_back({});
         opened.groups.back().rows.push_back({.path = focusPath_});
-        drawSection(opened, env);
+        drawSection(opened, "section/opened", env);
     }
     // The owner's effect stack comes first, closed when it is empty, so the long value lists below never push it off the
     // panel (and a jump from Problems or Create to `/effects` lands on it).
@@ -170,16 +197,39 @@ void InspectEditor::drawInspector(const std::function<void()>& about) {
         }
         break;
     case edit::OwnerKind::Environment: drawEnvironmentSection(env); break;
-    case edit::OwnerKind::None:
-        muted("Nothing selected. Pick something in the outline or click it in the picture and its values show here; the "
-              "environment and the camera are in the outline too.");
-        drawGroupBrowser();
-        break;
+    case edit::OwnerKind::None: break;
     }
-    if (!rowNote_.empty()) {
-        muted(rowNote_);
-    }
+    kit::gap(kit::Gap::Group);
     drawLightActions(subject);
+    if (after) {
+        after();
+    }
+    kit::gap(kit::Gap::Group);
+    if (drawHeading("All values", "section/all", index_.tree().values().size(), env, false)) {
+        drawAllValues(env, 1);
+    }
+}
+
+// What MIDI moves, a few times a second: mappings change by hand.
+void InspectEditor::readMidi() {
+    if (host.midiTargets && now_ - midiReadAt_ >= std::chrono::milliseconds{250}) {
+        midiReadAt_ = now_;
+        midiTargets_ = host.midiTargets();
+    }
+}
+
+// A curated row this scene does not register is not drawn.
+void InspectEditor::dropUnregistered(edit::InspectorSection& section) const {
+    if (!index_.ready()) {
+        return;
+    }
+    for (edit::Group& g : section.groups) {
+        std::erase_if(g.rows, [&](const edit::RowSpec& r) { return !index_.tree().has(r.path); });
+        if (!g.gate.empty() && !index_.tree().has(g.gate)) {
+            g.gate.clear();
+        }
+    }
+    std::erase_if(section.groups, [](const edit::Group& g) { return g.rows.empty(); });
 }
 
 void InspectEditor::drawInspectorHeader(const edit::Owner& subject) {
@@ -213,7 +263,7 @@ void InspectEditor::drawInspectorHeader(const edit::Owner& subject) {
             name = subject.name;
             kind = "camera";
         } else {
-            name = "Camera";
+            name = "Main camera";
             kind = "the film's camera";
         }
         break;
@@ -229,136 +279,7 @@ void InspectEditor::drawInspectorHeader(const edit::Owner& subject) {
     }
     ImGui::SameLine();
     muted(kind, false);
-    ImGui::Separator();
-}
-
-void InspectEditor::drawSearchBox() {
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##inspector.search", "Search every parameter...", searchBuf_, sizeof(searchBuf_));
-    if (ImGui::IsItemHovered()) {
-        tooltipUnformatted("Finds any value in the project by name or path. Esc clears it.");
-    }
-    if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-        searchBuf_[0] = 0;
-    }
-    typed_.setQuery(searchBuf_, now_);
-    typed_.setGroup(browseGroup_, now_);
-    typed_.update(now_);
-}
-
-// Nothing selected: the parameter groups of the project, so every value the legacy Parameters list showed is one click
-// away (the music meter, post-processing, signals: values that belong to no node, light or camera).
-void InspectEditor::drawGroupBrowser() {
-    const session::ReadCache::Read groups =
-        inspect_->model().cache().read(tool::parameter_list_groups, json::object(), session::Refetch::OnScene);
-    if (groups.value == nullptr) {
-        return;
-    }
-    const auto it = groups.value->find("groups");
-    if (it == groups.value->end() || !it->is_array()) {
-        return;
-    }
-    muted("Browse by group", false);
-    for (const json& g : *it) {
-        if (!g.is_object() || !g.contains("group") || !g.at("group").is_string()) {
-            continue;
-        }
-        const std::string name = g.at("group").get<std::string>();
-        const std::string label = fmt::format("{}  ({})###grp.{}", name.empty() ? "(ungrouped)" : name, g.value("parameters", 0), name);
-        if (ImGui::Selectable(label.c_str()) && !name.empty()) {
-            browseGroup_ = name;
-        }
-    }
-}
-
-void InspectEditor::drawSearchResults(kit::PropertyRowEnv& env) {
-    if (!browseGroup_.empty()) {
-        if (ImGui::SmallButton("Back")) {
-            browseGroup_.clear();
-            return;
-        }
-        ImGui::SameLine();
-        muted("Group: " + browseGroup_, false);
-    }
-    if (typed_.pending() && typed_.hits().empty()) {
-        muted("Looking for values...");
-        return;
-    }
-    if (typed_.hits().empty()) {
-        muted("Nothing matches. Try a part of the name: 'fog', 'emissive', 'camera/fov'.");
-        return;
-    }
-    muted(fmt::format("{} match{}", typed_.matched(), typed_.matched() == 1 ? "" : "es"), false);
-    std::size_t shown = 0;
-    for (const edit::ParamHit& hit : typed_.hits()) {
-        if (++shown > kMaxRows) {
-            break;
-        }
-        // Whose value it is, and a way to open the owner. The row itself works in place.
-        const edit::Owner owner = edit::ownerOf(hit.path);
-        std::string ownerText = owner.name.empty() ? hit.path.substr(0, hit.path.find('/')) : owner.name;
-        ImGui::PushID(hit.path.c_str());
-        muted(ownerText, false);
-        if (owner.kind == edit::OwnerKind::Node || owner.kind == edit::OwnerKind::Light) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Select")) {
-                const auto kind = owner.kind == edit::OwnerKind::Node ? SelectionRef::Kind::Node : SelectionRef::Kind::Light;
-                std::string name = owner.name;
-                if (kind == SelectionRef::Kind::Light) {
-                    for (const auto& l : inspect_->model().lights()) { // the id is the sanitised name
-                        if (edit::lightIdOf(l.name) == owner.name) {
-                            name = l.name;
-                        }
-                    }
-                }
-                store_->select({SelectionRef{kind, name}});
-                searchBuf_[0] = 0;
-            }
-        }
-        if (owner.kind == edit::OwnerKind::Environment || owner.kind == edit::OwnerKind::Camera) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Open")) {
-                selectWorld(*store_, WorldSelection{owner.kind == edit::OwnerKind::Camera ? WorldSelection::Kind::Camera
-                                                                                          : WorldSelection::Kind::Environment,
-                                                    ""});
-                searchBuf_[0] = 0;
-            }
-        }
-        ImGui::PopID();
-        edit::RowSpec spec;
-        spec.path = hit.path;
-        // A camera value the camera's mode or lens does not use says so here too, with the fix, as it does in the
-        // Camera section.
-        if (hit.path.rfind("camera/", 0) == 0) {
-            extraPolls_.push_back("camera/mode");
-            extraPolls_.push_back("camera/lens/useExplicitFov");
-            const kit::RowFacts* mode = reader_.facts("camera/mode");
-            const kit::RowFacts* fov = reader_.facts("camera/lens/useExplicitFov");
-            const int modeValue = mode != nullptr && !mode->base.empty() ? static_cast<int>(std::lround(mode->base[0])) : 1;
-            const bool explicitFov = fov == nullptr || fov->base.empty() || fov->base[0] >= 0.5f;
-            const ParameterInertness inert = parameterInertness(hit.path, modeValue, explicitFov);
-            if (inert.inert) {
-                spec.ignored = true;
-                spec.ignoredWhy = std::string(inert.because) + ", and this belongs to " + std::string(inert.belongsTo);
-                spec.fix = edit::RowFix{std::string(inert.fixPath), inert.fixValue, std::string(inert.fixLabel)};
-            }
-        }
-        drawRowSpec(spec, env);
-    }
-    if (typed_.more() && ImGui::SmallButton("Show more")) {
-        typed_.loadMore();
-    }
-    if (typed_.matched() > kMaxRows) {
-        muted(fmt::format("Showing the first {} of {}. Narrow the search to see the rest.", kMaxRows,
-                          typed_.matched()));
-    }
-    // Every value is reachable here: the group list of an empty inspector names each group and how many it holds.
-    if (ImGui::SmallButton("Browse every value by group")) {
-        searchBuf_[0] = 0;
-        browseGroup_.clear();
-        store_->clearSelection();
-        store_->inspect(studio::InspectedSubject{});
-    }
+    kit::gap(kit::Gap::Group);
 }
 
 // ---- sections and rows ---------------------------------------------------------------------------------------------
@@ -370,11 +291,15 @@ void InspectEditor::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
             return; // this scene does not register it
         }
         drawnRows_.push_back(spec.path); // asked for, so the first answer arrives
+        const ImVec2 at = ImGui::GetCursorPos();
+        ImGui::SetCursorPosY(at.y + (kit::metrics().valueRowHeight - ImGui::GetFontSize()) * 0.5f);
         muted(spec.label.empty() ? kit::readableLabel({}, spec.path) : spec.label, false);
+        const bool stacked = kit::rowColumns(env.width).stacked;
+        ImGui::SetCursorPos(ImVec2(at.x, at.y + kit::metrics().valueRowPitch() * (stacked ? 2.0f : 1.0f)));
         return;
     }
     if (!facts->exposed) {
-        return; // an internal value: the legacy Parameters list never showed it either
+        return; // an internal value
     }
     drawnRows_.push_back(spec.path);
     kit::RowFacts shown = *facts;
@@ -382,11 +307,14 @@ void InspectEditor::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
         shown.label = spec.label;
     }
     env.logarithmic = spec.logarithmic;
+    env.note = spec.note;
     if (spec.ignored) {
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.6f); // marked, not locked
     }
+    const float x = ImGui::GetCursorPosX();
     const kit::PropertyRowResult result = kit::propertyRow(spec.path.c_str(), shown, env);
     env.logarithmic = false;
+    env.note.clear();
     if (spec.ignored) {
         ImGui::PopStyleVar();
     }
@@ -395,79 +323,22 @@ void InspectEditor::drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& 
     }
     if (spec.ignored && !spec.ignoredWhy.empty()) {
         ImGui::PushID(spec.path.c_str());
-        muted(fmt::format("Ignored: {}. The value is kept and saved.", spec.ignoredWhy), true);
+        muted(fmt::format("Not used now: {}.", spec.ignoredWhy), true);
         if (spec.fix) {
-            if (ImGui::SmallButton(spec.fix->label.c_str())) {
+            ImGui::SetCursorPosX(x);
+            if (ImGui::Button(spec.fix->label.c_str())) {
                 setOnce(spec.fix->path, spec.fix->value, spec.fix->label);
             }
         }
+        ImGui::SetCursorPos(ImVec2(x, ImGui::GetCursorPosY() + kit::metrics().grid));
         ImGui::PopID();
     }
-    if (!spec.note.empty()) {
-        muted(spec.note);
-    }
-}
-
-void InspectEditor::drawSection(const edit::InspectorSection& section, kit::PropertyRowEnv& env, bool defaultOpen) {
-    ImGui::PushID(section.title.c_str());
-    const bool open = ImGui::CollapsingHeader(section.title.c_str(), defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-    if (open) {
-        if (!section.hint.empty()) {
-            muted(section.hint);
-        }
-        if (section.rowCount() == 0) {
-            muted(section.empty.empty() ? "Nothing to set." : section.empty);
-        }
-        // One label column for the whole section, as wide as its longest label (the row caps it).
-        float widest = 0.0f;
-        for (const edit::Group& g : section.groups) {
-            for (const edit::RowSpec& r : g.rows) {
-                const kit::RowFacts* f = reader_.facts(r.path);
-                if (f != nullptr && f->exposed) {
-                    const std::string label = r.label.empty() ? kit::readableLabel(f->label, f->path) : r.label;
-                    widest = std::max(widest, ImGui::CalcTextSize(label.c_str()).x);
-                }
-            }
-        }
-        const float savedLabelWidth = env.labelWidth;
-        env.labelWidth = widest > 0.0f ? widest + 2.0f * kit::metrics().itemSpacingX + ImGui::GetStyle().IndentSpacing : 0.0f;
-        for (const edit::Group& g : section.groups) {
-            ImGui::PushID(g.title.c_str());
-            bool groupOpen = true;
-            if (!g.title.empty()) {
-                groupOpen = ImGui::TreeNodeEx(g.title.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth |
-                                                                  (g.open ? ImGuiTreeNodeFlags_DefaultOpen : 0));
-            }
-            if (groupOpen) {
-                bool on = true;
-                for (const edit::RowSpec& r : g.rows) {
-                    if (r.path == g.gate) {
-                        const kit::RowFacts* gate = reader_.facts(g.gate);
-                        on = gate == nullptr || gate->base.empty() || gate->base[0] >= 0.5f;
-                        drawRowSpec(r, env);
-                        ImGui::BeginDisabled(!on);
-                    } else {
-                        drawRowSpec(r, env);
-                    }
-                }
-                if (!g.gate.empty() && !g.rows.empty()) {
-                    ImGui::EndDisabled();
-                }
-                if (!g.title.empty()) {
-                    ImGui::TreePop();
-                }
-            }
-            ImGui::PopID();
-        }
-        env.labelWidth = savedLabelWidth;
-    }
-    ImGui::PopID();
 }
 
 void InspectEditor::drawNodeSections(const std::string& node, kit::PropertyRowEnv& env) {
-    const edit::InspectorSection placement = edit::nodeSection(node);
-    // Absent rows are dropped by the row itself; the section only asks.
-    drawSection(placement, env);
+    edit::InspectorSection placement = edit::nodeSection(node);
+    dropUnregistered(placement);
+    drawSection(placement, "section/placement", env);
 
     std::set<std::string> skip;
     for (const std::string& p : placement.paths()) {
@@ -481,70 +352,77 @@ void InspectEditor::drawNodeSections(const std::string& node, kit::PropertyRowEn
     }
     const edit::InspectorSection material = edit::materialSection(node, materialPaths);
     if (material.rowCount() > 0) {
-        drawSection(material, env);
+        drawSection(material, "section/material", env);
         for (const std::string& p : material.paths()) {
             skip.insert(p);
         }
     }
-    std::vector<std::string> hits;
-    for (const edit::ParamHit& h : search_.hits()) {
-        hits.push_back(h.path);
+    if (!index_.ready()) {
+        muted("Reading the values...");
+        return;
     }
-    // The layer filters this list the way the World panel's Inspector does (one choice, the store's).
-    {
-        int current = static_cast<int>(store_->authoringLayer);
-        const char* items[] = {ui::layerLabel(ui::AuthoringLayer::Beginner), ui::layerLabel(ui::AuthoringLayer::Intermediate),
-                               ui::layerLabel(ui::AuthoringLayer::Advanced)};
-        ImGui::SetNextItemWidth(160.0f);
-        if (ImGui::Combo("Layer", &current, items, 3)) {
-            store_->authoringLayer = ui::layerFromIndex(current);
+    // The rest, as the tree has it. What is open is said for objects in general ("wind"), so it is still open on the next
+    // one selected. The layer filters it the way it filters the World panel's Inspector (one choice, the store's).
+    edit::TreeLinesOptions o;
+    o.root = "nodes/" + node;
+    o.keyPrefix = "node/";
+    o.depth = 1;
+    o.skip = &skip;
+    o.isOpen = [this](const std::string& key, bool byDefault) { return openNow(key, byDefault); };
+    std::size_t hidden = 0;
+    const std::string prefix = edit::nodePrefix(node);
+    o.accept = [this, &hidden, &prefix, &skip](const std::string& path) {
+        const bool shown = ui::layerShowsPath(store_->authoringLayer, path);
+        if (!shown && path.starts_with(prefix) && !skip.contains(path)) {
+            ++hidden;
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Beginner: world macros, atmosphere, camera.\nIntermediate: also generators, fields, materials, deformers.\nAdvanced: every parameter.\nThe World panel's Layer is the same choice.");
-        }
+        return shown;
+    };
+    edit::TreeLines rest = edit::treeLines(index_.tree(), o);
+    if (rest.values == 0 && hidden == 0) {
+        return;
     }
-    const std::size_t allHits = hits.size();
-    hits = ui::pathsShownBy(store_->authoringLayer, hits);
-    const edit::InspectorSection params = edit::parametersSection(node, hits, skip);
-    if (search_.pending() && allHits == 0) {
-        muted("Looking for values...");
-    } else {
-        drawSection(params, env, params.rowCount() <= 24);
+    if (!drawHeading("Other values", "section/other", rest.values, env, rest.values <= 24)) {
+        return;
     }
-    if (hits.size() < allHits) {
-        muted(std::to_string(allHits - hits.size()) + " more values are hidden by the Layer. Choose Advanced to see every value.");
+    const kit::RowColumns c = kit::rowColumns(env.width);
+    const float indent = kit::metrics().valueIndent + ImGui::GetFontSize() + 6.0f;
+    ImGui::SetCursorPosX(env.left + indent);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Layer");
+    ImGui::SameLine(env.left + std::max(c.controlX, indent + 48.0f));
+    ImGui::SetNextItemWidth(std::max(60.0f, env.left + c.controlEnd - ImGui::GetCursorPosX()));
+    int current = static_cast<int>(store_->authoringLayer);
+    const char* items[] = {ui::layerLabel(ui::AuthoringLayer::Beginner), ui::layerLabel(ui::AuthoringLayer::Intermediate),
+                           ui::layerLabel(ui::AuthoringLayer::Advanced)};
+    if (ImGui::Combo("##layer", &current, items, 3)) {
+        store_->authoringLayer = ui::layerFromIndex(current);
     }
-    if (search_.more() && ImGui::SmallButton("Show more")) {
-        search_.loadMore();
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How much is listed here and in the World panel.\nAdvanced lists every value.");
     }
-    // The node's own light, and its wind, are in the groups above when it has them: they are parameters like the rest.
+    drawLines(rest.lines, env);
+    if (hidden > 0) {
+        ImGui::SetCursorPosX(env.left + indent);
+        muted(fmt::format("{} more in Advanced", hidden), false);
+    }
 }
 
 void InspectEditor::drawLightSections(const std::string& name, kit::PropertyRowEnv& env) {
     std::string type;
-    bool known = false;
     for (const auto& l : inspect_->model().lights()) {
         if (l.name == name) {
             type = l.type;
-            known = true;
         }
     }
-    (void)known;
     const std::string id = edit::lightIdOf(name);
-    std::vector<std::string> hits;
-    for (const edit::ParamHit& h : search_.hits()) {
-        hits.push_back(h.path);
-    }
-    if (hits.empty()) {
-        if (search_.pending()) {
-            muted("Looking for values...");
-        } else {
-            muted(fmt::format("No values are registered under lights/{}/. A light renamed in the scene file keeps its "
-                              "old id; remove it and add it again, or edit it in Advanced.",
-                              id));
-        }
+    const std::vector<std::string> hits = index_.tree().under(edit::lightPrefix(id));
+    if (!index_.ready()) {
+        muted("Reading the values...");
+    } else if (hits.empty()) {
+        muted("This light was renamed in the scene file and its values are under its old name. Remove it and add it again.");
     } else {
-        drawSection(edit::lightSection(id, type, hits), env);
+        drawSection(edit::lightSection(id, type, hits), "section/light", env);
     }
     // Rename
     if (renameFor_ != name) {
@@ -556,14 +434,7 @@ void InspectEditor::drawLightSections(const std::string& name, kit::PropertyRowE
 void InspectEditor::drawCameraSection(kit::PropertyRowEnv& env) {
     extraPolls_.push_back("camera/mode");
     extraPolls_.push_back("camera/lens/useExplicitFov");
-    const kit::RowFacts* mode = reader_.facts("camera/mode");
-    const kit::RowFacts* fov = reader_.facts("camera/lens/useExplicitFov");
-    const int modeValue = mode != nullptr && !mode->base.empty() ? static_cast<int>(std::lround(mode->base[0])) : 1;
-    const bool explicitFov = fov == nullptr || fov->base.empty() || fov->base[0] >= 0.5f;
-    std::vector<std::string> hits;
-    for (const edit::ParamHit& h : search_.hits()) {
-        hits.push_back(h.path);
-    }
+    const auto [mode, explicitFov] = cameraUse();
     // Where the film's camera is looking now (`camera.get`): read-only, revision-keyed.
     const session::ReadCache::Read cam = inspect_->model().cache().read(tool::camera_get, json::object(), session::Refetch::OnProject);
     if (cam.value != nullptr) {
@@ -576,14 +447,18 @@ void InspectEditor::drawCameraSection(kit::PropertyRowEnv& env) {
     // The film's direction and its shot spans, ahead of the camera's own values: the pointer table's `/autoDirector` and
     // `/cameraShotSpans` land here, and the long value list below must not push them out of view.
     ensureTabs();
-    direction_->draw(now_);
-    if (hits.empty() && search_.pending()) {
-        muted("Looking for values...");
+    direction_->draw({.heading = [this, &env](const std::string& title, const std::string& key, std::size_t count, bool openByDefault) {
+                          return drawHeading(title, key, count, env, openByDefault);
+                      },
+                      .left = env.left,
+                      .labels = env.left + rowX(1),
+                      .width = env.width},
+                     now_);
+    if (!index_.ready()) {
+        muted("Reading the values...");
     } else {
-        drawSection(edit::cameraSection(modeValue, explicitFov, hits), env);
+        drawSection(edit::cameraSection(mode, explicitFov, index_.tree().under("camera/")), "section/camera", env);
     }
-    muted("The camera looks where it travels, so there is no \"aim at selection\" here. Move it with the values above, "
-          "the shots, or the path.");
 }
 
 void InspectEditor::drawEnvironmentSection(kit::PropertyRowEnv& env) {
@@ -600,15 +475,11 @@ void InspectEditor::drawEnvironmentSection(kit::PropertyRowEnv& env) {
             muted(line);
         }
     }
-    const edit::InspectorSection section = edit::environmentSection([this](const std::string& path) { return reader_.absent(path); });
-    drawSection(section, env);
-    bool windMissing = true;
-    for (const edit::Group& g : section.groups) {
-        windMissing = windMissing && g.title != "Wind";
+    if (!index_.ready()) {
+        muted("Reading the values...");
+        return;
     }
-    if (windMissing) {
-        muted("This scene has no wind field.");
-    }
+    drawSection(edit::environmentSection([this](const std::string& path) { return !index_.tree().has(path); }), "section/environment", env);
 }
 
 // ---- one value, once -----------------------------------------------------------------------------------------------
@@ -749,8 +620,6 @@ void InspectEditor::drawRigView(const std::string& name) {
     if (!rigNote_.empty()) {
         warn(rigNote_);
     }
-    muted("The camera looks where it travels, so there is no \"aim at selection\" here. Move it with Place at the viewpoint "
-          "or the gizmo in the picture.");
 }
 
 // ---- a light's structural edits ------------------------------------------------------------------------------------
@@ -802,8 +671,6 @@ void InspectEditor::notePatchRefused(const json& findings) {
 }
 
 void InspectEditor::drawLightActions(const edit::Owner& subject) {
-    ImGui::Separator();
-    muted("Lights", false);
     const session::Gate gate = lightEditGate(store_->availability);
     // Add: a new light of a kind, in front of the editor camera, selected.
     if (kit::gatedButton("Add Light...", gate)) {

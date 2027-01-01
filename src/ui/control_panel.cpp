@@ -1461,7 +1461,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(routesFilterTitle(routesFilterPath_).c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Show all")) {
+        if (ImGui::Button("Show all")) {
             routesFilterPath_.clear();
         }
         ImGui::SameLine();
@@ -1487,37 +1487,37 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
     for (const std::string& item : sourceItems) {
         sourceLabels.push_back(item.c_str());
     }
-    std::vector<const char*> targetNames;
-    for (const auto* p : paramSet.ordered()) {
-        if (p->flags().modulatable) {
-            targetNames.push_back(p->path().c_str());
-        }
-    }
-    // Alphabetical, not registration order. This list is every modulatable parameter in the project
-    // -- over three thousand on Glowmere Valley 2 -- and registration order is an implementation
-    // detail of who called `add` first, so a person hunting for `fx/cosmic-vortex/density` had no
-    // way to predict where it sat. Sorted, the prefix groups everything that belongs together and
-    // the combo's own type-ahead starts working, because ImGui matches against consecutive entries.
-    //
-    // `newRouteTarget_` is an index into this vector, so the ordering has to be the same every
-    // frame or the selection would drift under the cursor. Sorting by the path is deterministic and
-    // the paths are unique (a `ParameterSet` is keyed by them), so there are no ties to break.
-    std::sort(targetNames.begin(), targetNames.end(),
-              [](const char* a, const char* b) { return std::string_view(a) < std::string_view(b); });
     newRouteSource_ = std::clamp(newRouteSource_, 0, std::max(0, static_cast<int>(signalNames.size()) - 1));
-    newRouteTarget_ = std::clamp(newRouteTarget_, 0, std::max(0, static_cast<int>(targetNames.size()) - 1));
     ImGui::SetNextItemWidth(260);
     ImGui::Combo("##src", &newRouteSource_, sourceLabels.data(), static_cast<int>(sourceLabels.size()));
     ImGui::SameLine();
     ImGui::TextUnformatted("->");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(200);
-    ImGui::Combo("##dst", &newRouteTarget_, targetNames.data(), static_cast<int>(targetNames.size()));
+    // The target is chosen in the tree Inspect lists every value in (ADR-3443).
+    if (ImGui::Button(((newRouteTarget_.empty() ? std::string("Choose a value...") : newRouteTarget_) + "###dst").c_str(),
+                      ImVec2(260.0f, 0.0f))) {
+        newRoutePicker_.open(engine);
+        ImGui::OpenPopup("##newroute");
+    }
+    ImGui::SetNextWindowSizeConstraints(ImVec2(380.0f, 240.0f), ImVec2(640.0f, 560.0f));
+    if (ImGui::BeginPopup("##newroute")) {
+        newRoutePicker_.search();
+        ImGui::BeginChild("##tree", ImVec2(0.0f, 380.0f));
+        if (const auto picked = newRoutePicker_.tree(engine, newRouteTarget_)) {
+            newRouteTarget_ = *picked;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
-    if (ImGui::Button("Add route") && !signalNames.empty() && !targetNames.empty()) {
+    ImGui::BeginDisabled(signalNames.empty() || paramSet.find(newRouteTarget_) == nullptr);
+    const bool addRoute = ImGui::Button("Add route");
+    ImGui::EndDisabled();
+    if (addRoute) {
         ModRoute r;
         r.source = signalNames[static_cast<std::size_t>(newRouteSource_)];
-        r.target = targetNames[static_cast<std::size_t>(newRouteTarget_)];
+        r.target = newRouteTarget_;
         r.amount = 1.0f;
         r.chain.attackMs = 20.0f;
         r.chain.decayMs = 200.0f;
@@ -1655,10 +1655,10 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
                 tooltipUnformatted(note.tooltip.c_str());
             }
         }
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 190);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 200);
         ImGui::Checkbox("##on", &route.enabled);
         ImGui::SameLine();
-        if (ImGui::SmallButton("Copy")) {
+        if (ImGui::Button("Copy")) {
             copyIndex = static_cast<int>(i);
         }
         ImGui::SameLine();
@@ -1666,7 +1666,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
         // few seconds.
         const std::uint64_t identity = routeSignature(route);
         const bool removeArmed = routeRemove_.armedFor(i, identity);
-        if (ImGui::SmallButton(removeArmed ? "Remove?###remove" : "Remove###remove")) {
+        if (ImGui::Button(removeArmed ? "Remove?###remove" : "Remove###remove")) {
             if (routeRemove_.click(i, identity, now)) {
                 removeIndex = static_cast<int>(i);
             }
@@ -1841,7 +1841,7 @@ void ControlPanel::drawSourcesTab(app::Engine& engine) {
         const std::string header = source->kind() + " " + source->name();
         const bool open = ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 24);
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeKind = source->kind();
             removeName = source->name();
         }
@@ -1908,7 +1908,7 @@ void ControlPanel::drawPresetsTab(app::Engine& engine) {
             status_ = "preset not found: " + preset.name;
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeName = preset.name;
         }
         ImGui::SameLine();
@@ -2172,7 +2172,7 @@ void ControlPanel::drawForensicArms() {
             ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f),
                                "isolation active: this frame is an A/B arm, not the picture");
             ImGui::SameLine();
-            if (ImGui::SmallButton("restore all")) {
+            if (ImGui::Button("restore all")) {
                 renderer->setPassToggles(defaults);
             }
         }
@@ -2513,21 +2513,21 @@ void ControlPanel::drawShadersTab(app::Engine& engine) {
         ImGui::Text("%s  [%s]  %zu inputs, %zu passes", layer->name.c_str(), shaders::layerStageName(layer->stage),
                     layer->parsed.description.inputs.size(), layer->parsed.description.passes.size());
         ImGui::SameLine();
-        if (ImGui::SmallButton("^")) {
+        if (ImGui::Button("^")) {
             moveId = layer->id;
             moveDelta = -1;
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("v")) {
+        if (ImGui::Button("v")) {
             moveId = layer->id;
             moveDelta = 1;
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("reload")) {
+        if (ImGui::Button("reload")) {
             reloadId = layer->id;
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeId = layer->id;
         }
         ImGui::TextDisabled("%s", layer->path.string().c_str());
@@ -2618,7 +2618,7 @@ void ControlPanel::drawSceneTab(app::Engine& engine) {
         ImGui::Text("%s  [%s]%s", node->name.c_str(), scene::nodeKindName(node->kind),
                     node->asset.empty() ? "" : (std::string("  ") + node->asset.filename().string()).c_str());
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 24);
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeName = node->name;
         }
         ImGui::PopID();
@@ -2683,7 +2683,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
                                             track.keys.size(), timeBaseName(track.timeBase),
                                             track.loopLength > 0.0 ? ", loop" : "");
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 24);
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeTrack = static_cast<int>(i);
         }
         if (open) {
@@ -2759,7 +2759,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
                     key.interp = static_cast<KeyInterp>(interp);
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("x")) {
+                if (ImGui::Button("x")) {
                     removeKey = static_cast<int>(k);
                 }
                 ImGui::PopID();
@@ -2818,7 +2818,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
         ImGui::Text("%s -> %s (%.2f s morph, %s)", cue.name.c_str(), cue.preset.empty() ? "marker" : cue.preset.c_str(),
                     cue.morphSeconds, timeBaseName(cue.timeBase));
         ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeCue = static_cast<int>(i);
         }
         ImGui::PopID();
@@ -2950,7 +2950,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                 map.midiUser.size(), map.midiRig.size(),
                 static_cast<unsigned long long>(status.applied), static_cast<unsigned long long>(status.unmatched));
     ImGui::SameLine();
-    if (ImGui::SmallButton("Open MIDI panel")) {
+    if (ImGui::Button("Open MIDI panel")) {
         if (bool* open = layout_.slot("MIDI"); open != nullptr) {
             *open = true;
             ImGui::SetWindowFocus("MIDI");
@@ -3045,7 +3045,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
             b.inMax = in[1];
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeOsc = static_cast<int>(i);
         }
         ImGui::Indent();
@@ -3103,7 +3103,7 @@ void ControlPanel::drawOutputsTab(app::Engine& /*engine*/) {
                                             d.display, d.fullscreen ? " fullscreen" : "", out->open() ? "open" : "closed",
                                             out->lastError.empty() ? "" : "  !");
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 24);
-        if (ImGui::SmallButton("x")) {
+        if (ImGui::Button("x")) {
             removeName = d.name;
         }
         if (open) {
@@ -3157,7 +3157,7 @@ void ControlPanel::drawOutputsTab(app::Engine& /*engine*/) {
             ImGui::SameLine();
             ImGui::Checkbox("flip Y", &m.flipY);
             ImGui::SameLine();
-            if (ImGui::SmallButton("reset mapping")) {
+            if (ImGui::Button("reset mapping")) {
                 m = rendering::OutputMapping::identity();
             }
             ImGui::TextDisabled("%llu frames presented", static_cast<unsigned long long>(out->framesPresented));

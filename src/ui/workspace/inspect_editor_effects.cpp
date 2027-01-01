@@ -5,7 +5,7 @@
 // reorder are one `document.patch {project}` of the `effects` block each. The pointer table's `/effects` lands here.
 
 #include "ui/effects_panel_logic.hpp"
-#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/property_row.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
@@ -17,24 +17,11 @@
 #include <fmt/format.h>
 
 #include <algorithm>
-#include <cfloat>
 
 namespace avgen::ui::workspace {
 
 namespace tool = avgen::ui::session::tool;
 using nlohmann::json;
-
-namespace {
-
-void muted(std::string_view text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-    ImGui::PopTextWrapPos();
-    ImGui::PopStyleColor();
-}
-
-} // namespace
 
 void InspectEditor::applyEffectPatch(const edit::EffectPatch& patch) {
     if (!patch.error.empty()) {
@@ -65,22 +52,29 @@ void InspectEditor::drawEffectTextRows(const world::EffectInstance& effect, kit:
         return c == r.value->end() ? nullptr : &*c;
     };
     const std::vector<std::string> names = edit::gridFieldNames(content(scene), content(project));
+    const kit::Metrics& m = kit::metrics();
+    const kit::RowColumns c = kit::rowColumns(env.width);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(m.framePadX, (m.valueRowHeight - ImGui::GetFontSize()) * 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.valueRowGap));
     for (const edit::EffectTextRow& row : rows) {
         ImGui::PushID(row.leaf.c_str());
-        const float rowStart = ImGui::GetCursorPosX();
-        const float rowWidth = ImGui::GetContentRegionAvail().x;
+        const float x = env.left + rowX(2);
+        ImGui::SetCursorPosX(x);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(row.label.c_str());
         if (ImGui::IsItemHovered() && !row.tip.empty()) {
             ImGui::SetTooltip("%s", row.tip.c_str());
         }
-        // The label column the property rows use: `labelWidth`, or 38% of the width when it is 0.
-        ImGui::SameLine(rowStart + (env.labelWidth > 0.0f ? env.labelWidth : 0.38f * rowWidth));
+        const float control = c.stacked ? x : env.left + c.controlX;
+        if (!c.stacked) {
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosX(control);
         const bool known = row.value.empty() || std::find(names.begin(), names.end(), row.value) != names.end();
         const std::string shown = row.value.empty() ? std::string("(none)")
                                   : known            ? row.value
                                                      : row.value + "  (not a grid in this scene)";
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SetNextItemWidth(env.left + c.controlEnd - control);
         ImGui::BeginDisabled(!gate.enabled());
         if (ImGui::BeginCombo("##grid", shown.c_str())) {
             if (ImGui::Selectable("(none)", row.value.empty()) && !row.value.empty()) {
@@ -95,10 +89,62 @@ void InspectEditor::drawEffectTextRows(const world::EffectInstance& effect, kit:
         }
         ImGui::EndDisabled();
         if (!known) {
-            muted("That name is not a grid field of this scene, so the volume draws nothing for it.");
+            ImGui::SetCursorPosX(x);
+            kit::muted("That name is not a grid field of this scene, so the volume draws nothing for it.");
         }
         ImGui::PopID();
     }
+    ImGui::PopStyleVar(2);
+}
+
+// One effect: its heading with its switch, and open, its values and what can be done with it.
+void InspectEditor::drawEffect(const edit::EffectEntry& entry, kit::PropertyRowEnv& env, const session::Gate& gate) {
+    const auto at = std::find_if(effects_.list.begin(), effects_.list.end(), [&](const auto& e) { return e.id == entry.id; });
+    if (at == effects_.list.end()) {
+        return;
+    }
+    ImGui::PushID(entry.id.c_str());
+    std::vector<edit::TreeLine> lines(1);
+    lines[0].kind = edit::TreeLine::Kind::Heading;
+    lines[0].depth = 1;
+    lines[0].key = "effect/" + entry.id;
+    lines[0].title = entry.name == entry.kind ? entry.name : entry.name + " (" + entry.kind + ")";
+    lines[0].open = openNow(lines[0].key, false);
+    std::vector<edit::TreeLine> values;
+    for (const edit::EffectRow& r : edit::effectRows(*at)) {
+        if (r.path.ends_with("/enabled")) {
+            lines[0].gate = r.path;
+            continue;
+        }
+        edit::TreeLine& l = values.emplace_back();
+        l.depth = 2;
+        l.row.path = r.path;
+        l.row.label = r.label;
+        l.gatedBy = lines[0].gate;
+    }
+    drawLines(lines, env);
+    if (lines[0].open) {
+        // What it draws comes first: a volume with no grid named draws nothing, so the name is the row to see.
+        drawEffectTextRows(*at, env, gate);
+        drawLines(values, env);
+        const auto within = [&](bool can, const char* why) {
+            return !gate.enabled() || can ? gate : session::Gate{session::GateState::Disabled, why, {}};
+        };
+        ImGui::SetCursorPosX(env.left + rowX(2));
+        if (kit::gatedButton("Move up", within(entry.canMoveUp, "Already at the top"))) {
+            applyEffectPatch(edit::moveEffectPatch(effects_, entry.id, -1));
+        }
+        ImGui::SameLine();
+        if (kit::gatedButton("Move down", within(entry.canMoveDown, "Already at the bottom"))) {
+            applyEffectPatch(edit::moveEffectPatch(effects_, entry.id, +1));
+        }
+        ImGui::SameLine();
+        if (kit::gatedButton("Remove", gate)) {
+            applyEffectPatch(edit::removeEffectPatch(effects_, entry.id));
+        }
+        kit::gap(kit::Gap::Group);
+    }
+    ImGui::PopID();
 }
 
 void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env) {
@@ -115,71 +161,19 @@ void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::Property
     const bool known = effectsParsed_.has() && read.value != nullptr;
 
     ImGui::PushID("effects");
-    // Open the first time the owner has any (what is selected is the stack's, so a person sees what is already on it);
-    // an empty stack is one closed line, so the values below it stay in view.
-    const std::size_t count = known ? edit::stackOf(effects_, *owner).size() : 0;
-    if (count > 0) {
-        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
-    }
-    const std::string title = known ? fmt::format("Effects ({})###effects", count) : std::string("Effects###effects");
-    if (ImGui::CollapsingHeader(title.c_str())) {
-        muted(fmt::format("The effects on {}, drawn top first. Their values are the same ones the Modulation tab can route to.",
-                          edit::ownerPhrase(*owner)));
+    // Open while the owner has any (what is on it is what a person came to see); an empty stack is one closed line.
+    const std::vector<edit::EffectEntry> stack = known ? edit::stackOf(effects_, *owner) : std::vector<edit::EffectEntry>{};
+    if (drawHeading("Effects", "section/effects", stack.size(), env, !stack.empty())) {
+        const float inner = env.left + rowX(1);
         if (!known) {
-            muted("Reading the project...");
+            ImGui::SetCursorPosX(inner);
+            kit::muted("Reading the project...");
         } else {
             const session::Gate gate = edit::wrappedGate(store_->availability, tool::document_patch);
-            const std::vector<edit::EffectEntry> stack = edit::stackOf(effects_, *owner);
-            if (stack.empty()) {
-                muted("No effects here yet. Add one below.");
-            }
             for (const edit::EffectEntry& entry : stack) {
-                const world::EffectInstance* effect = nullptr;
-                for (const world::EffectInstance& e : effects_.list) {
-                    if (e.id == entry.id) {
-                        effect = &e;
-                    }
-                }
-                ImGui::PushID(entry.id.c_str());
-                const std::string head = fmt::format("{}  ({}){}###fx", entry.name, entry.kind, entry.enabled ? "" : "  off");
-                const bool open = ImGui::TreeNodeEx(head.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth);
-                ImGui::SameLine();
-                const session::Gate up = !gate.enabled() ? gate : entry.canMoveUp ? gate : session::Gate{session::GateState::Disabled, "Already at the top", {}};
-                const session::Gate down = !gate.enabled() ? gate : entry.canMoveDown ? gate : session::Gate{session::GateState::Disabled, "Already at the bottom", {}};
-                if (kit::gatedButton("Up", up)) {
-                    applyEffectPatch(edit::moveEffectPatch(effects_, entry.id, -1));
-                }
-                ImGui::SameLine();
-                if (kit::gatedButton("Down", down)) {
-                    applyEffectPatch(edit::moveEffectPatch(effects_, entry.id, +1));
-                }
-                ImGui::SameLine();
-                if (kit::gatedButton("Remove", gate)) {
-                    applyEffectPatch(edit::removeEffectPatch(effects_, entry.id));
-                }
-                if (open) {
-                    if (effect != nullptr) {
-                        float widest = 0.0f;
-                        const std::vector<edit::EffectRow> rows = edit::effectRows(*effect);
-                        for (const edit::EffectRow& r : rows) {
-                            widest = std::max(widest, ImGui::CalcTextSize(r.label.c_str()).x);
-                        }
-                        const float saved = env.labelWidth;
-                        env.labelWidth = widest + 2.0f * kit::metrics().itemSpacingX + ImGui::GetStyle().IndentSpacing;
-                        // What it draws comes first: a volume with no grid named draws nothing, so the name is the row to see.
-                        drawEffectTextRows(*effect, env, gate);
-                        for (const edit::EffectRow& r : rows) {
-                            edit::RowSpec spec;
-                            spec.path = r.path;
-                            spec.label = r.label;
-                            drawRowSpec(spec, env);
-                        }
-                        env.labelWidth = saved;
-                    }
-                    ImGui::TreePop();
-                }
-                ImGui::PopID();
+                drawEffect(entry, env, gate);
             }
+            ImGui::SetCursorPosX(inner);
             if (kit::gatedButton("Add Effect...", gate)) {
                 ImGui::OpenPopup("##addeffect");
             }
@@ -199,11 +193,9 @@ void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::Property
                 }
                 ImGui::EndPopup();
             }
-            if (!gate.enabled()) {
-                muted(gate.reason + (gate.retry.empty() ? std::string{} : " (" + gate.retry + ")"));
-            }
         }
         if (const std::string* say = effectNote_.live(now_)) {
+            ImGui::SetCursorPosX(inner);
             ImGui::PushStyleColor(ImGuiCol_Text, effectNote_.good ? palette().success : palette().warning);
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextUnformatted(say->c_str());

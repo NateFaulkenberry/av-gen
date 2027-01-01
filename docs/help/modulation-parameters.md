@@ -22,8 +22,9 @@ components.
 
 ## The path
 
-A path is slash-separated, like `post/bloom/intensity`. By convention the first segment is the
-**group** Edit's **Browse every value by group** files it under, and the last is the **label** it shows.
+A path is slash-separated, like `post/bloom/intensity`. The tree of values in Inspect follows the path: open
+**Post-processing**, then **Bloom**, for **Intensity**. The tooltip of a value shows its path, and its right-click menu
+copies the path.
 
 Real paths, to show the shape of the space:
 
@@ -90,8 +91,8 @@ are; the project file can still hold 12.
 
 ## Why a parameter might not be visible
 
-The World panel's Inspector and Edit's Exposed parameters filter by **authoring layer**, selected in either one (it is a single
-choice; Edit's search lists every exposed value):
+The World panel's Inspector and Inspect's **Other values** filter by **authoring layer**, selected in
+either one (the choice is shared; **All values** and the search always list everything):
 
 - **Beginner** shows `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
 - **Intermediate** adds `procedural/`, `field/`, `spline/`, `sdf/`, `material/`, `particles/`,

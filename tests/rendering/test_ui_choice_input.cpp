@@ -63,7 +63,7 @@ TEST_CASE("a parameter with named values is picked from a list of the names", "[
     };
     frame();
     frame();
-    click(ImVec2(at.Min.x + 30.0f, at.GetCenter().y)); // a slider would jump to where it is clicked
+    click(ImVec2(at.Max.x - 60.0f, at.GetCenter().y)); // a slider would jump to where it is clicked
     CHECK(shape.baseComponent(0) == 0.0f);
     REQUIRE(ctx->OpenPopupStack.Size == 1);
     const ImGuiWindow* list = ctx->OpenPopupStack[0].Window;
@@ -117,9 +117,9 @@ TEST_CASE("a properties row with named values is picked from a list of the names
         env.gesture = &gesture;
         env.editGate = ui::session::Gate::ok();
         env.now = ui::kit::RowGesture::Clock::now();
-        env.labelWidth = 150.0f;
         at = ImGui::GetCursorScreenPos();
         commits += ui::kit::propertyRow("shape", *facts, env).committed ? 1 : 0;
+        ImGui::Dummy(ImVec2(0.0f, 0.0f)); // the row leaves the cursor at the next one
         ImGui::End();
         ImGui::Render();
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
@@ -140,7 +140,7 @@ TEST_CASE("a properties row with named values is picked from a list of the names
     };
     frame();
     frame();
-    click(ImVec2(at.x + 180.0f, at.y + ImGui::GetFrameHeight() * 0.5f)); // a slider would jump to where it is clicked
+    click(ImVec2(at.x + ImGui::GetIO().DisplaySize.x * 0.5f, at.y + ImGui::GetFrameHeight() * 0.5f)); // a slider would jump to where it is clicked
     CHECK(shape.baseComponent(0) == 0.0f);
     REQUIRE(ctx->OpenPopupStack.Size == 1);
     const ImGuiWindow* list = ctx->OpenPopupStack[0].Window;

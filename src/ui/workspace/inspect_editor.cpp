@@ -44,7 +44,7 @@ void muted(std::string_view text, bool wrap = false) {
 
 InspectEditor::InspectEditor(session::SessionClient& client, studio::StudioStore& store, inspect::InspectWorkspace& inspect)
     : client_(&client), store_(&store), inspect_(&inspect), reader_(client), gesture_(client),
-      search_(inspect.model().cache(), 100), typed_(inspect.model().cache()), documentEditor_(client) {}
+      index_(inspect.model().cache()), documentEditor_(client) {}
 
 InspectEditor::~InspectEditor() = default;
 
@@ -100,16 +100,18 @@ void InspectEditor::update(std::chrono::steady_clock::time_point now) {
         // Another project: nothing from the last one is shown (a value from it would be wrong and plausible).
         generation_ = store_->workspace.generation;
         reader_.clear();
-        search_.reset();
-        typed_.reset();
+        index_.reset();
         searchBuf_[0] = 0;
-        browseGroup_.clear();
+        searching_ = false;
+        searchOpen_.clear();
+        allFor_ = {};
+        all_ = {};
+        heights_.clear();
         lightOp_ = {};
         lightNote_.clear();
         renameFor_.clear();
         problems_.reset();
         focusPath_.clear();
-        searchedFor_.clear();
         routeSourceOf_.clear();
         routesFrom_ = nullptr;
         routesKey_.reset();
@@ -118,7 +120,7 @@ void InspectEditor::update(std::chrono::steady_clock::time_point now) {
         historyRevision_ = ~std::uint64_t{0};
         inspect_->resetTransport();
         goToNote_.clear();
-        rowNote_.clear();
+        rowNote_ = {};
         effectsParsed_.reset();
         effects_ = {};
         effectNote_ = {};
@@ -230,10 +232,21 @@ void InspectEditor::applyRowAction(kit::RowAction action, const std::string& pat
             host.openModulation(it != routeSourceOf_.end() ? it->second : std::string{}, path);
         }
         break;
+    case kit::RowAction::ShowInMidi:
+        if (host.openMidi) {
+            host.openMidi(path);
+        }
+        break;
     case kit::RowAction::AddKey: {
+        // The key mark fills when the key is there; only a refusal needs words.
         const double at = host.transport ? host.transport().position : 0.0;
-        keyCall_ = client_->call(tool::sequencer_add_keyframe, json{{"target", path}, {"time", at}});
-        rowNote_ = fmt::format("Added a key at {}.", edit::clockText(at));
+        session::CallSpec spec;
+        spec.onDone = [this](const api::CallResult& r) {
+            if (!r.success) {
+                rowNote_.set("No key was added: " + (r.error ? r.error->message : std::string("refused")), false, now_);
+            }
+        };
+        keyCall_ = client_->call(tool::sequencer_add_keyframe, json{{"target", path}, {"time", at}}, std::move(spec));
         break;
     }
     case kit::RowAction::Reset:
@@ -451,7 +464,7 @@ void InspectEditor::drawProblems() {
             ImGui::PopStyleColor();
             if (row.goTo) {
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Go to")) {
+                if (ImGui::Button("Go to")) {
                     goTo(list[row.problem]);
                 }
                 if (ImGui::IsItemHovered() && !list[row.problem].target.say.empty()) {

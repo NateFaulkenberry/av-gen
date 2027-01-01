@@ -59,7 +59,6 @@ by default on the right and bottom; the rest you open when you need them.
 |---|---|---|
 | World Builder | left | recipe, Generate World, asset placement and the job monitor |
 | World | right | layers, inspector, scene states, direction, macros and debug draw |
-| Parameters | right | every exposed parameter, by group |
 | Composition | right | the 2D layers over the frame: text, shapes, timing and keys |
 | Sequence | bottom | the piece in time: shots, scene cuts, character cues, lyrics and markers |
 | Render | right | offline render settings, progress and the queue |
@@ -103,9 +102,9 @@ When the window is narrow, the least important fields drop first.
 
 ## The authoring layer
 
-The World panel and Edit's inspector each carry a **Beginner / Intermediate / Advanced** Layer selector, and it is one
+The World panel and Inspect each carry a **Beginner / Intermediate / Advanced** Layer selector, and it is one
 choice: change it in either and the other follows. It filters which parameter groups the World panel's Inspector and
-Edit's Exposed parameters list (Edit's search lists every exposed value). It starts on Advanced, so the World panel now opens showing every parameter too (it used to open on Intermediate):
+Inspect's **Other values** list (Inspect's **All values** and its search always list everything). It starts on Advanced:
 
 - **Beginner**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
 - **Intermediate**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,

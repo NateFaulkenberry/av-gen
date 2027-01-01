@@ -10,6 +10,7 @@
 #include "control/control_map.hpp"
 #include "control/midi_learn.hpp"
 #include "ui/transport_bar.hpp"
+#include "ui/param_picker.hpp"
 
 #include <functional>
 #include <string>
@@ -80,7 +81,7 @@ private:
     int monitorSelected_ = -1;
 
     // Picker.
-    char pickerSearch_[96] = "";
+    ParamPicker picker_;
     char newChannel_[48] = "";
     bool pickerForRig_ = false; // ADR-1705: the picker is choosing for a rig mapping (common parameters first)
 
