@@ -137,7 +137,9 @@ struct Strokes {
     int restrikes = 0;       // 0 or 1: a strike lights its channel at most twice, whatever a setting asks
     float gap = 0.0f;        // from the first stroke to the second
     float afterglow = 0.0f;
-    [[nodiscard]] float seconds() const { return leader + gap * static_cast<float>(restrikes) + afterglow; }
+    // From the last stroke to dark. A stroke needs a moment to fall even with no afterglow.
+    [[nodiscard]] float fall() const { return std::max(afterglow, 0.2f); }
+    [[nodiscard]] float seconds() const { return leader + gap * static_cast<float>(restrikes) + fall(); }
     // When stroke `k` of the strike fired at `t0` lands. Its strength is looked up by exactly this number.
     [[nodiscard]] double at(double t0, int k) const {
         return t0 + static_cast<double>(leader) + static_cast<double>(gap) * static_cast<double>(k);
@@ -186,13 +188,20 @@ Strike strikeAt(const E& e, const EffectContext& ctx, double t0) {
     }
     const float a = age - strokes.leader;
     const float last = strokes.gap * static_cast<float>(strokes.restrikes);
-    const float stroke = first * strokeAt(a);
+    if (a >= last + strokes.fall()) {
+        return s;
+    }
+    // The strokes' own tails are gone when the afterglow is, so the channel cools once and is dark.
+    const float fallen = a > last ? (a - last) / strokes.fall() : 0.0f;
+    const float ending = 1.0f - fallen * fallen * fallen * fallen;
+    s.cold = fallen;
+    const float stroke = first * strokeAt(a) * ending;
     float restroke = 0.0f;
     float strongest = first;
     if (strokes.restrikes > 0 && a >= strokes.gap) {
         // The second stroke is a little weaker than the first, by a per-strike amount.
         const float second = strength(1);
-        restroke = second * strokeAt(a - strokes.gap) * 0.8f *
+        restroke = second * strokeAt(a - strokes.gap) * ending * 0.8f *
                    (0.75f + 0.25f * boltHash(0x51u, boltEventIndex(t0), 1u, 0u, 1u));
         strongest = std::max(strongest, second);
     }
@@ -203,7 +212,6 @@ Strike strikeAt(const E& e, const EffectContext& ctx, double t0) {
     } else if (strokes.afterglow > 0.0f && a < last + strokes.afterglow) {
         const float x = 1.0f - (a - last) / strokes.afterglow;
         glow = 0.08f * strongest * x * x;
-        s.cold = 1.0f - x;
     }
     s.brightness = std::max(stroke + restroke, glow);
     if (s.brightness < 2e-3f) {

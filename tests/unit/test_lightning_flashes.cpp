@@ -306,3 +306,20 @@ TEST_CASE("a new strike does not put out the ones still glowing", "[bolt][flashl
         CHECK(dark == 0);
     }
 }
+
+TEST_CASE("a strike cools once and is dark when its afterglow ends", "[bolt][flashlimit]") {
+    for (const float afterglow : {0.0f, 0.35f, 1.2f}) {
+        Storm storm;
+        world::EffectInstance e = repeating("one", 0.0f, 100.0, 0.5);
+        e.values.setFloat("lightning/leader", 0.07f);
+        e.values.setFloat("lightning/strokeDuration", 0.16f);
+        e.values.setFloat("lightning/afterglow", afterglow);
+        storm.effects.push_back(e);
+        const double fall = static_cast<double>(std::max(afterglow, 0.2f));
+        const double end = 0.5 + 0.07 + 0.16 + fall;
+        INFO("afterglow " << afterglow);
+        CHECK(boltLight(frame(storm, end - 0.2 * fall)) > 0.0);
+        CHECK(boltLight(frame(storm, end + 0.01)) == 0.0);
+        CHECK(flashLight(frame(storm, end + 0.01)) == 0.0);
+    }
+}
