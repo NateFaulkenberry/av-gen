@@ -1,5 +1,6 @@
 #include "ui/workspace/edit_direction.hpp"
 
+#include "ui/kit/kit_logic.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
