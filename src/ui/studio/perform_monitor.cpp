@@ -93,23 +93,21 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
 
     // frame
     const double interval = in.frameIntervalMs;
-    v.frame = interval > 0.0 ? fmt::format("{:.1f} ms, {:.0f} fps", interval, 1000.0 / interval) : std::string("-- ms");
+    v.frame = interval > 0.0 ? MonitorNumber{fmt::format("{:.0f} fps", 1000.0 / interval), Tone::Normal, fmt::format("{:.1f} ms a frame", interval), {}, Tone::Off}
+                             : MonitorNumber{"--", Tone::Off, "No frames yet", {}, Tone::Off};
 
     // GPU against its budget (the legacy rule: paced, the clock-scaled span is shown but never flagged)
     const double gpuBudget = in.rung.available && in.rung.budgetMs > 0.0 ? in.rung.budgetMs : in.frameBudgetMs;
     const double gpu = in.rung.available && in.rung.gpuMs >= 0.0 ? in.rung.gpuMs : in.gpuFrameMs;
-    if (gpu >= 0.0) {
-        v.gpu = fmt::format("GPU {:.1f} of {:.1f} ms", gpu, gpuBudget);
-        v.gpuTone = !in.rung.paced && gpu > gpuBudget ? Tone::Warn : Tone::Normal;
-    } else {
-        v.gpu = fmt::format("GPU -- of {:.1f} ms", gpuBudget);
-        v.gpuTone = Tone::Off;
-    }
+    v.gpu = {gpu >= 0.0 ? fmt::format("{:.1f} ms", gpu) : std::string("--"),
+             gpu < 0.0                              ? Tone::Off
+             : !in.rung.paced && gpu > gpuBudget ? Tone::Warn
+                                                    : Tone::Normal,
+             fmt::format("GPU, of {:.1f} ms", gpuBudget), {}, Tone::Off};
 
-    // headroom
-    // The tighter of two margins: the frame budget against the median frame (a display-capped frame never reads over),
-    // and, when the GPU is timed and the loop is not paced, the GPU budget against the GPU's time. Either can be
-    // negative and is shown as it is: "over by 0.7 ms" in the warning colour. Green is only for a real margin.
+    // What is spare: the tighter of two margins, the frame budget against the median frame (a display-capped frame never
+    // reads over), and, when the GPU is timed and the loop is not paced, the GPU budget against the GPU's time. Either can
+    // be negative and is shown as it is: "over by 0.7 ms" in the warning colour. Green is only for a real margin.
     if (in.medianFrameMs >= 0.0 || (gpu >= 0.0 && !in.rung.paced)) {
         double h = std::numeric_limits<double>::infinity();
         if (in.medianFrameMs >= 0.0) {
@@ -120,19 +118,17 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
         }
         v.headroomMs = h;
         if (h < -0.05) {
-            v.headroom = fmt::format("over by {:.1f} ms", -h);
-            v.headroomTone = Tone::Warn;
+            v.frame.more = fmt::format("over by {:.1f} ms", -h);
+            v.frame.moreTone = Tone::Warn;
         } else {
-            v.headroom = fmt::format("headroom {:+.1f} ms", std::max(h, 0.0));
-            v.headroomTone = h >= kGoodHeadroomMs ? Tone::Good : Tone::Normal;
+            v.frame.more = fmt::format("{:.1f} ms spare", std::max(h, 0.0));
+            v.frame.moreTone = h >= kGoodHeadroomMs ? Tone::Good : Tone::Normal;
         }
-    } else {
-        v.headroom = "headroom --";
     }
 
     // rung
     if (in.rung.available) {
-        v.rung = fmt::format("{} ({})", in.rung.level, in.rung.automatic ? "auto" : "pinned");
+        v.rung = fmt::format("{}, {}", in.rung.level, in.rung.automatic ? "auto" : "pinned");
         v.rungChoice = in.rung.automatic ? 0 : 1; // refined below from the level name
         if (!in.rung.automatic) {
             for (std::size_t i = 1; i < kRungChoices; ++i) {
@@ -144,36 +140,33 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
         v.rungReadOnly = in.rung.fromCommandLine;
         const bool over = in.rung.paced ? in.rung.recentMisses > 0 : gpu > gpuBudget;
         if (in.rung.automatic && in.rung.atBottom && over) {
-            v.rungNote = "at the lowest level and still over the budget";
+            v.rungNote = "At the lowest level and still over the budget";
             v.rungTone = Tone::Warn;
         } else if (in.rung.unsustainable) {
-            v.rungNote = "the lowest allowed level cannot hold the target";
+            v.rungNote = "The lowest allowed level cannot hold the target";
             v.rungTone = Tone::Warn;
         } else if (!in.rung.lastDrop.empty()) {
-            v.rungNote = "last drop: " + in.rung.lastDrop;
+            v.rungNote = "Last drop: " + in.rung.lastDrop;
         }
     } else {
-        v.rung = "no rung yet";
+        v.rung = "No level yet";
         v.rungTone = Tone::Off;
     }
 
     // dropped frames
     v.dropped = dropped();
-    v.droppedText = fmt::format("dropped this show: {}", v.dropped);
-    v.droppedTone = v.dropped == 0 ? Tone::Good : Tone::Warn;
+    v.drops = {std::to_string(v.dropped), v.dropped == 0 ? Tone::Good : Tone::Warn, "dropped this show", {}, Tone::Off};
 
     // even pictures
     if (const char* why = in.pictures.whyNot(); *why != '\0') {
-        v.even = {in.pictures.times() == app::PictureTimes::Covered ? Tone::Warn : Tone::Off,
-                  fmt::format("even pictures: not measured ({})", why)};
+        v.even = {"--", in.pictures.times() == app::PictureTimes::Covered ? Tone::Warn : Tone::Off, fmt::format("even: {}", why), {}, Tone::Off};
     } else {
         const app::PictureCounts& r = in.pictures.recent;
-        v.even = {r.evenPercent() >= kEvenPercent ? Tone::Good : Tone::Warn,
-                  fmt::format("even pictures: {:.0f}% (last 10 s), longest {:.0f} ms", std::floor(r.evenPercent()),
-                              r.longestMs)};
+        v.even = {fmt::format("{:.0f}%", std::floor(r.evenPercent())), r.evenPercent() >= kEvenPercent ? Tone::Good : Tone::Warn,
+                  fmt::format("even, longest {:.0f} ms", r.longestMs), {}, Tone::Off};
         const app::PictureCounts& t = in.pictures.total;
         const app::PictureCounts from = pictureBaseline_.value_or(app::PictureCounts{});
-        v.unevenText = fmt::format("this show: {} held too long, {} too short, {} missed", t.tooLong - from.tooLong,
+        v.unevenText = fmt::format("Held {}, short {}, missed {}", t.tooLong - from.tooLong,
                                    t.tooShort - from.tooShort, t.missed - from.missed);
     }
 
@@ -204,9 +197,9 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
     if (!L.audioProblem.empty()) {
         v.audio = {Tone::Warn, L.audioProblem};
     } else if (!L.audioOpen) {
-        v.audio = {Tone::Off, "audio in closed"};
+        v.audio = {Tone::Off, "Audio in closed"};
     } else {
-        std::string text = fmt::format("audio in {}", L.audioDevice.empty() ? std::string("(device)") : L.audioDevice);
+        std::string text = fmt::format("Audio in {}", L.audioDevice.empty() ? std::string("(device)") : L.audioDevice);
         if (L.audioReceiving) {
             text += fmt::format(", {:.0f} dBFS", static_cast<double>(std::max(L.audioLevelDb, -120.0f)));
         } else {
@@ -220,15 +213,15 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
     // Latency
     const double lat = L.audioOpen && L.snapshotToFrameMs > 0.0 ? L.snapshotToFrameMs : L.midiToFrameMs;
     if (lat > 0.0) {
-        v.latency = fmt::format("latency {:.0f} ms", lat);
+        v.latency = fmt::format("Latency {:.0f} ms", lat);
         if (L.audioOpen && L.snapshotToFrameMs > 0.0 && L.midiToFrameMs > 0.0) {
             v.latency += fmt::format(" audio, {:.0f} ms MIDI", L.midiToFrameMs);
         }
     } else {
-        v.latency = "latency --";
+        v.latency = "Latency --";
     }
     if (L.audioOpen && L.audioFrames > 0) {
-        v.analysis = fmt::format("analysis {:.0f} us a frame, {} frames", L.timbreMicros, L.audioFrames);
+        v.analysis = fmt::format("Analysis {:.0f} us a frame, {} frames", L.timbreMicros, L.audioFrames);
     }
     return v;
 }

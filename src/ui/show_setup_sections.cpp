@@ -432,8 +432,7 @@ void ControlPanel::drawLiveMidi(app::Engine& engine, bool locked) {
 }
 
 void ControlPanel::drawLiveTempoCard(app::Engine& engine, bool locked) {
-    const char* from = !engine.liveTempo() ? "From the song" : engine.clockDrivesLiveTempo() ? "From MIDI clock" : "Set here";
-    if (kit::beginCard({.id = "Tempo", .title = "Tempo", .state = {.text = from}, .locked = locked})) {
+    if (kit::beginCard({.id = "Tempo", .title = "Tempo", .state = {.text = liveTempoFrom(engine)}, .locked = locked})) {
         drawLiveTempo(engine, nullptr, LiveTempoLook::Card); // ADR-3359
     }
     kit::endCard();

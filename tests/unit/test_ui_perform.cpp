@@ -789,12 +789,11 @@ TEST_CASE("The monitor says how even the pictures are, which dropped frames do n
     auto in = frameIn(33.3);
     in.rung.paced = true;
     m.update(in, 0.1);
-    CHECK(m.view().even.text == "even pictures: not measured (no picture has been timed yet)");
+    CHECK(m.view().even.under == "even: no picture has been timed yet");
     CHECK(m.view().even.tone == st::Tone::Off);
     in.pictures.handover.covered = true;
     m.update(in, 0.2);
-    CHECK(m.view().even.text ==
-          "even pictures: not measured (the window is covered or hidden, so its pictures are not shown)");
+    CHECK(m.view().even.under == "even: the window is covered or hidden, so its pictures are not shown");
     CHECK(m.view().even.tone == st::Tone::Warn);
     in.pictures.handover.covered = false;
     CHECK(m.view().unevenText.empty());
@@ -804,14 +803,14 @@ TEST_CASE("The monitor says how even the pictures are, which dropped frames do n
     in.pictures.total = {3000, 400, 380, 9, 254.0, 100.0};
     m.beginShow(0, 1.0); // the count so far was before the show
     m.update(in, 1.1);
-    CHECK(m.view().unevenText == "this show: 0 held too long, 0 too short, 0 missed");
+    CHECK(m.view().unevenText == "Held 0, short 0, missed 0");
     in.pictures.total = {3300, 440, 418, 11, 254.0, 110.0};
     m.update(in, 11.1);
     auto v = m.view();
-    CHECK(v.droppedText == "dropped this show: 0");
-    CHECK(v.even.text == "even pictures: 74% (last 10 s), longest 83 ms");
+    CHECK(v.drops == st::MonitorNumber{"0", st::Tone::Good, "dropped this show", {}, st::Tone::Off});
+    CHECK(v.even.value == "74%");
     CHECK(v.even.tone == st::Tone::Warn);
-    CHECK(v.unevenText == "this show: 40 held too long, 38 too short, 2 missed");
+    CHECK(v.unevenText == "Held 40, short 38, missed 2");
 
     // The projection opened: its own counts, from the start.
     in.pictures.recent = {30, 0, 0, 0, 33.4, 1.0};
@@ -819,7 +818,7 @@ TEST_CASE("The monitor says how even the pictures are, which dropped frames do n
     m.update(in, 12.1);
     v = m.view();
     CHECK(v.even.tone == st::Tone::Good);
-    CHECK(v.unevenText == "this show: 0 held too long, 0 too short, 0 missed");
+    CHECK(v.unevenText == "Held 0, short 0, missed 0");
 }
 
 TEST_CASE("Headroom is the tighter margin, shows a negative value, and is green only when real",
@@ -837,29 +836,29 @@ TEST_CASE("Headroom is the tighter margin, shows a negative value, and is green 
     auto v = m.view();
     REQUIRE(v.headroomMs.has_value());
     CHECK(*v.headroomMs == Approx(-0.7).margin(1e-9));
-    CHECK(v.headroom == "over by 0.7 ms");
-    CHECK(v.headroomTone == st::Tone::Warn);
+    CHECK(v.frame.more == "over by 0.7 ms");
+    CHECK(v.frame.moreTone == st::Tone::Warn);
 
     // Inside the GPU budget but with no real margin: neither green nor an alarm.
     in.rung.gpuMs = 14.6;
     m.update(in, 0.2);
     v = m.view();
-    CHECK(v.headroomTone == st::Tone::Normal);
-    CHECK(v.headroom == "headroom +0.0 ms"); // the frame margin is the tighter one
+    CHECK(v.frame.moreTone == st::Tone::Normal);
+    CHECK(v.frame.more == "0.0 ms spare"); // the frame margin is the tighter one
 
     // A real margin is green.
     in.rung.gpuMs = 10.0;
     in.medianFrameMs = 13.0;
     m.update(in, 0.3);
     v = m.view();
-    CHECK(v.headroomTone == st::Tone::Good);
-    CHECK(v.headroom == "headroom +3.7 ms");
+    CHECK(v.frame.moreTone == st::Tone::Good);
+    CHECK(v.frame.more == "3.7 ms spare");
 
     // Paced: the GPU span is never a margin (ADR-1362); only the frame's counts.
     in.rung.paced = true;
     in.rung.gpuMs = 99.0;
     m.update(in, 0.4);
-    CHECK(m.view().headroomTone == st::Tone::Good);
+    CHECK(m.view().frame.moreTone == st::Tone::Good);
 
     // No GPU timing, no median: nothing to say.
     st::PerformMonitor fresh;
@@ -867,7 +866,7 @@ TEST_CASE("Headroom is the tighter margin, shows a negative value, and is green 
     none.gpuFrameMs = -1.0;
     none.medianFrameMs = -1.0;
     fresh.update(none, 0.0);
-    CHECK(fresh.view().headroom == "headroom --");
+    CHECK(fresh.view().frame.more.empty());
 }
 
 TEST_CASE("The monitor reads the frame, the GPU against its budget, and the headroom", "[ui][perform][f5][adr2407]") {
@@ -882,25 +881,27 @@ TEST_CASE("The monitor reads the frame, the GPU against its budget, and the head
     in.medianFrameMs = 14.0;
     m.update(in, 0.1);
     auto v = m.view();
-    CHECK(v.frame == "16.0 ms, 62 fps");
-    CHECK(v.gpu == "GPU 11.2 of 14.7 ms");
-    CHECK(v.gpuTone == st::Tone::Normal);
+    CHECK(v.frame.value == "62 fps");
+    CHECK(v.frame.under == "16.0 ms a frame");
+    CHECK(v.gpu.value == "11.2 ms");
+    CHECK(v.gpu.under == "GPU, of 14.7 ms");
+    CHECK(v.gpu.tone == st::Tone::Normal);
     REQUIRE(v.headroomMs.has_value());
     CHECK(*v.headroomMs == Approx(1000.0 / 60.0 - 14.0));
-    CHECK(v.headroom == "headroom +2.7 ms");
-    CHECK(v.headroomTone == st::Tone::Good);
+    CHECK(v.frame.more == "2.7 ms spare");
+    CHECK(v.frame.moreTone == st::Tone::Good);
 
     // Over the GPU budget, not paced: flagged. Paced: shown but never flagged (the clock-scaled span, ADR-1362).
     in.rung.gpuMs = 16.0;
     in.medianFrameMs = 18.0;
     m.update(in, 0.2);
     v = m.view();
-    CHECK(v.gpuTone == st::Tone::Warn);
-    CHECK(v.headroomTone == st::Tone::Warn);
-    CHECK(v.headroom == "over by 1.3 ms");
+    CHECK(v.gpu.tone == st::Tone::Warn);
+    CHECK(v.frame.moreTone == st::Tone::Warn);
+    CHECK(v.frame.more == "over by 1.3 ms");
     in.rung.paced = true;
     m.update(in, 0.3);
-    CHECK(m.view().gpuTone == st::Tone::Normal);
+    CHECK(m.view().gpu.tone == st::Tone::Normal);
 
     // No timing yet, no median yet.
     st::PerformMonitor fresh;
@@ -909,32 +910,32 @@ TEST_CASE("The monitor reads the frame, the GPU against its budget, and the head
     none.medianFrameMs = -1.0;
     fresh.update(none, 0.0);
     v = fresh.view();
-    CHECK(v.frame == "-- ms");
-    CHECK(v.gpu.starts_with("GPU --"));
-    CHECK(v.gpuTone == st::Tone::Off);
+    CHECK(v.frame.value == "--");
+    CHECK(v.gpu.value == "--");
+    CHECK(v.gpu.tone == st::Tone::Off);
     CHECK_FALSE(v.headroomMs.has_value());
-    CHECK(v.headroom == "headroom --");
+    CHECK(v.frame.more.empty());
 }
 
 TEST_CASE("The monitor's rung says Auto or pinned, and says when it is stuck at the bottom", "[ui][perform][f5][adr2407]") {
     st::PerformMonitor m;
     auto in = frameIn(16.0);
     m.update(in, 0.0);
-    CHECK(m.view().rung == "no rung yet");
+    CHECK(m.view().rung == "No level yet");
 
     in.rung.available = true;
     in.rung.level = "Medium";
     in.rung.automatic = true;
     m.update(in, 0.1);
     auto v = m.view();
-    CHECK(v.rung == "Medium (auto)");
+    CHECK(v.rung == "Medium, auto");
     CHECK(v.rungChoice == 0);
     CHECK_FALSE(v.rungReadOnly);
 
     in.rung.automatic = false; // pinned
     m.update(in, 0.2);
     v = m.view();
-    CHECK(v.rung == "Medium (pinned)");
+    CHECK(v.rung == "Medium, pinned");
     CHECK(v.rungChoice == 3);
     CHECK(std::string(st::rungChoiceLabel(v.rungChoice)) == "Medium");
 
@@ -957,7 +958,7 @@ TEST_CASE("The monitor's rung says Auto or pinned, and says when it is stuck at 
     in.rung.recentMisses = 0;
     in.rung.lastDrop = "3 missed frames; shadows grew";
     m.update(in, 0.5);
-    CHECK(m.view().rungNote == "last drop: 3 missed frames; shadows grew");
+    CHECK(m.view().rungNote == "Last drop: 3 missed frames; shadows grew");
     CHECK(m.view().rungTone == st::Tone::Normal);
 }
 
@@ -970,13 +971,13 @@ TEST_CASE("Dropped frames count from the show's start, by the controller's misse
     in.controllerMissedDeadlines = 100;
     m.update(in, 0.1);
     CHECK(m.dropped() == 0);
-    CHECK(m.view().droppedText == "dropped this show: 0");
-    CHECK(m.view().droppedTone == st::Tone::Good);
+    CHECK(m.view().drops.value == "0");
+    CHECK(m.view().drops.tone == st::Tone::Good);
     in.controllerMissedDeadlines = 103;
     m.update(in, 0.2);
     CHECK(m.dropped() == 3);
-    CHECK(m.view().droppedText == "dropped this show: 3");
-    CHECK(m.view().droppedTone == st::Tone::Warn);
+    CHECK(m.view().drops.value == "3");
+    CHECK(m.view().drops.tone == st::Tone::Warn);
     // The controller was reset by a new scene: never a negative count.
     in.controllerMissedDeadlines = 2;
     m.update(in, 0.3);
@@ -1003,8 +1004,8 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     auto v = m.view();
     CHECK(v.midi == st::MonitorLine{st::Tone::Off, "MIDI closed"});
     CHECK(v.osc == st::MonitorLine{st::Tone::Off, "OSC closed"});
-    CHECK(v.audio == st::MonitorLine{st::Tone::Off, "audio in closed"});
-    CHECK(v.latency == "latency --");
+    CHECK(v.audio == st::MonitorLine{st::Tone::Off, "Audio in closed"});
+    CHECK(v.latency == "Latency --");
 
     // Open, nothing received yet.
     in.live.midiOpen = true;
@@ -1022,14 +1023,14 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     v = m.view();
     CHECK(v.midi.text == "MIDI nanoKONTROL2, nothing yet");
     CHECK(v.osc.text == "OSC :9000, nothing yet");
-    CHECK(v.audio.text == "audio in BlackHole 16ch, -18 dBFS");
+    CHECK(v.audio.text == "Audio in BlackHole 16ch, -18 dBFS");
     CHECK(v.audio.tone == st::Tone::Good);
-    CHECK(v.latency == "latency 23 ms audio, 4 ms MIDI");
+    CHECK(v.latency == "Latency 23 ms audio, 4 ms MIDI");
     CHECK(v.analysis.empty()); // no analysed frames yet
     in.live.timbreMicros = 118.4;
     in.live.audioFrames = 5400;
     m.update(in, 1.0);
-    CHECK(m.view().analysis == "analysis 118 us a frame, 5400 frames");
+    CHECK(m.view().analysis == "Analysis 118 us a frame, 5400 frames");
 
     // OSC arrives at t=2; read at t=2.2: "last 0.2 s", active tone. At t=5 it has gone quiet.
     in.live.oscMessages = 7;
@@ -1055,12 +1056,12 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     CHECK(m.view().midi == st::MonitorLine{st::Tone::Warn, "MIDI: no device"});
     in.live.audioReceiving = false;
     m.update(in, 5.2);
-    CHECK(m.view().audio.text == "audio in BlackHole 16ch, no signal");
+    CHECK(m.view().audio.text == "Audio in BlackHole 16ch, no signal");
     CHECK(m.view().audio.tone == st::Tone::Warn);
     in.live.audioReceiving = true;
     in.live.audioDropped = 3;
     m.update(in, 5.3);
-    CHECK(m.view().audio.text == "audio in BlackHole 16ch, -18 dBFS, 3 dropped");
+    CHECK(m.view().audio.text == "Audio in BlackHole 16ch, -18 dBFS, 3 dropped");
     CHECK(m.view().audio.tone == st::Tone::Warn);
 
     // MIDI alone: the latency line falls back to it; "*" is all inputs.
@@ -1069,7 +1070,7 @@ TEST_CASE("The monitor shows MIDI, OSC and audio-in activity and how long since"
     in.live.midiSource = "*";
     m.update(in, 5.4);
     v = m.view();
-    CHECK(v.latency == "latency 4 ms");
+    CHECK(v.latency == "Latency 4 ms");
     CHECK(v.midi.text.starts_with("MIDI all inputs"));
     // ADR-3444: a show of a song project that reacts to its song says so beside the MIDI it hears.
     in.live.liveInputOff = true;

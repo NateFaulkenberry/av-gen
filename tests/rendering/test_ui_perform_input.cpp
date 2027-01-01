@@ -112,7 +112,7 @@ struct Page {
                 io.AddMousePosEvent(x, y);
                 frame();
                 const ImGuiWindow* over = ctx->HoveredWindow;
-                if (over == nullptr || ctx->HoveredIdPreviousFrame == 0) {
+                if (over == nullptr || ctx->HoveredId == 0) {
                     continue;
                 }
                 ImGuiID seed = over->ID;
@@ -124,7 +124,7 @@ struct Page {
                         seed = ImHashStr(u.c_str(), 0, seed);
                     }
                 }
-                if (ctx->HoveredIdPreviousFrame == ImHashStr(id, 0, seed)) {
+                if (ctx->HoveredId == ImHashStr(id, 0, seed)) {
                     return ImVec2(x, y);
                 }
             }
@@ -169,6 +169,15 @@ TEST_CASE("Perform stops the projection on a plain click", "[ui][perform][projec
     CHECK(rooms[0].y > 200.0f);
     CHECK(rooms[1].x == rooms[0].x);
     CHECK(rooms[1].y == rooms[0].y);
+
+    // ADR-3343: the room under a monitor of one shape, whatever this page looks like: the projected picture keeps its size.
+    for (const auto& [window, room] : {std::pair{ImVec2(1440.0f, 900.0f), ImVec2(952.0f, 450.0f)}, std::pair{ImVec2(1920.0f, 1080.0f), ImVec2(1432.0f, 630.0f)},
+                                       std::pair{ImVec2(1280.0f, 720.0f), ImVec2(822.0f, 270.0f)}}) {
+        ImGui::GetIO().DisplaySize = window;
+        page.frame();
+        CHECK(rooms.back().x == room.x);
+        CHECK(rooms.back().y == room.y);
+    }
 
     const std::optional<ImVec2> button = page.find("Stop projection##projection");
     REQUIRE(button.has_value());
@@ -432,7 +441,7 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     app::Engine& engine = page.engine;
     const auto value = [&](const char* path) { return engine.params().find(path)->baseComponent(0); };
     page.frame();
-    CHECK_FALSE(page.findControl({"post/bloom/intensity"}, "##v").has_value()); // a project that lists none shows none
+    CHECK_FALSE(page.findControl({"Project controls", "post/bloom/intensity"}, "##v").has_value()); // a project that lists none shows none
 
     REQUIRE(engine.applyProjectBlocks({{"sources", json::parse(R"([{"kind": "macro", "name": "knobs",
         "settings": {"knobs": [{"name": "next", "default": 0}, {"name": "hold", "default": 0}, {"name": "set", "default": 0}]}}])")}}).has_value());
@@ -448,7 +457,7 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     const float glow = value("post/bloom/intensity");
 
     // The button is on for as long as it is held.
-    const std::optional<ImVec2> next = page.findControl({"macros/next"}, "Next look");
+    const std::optional<ImVec2> next = page.findControl({"Project controls", "macros/next"}, "Next look");
     REQUIRE(next.has_value());
     ImGuiIO& io = ImGui::GetIO();
     io.AddMousePosEvent(next->x, next->y);
@@ -462,20 +471,23 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     page.frame();
     CHECK(value("macros/next") == 0.0f);
 
-    const std::optional<ImVec2> hold = page.findControl({"macros/hold"}, "##v");
+    const std::optional<ImVec2> hold = page.findControl({"Project controls", "macros/hold"}, "##v");
     REQUIRE(hold.has_value());
     page.click(*hold);
     CHECK(value("macros/hold") == 1.0f);
 
-    const std::optional<ImVec2> slider = page.findControl({"post/bloom/intensity"}, "##v");
+    const std::optional<ImVec2> slider = page.findControl({"Project controls", "post/bloom/intensity"}, "##v");
     REQUIRE(slider.has_value());
-    page.click(ImVec2(io.DisplaySize.x - 40.0f, slider->y));
+    page.click(ImVec2(slider->x + 90.0f, slider->y)); // findControl stops at its left end
     CHECK(value("post/bloom/intensity") != glow);
 
-    const std::optional<ImVec2> set = page.findControl({"macros/set"}, "##v");
+    const std::optional<ImVec2> set = page.findControl({"Project controls", "macros/set"}, "##v");
     REQUIRE(set.has_value());
     page.click(*set);
-    page.click(ImVec2(set->x, set->y + ImGui::GetFrameHeight() + ImGui::GetTextLineHeightWithSpacing() * 1.5f)); // the second of the list
+    REQUIRE_FALSE(page.ctx->OpenPopupStack.empty());
+    const ImGuiWindow* list = page.ctx->OpenPopupStack.back().Window;
+    REQUIRE(list != nullptr);
+    page.click(ImVec2(set->x, list->Pos.y + list->WindowPadding.y + ImGui::GetTextLineHeightWithSpacing() * 1.5f)); // the second of the list
     CHECK(value("macros/set") == 0.5f);
 
     CHECK(engine.revisions().project == saved); // the project is as saved as it was
@@ -521,6 +533,62 @@ TEST_CASE("Go live asks a song project what to react to, and a click on the answ
     CHECK_FALSE(answered.has_value()); // nothing until the show starts
     CHECK(page.perform->gate().reactsToInput() == std::optional<bool>(true));
     CHECK(page.perform->gate().canConfirm());
+}
+
+TEST_CASE("Cmd+Shift+L held leaves Perform, and a tap of it does not", "[ui][perform][real-input]") {
+    Page page;
+    REQUIRE(page.controller.enter());
+    page.store.workspace.current = ui::shell::WorkspaceId::Perform;
+    page.frame();
+    page.frame();
+    REQUIRE(page.perform->live());
+    const auto keys = [](bool down) {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Super, down);
+        io.AddKeyEvent(ImGuiMod_Shift, down);
+        io.AddKeyEvent(ImGuiKey_L, down);
+    };
+    keys(true);
+    for (int i = 0; i < 12; ++i) { // a fifth of a second
+        page.frame();
+    }
+    keys(false);
+    for (int i = 0; i < 120; ++i) {
+        page.frame();
+    }
+    CHECK(page.perform->live());
+    keys(true);
+    for (int i = 0; i < 120 && page.perform->live(); ++i) {
+        page.frame();
+    }
+    keys(false);
+    CHECK_FALSE(page.perform->live());
+}
+
+TEST_CASE("The set list is cued with a click on a row's own button, and by Previous and Next", "[ui][perform][real-input]") {
+    Page page;
+    std::vector<int> cued;
+    std::vector<int> steps;
+    page.perform->host.setList = [] {
+        st::SetListView v;
+        v.rows = {{.index = 0, .name = "First", .current = true, .canCue = false}, {.index = 1, .name = "Second"},
+                  {.index = 2, .name = "Third", .status = "file not found", .tone = st::Tone::Warn, .canCue = false}};
+        v.canNext = true;
+        return v;
+    };
+    page.perform->host.cue = [&](int index) { cued.push_back(index); };
+    page.perform->host.step = [&](int by) { steps.push_back(by); };
+    page.frame();
+    page.frame();
+    const std::optional<ImVec2> second = page.findControl({"Set list", "#1"}, "Cue");
+    REQUIRE(second.has_value());
+    page.click(*second);
+    CHECK(cued == std::vector<int>{1});
+    const std::optional<ImVec2> next = page.findControl({"Set list"}, "Next");
+    REQUIRE(next.has_value());
+    page.click(*next);
+    CHECK(steps == std::vector<int>{1});
+    CHECK(cued.size() == 1);
 }
 
 TEST_CASE("Perform's record level falls gradually, by the shared meter", "[ui][perform][meters][adr3445]") {

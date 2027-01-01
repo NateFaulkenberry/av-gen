@@ -12076,7 +12076,7 @@ ui::workspace::RecordFacts Application::recordFacts() {
         return f;
     }
     f.countIn = takes_->countIn();
-    f.status = fmt::format("REC {}  {:.0f} MB  {:.1f} GB free", take::takeTimeText(takes_->seconds()),
+    f.status = fmt::format("{}, {:.0f} MB, {:.1f} GB free", take::takeTimeText(takes_->seconds()),
                            static_cast<double>(takes_->bytes()) / 1.0e6,
                            static_cast<double>(takes_->freeBytes()) / 1.0e9);
     if (const auto rms = engine_->signals().find("audio.rms")) {

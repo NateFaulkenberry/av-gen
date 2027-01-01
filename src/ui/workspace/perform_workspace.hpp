@@ -53,7 +53,7 @@ struct RecordFacts {
     bool noSound = false;  // no audio input: the take will have none
     std::string refusal;   // why Record cannot be pressed ("" when it can)
     double countIn = 0.0;  // seconds of count-in left
-    std::string status;    // "REC 0:12  3.1 MB  40.2 GB free"
+    std::string status;    // "0:12, 3 MB, 40.2 GB free"
     float level = 0.0f;    // the input, 0..1
     std::string notice;    // what the last take came to
 };
@@ -134,19 +134,21 @@ private:
     void begin();      // performance mode came on
     void ended();      // it went off
     void drawHeader();
-    void drawRecord();
+    void drawRecord(ImVec2 at, float end);
     void drawTakes(bool recording);
     void closeTakes();
-    void drawMonitor(float columnHeight);
-    void askLiveRoom(float columnHeight);
+    void drawMonitor(float height);
+    void drawGraph(float height);
+    void askLiveRoom(ImVec2 window);
     void drawProjectionButton(float width);
     void drawControls();
+    void drawLiveInput();
     void drawProjectControls(); // ADR-3421
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
 
-    float belowGraph_ = 0.0f; // the monitor's height less its graph, as last drawn
+    float takesEnd_ = 0.0f; // where the Takes button ends on the screen
     session::SessionClient* client_;
     studio::StudioStore* store_;
     app::PerformController* controller_;
@@ -168,7 +170,6 @@ private:
     double now_ = 0.0;
     double dt_ = 0.0;
     kit::Meter recordMeter_; // ADR-3445
-    std::size_t rungChoice_ = 0;
 };
 
 } // namespace avgen::ui::workspace
