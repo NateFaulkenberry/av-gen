@@ -2407,6 +2407,11 @@ void CreateWorkspace::drawComposer() {
     if (pictureKeyHeld_) {
         ImGui::SetKeyOwner(ImGuiKey_V, ImGui::GetID("##message-paste"), ImGuiInputFlags_LockThisFrame);
     }
+    // Esc leaves the box. The field would also put back the words it held when it was clicked, which loses the draft.
+    if (ImGui::GetActiveID() == ImGui::GetID("##message") && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        ImGui::SetKeyOwner(ImGuiKey_Escape, ImGui::GetID("##message-leave"), ImGuiInputFlags_LockThisFrame);
+        ImGui::ClearActiveID();
+    }
     const bool entered = ImGui::InputTextMultiline(
         "##message", draft_.data(), draft_.capacity() + 1, ImVec2(boxW, h),
         ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_EnterReturnsTrue |
