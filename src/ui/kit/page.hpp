@@ -19,6 +19,7 @@
 // Inside a card every ImGui control is `metrics().fieldHeight` tall, and -1 as a width ends at the card's padding.
 
 #include "ui/session/gates.hpp"
+#include "ui/theme.hpp"
 
 #include <imgui.h>
 
@@ -40,12 +41,34 @@ void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, floa
 // Text in the current font from `x`, its capitals centred on `midY`.
 void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
 
+// Words on a line of fields and buttons, as tall as they are. An item, so a tooltip can hang on it. `colour` 0: muted.
+void words(std::string_view text, ImU32 colour = 0);
+
+// A line of controls, one after another, that goes on under itself when the window is too narrow.
+class Line {
+public:
+    static constexpr float kGap = 14.0f; // what `gap` adds between two groups
+    explicit Line(bool first = true);    // false: it goes on after what was just drawn
+    void next(float width);              // before each control: on this line when `width` fits
+    void gap() { gap_ = kGap; }
+    // Before the last group, `width` wide: at the right end when it fits. Its first control needs no `next`.
+    void end(float width);
+    [[nodiscard]] float room() const;    // what is left from the cursor on
+    const float space;
+
+private:
+    bool first_;
+    float right_;
+    float gap_ = 0.0f;
+};
+
 // ---- buttons -----------------------------------------------------------------------------------------------------------
 
 // Primary: the one that goes on with the work. Danger: only what can't be undone. Quiet: no box until the pointer is on it.
 enum class ButtonKind : std::uint8_t { Normal, Primary, Danger, Quiet };
 // Row: in a card (24). Page: in the page bar and a pop-up (28). Bar: in the top bar (32). Foot: in the footer (20).
-enum class ButtonSize : std::uint8_t { Row, Page, Bar, Foot };
+// View: in a group over the picture (24).
+enum class ButtonSize : std::uint8_t { Row, Page, Bar, Foot, View };
 enum class Join : std::uint8_t { None, Left, Right }; // two buttons as one: square where they meet
 
 struct ButtonLook {
@@ -64,6 +87,26 @@ struct ButtonLook {
 // `label` is the id and the words, as ImGui::Button's ("Words###id").
 bool button(const char* label, const ButtonLook& look = {}, const session::Gate& gate = session::Gate::ok());
 [[nodiscard]] ImVec2 buttonSize(const char* label, const ButtonLook& look = {});
+
+// ---- over the picture ---------------------------------------------------------------------------------------------------
+
+// A dark group of controls over the picture, in both themes: Quiet buttons of the size View, one after another with
+// SameLine(0, 2). Its height is `overHeight()`. `end` draws the ground behind them and returns its bottom right corner.
+class Over {
+public:
+    explicit Over(ImVec2 at);
+    ~Over();
+    ImVec2 end();
+    Over(const Over&) = delete;
+    Over& operator=(const Over&) = delete;
+
+private:
+    OverPicture dark_;
+    ImDrawListSplitter split_;
+    ImVec2 at_;
+    bool open_ = true;
+};
+[[nodiscard]] float overHeight();
 
 // ---- the page -----------------------------------------------------------------------------------------------------------
 
@@ -131,7 +174,7 @@ void setOpen(const char* id, bool open);
 // ---- rows -----------------------------------------------------------------------------------------------------------------
 
 // A muted label in the card's label column, and the cursor where the control goes, its width set. True when the row is
-// too narrow and the control went under its label.
+// too narrow and the control went under its label. `controlWidth` below -1 leaves that much of the row for what follows.
 bool fieldRow(std::string_view label, float controlWidth = -1.0f);
 // A value that is only read.
 void textRow(std::string_view label, std::string_view value, Tone tone = Tone::Plain);
@@ -159,7 +202,9 @@ bool radio(const char* label, bool on);
 // ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
 bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags = 0);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
-bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0, Reach reach = {});
+// `numberWidth` 0: a field's usual one.
+bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0, Reach reach = {},
+            float numberWidth = 0.0f);
 // A number in its field, to drag or to type; `width` 0: a field's usual one, -1: the rest of the row. `speed` 0: by the range.
 bool number(const char* id, float* value, float low, float high, const char* format, float width = 0.0f, float speed = 0.0f);
 bool number(const char* id, int* value, int low, int high, const char* format = "%d", float width = 0.0f);

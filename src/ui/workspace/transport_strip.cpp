@@ -1,6 +1,7 @@
 #include "ui/workspace/transport_strip.hpp"
 
 #include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
@@ -25,57 +26,10 @@ void muted(std::string_view text) {
     ImGui::PopStyleColor();
 }
 
-enum class Glyph { Play, Pause, Stop, StepBack, StepForward, Loop };
-
-void drawGlyph(ImDrawList* list, Glyph glyph, ImVec2 c, float r, ImU32 colour) {
-    switch (glyph) {
-    case Glyph::Play:
-        list->AddTriangleFilled(ImVec2(c.x - r * 0.6f, c.y - r), ImVec2(c.x - r * 0.6f, c.y + r), ImVec2(c.x + r, c.y), colour);
-        break;
-    case Glyph::Pause:
-        list->AddRectFilled(ImVec2(c.x - r * 0.8f, c.y - r), ImVec2(c.x - r * 0.15f, c.y + r), colour);
-        list->AddRectFilled(ImVec2(c.x + r * 0.15f, c.y - r), ImVec2(c.x + r * 0.8f, c.y + r), colour);
-        break;
-    case Glyph::Stop:
-        list->AddRectFilled(ImVec2(c.x - r * 0.8f, c.y - r * 0.8f), ImVec2(c.x + r * 0.8f, c.y + r * 0.8f), colour);
-        break;
-    case Glyph::StepBack:
-        list->AddRectFilled(ImVec2(c.x - r * 0.9f, c.y - r * 0.9f), ImVec2(c.x - r * 0.55f, c.y + r * 0.9f), colour);
-        list->AddTriangleFilled(ImVec2(c.x + r * 0.8f, c.y - r * 0.9f), ImVec2(c.x + r * 0.8f, c.y + r * 0.9f),
-                                ImVec2(c.x - r * 0.35f, c.y), colour);
-        break;
-    case Glyph::StepForward:
-        list->AddRectFilled(ImVec2(c.x + r * 0.55f, c.y - r * 0.9f), ImVec2(c.x + r * 0.9f, c.y + r * 0.9f), colour);
-        list->AddTriangleFilled(ImVec2(c.x - r * 0.8f, c.y - r * 0.9f), ImVec2(c.x - r * 0.8f, c.y + r * 0.9f),
-                                ImVec2(c.x + r * 0.35f, c.y), colour);
-        break;
-    case Glyph::Loop:
-        list->AddRect(ImVec2(c.x - r * 0.9f, c.y - r * 0.6f), ImVec2(c.x + r * 0.9f, c.y + r * 0.6f), colour, r * 0.5f, 0, 1.6f);
-        list->AddTriangleFilled(ImVec2(c.x + r * 0.05f, c.y - r * 0.6f - r * 0.45f), ImVec2(c.x + r * 0.05f, c.y - r * 0.6f + r * 0.45f),
-                                ImVec2(c.x + r * 0.55f, c.y - r * 0.6f), colour);
-        break;
-    }
-}
-
-// A small button drawn with a glyph; true when clicked.
-bool glyphButton(const char* id, Glyph glyph, const char* tip, bool enabled = true, bool lit = false) {
-    const float h = ImGui::GetFrameHeight();
-    const ImVec2 size(h * 1.2f, h);
-    const ImVec2 lo = ImGui::GetCursorScreenPos();
-    ImGui::BeginDisabled(!enabled);
-    const bool clicked = ImGui::Button((std::string("##") + id).c_str(), size);
-    ImGui::EndDisabled();
-    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    if (hovered && tip != nullptr) {
-        tooltipUnformatted(tip);
-    }
-    const Palette& p = palette();
-    ImU32 colour = lit ? p.accent : (hovered && enabled ? p.text : p.textMuted);
-    if (!enabled) {
-        colour = p.textDisabled;
-    }
-    drawGlyph(ImGui::GetWindowDrawList(), glyph, ImVec2(lo.x + size.x * 0.5f, lo.y + size.y * 0.5f), h * 0.24f, colour);
-    return clicked;
+// One of the strip's marks; true when it was pressed.
+bool mark(const char* id, const char* glyph, const char* tip, const session::Gate& gate = session::Gate::ok(), bool lit = false) {
+    const float side = kit::metrics().pageButton;
+    return kit::iconButton(id, glyph, tip, gate, lit ? palette().accent : palette().text, ImVec2(side, side));
 }
 
 } // namespace
@@ -98,28 +52,27 @@ void TransportStrip::draw(const TransportHooks& host) {
     }
     const edit::TransportFacts facts = host.transport();
     const session::Gate seekGate = store_->availability.gate(tool::sequencer_set_playhead);
-    const float h = ImGui::GetFrameHeight();
-    ImGui::AlignTextToFramePadding();
-    ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), (ImGui::GetWindowHeight() - h) * 0.5f));
+    const float h = kit::metrics().pageButton;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(kit::metrics().framePadX, (h - kit::metrics().fontUi) * 0.5f));
+    ImGui::SetCursorPosY(std::max(0.0f, (ImGui::GetWindowHeight() - h) * 0.5f));
 
     if (facts.playing) {
-        if (glyphButton("pause", Glyph::Pause, "Pause (Space)", true, true) && host.pause) {
+        if (mark("##pause", kit::icon::kPause, "Pause (Space)", session::Gate::ok(), true) && host.pause) {
             host.pause();
         }
-    } else if (glyphButton("play", Glyph::Play, "Play (Space)") && host.play) {
+    } else if (mark("##play", kit::icon::kPlay, "Play (Space)") && host.play) {
         host.play();
     }
     ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("stop", Glyph::Stop, "Stop and go back to the start") && host.stop) {
+    if (mark("##stop", kit::icon::kStop, "Stop and go back to the start") && host.stop) {
         host.stop();
     }
     ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("back", Glyph::StepBack, seekGate.enabled() ? "Back one frame" : seekGate.reason.c_str(), seekGate.enabled())) {
+    if (mark("##back", kit::icon::kStepBack, "Back one frame", seekGate)) {
         seek(edit::stepTarget(facts.position, -1, facts.fps, facts.duration));
     }
     ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("forward", Glyph::StepForward, seekGate.enabled() ? "Forward one frame" : seekGate.reason.c_str(),
-                    seekGate.enabled())) {
+    if (mark("##forward", kit::icon::kStepForward, "Forward one frame", seekGate)) {
         seek(edit::stepTarget(facts.position, 1, facts.fps, facts.duration));
     }
     ImGui::SameLine(0.0f, 10.0f);
@@ -132,7 +85,7 @@ void TransportStrip::draw(const TransportHooks& host) {
     ImGui::SameLine(0.0f, 10.0f);
 
     // Loop, rate and volume sit at the right; the scrub bar takes what is left.
-    const float rightWidth = h * 1.2f + 10.0f + 62.0f + 10.0f + 90.0f + 8.0f;
+    const float rightWidth = 14.0f + h + 6.0f + 64.0f + 10.0f + 20.0f + 86.0f;
     const float barWidth = std::max(60.0f, ImGui::GetContentRegionAvail().x - rightWidth);
     {
         const ImVec2 lo = ImGui::GetCursorScreenPos();
@@ -156,19 +109,19 @@ void TransportStrip::draw(const TransportHooks& host) {
         const Palette& p = palette();
         ImDrawList* list = ImGui::GetWindowDrawList();
         const float midY = lo.y + h * 0.5f;
-        list->AddRectFilled(ImVec2(lo.x, midY - 2.0f), ImVec2(lo.x + barWidth, midY + 2.0f), p.control, 2.0f);
+        list->AddRectFilled(ImVec2(lo.x, midY - 2.0f), ImVec2(lo.x + barWidth, midY + 2.0f), p.track, 2.0f);
         const double at = scrubbing_ ? scrubSeconds_ : facts.position;
         const float x = lo.x + static_cast<float>(edit::scrubFraction(at, facts.duration)) * barWidth;
-        list->AddRectFilled(ImVec2(lo.x, midY - 2.0f), ImVec2(x, midY + 2.0f), p.accentMuted, 2.0f);
-        list->AddCircleFilled(ImVec2(x, midY), 5.0f, p.playhead);
+        list->AddRectFilled(ImVec2(lo.x, midY - 2.0f), ImVec2(x, midY + 2.0f), p.accent, 2.0f);
+        list->AddCircleFilled(ImVec2(x, midY), 6.0f, p.playhead);
     }
-    ImGui::SameLine(0.0f, 10.0f);
-    if (glyphButton("loop", Glyph::Loop, facts.loop ? "Looping: playing the piece over and over" : "Loop the piece", true,
-                    facts.loop) && host.setLoop) {
+    ImGui::SameLine(0.0f, 14.0f);
+    if (mark("##loop", kit::icon::kLoop, facts.loop ? "Playing the piece over and over" : "Play the piece over and over", session::Gate::ok(), facts.loop) &&
+        host.setLoop) {
         host.setLoop(!facts.loop);
     }
-    ImGui::SameLine(0.0f, 10.0f);
-    ImGui::SetNextItemWidth(62.0f);
+    ImGui::SameLine(0.0f, 6.0f);
+    ImGui::SetNextItemWidth(64.0f);
     if (kit::beginCombo("##rate", edit::rateLabel(facts.rate).c_str())) {
         for (const double rate : edit::kRates) {
             if (ImGui::Selectable(edit::rateLabel(rate).c_str(), std::abs(rate - facts.rate) < 1e-6) && host.setRate) {
@@ -182,13 +135,29 @@ void TransportStrip::draw(const TransportHooks& host) {
     }
     ImGui::SameLine(0.0f, 10.0f);
     float volume = facts.volume;
-    ImGui::SetNextItemWidth(90.0f);
-    if (ImGui::SliderFloat("##volume", &volume, 0.0f, 1.0f, "vol %.2f") && host.setVolume) {
+    const Palette& p = palette();
+    const ImVec2 sound = ImGui::GetCursorScreenPos();
+    kit::markAt(ImGui::GetWindowDrawList(), ImVec2(sound.x + 8.0f, sound.y + h * 0.5f), volume > 0.0f ? kit::icon::kSound : kit::icon::kSoundOff, p.textMuted);
+    ImGui::SetCursorScreenPos(ImVec2(sound.x + 20.0f, sound.y));
+    const ImVec2 line = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(line.x, line.y + h * 0.5f - 2.0f), ImVec2(line.x + 86.0f, line.y + h * 0.5f + 2.0f), p.track, 2.0f);
+    for (const ImGuiCol c : {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, ImGuiCol_Border}) {
+        ImGui::PushStyleColor(c, 0);
+    }
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, p.accent);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, p.accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(kit::metrics().framePadX, (h - kit::metrics().fontUi) * 0.5f));
+    ImGui::SetNextItemWidth(86.0f);
+    if (ImGui::SliderFloat("##volume", &volume, 0.0f, 1.0f, "") && host.setVolume) {
         host.setVolume(volume);
     }
-    if (ImGui::IsItemHovered()) {
-        tooltipUnformatted("Playback volume");
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(6);
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ui::tooltip("Volume %.0f%%", static_cast<double>(volume) * 100.0);
     }
+    ImGui::PopStyleVar();
 }
 
 } // namespace avgen::ui::workspace

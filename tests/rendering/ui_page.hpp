@@ -90,6 +90,16 @@ public:
         q.reachableOnly = inSight;
         return avgen::ui::e2e::ItemRegistry::get().find(q);
     }
+    // The controls that run over the left or right edge of what holds them, as lines; empty when every one is whole.
+    [[nodiscard]] std::string cut() const {
+        std::string out;
+        for (const avgen::ui::e2e::Item& item : avgen::ui::e2e::ItemRegistry::get().items()) {
+            if (item.labelled && item.reachable() && (item.rect.x1 > item.clip.x1 + 1.0f || item.rect.x0 < item.clip.x0 - 1.0f)) {
+                out += item.window + " > " + item.label + "\n";
+            }
+        }
+        return out;
+    }
     void move(ImVec2 at) {
         ImGui::GetIO().AddMousePosEvent(at.x, at.y);
         frames(2);

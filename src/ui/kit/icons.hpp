@@ -69,6 +69,7 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kPlay, "\xee\x85\x80", 0xE140, "play") \
     X(kTrash, "\xee\x86\x8e", 0xE18E, "trash-2") \
     X(kProjector, "\xee\x92\xb4", 0xE4B4, "projector") \
+    X(kRecord, "\xee\x81\xba", 0xE07A, "circle") \
     X(kStop, "\xee\x85\xab", 0xE16B, "square") \
     X(kPause, "\xee\x84\xb2", 0xE132, "pause") \
     X(kStepBack, "\xee\x8f\xad", 0xE3ED, "step-back") \
@@ -112,7 +113,15 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kScale, "\xee\x8b\xac", 0xE2EC, "scaling") \
     X(kFrame, "\xee\x8a\x9e", 0xE29E, "focus") \
     X(kFill, "\xee\x84\x96", 0xE116, "maximize") \
-    X(kLayers, "\xee\x84\x84", 0xE104, "layers")
+    X(kLayers, "\xee\x84\x84", 0xE104, "layers") \
+    X(kLoop, "\xee\x85\x8a", 0xE14A, "repeat") \
+    X(kToStart, "\xee\x85\xa3", 0xE163, "skip-back") \
+    X(kToEnd, "\xee\x85\xa4", 0xE164, "skip-forward") \
+    X(kRewind, "\xee\x85\x8b", 0xE14B, "rewind") \
+    X(kFastForward, "\xee\x83\x81", 0xE0C1, "fast-forward") \
+    X(kExpandAll, "\xee\x88\x91", 0xE211, "chevrons-up-down") \
+    X(kWide, "\xee\x87\x86", 0xE1C6, "move-horizontal") \
+    X(kTall, "\xee\x87\x87", 0xE1C7, "move-vertical")
 
 #define AVGEN_KIT_ICON_CONSTANT(name, utf8, codepoint, lucide) inline constexpr const char* name = utf8;
 AVGEN_KIT_ICONS(AVGEN_KIT_ICON_CONSTANT)

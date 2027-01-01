@@ -33,4 +33,17 @@ public:
     LowControls& operator=(const LowControls&) = delete;
 };
 
+// Inside it they are as tall as a page's buttons, with more room between the rows: Perform, which is used in the dark and in
+// a hurry. In a card, after `beginCard`.
+class TallControls {
+public:
+    TallControls() {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(metrics().framePadX, (metrics().pageButton - metrics().fontUi) * 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(metrics().itemSpacingX, 6.0f));
+    }
+    ~TallControls() { ImGui::PopStyleVar(2); }
+    TallControls(const TallControls&) = delete;
+    TallControls& operator=(const TallControls&) = delete;
+};
+
 } // namespace avgen::ui::kit

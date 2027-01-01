@@ -101,6 +101,9 @@ Palette g_palette = darkPalette();
 
 const Palette& palette() { return g_palette; }
 
+OverPicture::OverPicture() : was_(g_palette) { g_palette = darkPalette(); }
+OverPicture::~OverPicture() { g_palette = was_; }
+
 void applyTheme(app::AppearanceTheme preference) {
     ImGuiStyle& style = ImGui::GetStyle();
     const bool light = resolveTheme(preference) == ResolvedTheme::Light;

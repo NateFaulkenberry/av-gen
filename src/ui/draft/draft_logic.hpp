@@ -183,7 +183,7 @@ struct CaptureFacts {
 // "rendered 14 s ago".
 [[nodiscard]] std::string agoText(std::chrono::seconds age);
 
-// The still's chip: `FULL · offline path · 14 s ago`.
+// The still's chip: `Final picture, 14 s ago`.
 [[nodiscard]] std::string stillChipText(std::chrono::seconds age);
 
 class ViewCapture {

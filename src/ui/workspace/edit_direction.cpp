@@ -113,7 +113,7 @@ void DirectionSection::drawDirection(const Panel& panel, Clock::time_point now) 
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(row.label.c_str());
         if (ImGui::IsItemHovered() && !row.tip.empty()) {
-            ImGui::SetTooltip("%s", row.tip.c_str());
+            ui::tooltip("%s", row.tip.c_str());
         }
         if (!c.stacked) {
             ImGui::SameLine();
@@ -207,7 +207,7 @@ void DirectionSection::drawStale(const Panel& panel) {
     ImGui::PopStyleColor();
     ImGui::SameLine();
     const session::Gate gate = env_.recutGate ? env_.recutGate() : session::Gate{session::GateState::Disabled, "Not available", {}};
-    if (kit::gatedButton("Re-cut", gate) && env_.recut) {
+    if (kit::button("Re-cut", {}, gate) && env_.recut) {
         env_.recut();
     }
 }
@@ -253,7 +253,7 @@ void DirectionSection::drawSpanRows(Clock::time_point now) {
             fields_.patch(edit::spanLabel(s, spot ? "spotlights its subject" : "no spotlight"), edit::spanFieldPatch(s, "spotlight", spot), now);
         }
         ImGui::SameLine();
-        if (kit::gatedButton("Remove", gate)) {
+        if (kit::button("Remove", {}, gate)) {
             fields_.patch(edit::spanLabel(s, "removed"), edit::spanRemovePatch(s), now);
         }
         if (!s.subject.empty()) {
@@ -262,7 +262,7 @@ void DirectionSection::drawSpanRows(Clock::time_point now) {
         }
         ImGui::PopID();
     }
-    if (kit::gatedButton("Add a span at the playhead", gate)) {
+    if (kit::button("Add a span at the playhead", {}, gate)) {
         const double at = env_.playhead ? env_.playhead() : 0.0;
         fields_.patch(fmt::format("Add a shot span at {:.2f} s", at), edit::spanAddPatch(at, 4.0), now);
     }

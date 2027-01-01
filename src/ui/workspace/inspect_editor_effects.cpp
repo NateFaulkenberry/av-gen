@@ -65,7 +65,7 @@ void InspectEditor::drawEffectTextRows(const world::EffectInstance& effect, kit:
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(row.label.c_str());
         if (ImGui::IsItemHovered() && !row.tip.empty()) {
-            ImGui::SetTooltip("%s", row.tip.c_str());
+            ui::tooltip("%s", row.tip.c_str());
         }
         const float control = c.stacked ? x : env.left + c.controlX;
         if (!c.stacked) {
@@ -133,15 +133,15 @@ void InspectEditor::drawEffect(const edit::EffectEntry& entry, kit::PropertyRowE
             return !gate.enabled() || can ? gate : session::Gate{session::GateState::Disabled, why, {}};
         };
         ImGui::SetCursorPosX(env.left + rowX(2));
-        if (kit::gatedButton("Move up", within(entry.canMoveUp, "Already at the top"))) {
+        if (kit::button("Move up", {}, within(entry.canMoveUp, "Already at the top"))) {
             applyEffectPatch(edit::moveEffectPatch(effects_, entry.id, -1));
         }
         ImGui::SameLine();
-        if (kit::gatedButton("Move down", within(entry.canMoveDown, "Already at the bottom"))) {
+        if (kit::button("Move down", {}, within(entry.canMoveDown, "Already at the bottom"))) {
             applyEffectPatch(edit::moveEffectPatch(effects_, entry.id, +1));
         }
         ImGui::SameLine();
-        if (kit::gatedButton("Remove", gate)) {
+        if (kit::button("Remove", {}, gate)) {
             applyEffectPatch(edit::removeEffectPatch(effects_, entry.id));
         }
         kit::gap(kit::Gap::Group);
@@ -176,7 +176,7 @@ void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::Property
                 drawEffect(entry, env, gate);
             }
             ImGui::SetCursorPosX(inner);
-            if (kit::gatedButton("Add Effect...", gate)) {
+            if (kit::button("Add Effect...", {}, gate)) {
                 ImGui::OpenPopup("##addeffect");
             }
             if (const kit::MenuLook look; ImGui::BeginPopup("##addeffect")) {
@@ -187,7 +187,7 @@ void InspectEditor::drawEffectsSection(const edit::Owner& subject, kit::Property
                                 applyEffectPatch(edit::addEffectPatch(effects_, *owner, entry.kind));
                             }
                             if (ImGui::IsItemHovered() && entry.tip[0] != 0) {
-                                ImGui::SetTooltip("%s", entry.tip);
+                                ui::tooltip("%s", entry.tip);
                             }
                         }
                         ImGui::EndMenu();

@@ -178,7 +178,7 @@ TEST_CASE("Listen to all inputs in the MIDI panel is saved", "[ui][midi][setting
         ui.frame(draw);
     }
     INFO(ui.text);
-    CHECK(ui.shows("Listening to all MIDI inputs"));
+    CHECK(ui.shows("All MIDI inputs"));
     CHECK(ui.shows("is not connected"));
     const auto button = ui.panel.midi.allInputsButton();
     REQUIRE(button.maxX > button.minX);

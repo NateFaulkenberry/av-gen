@@ -100,6 +100,18 @@ struct Palette {
 // colours rather than zeroes.
 [[nodiscard]] const Palette& palette();
 
+// While one lives, `palette()` is the dark one: what is drawn over the picture is dark in both themes.
+class OverPicture {
+public:
+    OverPicture();
+    ~OverPicture();
+    OverPicture(const OverPicture&) = delete;
+    OverPicture& operator=(const OverPicture&) = delete;
+
+private:
+    Palette was_;
+};
+
 // Applies the complete global palette and metrics. Call after ImGui::CreateContext and again only
 // when the preference or resolved system appearance changes.
 void applyTheme(app::AppearanceTheme preference);
