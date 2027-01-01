@@ -12885,7 +12885,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "One job's record: its state (queued, preparing, running, succeeded, failed, cancelled), what it is doing now, its progress, the files written so far and, once it has ended, its result -- per-frame hashes, the sequence hash, each file's sha256, timing (cold or warm device, pipeline compiles), whether it waited for the machine's GPU lock and for how long, and the warnings it logged.",
+      "description": "One job's record: its state (queued, preparing, running, succeeded, failed, cancelled), what it is doing now, its progress, the files written so far and, once it has ended, its result -- per-frame hashes, the sequence hash, each file's sha256, timing (cold or warm device, pipelines created), whether it waited for the machine's GPU lock and for how long, and the warnings it logged.",
       "domain": "job",
       "inputSchema": {
         "additionalProperties": false,
@@ -12953,7 +12953,7 @@
             "type": "array"
           },
           "phase": {
-            "description": "What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
+            "description": "What it is doing now, in words (waiting for the GPU lock, loading, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
             "type": "string"
           },
           "progress": {
@@ -13134,7 +13134,7 @@
             "type": "array"
           },
           "phase": {
-            "description": "What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
+            "description": "What it is doing now, in words (waiting for the GPU lock, loading, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
             "type": "string"
           },
           "progress": {
@@ -13315,7 +13315,7 @@
             "type": "array"
           },
           "phase": {
-            "description": "What it is doing now, in words (waiting for the GPU lock, compiling pipelines, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
+            "description": "What it is doing now, in words (waiting for the GPU lock, loading, playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the stage one of building scene, building acceleration, rendering (with its samples), denoising)",
             "type": "string"
           },
           "progress": {

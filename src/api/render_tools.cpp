@@ -129,7 +129,7 @@ json jobRecordSchema(bool withTimedOut) {
                                 {"capture", "sequence", "inspect", "preview", "validate"})},
         {"state", schema::string("Where it is in its life",
                                  {"queued", "preparing", "running", "succeeded", "failed", "cancelled"})},
-        {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, compiling pipelines, "
+        {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, loading, "
                                  "playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the "
                                  "stage one of building scene, building acceleration, rendering (with its samples), "
                                  "denoising)")},
@@ -1550,7 +1550,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
     add(registry, "job.status", "Job status",
         "One job's record: its state (queued, preparing, running, succeeded, failed, cancelled), what it is doing now, "
         "its progress, the files written so far and, once it has ended, its result -- per-frame hashes, the sequence "
-        "hash, each file's sha256, timing (cold or warm device, pipeline compiles), whether it waited for the "
+        "hash, each file's sha256, timing (cold or warm device, pipelines created), whether it waited for the "
         "machine's GPU lock and for how long, and the warnings it logged.",
         schema::object({{"id", schema::string("The job id a render tool returned")}}, {"id"}), jobAnnotations(true),
         jobRecordSchema(false),

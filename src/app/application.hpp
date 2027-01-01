@@ -471,10 +471,15 @@ class Driver;
 class TakeControl;
 class TakePlayback;
 
+class StartSplash;
+
 class Application {
 public:
     Application();
     ~Application();
+    // ADR-3454: before init(). The splash this start is behind; and whether the person quit while it was up.
+    void setStartSplash(StartSplash* splash) { startSplash_ = splash; }
+    [[nodiscard]] bool quitDuringStart() const { return bootQuitRequested_; }
     [[nodiscard]] Result<void> init(const AppOptions& options, const std::filesystem::path& executablePath);
     int run();
 
@@ -1365,9 +1370,14 @@ private:
     void drawProjectExperience();
     [[nodiscard]] ui::studio::SurfaceHost projectSurfaceHost();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
-    void drawCompilingScreen(const gpu::PipelineCompileProgress& progress);
+    // ADR-3454: the start, behind the splash main() put up (null: none). The window is concealed until Studio, and a
+    // double-clicked project, have been drawn.
+    void serviceStartWait(const gpu::PipelineCompileProgress& progress);
+    void serviceStartReveal();
+    StartSplash* startSplash_ = nullptr;
+    int startSettledFrames_ = 0;
+    std::chrono::steady_clock::time_point startDrawing_{};
     bool bootQuitRequested_ = false;
-    std::chrono::steady_clock::time_point bootScreenStart_{};
     // Runs `--ai-prompt` / `--ai-script` to completion on this thread, servicing the control
     // plane's queue the way the frame loop would. Returns a process exit code.
     int runAiTask();
