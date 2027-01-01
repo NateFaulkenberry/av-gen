@@ -42,6 +42,7 @@ namespace {
 struct Studio {
     fs::path home;
     fs::path folder;
+    fs::path outside;
     fs::path glb;
     app::Engine engine{app::EngineMode::Offline};
     app::EditSystem edits;
@@ -64,6 +65,9 @@ struct Studio {
         host = std::make_unique<api::LocalHost>(engine);
         us::OperatorRoots roots;
         roots.granted = {home};
+        outside = home / "downloads"; // a folder the person's session may read, as Desktop and Downloads are
+        fs::create_directories(outside);
+        roots.readRoots = {outside};
         auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions(roots));
         REQUIRE(made.has_value());
         op = std::move(*made);
@@ -76,6 +80,7 @@ struct Studio {
         const auto tmp = testsupport::writeTriangleGlb("inspect_model");
         glb = folder / "tri.glb";
         fs::copy_file(tmp, glb, fs::copy_options::overwrite_existing);
+        fs::copy_file(tmp, outside / "tripod.glb", fs::copy_options::overwrite_existing);
         fs::remove(tmp);
         make("band", "group", "");
         for (int i = 0; i < 60; ++i) {
@@ -276,8 +281,10 @@ TEST_CASE("Every tool Inspect calls is a read", "[ui][inspect][reads]") {
     s.model->find('@', "m1", s.now);
     REQUIRE(s.frameUntil([&] { return !s.model->probePending() && !s.model->findPending(); }));
     s.model->find('#', "tri", s.now);
-    REQUIRE(s.frameUntil([&] { return !s.model->findPending(); }));
-    CHECK_FALSE(s.model->found().empty());
+    REQUIRE(s.frameUntil([&] { return !s.model->findPending() && !s.model->found().empty() && s.model->found()[0].id != "m1"; }));
+    for (const ins::FoundItem& f : s.model->found()) { // ADR-3442: typing here never looks through the person's folders
+        CHECK(f.id.find("tripod") == std::string::npos);
+    }
     s.store.inspect({ui::studio::InspectedSubject::Kind::Asset, {}, s.glb.string(), {}});
     REQUIRE(s.frameUntil([&] { return s.model->usedBy().known; }));
     (void)s.steady(5);
@@ -289,7 +296,7 @@ TEST_CASE("Every tool Inspect calls is a read", "[ui][inspect][reads]") {
     CHECK(called.contains("scene.get_summary"));
     CHECK(called.contains("render.probe"));
     CHECK(called.contains("scene.find_nodes"));
-    CHECK(called.contains("asset.search"));
+    CHECK(called.contains("asset.list"));
     for (const std::string& tool : called) {
         bool readOnly = false;
         for (const us::ToolId& t : us::tool::kAll) {
