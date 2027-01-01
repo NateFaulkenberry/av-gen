@@ -1,41 +1,35 @@
 #pragma once
 
-// The Render workspace (ADR-2398; plan E-11, E.3): drawn into the shell's `ws/render` dock tree.
+// The Render workspace (ADR-2398; plan E-11, E.3): one page (ADR-3453) over the whole workspace.
 //
-//   ┌ Settings ───────────────────────┐┌ Jobs (one list) ────────────────────┐┌ Outputs (output.list) ───────────────┐
-//   │ Range  [Song|Custom]            ││ ● You: render            34%   [Cancel]││ ▣ it3-chorus.png   current   [Reveal] │
-//   │ Size   fps                      ││ ◌ queued (waits for previous)  [Remove]││ ▣ final-0-4        older version      │
-//   │ Output [PNG|EXR|Video]  path    ││ ⏸ Assistant: held: show active         ││   [Review in Create]                  │
-//   │ Renderer [Raster|Hybrid]        ││ ✓ You: capture  done                   ││                                       │
-//   │ Camera · tier · pre-roll        ││ ✗ You: render failed: <message>        ││                                       │
-//   │ Codec · quality · supersample · AOVs│└──────────────────────────────────────┘└───────────────────────────────────────┘
-//   │ Draw distance · backend · audio · encoders (project)                                                              │
-//   │ Preview: viewport matches render · output frames                                                                  │
-//   │ [Render] [Add to Queue] [Run]  │
-//   └─────────────────────────────────┘
+//   Render   [what runs, how far, stop]                          [Add to queue] [Render]
+//   What to render, Where it goes, Look      Queue, Ended      Finished files
+//   Saved with the project, While it renders: folded, unless the page is wide enough for four columns
 //
 // It starts renders only through the operator session's `render.start` (Raster and Hybrid; a pure path trace is not a
 // job, and the owner accepted Hybrid in its place, Q2), lists the one jobs list from the store, cancels the operator session's
 // own jobs with `job.cancel`, and lists the project's outputs from `output.list`. The queue is the UI's until U-15:
 // an entry is submitted when nothing this session rendered is unfinished. Codec, quality, supersample and AOVs are the
 // project's: they are edited here, each one `document.patch {project}` and one history entry (ADR-2462), as are the draw
-// distance and, for a video, the backend, mux audio and the encoder threads. "Viewport matches render" and "Show output
-// frames" are not the project's: they are how this window looks at a render, so they are the Preview rows and are not
-// undoable.
+// distance and, for a video, the backend, mux audio and the encoder threads. What the editor does while a render runs
+// is not the project's, so it has a section of its own and is not undoable.
 //
 // `update` runs every frame, whichever workspace shows (the queue must go on while the person is elsewhere).
 
+#include "ui/kit/image_cache.hpp"
 #include "ui/render_frame_preview.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/project_fields.hpp"
 #include "ui/workspace/render_logic.hpp"
+#include "ui/workspace/takes_logic.hpp"
 
 #include <imgui.h>
 
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -92,6 +86,10 @@ struct RenderHost {
     std::function<std::string()> videoBackends;
     // ADR-3414: the project is not where it was and AV Gen has yet to follow it: the queue waits.
     std::function<bool()> projectAway;
+    // The open project's recorded takes, to pick one.
+    std::function<TakesView()> takes;
+    // Small pictures of the finished files, made in the background; null: a plain mark.
+    kit::ImageCache* images = nullptr;
 };
 
 class RenderWorkspace {
@@ -103,10 +101,13 @@ public:
     // Every frame, whichever workspace shows.
     void update(studio::Clock::time_point now);
     // The workspace body.
-    void draw(ImGuiID dockspace, bool rebuildLayout);
+    void draw(ImGuiID dockspace);
 
     // Sets the form up to render a recorded take as a video (ADR-3340).
     void useTake(const std::string& name);
+
+    // Where the render goes; `personal`: the person picked or typed it on the page.
+    void setPath(const std::string& path, bool personal);
 
     // ADR-3414: the open project's folder was renamed or moved.
     void projectMoved(const FolderMove& move);
@@ -121,17 +122,25 @@ public:
     [[nodiscard]] const RenderQueue& queue() const { return queue_; }
     [[nodiscard]] const std::string& problem() const { return problem_; }
     [[nodiscard]] const std::vector<ResultCard>& outputs() const { return cards_; }
+    // A test's files in place of the project's own.
+    void showOutputs(nlohmann::json outputs);
+    // What a render that is listed under `job` is called on the page.
+    void nameJob(const std::string& job, const std::string& label, const std::string& doing);
     // Submits `form` as the person would; returns the problem, or empty when the call was made.
     std::string submit(const RenderForm& form, const std::string& label);
 
 private:
-    void buildLayout(ImGuiID dockspace);
-    void drawSettings();
-    void drawProjectRows(const ProjectRenderFacts& f);
-    void drawPreviewRows();
-    void drawJobs();
-    void drawOutputs();
-    void drawCard(const ResultCard& card);
+    void drawBar(const std::vector<JobRow>& jobs);
+    void drawWhat(const ProjectRenderFacts& f);
+    void drawWhere();
+    void drawLook(const ProjectRenderFacts& f);
+    void drawProject(const ProjectRenderFacts& f, bool open);
+    void drawWhile(bool open);
+    void drawQueue(const std::vector<JobRow>& jobs);
+    void drawEnded(const std::vector<JobRow>& jobs);
+    void drawFiles();
+    void drawFile(const ResultCard& card, bool first);
+    void clearProblem();
     void refreshOutputs(studio::Clock::time_point now);
     void refreshRenderers();
     void readOutputs();
@@ -158,6 +167,12 @@ private:
     std::uint64_t stampSerial_ = 0;
     std::string lastStamp_;
     char pathBuffer_[1024] = {};
+    bool badPlace_ = false; // the last problem is that nothing can be saved there
+    struct Started {
+        std::string label;
+        std::string doing;
+    };
+    std::map<std::string, Started> started_; // what the renders this page started are, by their job
 
     // output.list
     nlohmann::json outputsJson_;
@@ -166,6 +181,7 @@ private:
     bool outputsPending_ = false;
     bool outputsKnown_ = false;
     bool outputsDirty_ = false;
+    bool outputsFed_ = false; // `showOutputs`: nothing is asked of the session
     std::size_t outputsUnfinished_ = 0;
     studio::Clock::time_point outputsAt_{};
 };

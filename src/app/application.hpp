@@ -834,7 +834,7 @@ private:
     // worse trap than a slower editor, so it is one checkbox away.
     bool liftViewportLimits_ = false;
     bool viewportSuspended_ = false; // this frame's policy, for the Render workspace's line
-    // ADR-320: the frames the running render writes, the Render workspace's "Show output frames" (its `enabled` is the
+    // ADR-320: the frames the running render writes, Render's "Show each finished frame" (its `enabled` is the
     // switch, remembered in the settings file).
     ui::RenderFramePreview renderPreview_;
     // ADR-320's upload target: ONE 512x512 RGBA8 texture, created on the first frame that needs it

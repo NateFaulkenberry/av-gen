@@ -2793,6 +2793,7 @@ void Application::initRenderWorkspace() {
     h.videosFolder = [this] { return std::filesystem::path(settings_.studio.videosFolder); };
     h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     h.projectAway = [this] { return engine_->projectGone(); };
+    h.takes = [this] { return takesList(); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -3913,6 +3914,9 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (viewerImageCache_ != nullptr) {
         viewerImageCache_->pump();
     }
+    if (render_ != nullptr) {
+        render_->host.images = imageCache_.get();
+    }
     if (create_ != nullptr) {
         create_->images = imageCache_.get();
         create_->viewerImages = viewerImageCache_.get();
@@ -3965,7 +3969,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
                 return true;
             }
             if (id == ui::shell::WorkspaceId::Render && render_ != nullptr) { // ADR-2398 (E-11)
-                render_->draw(dockspace, rebuild);
+                render_->draw(dockspace);
                 return true;
             }
             if (id == ui::shell::WorkspaceId::Setup && setup_ != nullptr) { // ADR-2426 (F-8)

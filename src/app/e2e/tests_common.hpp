@@ -67,9 +67,6 @@ std::optional<std::string> nothingOpen(Driver& d);    // no popup and no modal
 ImGuiDockNode* panelDockNode(const std::string& panelWindow, ImGuiWindow** panelOut, std::string* why);
 StepResult clickSwitch(Driver& d, const char* window, const char* name); // a page of a panel, on the switch at its top
 StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& panelWindow);
-// Drag the dock splitter on a docked panel's right edge sideways by `dx` points (negative narrows the panel), as a
-// person drags the gap between two panels.
-StepResult dragDockRightEdge(Driver& d, const std::string& panelWindow, float dx);
 // Drag the dock splitter on a docked panel's top edge by `dy` points (negative makes a bottom panel taller).
 StepResult dragDockTopEdge(Driver& d, const std::string& panelWindow, float dy);
 

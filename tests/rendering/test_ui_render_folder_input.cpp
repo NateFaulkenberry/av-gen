@@ -5,6 +5,7 @@
 #include "api/session.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/operator_session.hpp"
 #include "ui/session/session_client.hpp"
@@ -44,24 +45,43 @@ public:
     api::GpuJobProgress progress() const override { return {}; }
     api::GpuJobOutcome outcome() const override { return {}; }
 };
+class LongJob final : public api::GpuRenderJob { // goes on until it is stopped
+public:
+    explicit LongJob(bool& stopped) : stopped_(stopped) {}
+    Result<void> start(const api::CompileWaitFn&) override { return {}; }
+    bool step(double) override { return stopped_; }
+    void cancel() override { stopped_ = true; }
+    api::GpuJobProgress progress() const override { return {}; }
+    api::GpuJobOutcome outcome() const override { return {}; }
+
+private:
+    bool& stopped_;
+};
 class NoRenderer final : public api::RenderBackend { // keeps what it was asked for
 public:
-    explicit NoRenderer(std::vector<fs::path>& asked) : asked_(asked) {}
+    NoRenderer(std::vector<fs::path>& asked, const bool& goesOn, bool& stopped) : asked_(asked), goesOn_(goesOn), stopped_(stopped) {}
     Result<void> ensureDevice() override { return {}; }
     bool deviceCreated() const override { return true; }
     Result<std::unique_ptr<api::GpuRenderJob>> create(const api::RenderRequest& request) override {
         asked_.push_back(request.file.empty() ? request.outputDir : request.file);
+        if (goesOn_) {
+            return std::unique_ptr<api::GpuRenderJob>(std::make_unique<LongJob>(stopped_));
+        }
         return std::unique_ptr<api::GpuRenderJob>(std::make_unique<EndedJob>());
     }
 
 private:
     std::vector<fs::path>& asked_;
+    const bool& goesOn_;
+    bool& stopped_;
 };
 
 struct Page {
     fs::path root;
     fs::path desktop;
     std::vector<fs::path> rendered;
+    bool goesOn = false; // the renders run until they are stopped
+    bool stopped = false;
     std::unique_ptr<api::EngineHost> host;
     app::EditSystem edits;
     std::unique_ptr<us::OperatorSession> person;
@@ -73,7 +93,6 @@ struct Page {
     std::string picks; // what the native dialog answers
     bool askedForVideo = false;
     ui::studio::Clock::time_point now = ui::studio::Clock::now();
-    bool first = true;
     bool logging = false;
     std::string words;
 
@@ -84,7 +103,7 @@ struct Page {
         fs::create_directories(desktop);
         fs::create_directories(root / "film");
         api::EngineHostOptions o;
-        o.renderBackend = [this] { return std::make_unique<NoRenderer>(rendered); };
+        o.renderBackend = [this] { return std::make_unique<NoRenderer>(rendered, goesOn, stopped); };
         o.gpuLockPath = root / "avgen-gpu.lock";
         host = std::make_unique<api::EngineHost>(std::move(o));
         host->bindHostThread();
@@ -126,12 +145,14 @@ struct Page {
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         REQUIRE(ui::kit::loadFonts());
+        ui::e2e::ItemRegistry::get().enable(true);
         frames(4);
         page->form().wholeSong = false;
         page->form().end = 1.0;
         frames(2);
     }
     ~Page() {
+        ui::e2e::ItemRegistry::get().enable(false);
         ImGui::DestroyContext(imgui);
         page.reset();
         client.reset();
@@ -159,8 +180,7 @@ struct Page {
         if (logging) {
             ImGui::LogToBuffer();
         }
-        page->draw(ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None), first);
-        first = false;
+        page->draw(ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None));
         if (logging) {
             words = ImGui::GetCurrentContext()->LogBuffer.c_str();
             ImGui::LogFinish();
@@ -195,27 +215,19 @@ struct Page {
         }
         return line;
     }
-    // The pointer goes over the settings until ImGui says the item is under it.
-    void click(const char* label) {
-        ImGuiWindow* w = ImGui::FindWindowByName("Settings###render.settings");
-        REQUIRE(w != nullptr);
-        const ImGuiID id = w->GetID(label);
+    void click(const char* label) { press({.window = "###render.body", .label = label, .exact = true, .fullLabel = true}); }
+    void pick(const char* choice) { press({.window = "##Combo_", .label = choice, .exact = true}); }
+    void press(const ui::e2e::Query& q) {
+        const ui::e2e::Item* item = ui::e2e::ItemRegistry::get().find(q);
+        INFO("looking for " << q.label << " among " << ui::e2e::ItemRegistry::get().near("", 80));
+        REQUIRE(item != nullptr);
         ImGuiIO& io = ImGui::GetIO();
-        for (float y = w->Pos.y + 2.0f; y < w->Pos.y + w->Size.y; y += 5.0f) {
-            for (float x = w->Pos.x + 4.0f; x < w->Pos.x + w->Size.x; x += 12.0f) {
-                io.AddMousePosEvent(x, y);
-                frame();
-                if (ImGui::GetCurrentContext()->HoveredId == id) {
-                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-                    frame();
-                    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-                    frame();
-                    frame();
-                    return;
-                }
-            }
-        }
-        FAIL("no \"" << label << "\" on the page");
+        io.AddMousePosEvent(item->centre().x, item->centre().y);
+        frames(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        frame();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        frames(2);
     }
     void typePath(const std::string& path) {
         click("##path");
@@ -243,6 +255,15 @@ struct Page {
     void answered() {
         REQUIRE(wait([&] { return client->inFlight() == 0; }));
         frames(2);
+    }
+    // The person's jobs, as Studio's job feed gives them to the page.
+    void listJobs() {
+        store.jobs.jobs.clear();
+        const api::CallResult r = person->session().call("job.list", json::object());
+        REQUIRE(r.success);
+        for (const json& j : r.result.at("jobs")) {
+            store.jobs.jobs.push_back({us::JobOrigin::Operator, "You", us::parseJob(j)});
+        }
     }
     std::vector<fs::path> agentMayWrite() const { return agent->permissions().writeRoots; }
 };
@@ -315,10 +336,10 @@ TEST_CASE("Render page: queued renders go outside the project too", "[ui][render
     Page p;
     p.page->form().output = RenderOutputKind::Video;
     p.choose(p.desktop / "one.mp4");
-    p.click("Add to Queue");
+    p.click("Add to queue");
     fs::create_directories(p.root / "Movies");
     p.choose(p.root / "Movies" / "two.mp4");
-    p.click("Add to Queue");
+    p.click("Add to queue");
     p.choose(p.root / "film" / "renders" / "last.mp4"); // what the page says now is not what the queue was given
     CHECK(p.rendered.empty());
     p.page->runQueue();
@@ -394,4 +415,80 @@ TEST_CASE("Render page: a place that cannot be written says so in plain words", 
         CHECK(words.find("can't save") != std::string::npos);
     }
     CHECK(p.rendered.empty());
+}
+
+TEST_CASE("Render page: the running render is named in the bar, and its mark there stops it", "[ui][render][render-page][real-input]") {
+    Page p;
+    p.goesOn = true;
+    p.page->form().output = RenderOutputKind::Video;
+    p.typePath("renders/long.mp4");
+    CHECK(p.shown().find("Nothing is rendering") != std::string::npos);
+    p.click("Render");
+    REQUIRE(p.renders(1));
+    REQUIRE(p.wait([&] {
+        p.listJobs();
+        return !p.store.jobs.jobs.empty() && p.store.jobs.jobs.front().job.state == api::JobState::Running;
+    }));
+    p.answered();
+    p.listJobs();
+    const std::string words = p.shown();
+    INFO(words);
+    CHECK(words.find("Rendering 0:00 to 0:01") != std::string::npos);
+    CHECK(words.find("0:00 to 0:01, video, Raster") != std::string::npos); // and in the queue
+    CHECK(words.find("1 rendering") != std::string::npos);
+    CHECK_FALSE(p.stopped);
+    p.click("##stop");
+    p.answered();
+    CHECK(p.wait([&] { return p.stopped; }));
+}
+
+TEST_CASE("Render page: a render in the queue can be taken out of it", "[ui][render][render-page][real-input]") {
+    Page p;
+    p.page->form().output = RenderOutputKind::Video;
+    p.typePath("renders/one.mp4");
+    p.click("Add to queue");
+    p.click("Add to queue");
+    CHECK(p.page->queue().entries().size() == 2);
+    CHECK(p.shown().find("2 waiting") != std::string::npos);
+    p.click("##remove");
+    CHECK(p.page->queue().entries().size() == 1);
+    p.click("Run queue###run-queue");
+    REQUIRE(p.renders(1));
+    CHECK(p.page->queue().empty());
+}
+
+TEST_CASE("Render page: a number typed is this render's, and the mark beside it takes it back to the project's", "[ui][render][render-page][real-input]") {
+    Page p;
+    p.click("##w");
+    ImGui::GetIO().AddInputCharactersUTF8("1280");
+    p.frames(3);
+    CHECK(p.page->form().width == 1280);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+    p.frames(2);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+    p.frames(2);
+    p.click("##size.project");
+    CHECK(p.page->form().width == 0);
+    CHECK(p.page->form().height == 0);
+}
+
+TEST_CASE("Render page: a take is picked from the list, and the project again", "[ui][render][render-page][take][real-input]") {
+    Page p;
+    p.page->host.takes = [] {
+        TakesView v;
+        v.rows = {{.name = "Take 1", .length = "0:42", .canPlay = false}, {.name = "Take 2", .length = "4:12", .canPlay = true}};
+        return v;
+    };
+    p.frames(2);
+    p.click("##what");
+    p.pick("Take 1"); // it has nothing to play
+    CHECK(p.page->form().take.empty());
+    p.pick("Take 2");
+    CHECK(p.page->form().take == "Take 2");
+    CHECK(p.page->form().output == RenderOutputKind::Video);
+    CHECK(p.shown().find("4:12") != std::string::npos);
+    p.click("##what");
+    p.pick("The project");
+    CHECK(p.page->form().take.empty());
+    CHECK(p.page->form().path.empty());
 }

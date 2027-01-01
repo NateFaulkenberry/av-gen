@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -71,7 +72,8 @@ void moveForm(RenderForm& form, const FolderMove& move);
 struct BuiltRequest {
     std::optional<nlohmann::json> args; // render.start's arguments
     std::string problem;                // when `args` is empty: what to change, in a sentence
-    std::string label;                  // "0:00-0:04 PNG, Hybrid": the queue's and the jobs' words
+    std::string label;                  // "Whole song, video, Hybrid": the queue's and the jobs' words
+    std::string doing;                  // "Rendering the whole song": the page bar's, while it runs
 };
 
 // `songSeconds` is the project's audio length (0: unknown). `stamp` names an unnamed output ("20261207-101530").
@@ -97,6 +99,12 @@ struct OutputPlace {
 
 // "m:ss" for a time in seconds.
 [[nodiscard]] std::string clockLabel(double seconds);
+// "13,320".
+[[nodiscard]] std::string countLabel(std::uint64_t n);
+// "Video", "PNG frames", "EXR frames".
+[[nodiscard]] const char* outputKindLabel(RenderOutputKind k);
+// "H.264" for a codec's name in the project.
+[[nodiscard]] std::string codecLabel(const std::string& codec);
 
 // ---- the queue ----
 
@@ -143,18 +151,23 @@ enum class JobTone : std::uint8_t { Running, Waiting, Held, Done, Failed, Cancel
 
 struct JobRow {
     std::string id;
-    std::string title;  // "You: render", "Assistant: capture"
-    std::string status; // "running 34%", "queued", "held: show active", "done", "failed: ...", "cancelled"
-    std::string detail; // "31 / 120 frames"
+    std::string title;  // the render's own words when this page started it; else "Render", "Assistant: picture"
+    std::string status; // "Done, 13,320 frames", "Waiting", "Held: show active", "Failed: ..."; "" while it just renders
+    std::string detail; // "31 of 120 frames", while it is not ended
     JobTone tone = JobTone::Waiting;
     double progress = 0.0;
     bool showProgress = false;
+    bool ended = false;
     bool canCancel = false;
     std::string cancelHint; // when it cannot be cancelled here: where it can
 };
-[[nodiscard]] JobRow describeJob(const session::JobEntry& entry);
+// `name`: what this page called the render when it started it, or empty.
+[[nodiscard]] JobRow describeJob(const session::JobEntry& entry, const std::string& name = {});
 // Newest first, at most `limit`.
-[[nodiscard]] std::vector<JobRow> jobRows(const std::vector<session::JobEntry>& jobs, std::size_t limit = 40);
+[[nodiscard]] std::vector<JobRow> jobRows(const std::vector<session::JobEntry>& jobs, std::size_t limit = 40,
+                                          const std::map<std::string, std::string>& names = {});
+// "1 rendering, 3 waiting", "3 waiting", "Empty": what the Queue section says at its heading.
+[[nodiscard]] std::string queueLabel(std::size_t rendering, std::size_t waiting);
 
 // ---- outputs ----
 
@@ -165,6 +178,10 @@ enum class OutputStanding : std::uint8_t { Current, Older, Unknown };
 // The file to reveal (the video, else the first frame), or empty.
 [[nodiscard]] std::string revealFile(const ResultCard& card);
 [[nodiscard]] bool canReview(const ResultCard& card);
+// What a file is: "Video, 13,320 frames", "480 PNG frames", "Still".
+[[nodiscard]] std::string fileKindLabel(const ResultCard& card);
+// When it was made, on this machine's clock: "30 Dec, 21:14"; "" when that was not recorded.
+[[nodiscard]] std::string madeLabel(const ResultCard& card);
 
 struct ReviewPair {
     std::string a;
