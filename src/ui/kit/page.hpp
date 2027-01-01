@@ -118,10 +118,23 @@ struct PageAction {
     session::Gate gate = session::Gate::ok();
     float width = 0.0f; // 0: as wide as its words; a button whose words change says the widest, so nothing moves
     bool on = false;    // what it opens is open
+    bool wordless = false; // where the bar is short of room it is its mark alone
 };
 // The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
 // right. Returns the button pressed, or -1. `dot`: the colour of a dot before the title, when the title is a state.
 int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {}, ImU32 dot = 0);
+// The same with a thing that runs in place of the summary: its mark, its words, how far it is, what else waits, and what
+// stops it. Short of room, what waits goes first and then the words are cut. kRunStopped: its stop mark was pressed.
+struct RowMark;
+struct PageRun {
+    const char* icon = nullptr;
+    std::string_view text;
+    float fraction = 0.0f;
+    std::string_view rest;
+    const RowMark* stop = nullptr;
+};
+inline constexpr int kRunStopped = -2;
+int pageBar(const char* id, std::string_view title, const PageRun& run, std::span<const PageAction> actions = {});
 // A line that needs reading, in a box under the page bar. Returns the button pressed, or -1.
 int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions = {});
 
@@ -165,7 +178,6 @@ bool beginCard(const Card& card);
 void endCard();
 // A part of a card that opens in place, under a line. Its rows follow when it is open; there is nothing to end.
 // `mark`: a button at the end of its heading; `marked` says it was pressed.
-struct RowMark;
 bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false,
               const RowMark* mark = nullptr, bool* marked = nullptr);
 // Opens or closes a card or a part from outside (a test, a link to it). Call where it is drawn.
