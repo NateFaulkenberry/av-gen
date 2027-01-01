@@ -759,7 +759,7 @@ class Assistant(Bench):
         asked, rc, text = self.agent(answers)
         self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "accept_claude", "blackhole"], 0), text)
         self.assertTrue(os.path.exists(self.p("home/.local/bin/claude")))
-        self.assertIn("choose Claude, then Accounts", text)
+        self.assertIn("choose Assistant, add an account", text)
         self.assertEqual(self.calls("agy"), [])
         # Gemini is named once, as the other choice, and never again after Claude is picked.
         self.assertNotRegex(text.split("@@ASK accept_prerelease")[1], "Gemini|Google|Antigravity")
