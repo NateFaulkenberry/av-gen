@@ -68,6 +68,20 @@ void ControlPanel::drawAnalysis(app::Engine& engine) {
     const float wide = ImGui::GetContentRegionAvail().x;
     const int across = wide >= 900.0f ? 3 : wide >= 560.0f ? 2 : 1;
     static constexpr float kShares[] = {0.8f, 1.0f, 1.0f};
+    const auto lastSeconds = [&] {
+        plotCard("Last seconds", {}, 148.0f, ImPlotFlags_None, [&] {
+            ImPlot::SetupLegend(ImPlotLocation_NorthWest, ImPlotLegendFlags_Horizontal);
+            ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_Lock | ImPlotAxisFlags_NoTickLabels);
+            ImPlot::SetupAxesLimits(0, static_cast<double>(kBandHistory), 0.0, 1.05, ImPlotCond_Always);
+            plotY_.resize(kBandHistory);
+            for (std::size_t b = 0; b < 5; ++b) {
+                for (std::size_t i = 0; i < kBandHistory; ++i) {
+                    plotY_[i] = bandHistory_[b][(bandHistoryHead_ + i) % kBandHistory];
+                }
+                ImPlot::PlotLine(kBandNames[b], plotY_.data(), static_cast<int>(kBandHistory));
+            }
+        });
+    };
     if (kit::beginColumns("now", std::span(kShares, static_cast<std::size_t>(across)))) {
         if (kit::beginCard({.id = "Now", .title = "Now", .state = {.text = have ? "" : "Nothing playing"}})) {
             const RowValue rows[] = {{"Loudness", frame.rms}, {"Peak", frame.peak}, {"Change", frame.flux}, {"Onset", frame.onsetStrength}};
@@ -94,19 +108,13 @@ void ControlPanel::drawAnalysis(app::Engine& engine) {
         if (across > 2) {
             kit::nextColumn();
         }
-        plotCard("Last seconds", {}, 148.0f, ImPlotFlags_None, [&] {
-            ImPlot::SetupLegend(ImPlotLocation_NorthWest, ImPlotLegendFlags_Horizontal);
-            ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_Lock | ImPlotAxisFlags_NoTickLabels);
-            ImPlot::SetupAxesLimits(0, static_cast<double>(kBandHistory), 0.0, 1.05, ImPlotCond_Always);
-            plotY_.resize(kBandHistory);
-            for (std::size_t b = 0; b < 5; ++b) {
-                for (std::size_t i = 0; i < kBandHistory; ++i) {
-                    plotY_[i] = bandHistory_[b][(bandHistoryHead_ + i) % kBandHistory];
-                }
-                ImPlot::PlotLine(kBandNames[b], plotY_.data(), static_cast<int>(kBandHistory));
-            }
-        });
+        if (across != 2) {
+            lastSeconds();
+        }
         kit::endColumns();
+    }
+    if (across == 2) { // the whole width, and no hole under "Now"
+        lastSeconds();
     }
 
     plotCard("Spectrum", "20 Hz to 20 kHz", 160.0f, ImPlotFlags_NoLegend, [&] {
