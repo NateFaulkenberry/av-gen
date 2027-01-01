@@ -71,6 +71,7 @@ const char* severityIcon(studio::Severity s) {
 }
 
 constexpr float kBetween = 23.0f;       // between two things the footer says: a thin line in the middle of it
+constexpr float kFootMark = 21.0f;      // from the start of a mark to its words
 constexpr float kFootGap = 11.0f;       // the same between two of its buttons, whose marks stand 6 points inside them
 constexpr float kUsageBarWidth = 64.0f; // the project bar's usage meter (C0.3)
 
@@ -715,6 +716,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         std::function<void()> click;
         std::string tip;
         bool forceTip = false; // a capture shows the tooltip without a pointer (ADR-2450)
+        const char* icon = nullptr;
     };
     std::vector<Item> left;
     const bool dirty = store.session.projectOpen() && store.session.dirty();
@@ -725,11 +727,11 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     }
     if (const std::string lock = gpuLockText(store.show); !lock.empty()) {
         const bool waiting = store.show.gpuLock && store.show.gpuLock->contended;
-        left.push_back({std::string(kit::icon::kGpu) + " " + lock, waiting ? p.waiting : p.textMuted, 0, 2});
+        left.push_back({.text = lock, .colour = waiting ? p.waiting : p.textMuted, .priority = 2, .icon = kit::icon::kGpu});
     }
     if (const std::string jobs = jobsText(store.jobs); !jobs.empty()) {
         const bool held = store.jobs.headline && store.jobs.headline->job.heldOrWaiting();
-        Item it{std::string(kit::icon::kJobs) + " " + jobs, held ? p.held : p.processing, 0, 3};
+        Item it{.text = jobs, .colour = held ? p.held : p.processing, .priority = 3, .icon = kit::icon::kJobs};
         it.tip = jobsTip(store.jobs);
         if (store.jobs.headline) {
             it.click = [this, &host, target = jobTarget(*store.jobs.headline)] { openStatusTarget(host, target); };
@@ -737,7 +739,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         left.push_back(std::move(it));
     }
     if (!host.exporting.empty()) {
-        Item it{std::string(kit::icon::kExternal) + " " + host.exporting, p.processing, 0, 3};
+        Item it{.text = host.exporting, .colour = p.processing, .priority = 3, .icon = kit::icon::kJobs};
         it.tip = "Show the export, or stop it";
         it.click = host.openExporting;
         left.push_back(std::move(it));
@@ -746,7 +748,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         left.push_back({frame.playingLine, p.held, 0, 2}); // ADR-3342
     }
     if (const std::string agent = agentText(store.agents); !agent.empty()) {
-        Item it{std::string(kit::icon::kAgent) + " " + agent, p.agent, 0, 4};
+        Item it{.text = agent, .colour = p.agent, .priority = 4, .icon = kit::icon::kAgent};
         // Held and paused are states the person can act on: they read as waiting, not as the agent's own colour.
         const studio::AgentTask* task = store.agents.active();
         if (task != nullptr && task->phase != studio::AgentTask::Phase::Working) {
@@ -758,7 +760,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         left.push_back(std::move(it));
     }
     if (const std::string assets = assetChipText(host.assets); !assets.empty()) {
-        left.push_back({std::string(kit::icon::kExternal) + " " + assets, p.warning, 0, 4});
+        left.push_back({.text = assets, .colour = p.warning, .priority = 4, .icon = kit::icon::kExternal});
     }
     if (frame.pausedForSpeed) {
         left.push_back({"Paused while measuring speed", p.processing, 0, 2});
@@ -790,7 +792,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         } else {
             w = ImGui::CalcTextSize(it.text.c_str()).x;
         }
-        sizes.push_back({it.priority, w + (it.fill != 0 ? 12.0f : 0.0f), !it.text.empty()});
+        sizes.push_back({it.priority, w + (it.fill != 0 ? 12.0f : 0.0f) + (it.icon != nullptr ? kFootMark : 0.0f), !it.text.empty()});
     }
     const std::vector<bool> shown = kit::fitStatusItems(sizes, available, kBetween);
     const float footMid = ImGui::GetWindowPos().y + m.statusBarHeight * 0.5f;
@@ -805,6 +807,12 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         first = false;
         const Item& it = left[i];
+        ImGui::BeginGroup(); // a mark and its words are one thing to point at
+        if (it.icon != nullptr) {
+            kit::markAt(ImGui::GetWindowDrawList(), ImVec2(ImGui::GetCursorScreenPos().x + 8.0f, footMid), it.icon, it.colour);
+            ImGui::Dummy(ImVec2(kFootMark, ImGui::GetTextLineHeight()));
+            ImGui::SameLine(0.0f, 0.0f);
+        }
         if (it.fill != 0) {
             kit::chip(("status" + std::to_string(i)).c_str(), it.text, it.fill, it.colour, nullptr);
         } else if (it.mono) {
@@ -814,6 +822,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
             ImGui::TextUnformatted(it.text.c_str());
             ImGui::PopStyleColor();
         }
+        ImGui::EndGroup();
         if (!it.tip.empty() && ImGui::IsItemHovered()) {
             ui::tooltip("%s", it.tip.c_str());
         } else if (!it.tip.empty() && it.forceTip) {
