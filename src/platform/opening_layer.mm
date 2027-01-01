@@ -96,7 +96,7 @@ public:
             }
             // The display's own pace holds the thread back (nextDrawable waits for one to come free); this only keeps
             // a display that does not from being flooded.
-            next = std::max(next + period_ * every_ * 0.5, CACurrentMediaTime());
+            next = std::max(next + period_ * every_ * 0.8, CACurrentMediaTime());
         }
     }
 
