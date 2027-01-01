@@ -2770,7 +2770,9 @@ void registerParameterTools(ToolRegistry& registry) {
     // folder -- write roots are readable, and a project in one has assets an agent must be able to list.
     // ADR-3442: `ownOnly` stays in that folder. Another root may be one macOS asks about as soon as it is listed (the
     // person's own session reads the Desktop and Downloads).
-    const auto catalogFor = [](const ToolContext& ctx, bool* cut, bool ownOnly = false) {
+    // ADR-3452: the walk itself needs no engine, so it is handed back as a function: what the host thread is asked for
+    // (the roots, the project's folder, the access rules) is taken here, and it may be run on any thread.
+    const auto catalogPlan = [](const ToolContext& ctx, bool ownOnly = false) {
         std::vector<std::filesystem::path> roots;
         if (!ownOnly) {
             roots = ctx.paths().permissions().readRoots;
@@ -2789,13 +2791,19 @@ void registerParameterTools(ToolRegistry& registry) {
                 }
             }
         }
-        auto found = assets::catalogAssets(roots, folder, 2000, cut);
-        if (found && ctx.paths().hasReadableFolders()) {
-            std::erase_if(*found, [&](const assets::AssetRecord& a) {
-                return a.source != assets::AssetSource::Project && ctx.paths().closed(a.path);
-            });
-        }
-        return found;
+        static_cast<void>(ctx.paths().readableFolders()); // asked for on this thread, once
+        return [roots = std::move(roots), folder, paths = ctx.paths()](bool* cut) {
+            auto found = assets::catalogAssets(roots, folder, 2000, cut);
+            if (found && paths.hasReadableFolders()) {
+                std::erase_if(*found, [&](const assets::AssetRecord& a) {
+                    return a.source != assets::AssetSource::Project && paths.closed(a.path);
+                });
+            }
+            return found;
+        };
+    };
+    const auto catalogFor = [catalogPlan](const ToolContext& ctx, bool* cut, bool ownOnly = false) {
+        return catalogPlan(ctx, ownOnly)(cut);
     };
     const auto recordJson = [](const assets::AssetRecord& asset) {
         return json{{"id", asset.id}, {"name", asset.name}, {"type", asset.type},
@@ -2815,41 +2823,46 @@ void registerParameterTools(ToolRegistry& registry) {
                                                   kMaxProjectAssets)},
                         {"offset", schema::integer("Skip this many matches (a previous page's nextOffset)", 0)}}),
         needs(readOnly(), {"read"}),
-        [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
-            bool cut = false;
-            auto catalog = catalogFor(ctx, &cut, args.value("source", std::string{}) == "project");
-            if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
-            // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
-            // thousands of other assets listed ahead of them.
-            if (const std::string source = args.value("source", std::string{}); !source.empty()) {
-                std::erase_if(*catalog, [&](const assets::AssetRecord& a) {
-                    return source != assets::assetSourceName(a.source);
-                });
-            }
-            const std::size_t limit = args.value("source", std::string{}) == "project"
-                                          ? static_cast<std::size_t>(std::clamp(args.value("limit", 200.0), 1.0,
-                                                                                static_cast<double>(kMaxProjectAssets)))
-                                          : limitOf(args);
-            const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}),
-                                                    std::numeric_limits<std::size_t>::max());
-            std::vector<json> records;
-            records.reserve(found.size());
-            for (const auto& asset : found) {
-                records.push_back(recordJson(asset));
-            }
-            const std::size_t offset = offsetOf(args);
-            Page page = pageOf(records, offset, limit);
-            const std::size_t sent = page.items.size();
-            return ToolResult::ok(json{{"assets", std::move(page.items)},
-                                       {"totalVisible", catalog->size()},
-                                       {"matches", found.size()},
-                                       {"offset", offset},
-                                       {"cut", cut},
-                                       {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
-                                  (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
-                                                           found.size(), offset, *page.next)
-                                             : fmt::format("{} asset(s) visible", sent)) +
-                                      (cut ? "; the listing was cut: there are more files than it holds" : ""));
+        [catalogPlan, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
+            const auto walk = catalogPlan(ctx, args.value("source", std::string{}) == "project");
+            const auto rest = [walk, recordJson, args]() -> ToolResult {
+                bool cut = false;
+                auto catalog = walk(&cut);
+                if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
+                // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
+                // thousands of other assets listed ahead of them.
+                if (const std::string source = args.value("source", std::string{}); !source.empty()) {
+                    std::erase_if(*catalog, [&](const assets::AssetRecord& a) {
+                        return source != assets::assetSourceName(a.source);
+                    });
+                }
+                const std::size_t limit = args.value("source", std::string{}) == "project"
+                                              ? static_cast<std::size_t>(std::clamp(args.value("limit", 200.0), 1.0,
+                                                                                    static_cast<double>(kMaxProjectAssets)))
+                                              : limitOf(args);
+                const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}),
+                                                        std::numeric_limits<std::size_t>::max());
+                std::vector<json> records;
+                records.reserve(found.size());
+                for (const auto& asset : found) {
+                    records.push_back(recordJson(asset));
+                }
+                const std::size_t offset = offsetOf(args);
+                Page page = pageOf(records, offset, limit);
+                const std::size_t sent = page.items.size();
+                return ToolResult::ok(json{{"assets", std::move(page.items)},
+                                           {"totalVisible", catalog->size()},
+                                           {"matches", found.size()},
+                                           {"offset", offset},
+                                           {"cut", cut},
+                                           {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
+                                      (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                               found.size(), offset, *page.next)
+                                                 : fmt::format("{} asset(s) visible", sent)) +
+                                          (cut ? "; the listing was cut: there are more files than it holds" : ""));
+            };
+            // On the caller's thread when it can be: a project's renders are thousands of files, and this thread draws.
+            return ctx.finishElsewhere(rest) ? ToolResult::ok(json::object(), "") : rest();
         });
 
     add(registry, "asset.search", "Search available assets",
