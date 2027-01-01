@@ -439,7 +439,7 @@ void CompositionPanel::drawShapeInspector(app::Engine& engine, comp::ShapeLayer&
         drawName(shape);
         static constexpr kit::Segment kShapes[] = {{.label = "Rectangle"}, {.label = "Ellipse"}, {.label = "Line"}};
         (void)kit::fieldRow("Shape");
-        if (const int to = kit::segmented("##shape", kShapes, 3, static_cast<int>(shape.shape)); to >= 0) {
+        if (const int to = kit::segmented("##shape", kShapes, 3, static_cast<int>(shape.shape), 3); to >= 0) {
             shape.shape = static_cast<comp::ShapeKind>(to);
         }
         keyed(engine, "Size", shape.parameterPath("size"), [&] { kit::numbers("##size", &shape.size.x, 2, 0.0f, 8.0f, "%.3f", 0.002f); },

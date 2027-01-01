@@ -1232,7 +1232,8 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     if (tick > 0.0f) { // behind the row's own ground, drawn after it
         ImGui::SetCursorScreenPos(ImVec2(at.x + tick, at.y));
     }
-    if (ImGui::InvisibleButton("##row", ImVec2(std::max(20.0f, body - tick), m.listRow), ImGuiButtonFlags_EnableNav)) {
+    const std::string named = std::string(row.name) + "###row"; // its name, for what asks for a row by it; the id is the same
+    if (ImGui::InvisibleButton(named.c_str(), ImVec2(std::max(20.0f, body - tick), m.listRow), ImGuiButtonFlags_EnableNav)) {
         out = kRowPressed;
     }
     const ImGuiLastItemData line = GImGui->LastItemData;

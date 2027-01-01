@@ -24,6 +24,7 @@
 #include "support/clip_fixture.hpp"
 #include "ui_picture.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/studio/store.hpp"
@@ -768,6 +769,32 @@ struct ClipRig {
 };
 
 } // namespace
+
+TEST_CASE("A clip's row is whole in the narrowest Results panel, its Time note too", "[ui][review-panel][clip]") {
+    const float width = GENERATE(700.0f, 464.0f, 400.0f);
+    INFO("panel width " << width);
+    ClipRig rig;
+    rig.viewer.timeNote = [] {};
+    ImGui::GetIO().DisplaySize.x = width;
+    ui::e2e::ItemRegistry::get().enable(true);
+    rig.h.click(rig.centreOf(1));
+    REQUIRE(rig.settle());
+    rig.h.frames(3);
+    const auto item = [](const char* label) {
+        return ui::e2e::ItemRegistry::get().find({.window = "", .label = label, .exact = true, .fullLabel = true, .reachableOnly = false});
+    };
+    const ui::e2e::Item* note = item("Time note");
+    const ui::e2e::Item* scrub = item("##clip-scrub");
+    REQUIRE(scrub != nullptr);
+    CHECK((note != nullptr) == (width > 420.0f)); // narrower than the button's mark has room for, the panel's menu has it
+    if (note != nullptr) {
+        CHECK(note->rect.x1 <= note->clip.x1 + 0.5f);
+        CHECK(note->rect.x0 >= scrub->rect.x1);
+    }
+    CHECK(scrub->rect.x1 <= scrub->clip.x1 + 0.5f);
+    CHECK(scrub->rect.x1 - scrub->rect.x0 >= 40.0f);
+    ui::e2e::ItemRegistry::get().enable(false);
+}
 
 TEST_CASE("Clip viewer: a real click on the card opens the clip; play, pause, step, drag and keys show the right frame",
           "[ui][review-panel][clip-player][real-input]") {

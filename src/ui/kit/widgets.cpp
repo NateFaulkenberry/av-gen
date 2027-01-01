@@ -289,6 +289,14 @@ int segmented(const char* id, const Segment* segments, int count, int selected, 
         }
     }
     const int rows = (shown + across - 1) / across;
+    float side = std::max(10.0f, ImGui::GetStyle().FramePadding.x); // beside each one's words; less where they would run over the edge
+    if (perRow <= 0) {
+        float words = 0.0f;
+        for (int i = 0; i < count; ++i) {
+            words += segments[i].visible ? std::ceil(ImGui::CalcTextSize(segments[i].label, nullptr, true).x) : 0.0f;
+        }
+        side = std::clamp(std::floor((ImGui::GetContentRegionAvail().x - words) / (2.0f * static_cast<float>(shown))), std::min(5.0f, side), side);
+    }
     ImVec2 end = start;
     std::vector<ImVec4> lines; // between two of them
     int n = 0;
@@ -303,7 +311,7 @@ int segmented(const char* id, const Segment* segments, int count, int selected, 
         const bool on = i == selected;
         const ImVec2 words = ImGui::CalcTextSize(s.label, nullptr, true);
         ImVec2 at(end.x, start.y + static_cast<float>(row) * height);
-        ImVec2 size(std::ceil(words.x) + 2.0f * std::max(10.0f, ImGui::GetStyle().FramePadding.x), height);
+        ImVec2 size(std::ceil(words.x) + 2.0f * side, height);
         if (perRow > 0) {
             at.x = start.x + std::round(room * static_cast<float>(column) / static_cast<float>(inRow));
             size.x = start.x + std::round(room * static_cast<float>(column + 1) / static_cast<float>(inRow)) - at.x;

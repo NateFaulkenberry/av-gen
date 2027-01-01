@@ -797,9 +797,18 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
         return ImGui::CalcTextSize(words.c_str()).x;
     };
     const float labelW = std::max(monoWidth(label), monoWidth("0:00.00 / 0:00.00"));
-    const kit::ButtonLook noteLook{.kind = kit::ButtonKind::Quiet, .icon = kit::icon::kTimeNote, .tooltip = "A note on this moment"};
-    const float noteW = timeNote ? kit::buttonSize("Time note", noteLook).x + 8.0f : 0.0f;
-    const float trackW = std::max(40.0f, ImGui::GetContentRegionAvail().x - labelW - noteW - 14.0f);
+    kit::ButtonLook noteLook{.kind = kit::ButtonKind::Quiet, .icon = kit::icon::kTimeNote, .tooltip = "A note on this moment"};
+    bool noteShown = static_cast<bool>(timeNote);
+    const auto room = [&] { // what the slider gets
+        return ImGui::GetContentRegionAvail().x - labelW - 14.0f - (noteShown ? kit::buttonSize("Time note", noteLook).x + 8.0f : 0.0f);
+    };
+    constexpr float kLeast = 40.0f;
+    if (noteShown && room() < kLeast) {
+        noteLook.wordless = true; // a narrow panel: its mark alone, whole, with the words in its tooltip
+        noteLook.tooltip = "Time note: a note on this moment";
+        noteShown = room() >= kLeast; // narrower still: the panel's menu has it
+    }
+    const float trackW = std::max(kLeast, room());
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##clip-scrub", ImVec2(trackW, h));
     transportRects_.scrub = ViewRect{at.x, at.y, trackW, h};
@@ -847,7 +856,7 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
     if (ready && ImGui::IsItemHovered()) {
         ui::tooltip("Frame %llu of %llu", static_cast<unsigned long long>(pl.frame() + 1), static_cast<unsigned long long>(pl.frames()));
     }
-    if (timeNote) {
+    if (noteShown) {
         // A note on the moment under the playhead, in the row that shows it.
         ImGui::SameLine(0.0f, 8.0f);
         if (kit::button("Time note", noteLook)) {

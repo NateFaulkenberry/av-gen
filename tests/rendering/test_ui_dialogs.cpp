@@ -222,6 +222,36 @@ TEST_CASE("New project: a name, a folder and a song, then Create", "[ui][dialogs
     CHECK_FALSE(p.page.shows("New project"));
 }
 
+TEST_CASE("New project: the X at a song's end says Remove, and takes that song away", "[ui][dialogs][studio]") {
+    Project p;
+    std::vector<std::string> songs;
+    for (const char* name : {"kick.wav", "tide mix.wav", "bass.wav", "snare.wav"}) {
+        songs.push_back((p.rig.songs / name).string());
+        testui::writeWav(songs.back(), 110.0);
+    }
+    p.host.pickAudioFiles = [&](std::function<void(std::vector<std::string>)> done) { done(songs); };
+    st::openNewProjectSheet(p.ui);
+    p.page.frames(4);
+    p.page.click("Add...");
+    REQUIRE(p.ui.audio == songs);
+    for (const std::size_t row : {std::size_t{3}, std::size_t{1}}) {
+        const ui::e2e::Item* x = p.page.find("##remove", static_cast<int>(row));
+        const ui::e2e::Item* name = p.page.find(std::filesystem::path(songs[row]).filename().string());
+        REQUIRE(x != nullptr);
+        REQUIRE(name != nullptr);
+        CHECK(std::abs(x->centre().y - name->centre().y) <= 1.0f); // in that song's row
+        CHECK_FALSE(p.page.shows("Remove"));
+        p.page.move(x->centre());
+        p.page.frames(90); // as long as a tooltip waits
+        CHECK(p.page.shows("Remove"));
+        p.page.click("##remove", static_cast<int>(row));
+        songs.erase(songs.begin() + static_cast<std::ptrdiff_t>(row));
+        CHECK(p.ui.audio == songs);
+        p.page.move(ImVec2(2.0f, 2.0f));
+        p.page.frames(3);
+    }
+}
+
 TEST_CASE("Closing with unsaved changes asks, Don't save on its own at the left", "[ui][dialogs][studio][adr3453]") {
     Project p;
     st::openNewProjectSheet(p.ui);

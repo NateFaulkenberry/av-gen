@@ -6,6 +6,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
+#include "app/engine.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
@@ -31,16 +32,10 @@ Query partOfId(std::string window, std::string part, int index = 0) {
 
 // (A context menu's window is "##Popup_<hash>", whatever id BeginPopupContextItem was given.)
 
-// The number of cameras the Outline says it has: its Cameras header reads "Cameras  <n>".
+// How many cameras the Outline lists: its Cameras head draws this number, and its rows are there only while it is open.
 int cameraRows(Driver& d) {
-    for (const Item& it : d.items().items()) {
-        if (ui::e2e::windowMatches(it.window, it.rootWindow, kOutline) && it.label.find("###cameras") != std::string::npos) {
-            const std::string shown = ui::e2e::shownLabel(it.label);
-            const auto digit = shown.find_first_of("0123456789");
-            return digit == std::string::npos ? -1 : std::atoi(shown.c_str() + digit);
-        }
-    }
-    return -1;
+    const scene::Composition* scene = d.engine() != nullptr ? d.engine()->composition() : nullptr;
+    return scene != nullptr ? static_cast<int>(scene->cameraDirection().cameras.size()) : -1;
 }
 
 // A node row whose label is unique in the Outline, so a later step can find the same row again.

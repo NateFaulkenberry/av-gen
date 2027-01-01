@@ -2306,6 +2306,7 @@ void CreateWorkspace::drawComposer() {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     const float textH = composerTextHeight();
+    composerShownH_ = textH;
     const std::vector<Pill> pills = attachmentPills(width - kFieldPad * 2.0f - kFieldGap);
     const float pillsH = pills.empty() ? 0.0f : pills.back().at.y + kPillHeight + kFieldGap;
     const ImRect field(at, ImVec2(at.x + width, at.y + kFieldPad * 2.0f + pillsH + textH));

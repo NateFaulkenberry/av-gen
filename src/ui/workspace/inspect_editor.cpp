@@ -307,7 +307,7 @@ void InspectEditor::drawHistory() {
             dl->AddLine(at, ImVec2(at.x + width, at.y), p.line);
         }
         ImGui::BeginDisabled(!gate.allowed && !row.current);
-        if (ImGui::InvisibleButton("##row", ImVec2(width, m.listRow), ImGuiButtonFlags_EnableNav) && gate.allowed && host.jumpTo) {
+        if (ImGui::InvisibleButton((row.label + "###row").c_str(), ImVec2(width, m.listRow), ImGuiButtonFlags_EnableNav) && gate.allowed && host.jumpTo) {
             host.jumpTo(row.depth);
             historyRevision_ = ~std::uint64_t{0};
         }

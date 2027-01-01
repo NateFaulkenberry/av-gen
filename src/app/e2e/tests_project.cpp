@@ -584,7 +584,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                        return std::nullopt;
                    })
             .click("make bass.wav the main track", exactly(kNewProject, "bass.wav"))
-            .click("Remove snare.wav", withIndex(exactly(kNewProject, "Remove"), 3))
+            .click("Remove snare.wav (its X)", withIndex(byId(kNewProject, "##remove"), 3))
             .frames("it goes", 3)
             .check("snare is gone, the others stay",
                    [](Driver& d) -> std::optional<std::string> {

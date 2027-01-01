@@ -365,6 +365,29 @@ TEST_CASE("Render page: a take goes to the file the person chose outside the pro
     CHECK(p.rendered[0] == p.desktop / "night one.mov");
 }
 
+TEST_CASE("Render page: a take chosen on another page is in sight, wherever this one was scrolled", "[ui][render][render-page][take]") {
+    Page p;
+    ImGui::GetIO().DisplaySize = ImVec2(900.0f, 420.0f);
+    p.frames(3);
+    const fs::path take = p.root / "film" / "takes" / "night one";
+    fs::create_directories(take);
+    std::ofstream(take / "take.json") << json{{"format", "avgen-take"}, {"version", 1}, {"state", "complete"}, {"name", "night one"},
+                                              {"startHostNs", 1'000'000'000ull}, {"endHostNs", 6'000'000'000ull},
+                                              {"setup", {{"startAt", 3.0}}}}.dump();
+    std::ofstream(take / "events.log") << "";
+    const ui::e2e::Query what{.window = "###render.body", .label = "##what", .exact = true, .fullLabel = true};
+    REQUIRE(ui::e2e::ItemRegistry::get().find(what) != nullptr);
+    ImGui::GetIO().AddMousePosEvent(300.0f, 300.0f);
+    for (int i = 0; i < 20; ++i) {
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -5.0f);
+        p.frame();
+    }
+    REQUIRE(ui::e2e::ItemRegistry::get().find(what) == nullptr); // scrolled away
+    p.page->useTake("night one");
+    p.frames(3);
+    CHECK(ui::e2e::ItemRegistry::get().find(what) != nullptr);
+}
+
 TEST_CASE("Render page: only a path the person picked or typed there opens its folder", "[ui][render][render-folder][real-input]") {
     Page p;
     p.page->form().output = RenderOutputKind::Video;

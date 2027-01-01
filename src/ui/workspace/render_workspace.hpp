@@ -154,6 +154,7 @@ private:
     studio::StudioStore* store_;
     ProjectFields fields_; // codec, quality, supersample and AOVs: one project patch, one history entry each
     RenderForm form_;
+    bool toTop_ = false; // a take was chosen from another page: show the page from its start
     RenderQueue queue_;
     HybridInfo hybrid_;
     bool hybridAsked_ = false;
