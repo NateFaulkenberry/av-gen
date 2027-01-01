@@ -48,6 +48,9 @@ projection that starts it, and a recording asked for under the logo. A transport
 input and MIDI are heard all along, by the scene underneath; a take that starts then holds the keys, the pedal and the
 knobs as they stand.
 
+A take keeps its 3 s warm-up (ADR-3336), so one asked for under the logo plays back from 3 s after the scene began to
+come, and its playback does not show the fade.
+
 **Syphon, NDI and a project's own outputs** get the same picture mixed on the main thread (`rendering::OpeningMix`). When
 that thread is held up, the logo there stands still until it goes on. Sending them from the logo's thread would need two
 writers to one sender and a hand-over in the middle of the fade; not done.
