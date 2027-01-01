@@ -209,7 +209,9 @@ STRINGS="$SCRATCH/strings.txt"
 for program in "$APP/Contents/MacOS/"*; do
     # The Dawn prebuilt's CI paths are Google's, and on a hosted runner they begin with our own $HOME.
     # "/Users/" with nothing after it is text the export looks for (src/app/project_export.cpp); a path has a name after it.
-    strings -a "$program" | sed -e 's|/Users/runner/work/dawn/|<dawn>/|g' -e '/^\/Users\/$/d' > "$STRINGS"
+    # "/Users/Shared/Adobe" is Adobe's folder on every Mac (src/ai/art_sandbox.cpp): that exact line, nothing under it.
+    strings -a "$program" | sed -e 's|/Users/runner/work/dawn/|<dawn>/|g' -e '/^\/Users\/$/d' \
+        -e '/^\/Users\/Shared\/Adobe$/d' > "$STRINGS"
     for needle in "$ROOT" "$(dirname "$ROOT")" "$HOME" ${CPM_SOURCE_CACHE:+"$CPM_SOURCE_CACHE"} /Users/; do
         if grep -F -- "$needle" "$STRINGS" | head -5 | grep .; then
             die "$(basename "$program") contains '$needle'"
