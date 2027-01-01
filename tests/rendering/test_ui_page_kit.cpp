@@ -175,6 +175,41 @@ TEST_CASE("Page parts: a mark and the words beside it share one middle line", "[
     }
 }
 
+// The owner chose the drawings' text (body 13 px, numbers 12 px, titles 16 px). A drawing counts the em and ImGui the whole
+// height of a face, so the letters themselves are measured: a capital is 0.727 em high in Inter and 0.73 in JetBrains Mono.
+TEST_CASE("Page parts: letters are as large as in the approved drawings", "[ui][kit][page]") {
+    Page page;
+    float body = 0.0f;
+    float strong = 0.0f;
+    float mono = 0.0f;
+    float title = 0.0f;
+    float caption = 0.0f;
+    const auto capital = [](ImFont* font, float size) {
+        ImGui::PushFont(font, size);
+        ImFontBaked* baked = ImGui::GetFontBaked();
+        const ImFontGlyph* g = baked->FindGlyph('H');
+        const float high = g == nullptr ? 0.0f : (g->Y1 - g->Y0) * ImGui::GetFontSize() / baked->Size;
+        ImGui::PopFont();
+        return high;
+    };
+    page.body = [&] {
+        const kit::Metrics& m = kit::metrics();
+        body = capital(kit::uiFont(), 0.0f); // what every control and line of text takes without asking
+        strong = capital(kit::strongFont(), m.fontHeading);
+        mono = capital(kit::monoFont(), m.fontMono);
+        title = capital(kit::strongFont(), m.fontTitle);
+        caption = capital(kit::uiFont(), m.fontCaption);
+    };
+    page.frames(2);
+    // A whole pixel more or less: the face is drawn at whole sizes.
+    CHECK_THAT(body, WithinAbs(0.727 * 13.0, 1.0));
+    CHECK_THAT(strong, WithinAbs(0.727 * 13.0, 1.0));
+    CHECK_THAT(mono, WithinAbs(0.73 * 12.0, 1.0));
+    CHECK_THAT(title, WithinAbs(0.727 * 16.0, 1.0));
+    CHECK_THAT(caption, WithinAbs(0.727 * 12.0, 1.0));
+    CHECK(body > 8.9f); // it was 7.8
+}
+
 TEST_CASE("Page parts: an icon's strokes are in the middle of its button", "[ui][kit][page]") {
     // Icons whose drawing has its middle in the middle of the square it was made in.
     const char* const glyphs[] = {kit::icon::kClose, kit::icon::kPerform, kit::icon::kInfo, kit::icon::kGpu, kit::icon::kStop, kit::icon::kDot};
