@@ -476,6 +476,18 @@ TEST_CASE("Pop-ups: Return does the main button, Escape and the close mark cance
     }
 }
 
+TEST_CASE("Pop-ups: Return and a click do not press a main button that can't be used yet", "[ui][kit][dialog][real-input]") {
+    using R = kit::ButtonRole;
+    Asked a({{"Cancel", R::Cancel}, {"Create", R::Primary, avgen::ui::session::Gate{avgen::ui::session::GateState::Disabled, "Name the project first", ""}}});
+    a.page.key(ImGuiKey_Enter);
+    CHECK(a.pressed == -1);
+    a.page.click(ImVec2(a.window.max.x - 40.0f, a.window.max.y - 30.0f));
+    CHECK(a.pressed == -1);
+    a.buttons[1].gate = avgen::ui::session::Gate::ok();
+    a.page.key(ImGuiKey_Enter);
+    CHECK(a.pressed == 1);
+}
+
 TEST_CASE("Pop-ups: Return never presses a button that can't be undone", "[ui][kit][dialog][real-input]") {
     using R = kit::ButtonRole;
     Asked a({{"Cancel", R::Cancel}, {"Delete", R::Destructive}});
