@@ -407,16 +407,26 @@ TEST_CASE("A render is called what the person asked for, while it waits, runs an
 TEST_CASE("A finished file says what it is", "[ui][render][outputs]") {
     ResultCard c;
     CHECK(fileKindLabel(c) == "Still");
+    c.title = "opening-still";
+    c.image = "/p/renders/opening-still.png";
+    CHECK(fileName(c) == "opening-still.png");
+    c.image = "/p/thumbs/2f.png"; // a small copy of it
+    CHECK(fileName(c) == "opening-still");
+    c.image.clear();
+    c.title = "film";
     c.kind = ResultKind::Clip;
     c.video = "/p/renders/film.mp4";
     c.frames = 13320;
     CHECK(fileKindLabel(c) == "Video, 13,320 frames");
+    CHECK(fileName(c) == "film.mp4");
     c.video.clear();
     CHECK(fileKindLabel(c) == "13,320 frames"); // EXR: none of them can be shown
     c.sequence = true;
     c.image = "/p/renders/chorus/frame_000000.png";
     c.frames = 480;
     CHECK(fileKindLabel(c) == "480 PNG frames");
+    c.title = "chorus";
+    CHECK(fileName(c) == "chorus");
     CHECK(madeLabel(c).empty());
     c.at = "2026-12-30T12:14:00Z";
     CHECK(madeLabel(c).starts_with("30 Dec, ")); // the hour is this machine's

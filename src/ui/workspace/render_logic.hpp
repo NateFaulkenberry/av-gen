@@ -182,6 +182,8 @@ enum class OutputStanding : std::uint8_t { Current, Older, Unknown };
 [[nodiscard]] bool canReview(const ResultCard& card);
 // What a file is: "Video, 13,320 frames", "480 PNG frames", "Still".
 [[nodiscard]] std::string fileKindLabel(const ResultCard& card);
+// Its name in its folder; the folder's own for a folder of frames.
+[[nodiscard]] std::string fileName(const ResultCard& card);
 // When it was made, on this machine's clock: "30 Dec, 21:14"; "" when that was not recorded.
 [[nodiscard]] std::string madeLabel(const ResultCard& card);
 

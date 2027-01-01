@@ -42,6 +42,7 @@ struct RenderPage {
         REQUIRE(made.has_value());
         session = std::move(*made);
         client = std::make_unique<ui::session::SessionClient>(*session);
+        store.availability = ui::session::AvailabilityCache(*session); // as Studio does
         render = std::make_unique<ui::workspace::RenderWorkspace>(*client, store);
         render->host.facts = [] {
             ui::workspace::ProjectRenderFacts f;

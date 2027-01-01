@@ -929,10 +929,11 @@ void RenderWorkspace::drawQueue(const std::vector<JobRow>& jobs) {
     const auto unfinished = static_cast<std::size_t>(std::count_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return !r.ended; }));
     const std::size_t waiting = unfinished - rendering + queue_.entries().size();
     if (kit::beginCard({.id = "Queue", .title = "Queue", .state = {.text = queueLabel(rendering, waiting), .dot = rendering > 0 ? 1 : -1}})) {
+        bool first = true;
         if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr; view != nullptr && view->enabled) {
             drawRenderFramePreview(*view);
+            first = !view->live; // a line under what it says of the frame
         }
-        bool first = true;
         for (const JobRow& r : jobs) {
             if (r.ended) {
                 continue;
@@ -1056,8 +1057,9 @@ void RenderWorkspace::drawFile(const ResultCard& card, bool first) {
         {.id = "Review in Create", .glyph = kit::icon::kImage, .tooltip = "Review in Create", .gate = review},
         {.id = "Copy path", .glyph = kit::icon::kCopy, .tooltip = "Copy path"},
     }};
+    const std::string name = fileName(card);
     const int pressed = kit::tallRow(card.job.c_str(),
-                                     {.name = card.title, .under = kind, .third = made, .thirdEnd = flag,
+                                     {.name = name, .under = kind, .third = made, .thirdEnd = flag,
                                       .thirdEndTone = card.present ? kit::Tone::Warning : kit::Tone::Bad, .picture = &shown, .first = first,
                                       .tooltip = tip.c_str()},
                                      marks);

@@ -28,14 +28,14 @@ TEST_CASE("Home: a press on a project's card opens that project", "[ui][studio][
 TEST_CASE("Home: a project that is not there is found again, or taken off the page", "[ui][studio][home][real-input][adr3453]") {
     Studio s({1440.0f, 900.0f}, WorkspaceId::Home);
     (void)s.recent("Old Sketch", 1'700'000'000, false);
-    (void)s.recent("Lost", 1'700'000'100, false);
+    (void)s.recentPackage("Lost", 1'700'000'100, false);
     const fs::path here = s.rig.projects / "Moved" / "Old Sketch.json";
     fs::create_directories(here.parent_path());
     std::ofstream(here) << "{}";
     std::vector<std::pair<fs::path, fs::path>> moved;
     s.host.pickProjectFile = [&](std::function<void(std::string)> done) { done(here.string()); };
     s.page.frames(4);
-    CHECK(s.page.shows("Not found in ~/Shows/Lost"));
+    CHECK(s.page.shows("Not found in ~/Shows"));
     CHECK(s.page.find("##recent") == nullptr); // nothing here opens
     s.page.click("Remove", 0);
     REQUIRE(s.rig.recent.entries().size() == 1);

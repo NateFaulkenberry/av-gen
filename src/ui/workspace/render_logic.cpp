@@ -446,6 +446,11 @@ std::string fileKindLabel(const ResultCard& card) {
     return fmt::format("{} {}frame{}", frames, card.image.empty() ? "" : "PNG ", card.frames == 1 ? "" : "s");
 }
 
+std::string fileName(const ResultCard& card) {
+    const std::filesystem::path file = card.sequence ? std::filesystem::path() : std::filesystem::path(revealFile(card));
+    return file.stem() == card.title ? file.filename().string() : card.title; // frames have their folder's name
+}
+
 std::string madeLabel(const ResultCard& card) {
     const auto at = parseIsoTime(card.at);
     if (!at) {

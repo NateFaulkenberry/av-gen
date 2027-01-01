@@ -7,6 +7,7 @@
 #include "rendering/ui_page.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
+#include "ui/kit/sized_columns.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/render_workspace.hpp"
@@ -65,11 +66,15 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
         bool bad = false;
         bool light = false;
         bool open = false;
+        float drag = 0.0f; // the first divider by this, the second by as much the other way
+        bool held = false;
     };
     for (const Shot& shot : {Shot{"01-large-screen", {2560.0f, 1392.0f}}, Shot{"02-laptop", {1440.0f, 852.0f}},
                              Shot{"03-nothing-rendering", {1440.0f, 852.0f}, false}, Shot{"04-cannot-save-there", {1440.0f, 852.0f}, false, true},
                              Shot{"05-narrow", {620.0f, 1500.0f}}, Shot{"06-light", {1440.0f, 852.0f}, true, false, true},
-                             Shot{"07-everything-open-laptop", {1440.0f, 1132.0f}, true, false, false, true}}) {
+                             Shot{"07-everything-open-laptop", {1440.0f, 1132.0f}, true, false, false, true},
+                             Shot{"08-dividers-moved-laptop", {1440.0f, 852.0f}, true, false, false, false, -50.0f},
+                             Shot{"09-divider-held-large-screen", {2560.0f, 1392.0f}, true, false, false, false, 180.0f, true}}) {
         CAPTURE(shot.file);
         app::Engine engine{app::EngineMode::Offline};
         api::LocalHost host{engine};
@@ -78,6 +83,8 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
         us::SessionClient client{**session};
         ui::studio::StudioStore store;
         store.workspace.current = ui::shell::WorkspaceId::Render;
+        store.availability = us::AvailabilityCache(**session); // as Studio does
+        ui::kit::columnSizes().clear();
         testui::Page page(shot.size);
         std::unique_ptr<ui::kit::ImageCache> images;
         if (kOut != nullptr) {
@@ -134,9 +141,9 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
             render.form().output = ui::workspace::RenderOutputKind::Video;
             render.form().renderer = ui::workspace::RendererChoice::Hybrid;
         }
-        render.showOutputs({{"outputs", {file("f1", art("night-harbour-final"), "2026-12-30T20:14:00Z", "capture", true),
-                                         file("f2", art("opening-still"), "2026-12-30T17:02:00Z", "capture", true),
-                                         file("f3", art("chorus-frames"), "2026-12-29T21:40:00Z", "sequence", false, true, 480),
+        render.showOutputs({{"outputs", {file("ended", (fs::path(art("night-harbour-final")).replace_extension(".mp4")).string(), "2026-12-31T02:14:00Z", "sequence", true),
+                                         file("f2", art("opening-still"), "2026-12-30T23:02:00Z", "capture", true),
+                                         file("f3", art("chorus-frames/frame_000000"), "2026-12-30T03:40:00Z", "sequence", false, true, 480),
                                          file("f4", "/nonexistent/first-draft.mp4", "2026-12-28T10:00:00Z", "sequence", false, false)}}});
         if (shot.bad) {
             store.session.project.folder = "/nonexistent/Night Harbour";
@@ -164,13 +171,27 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
             page.click("Saved with the project");
             page.click("While it renders");
         }
-        page.move(ImVec2(-10.0f, -10.0f));
+        for (int i = 1; shot.drag != 0.0f && i <= 2; ++i) {
+            const ui::e2e::Item* divider = page.find("##divider" + std::to_string(i));
+            REQUIRE(divider != nullptr);
+            const ImVec2 from = divider->centre();
+            page.move(from);
+            page.mouse(true);
+            page.move(ImVec2(from.x + (i == 1 ? shot.drag : -shot.drag), from.y));
+            if (i == 1 || !shot.held) {
+                page.mouse(false);
+            }
+        }
+        if (!shot.held) {
+            page.move(ImVec2(-10.0f, -10.0f));
+        }
         for (int i = 0; images && i < 20; ++i) {
             images->waitIdle(std::chrono::seconds(10));
             page.frame();
         }
         CHECK(page.cut() == "");
-        CHECK(page.find("Render") != nullptr);
+        CHECK(page.find("Render", 0, true, true) != nullptr); // the button
+        CHECK((page.find("##stop") != nullptr) == shot.running);
         if (kOut != nullptr) {
             page.look.save(fs::path(kOut) / "158-render-page" / "01-first-pass" / (std::string(shot.file) + ".png"));
         }
