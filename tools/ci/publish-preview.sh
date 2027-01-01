@@ -71,7 +71,7 @@ Needs macOS 26 or newer on an Apple silicon Mac. The app is signed with a Develo
 
 Install: $how
 
-Song analysis uses the Beat This! model for beats and bar lines (CPJKU, MIT licence, included) and, on macOS 27 or newer,
+Song analysis uses the Beat This! model for beats and bar lines (CPJKU, MIT license, included) and, on macOS 27 or newer,
 Apple's music analysis for sections and key. On macOS 26 AV Gen's own analysis gives the sections and key.
 
 You may use AV Gen for any creative work, paid or not. You may not give or sell copies of it to others: see LICENSE in the
