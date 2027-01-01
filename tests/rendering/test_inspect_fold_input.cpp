@@ -1,7 +1,7 @@
 // Inspect, now that Edit is folded into it (ADR-2940, ADR-2941): the editing half, the Problems tab, the gizmo's
 // buttons and the Layers panel, driven by REAL ImGui mouse events (one event per frame) through the real
 // `InspectWorkspace` and `InspectEditor`, a real operator session and a real engine. Nothing here calls the editor's
-// methods: if Inspect does not draw "Add Light...", a draggable row, "Check Project" or a Layers checkbox, or a click on
+// methods: if Inspect does not draw "Add Light...", a draggable row, "Check project" or a Layers checkbox, or a click on
 // one does not reach the project, this fails. On main (before the fold) none of it compiled: Inspect had no editor.
 //
 // Headless ImGui (docking on, no window, no GPU); the items are found by the label the widget was drawn with, through the
@@ -12,6 +12,7 @@
 #include "api/view_host.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "rendering/ui_page.hpp"
 #include "ui/draft/draft_controls.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/inspect/inspect_workspace.hpp"
@@ -311,7 +312,7 @@ TEST_CASE("Inspect: Add Light... adds a light, and a drag on its row is one hist
     CHECK(rig.edits.history().undoSize() == beforeDrag + 1);
 }
 
-TEST_CASE("Inspect: Check Project in the Problems tab runs Validate", "[ui][inspect][fold][adr2940]") {
+TEST_CASE("Inspect: Check project in the Problems tab runs Validate", "[ui][inspect][fold][adr2940]") {
     Rig rig;
     Screen screen(rig);
     REQUIRE(screen.fontsOk);
@@ -319,7 +320,7 @@ TEST_CASE("Inspect: Check Project in the Problems tab runs Validate", "[ui][insp
     rig.inspect->showBottom(ui::inspect::InspectWorkspace::Bottom::Problems);
     screen.frames(3);
     CHECK_FALSE(rig.editor->problems().validated());
-    REQUIRE(screen.clickItem("###inspect.problems", "Check Project"));
+    REQUIRE(screen.clickItem("###inspect.problems", "Check project"));
     CHECK(screen.until([&] { return rig.editor->problems().validated(); }));
 }
 
@@ -358,4 +359,70 @@ TEST_CASE("Inspect: a Layers checkbox hides the clouds, Show all brings them bac
 
     REQUIRE(screen.clickItem("###inspect.layers", "Show all"));
     CHECK(screen.until([&] { return rig.view.hidden.empty() && rig.draft->model().report().hidden.empty(); }));
+}
+
+TEST_CASE("Inspect, as pictures", "[.inspect-look]") {
+    const char* out = std::getenv("AVGEN_LOOK_DIR");
+    REQUIRE(out != nullptr);
+    const bool light = std::getenv("AVGEN_LOOK_LIGHT") != nullptr;
+    using Bottom = ui::inspect::InspectWorkspace::Bottom;
+    struct Shot {
+        const char* file;
+        Bottom bottom;
+        ImVec2 size;
+    };
+    for (const Shot& shot : {Shot{"inspect-assets", Bottom::Assets, {1440.0f, 860.0f}}, Shot{"inspect-stems", Bottom::Stems, {1440.0f, 860.0f}},
+                             Shot{"inspect-problems", Bottom::Problems, {1440.0f, 860.0f}}, Shot{"inspect-history", Bottom::History, {1440.0f, 860.0f}},
+                             Shot{"inspect-small", Bottom::Assets, {1280.0f, 760.0f}}}) {
+        INFO(shot.file);
+        Rig rig;
+        REQUIRE(rig.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/city/night-shift.json").has_value());
+        bool clean = false;
+        rig.inspect->host.cleanView = [&clean] { return &clean; };
+        rig.inspect->host.view = [] { return scene::ViewportView{scene::ViewportCamera::Editor, scene::kNoCamera}; };
+        rig.inspect->host.rigs = [&rig] {
+            const scene::Composition* c = rig.engine.composition();
+            return c != nullptr ? c->cameraDirection().cameras : std::vector<scene::CameraRig>{};
+        };
+        rig.inspect->host.transportHooks.transport = [] {
+            ui::edit::TransportFacts t;
+            t.position = 83.4;
+            t.duration = 211.0;
+            t.volume = 0.8f;
+            return t;
+        };
+        testui::Page page(shot.size);
+        page.look.open(light);
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        bool first = true;
+        page.body = [&] {
+            rig.service();
+            const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
+            rig.inspect->draw(dock, first);
+            first = false;
+        };
+        page.frames(30);
+        (void)rig.store.setWorkspace(ui::shell::WorkspaceId::Inspect);
+        page.frames(60);
+        if (shot.bottom == Bottom::History) {
+            for (const char* kind : {"Point", "Spot"}) {
+                page.click("Add Light...");
+                page.click(kind);
+                page.frames(20);
+            }
+        }
+        rig.inspect->showBottom(shot.bottom);
+        page.frames(20);
+        if (shot.bottom == Bottom::Problems) {
+            page.click("###check");
+            page.frames(60);
+        }
+        if (const e2e::Item* row = page.find("##row", 1); row != nullptr) {
+            page.click(row->centre());
+            page.frames(40);
+        }
+        page.click("###lights");
+        page.frames(4);
+        page.look.save(fs::path(out) / (std::string(shot.file) + (light ? "-light.png" : ".png")));
+    }
 }

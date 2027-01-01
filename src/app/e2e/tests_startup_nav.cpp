@@ -62,7 +62,7 @@ void addStartupTests(std::vector<TestDef>& out) {
                       .home()
                       .screen("Home")
                       .component("Home, menu bar, project bar")
-                      .expect("Home is shown with New Project, Open and Continue Without a Project; the menu bar has File, "
+                      .expect("Home is shown with New project, Open and Work without a project; the menu bar has File, "
                               "Edit, View and Help; nothing is open over it")
                       .tag("smoke")
                       .waitFor("Home is shown", [](Driver& d) { return d.workspace() == "home" && d.windowOpen(kHome); },
@@ -86,7 +86,7 @@ void addStartupTests(std::vector<TestDef>& out) {
                              })
                       .check("Home's actions",
                              [](Driver& d) -> std::optional<std::string> {
-                                 for (const char* b : {"New Project...", "Open...", "Continue Without a Project"}) {
+                                 for (const char* b : {"New project...", "Open...", "Work without a project"}) {
                                      const Item* it = d.find(exactly(kHome, b));
                                      if (it == nullptr) {
                                          return fmt::format("Home has no \"{}\" (there: {})", b, d.items().near(kHome));
@@ -121,9 +121,9 @@ void addStartupTests(std::vector<TestDef>& out) {
                       .component("Home buttons")
                       .expect("hovering each of Home's buttons hovers it, and the frame rate stays above 20 fps")
                       .tag("smoke")
-                      .hover("hover New Project", exactly(kHome, "New Project..."))
+                      .hover("hover New project", exactly(kHome, "New project..."))
                       .hover("hover Open", exactly(kHome, "Open..."))
-                      .hover("hover Continue Without", exactly(kHome, "Continue Without a Project"))
+                      .hover("hover Work without", exactly(kHome, "Work without a project"))
                       .check("frame rate",
                              [](Driver& d) -> std::optional<std::string> {
                                  const float fps = ImGui::GetIO().Framerate;
@@ -144,12 +144,12 @@ void addStartupTests(std::vector<TestDef>& out) {
                       .check("log", noErrorsLogged)
                       .take());
 
-    out.push_back(T("startup.help-tooltip", "startup", "Continue Without a Project explains itself on hover")
+    out.push_back(T("startup.help-tooltip", "startup", "Work without a project explains itself on hover")
                       .home()
                       .screen("Home")
-                      .component("Continue Without a Project")
+                      .component("Work without a project")
                       .expect("a tooltip appears after the hover delay, inside the window")
-                      .hover("hover", exactly(kHome, "Continue Without a Project"))
+                      .hover("hover", exactly(kHome, "Work without a project"))
                       .waitFor("a tooltip",
                                [](Driver& d) {
                                    ImGuiContext* g = ImGui::GetCurrentContext();

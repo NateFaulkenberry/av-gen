@@ -1,10 +1,8 @@
 #pragma once
 
-// Overview's data (ADR-2275; plan section 3, A1 section 4.5): what the project is, its state, what needs attention and
-// the next actions. Reads only: the application state, project.get_state (cached once per revision by the
-// controller) and nothing else. ImGui-free.
-//
-// Latest results need API level 3 (output.list); until then the section says so rather than showing anything made up.
+// Overview's data (ADR-2275, ADR-3453): what the project is, its state, what needs attention and the next actions. Reads
+// only: the application state, project.get_state (cached once per revision by the controller) and the newest results the
+// host already has. ImGui-free.
 
 #include "ui/studio/app_state.hpp"
 
@@ -17,7 +15,7 @@
 namespace avgen::ui::studio {
 
 struct OverviewAction {
-    std::string id;    // "describe", "inspect", "render", "perform", "save", "check", "import"
+    std::string id;    // "describe", "save", "check", "import"
     std::string label;
     bool enabled = true;
     std::string reason; // why not, when disabled
@@ -30,9 +28,42 @@ struct OverviewFix {
     std::string detail; // the tooltip
 };
 
+// One thing that is wrong: what, where or what about it, and what puts it right.
+struct AttentionRow {
+    std::string text;  // as the engine says it, whole
+    std::string title; // "A stem is missing"
+    std::string under; // the path, or the rest of it
+    OverviewFix fix;
+};
+
+// What the project holds, one row each.
+struct OverviewFact {
+    std::string label; // "Scene", "Music", "Reactions", "Lights", "Timeline"
+    std::string value; // "48 objects", "None"
+    bool none = false;
+};
+
+// One of the project's newest results: a picture, and what it is.
+struct OverviewResult {
+    std::string job;     // the engine's id for it
+    std::string name;
+    std::string what;    // "Video, yesterday 21:14"
+    std::string tooltip; // its file
+    std::filesystem::path picture; // the file to show, empty: none can be
+    std::string version;           // anything that changes when the picture does
+};
+struct OverviewResults {
+    bool known = false; // false: they are still being looked for
+    std::string error;
+    std::size_t count = 0;
+    std::vector<OverviewResult> latest; // newest first, no more than kLatestResults
+};
+inline constexpr std::size_t kLatestResults = 5;
+
 // One file the project uses from outside its folder.
 struct ElsewhereRow {
-    std::string text;       // the path
+    std::string text;       // the file's name, or "and N more"
+    std::string folder;     // where it is
     std::string path;       // what Import sends; empty for the "and N more" line
     bool importable = false;
 };
@@ -53,19 +84,20 @@ struct ApprovedRow {
 };
 
 struct OverviewModel {
-    std::string title;           // the project's name
-    std::string location;        // its file, ~ for home
-    std::string saveState;       // "Saved" | "Unsaved changes" | "Saving..." | "Moved" | "Read-only"
-    std::vector<std::string> facts;     // "154 nodes", "67 routes", "No music yet", ...
-    std::vector<std::string> attention; // the degraded issues, then the project's own warnings
-    std::vector<OverviewFix> attentionFix; // one per attention line
+    std::string title;    // the project's name
+    std::string location; // the folder it is in, ~ for home
+    std::string state;    // "unsaved changes", "saving...", "moved", "read-only"; empty when it is saved
+    bool fresh = false;   // nothing in it yet
+    bool saved = false;   // it has nothing to save
+    std::vector<OverviewFact> facts;     // empty while the project is read
+    std::vector<AttentionRow> attention; // what the asset report and the open said, then the project's own warnings
     // Files the project uses from outside its folder (owner, 2026-12-14), each with Import. Never a warning. Files under
     // the project folder are inside the project, whichever sub-folder holds them.
     std::vector<ElsewhereRow> elsewhere;
+    std::size_t outside = 0; // how many there are, listed or not
     // The creative direction: always five rows in this order, empty until the project's state is read.
     std::vector<DirectionRow> direction;
     std::vector<ApprovedRow> approved; // ADR-3371: in the order approved; empty: Overview shows no such section
-    std::string resultsNote;     // what Latest results shows in this build
     std::vector<OverviewAction> next;
 };
 

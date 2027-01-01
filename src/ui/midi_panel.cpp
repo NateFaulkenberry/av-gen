@@ -13,13 +13,22 @@
 #include "ui/ui_logic.hpp"
 
 #include <fmt/format.h>
+#include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h> // where a row of a table starts
 
 #include <algorithm>
 #include <cctype>
+#include <array>
 #include <cmath>
+#include <span>
 #include <unordered_map>
 
 namespace avgen::ui {
@@ -83,7 +92,7 @@ std::string channelLabel(int channel) {
 std::string destinationLabel(const control::BindingTarget& t) {
     std::string out;
     if (t.action != control::MidiAction::None) { // ADR-1705
-        return std::string("action: ") + control::midiActionLabel(t.action);
+        return control::midiActionLabel(t.action);
     }
     if (!t.signal.empty()) {
         out = "control." + t.signal;
@@ -97,35 +106,61 @@ std::string destinationLabel(const control::BindingTarget& t) {
             out += fmt::format("[{}]", t.component);
         }
     }
-    return out.empty() ? std::string("(no destination)") : out;
+    return out.empty() ? std::string("Nothing") : out;
 }
 
 std::string behaviourLabel(const MidiBinding& b) {
     std::string out;
     if (b.target.action != control::MidiAction::None) {
-        return "press"; // ADR-1705: a rising edge fires it
+        return "Press"; // ADR-1705: a rising edge fires it
     }
-    const auto range = fmt::format("{:.3g}..{:.3g}", static_cast<double>(b.target.min), static_cast<double>(b.target.max));
+    const auto range = fmt::format("{:.3g} to {:.3g}", static_cast<double>(b.target.min), static_cast<double>(b.target.max));
     switch (b.kind) {
     case MidiBindKind::Note:
-        out = b.toggle ? "toggle " + range : (b.velocity ? "gate, velocity " : "gate ") + range;
+        out = range + (b.toggle ? ", each press flips it" : ", while held");
+        if (b.velocity && !b.toggle) out += ", by how hard";
         break;
     case MidiBindKind::NoteEvent:
-        out = b.velocity ? "trigger, velocity" : "trigger";
+        out = b.velocity ? "Trigger, by how hard" : "Trigger";
         break;
     case MidiBindKind::Program:
-        out = b.number >= 0 ? "trigger" : range;
+        out = b.number >= 0 ? "Trigger" : range;
         break;
     default:
         out = range;
-        if (b.encoder != control::MidiEncoder::Absolute) out += ", relative";
+        if (b.encoder != control::MidiEncoder::Absolute) out += ", in steps";
         break;
     }
-    if (b.invert) out += ", inverted";
-    if (b.curve != control::MidiCurve::Linear) out += std::string(", ") + control::midiCurveName(b.curve);
+    if (b.invert) out += ", turned round";
+    if (b.curve != control::MidiCurve::Linear) out += ", curved";
     if (b.smoothMs > 0.0f) out += fmt::format(", smooth {:.0f} ms", static_cast<double>(b.smoothMs));
-    if (b.pickup) out += ", pickup";
+    if (b.pickup) out += ", picks up";
     return out;
+}
+
+// Where a mapping is kept, in the words of the switch that sets it.
+const char* keptIn(MidiScope scope) {
+    switch (scope) {
+    case MidiScope::Default: return "As shipped";
+    case MidiScope::Rig: return "Rig";
+    case MidiScope::Project: return "Project";
+    default: return "Scene";
+    }
+}
+
+const char* typeWord(MidiBindKind kind) {
+    switch (kind) {
+    case MidiBindKind::ControlChange: return "Control";
+    case MidiBindKind::Note:
+    case MidiBindKind::NoteEvent: return "Note";
+    case MidiBindKind::PitchBend: return "Bend";
+    case MidiBindKind::ChannelPressure: return "Pressure";
+    case MidiBindKind::Program: return "Program";
+    case MidiBindKind::PolyPressure: return "Key pressure";
+    case MidiBindKind::Nrpn: return "NRPN";
+    case MidiBindKind::Rpn: return "RPN";
+    }
+    return "Control";
 }
 
 struct StatusText {
@@ -136,81 +171,80 @@ struct StatusText {
 StatusText statusFor(const MidiBinding& b, const control::MidiMappingStatus* s, const control::ControlMap& map) {
     const Palette& p = palette();
     if (b.invalid()) {
-        return {"invalid: " + b.invalidReason, p.error};
+        return {"Can't be read: " + b.invalidReason, p.error};
     }
     if (s == nullptr) {
-        return {"-", p.textDisabled};
+        return {"", p.textDisabled};
     }
     const auto byLabel = [&](const std::string& id) {
         const MidiBinding* other = map.findMidi(id);
-        return other != nullptr ? fmt::format("{} ({})", control::midiSourceLabel(*other), control::midiScopeName(other->scope))
+        return other != nullptr ? fmt::format("{} ({})", control::midiSourceLabel(*other), keptIn(other->scope))
                                 : id;
     };
     switch (s->state) {
-    case MidiMappingState::Disabled: return {"off", p.textDisabled};
-    case MidiMappingState::DefaultOff: return {"default switched off", p.textDisabled};
+    case MidiMappingState::Disabled: return {"Off", p.textDisabled};
+    case MidiMappingState::DefaultOff: return {"Off", p.textDisabled};
     case MidiMappingState::Overridden:
         // ADR-1705: a rig mapping is replaced (or switched off) in this scene or project, and still applies elsewhere.
-        return {b.scope == MidiScope::Rig ? "replaced here (" + byLabel(s->by) + ")" : std::string("replaced by your edit"),
+        return {b.scope == MidiScope::Rig ? "Replaced here by " + byLabel(s->by) : std::string("Replaced by yours"),
                 p.textMuted};
-    case MidiMappingState::Shadowed: return {"shadowed by " + byLabel(s->by), p.warning};
-    case MidiMappingState::OtherScene: return {"for scene " + b.scene, p.textDisabled};
-    case MidiMappingState::Invalid: return {"invalid", p.error};
+    case MidiMappingState::Shadowed: return {"Hidden by " + byLabel(s->by), p.warning};
+    case MidiMappingState::OtherScene: return {"For scene " + b.scene, p.textDisabled};
+    case MidiMappingState::Invalid: return {"Can't be read", p.error};
     case MidiMappingState::Active: break;
     }
     if (s->inactiveForScene) {
         // ADR-1705: not a warning -- the rig is for every scene, and this one does not have that destination.
-        return {"inactive for this scene", p.textDisabled};
+        return {"Not in this scene", p.textDisabled};
     }
     if (s->destinationMissing) {
-        return {"not in this scene", p.warning};
+        return {"Not in this scene", p.warning};
     }
     if (s->device == control::MidiDeviceState::Absent) {
-        return {"device not connected", p.warning};
+        return {"Device not connected", p.warning};
     }
     if (s->waitingForPickup) {
-        return {"waiting for pickup", p.accent};
+        return {"Waits to be picked up", p.accent};
     }
     if (s->device == control::MidiDeviceState::ByName) {
-        return {"active (device matched by name)", p.accent};
+        return {"On, found by its name", p.accent};
     }
-    return {"active", p.success};
+    return {"On", p.success};
 }
 
 // A dot that is lit while something arrived in the last quarter second, and fades over the next.
 void activityDot(double now, double last) {
     const float h = ImGui::GetTextLineHeight();
+    const float line = ImGui::GetFrameHeight();
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const double age = last < 0.0 ? 1e9 : now - last;
     const float glow = age < 0.25 ? 1.0f : (age < 1.0 ? static_cast<float>(1.0 - (age - 0.25) / 0.75) : 0.0f);
     const ImU32 lit = palette().success;
     const ImU32 dim = palette().border;
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + h * 0.5f, at.y + h * 0.55f), h * 0.3f,
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + h * 0.5f, at.y + line * 0.5f), h * 0.3f,
                                                 mixColour(dim, lit, glow));
-    ImGui::Dummy(ImVec2(h, h));
+    ImGui::Dummy(ImVec2(h, line));
 }
 
-// A thin bar showing a 0..1 value.
-void valueBar(float value01, float width) {
-    const float h = ImGui::GetTextLineHeight() * 0.45f;
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float y = at.y + ImGui::GetTextLineHeight() * 0.3f;
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(ImVec2(at.x, y), ImVec2(at.x + width, y + h), palette().control, 2.0f);
-    if (value01 >= 0.0f) {
-        draw->AddRectFilled(ImVec2(at.x, y), ImVec2(at.x + width * std::clamp(value01, 0.0f, 1.0f), y + h),
-                            palette().accent, 2.0f);
+void tip(const char* text) {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        tooltipUnformatted(text);
     }
-    ImGui::Dummy(ImVec2(width, ImGui::GetTextLineHeight()));
 }
 
-const char* kKindLabels[] = {"CC", "Note (gate/toggle)", "Note (trigger)", "Pitch bend", "Channel pressure",
-                             "Program change", "Poly pressure", "NRPN", "RPN"};
-const char* kCurveLabels[] = {"Linear", "Exponential (fine at the bottom)", "Logarithmic (fine at the top)",
-                              "S-curve (fine at both ends)"};
-const char* kEncoderLabels[] = {"Absolute", "Relative: two's complement", "Relative: binary offset",
-                                "Relative: sign-magnitude"};
-const char* kCombineLabels[] = {"Replace (latest wins)", "Max (largest wins)", "Add (sum)"};
+session::Gate off(std::string why) { return session::Gate{session::GateState::Disabled, std::move(why), {}}; }
+
+// The rows of a list with columns: lines between them, and nothing between the columns.
+constexpr ImGuiTableFlags kLines = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable |
+                                   ImGuiTableFlags_NoBordersInBody;
+
+const char* kKindLabels[] = {"Control (CC)", "Note, held or flipped", "Note, as a trigger", "Pitch bend", "Pressure",
+                             "Program change", "Key pressure", "NRPN", "RPN"};
+const char* kCurveLabels[] = {"Straight", "Fine at the bottom", "Fine at the top",
+                              "Fine at both ends"};
+const char* kEncoderLabels[] = {"Where it stands", "Steps: two's complement", "Steps: binary offset",
+                                "Steps: sign and size"};
+const char* kCombineLabels[] = {"The latest wins", "The largest wins", "They add up"};
 
 } // namespace
 
@@ -231,34 +265,48 @@ void MidiPanel::learnFor(app::Engine& engine, const std::string& parameterPath) 
 }
 
 void MidiPanel::draw(app::Engine& engine) {
-    helpHeader("modulation/midi-mapping");
-    drawLearnBar(engine);
-    ImGui::Separator();
-    if (ImGui::BeginTabBar("##midi-tabs")) {
-        const auto flagsFor = [&](Tab t) {
-            if (requestedTab_ == static_cast<int>(t)) {
-                return ImGuiTabItemFlags_SetSelected;
-            }
-            return ImGuiTabItemFlags_None;
-        };
-        const auto& map = engine.control().map();
-        const std::string assignments = fmt::format("Assignments ({})###assignments",
-                                                    map.midi.size() + map.midiUser.size() + map.midiRig.size());
-        if (ImGui::BeginTabItem(assignments.c_str(), nullptr, flagsFor(Tab::Assignments))) {
-            drawAssignments(engine);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Monitor", nullptr, flagsFor(Tab::Monitor))) {
-            drawMonitor(engine);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Devices", nullptr, flagsFor(Tab::Devices))) {
-            drawDevices(engine);
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // its lists are on the panel itself
+    static constexpr kit::Segment kPages[] = {{"Assignments"}, {"Monitor"}, {"Devices"}};
+    if (requestedTab_ >= 0) {
+        page_ = std::exchange(requestedTab_, -1);
     }
-    requestedTab_ = -1;
+    if (const int pressed = kit::segmented("midi-page", kPages, 3, page_); pressed >= 0) {
+        page_ = pressed;
+    }
+    const float help = kit::metrics().valueAction + 8.0f;
+    if (page_ == static_cast<int>(Tab::Assignments)) {
+        // The search takes what the two after it leave, on this line, or on one of its own.
+        const float after = 140.0f + 8.0f + kit::metrics().fieldHeight + 8.0f + ImGui::CalcTextSize("Show switched off").x + 8.0f;
+        ImGui::SameLine(0.0f, 8.0f);
+        const bool same = ImGui::GetContentRegionAvail().x - help - after > 180.0f;
+        if (!same) {
+            helpMark("modulation/midi-mapping");
+        }
+        kit::searchBox("##midi-search", "Find a control, a device or a value", search_, sizeof(search_),
+                       std::max(120.0f, ImGui::GetContentRegionAvail().x - after - (same ? help : 0.0f)));
+        ImGui::SameLine(0.0f, 8.0f);
+        const char* scopes[] = {"Kept anywhere", "As shipped", "Rig", "Project", "Scene"}; // MidiScope order, after "Kept anywhere"
+        ImGui::SetNextItemWidth(kit::comboWidth(scopes));
+        kit::combo("##midi-scope", &scopeFilter_, scopes, 5);
+        ImGui::SameLine(0.0f, 8.0f);
+        kit::check("Show switched off", &showInactive_);
+        tip("Those too that do nothing now: switched off, replaced, or for another scene");
+        if (same) {
+            helpMark("modulation/midi-mapping");
+        }
+    } else {
+        helpMark("modulation/midi-mapping");
+    }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    // On every page: what is heard on the other two can be given to something at once.
+    drawLearnBar(engine);
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    switch (page_) {
+    case static_cast<int>(Tab::Monitor): drawMonitor(engine); break;
+    case static_cast<int>(Tab::Devices): drawDevices(engine); break;
+    default: drawAssignments(engine); break;
+    }
+    ImGui::PopStyleColor();
 }
 
 // ---- Learn -----------------------------------------------------------------------------------------------------------
@@ -274,208 +322,175 @@ void MidiPanel::drawLearnBar(app::Engine& engine) {
         ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         learn.cancel();
     }
-
-    // Destination and scope, always visible: what Learn would assign to.
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Destination");
-    ImGui::SameLine();
-    const float scopeWidth = ImGui::CalcTextSize("Project").x * 3.0f + ImGui::GetFrameHeight() * 4.5f;
-    pickerForRig_ = learnScope_ == MidiScope::Rig;
-    destinationPicker("##learn-destination", engine, learnTarget_,
-                      std::clamp(ImGui::GetContentRegionAvail().x - scopeWidth - buttonWidth("Learn") - 24.0f, 160.0f, 460.0f));
-    pickerForRig_ = false;
-    ImGui::SameLine();
-    const int scope = learnScope_ == MidiScope::Project ? 1 : (learnScope_ == MidiScope::Rig ? 2 : 0);
-    if (ImGui::RadioButton("Scene", scope == 0)) {
-        learnScope_ = MidiScope::Scene;
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Saved with this project, and active only while its scene is %s.", hub.sceneKey().c_str());
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Project", scope == 1)) {
-        learnScope_ = MidiScope::Project;
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Saved with this project and active whatever scene it shows.");
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Rig", scope == 2)) {
-        learnScope_ = MidiScope::Rig;
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Your controller setup, for every scene and project. It is kept on this computer (midi-rig.json beside "
-                "the settings), never in a project. A project's or scene's own mapping wins over it.");
-    }
-    ImGui::SameLine();
-
     const bool hasTarget = !learnTarget_.signal.empty() || !learnTarget_.parameter.empty() ||
                            learnTarget_.action != control::MidiAction::None;
-    if (learn.state() == State::Idle) {
-        if (ImGui::Button("Learn")) {
-            learn.arm();
-            learnMessage_.clear();
+
+    kit::beginCard({.id = "Learn", .folds = false});
+    const float edge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    // The next part on this line when it fits, else on the next.
+    const auto beside = [&](float width) {
+        ImGui::SameLine(0.0f, 10.0f);
+        if (ImGui::GetCursorPosX() + width > edge) {
+            ImGui::NewLine();
         }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Listen for the next knob, fader, pad or note. You can also pick the destination afterwards.");
-        }
-    } else {
-        if (ImGui::Button("Cancel")) {
-            learn.cancel();
-        }
-    }
-    // Options for what is learned.
-    ImGui::Checkbox("Any device", &learnAnyDevice_);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Off: the mapping listens only to the device it was learned from, so two instruments sending the same "
-                "CC do not collide. On: every device.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Any channel", &learnAnyChannel_);
-    ImGui::SameLine();
-    ImGui::Checkbox("Notes trigger", &learnAsTrigger_);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Off: a learned note is a gate (high while held). On: a one-frame trigger, for an event channel.");
-    }
-    ImGui::SameLine();
+    };
+    const auto words = [](const char* text) { return kit::metrics().fieldHeight + 8.0f + ImGui::CalcTextSize(text).x; };
+
+    // What it would move, and where it would be kept: always in view.
+    ImGui::AlignTextToFramePadding();
+    kit::strong("Learn");
+    ImGui::SameLine(0.0f, 10.0f);
+    pickerForRig_ = learnScope_ == MidiScope::Rig;
+    destinationPicker("##learn-destination", engine, learnTarget_, 230.0f);
+    pickerForRig_ = false;
+    beside(160.0f);
     {
         // Learn only from one device, when the person says so (the filter respects their choice of input).
-        std::vector<std::string> labels{"from every device"};
+        std::vector<std::string> labels{"From any device"};
         for (std::size_t i = 0; i < devices.size(); ++i) {
-            labels.push_back("from " + slotLabel(devices, i));
+            labels.push_back(slotLabel(devices, i));
         }
-        int current = learn.filterDevice() + 1;
-        current = std::clamp(current, 0, static_cast<int>(labels.size()) - 1);
-        ImGui::SetNextItemWidth(std::min(220.0f, ImGui::GetContentRegionAvail().x));
-        if (ImGui::BeginCombo("##learn-from", labels[static_cast<std::size_t>(current)].c_str())) {
+        const int current = std::clamp(learn.filterDevice() + 1, 0, static_cast<int>(labels.size()) - 1);
+        ImGui::SetNextItemWidth(160.0f);
+        if (kit::beginCombo("##learn-from", labels[static_cast<std::size_t>(current)])) {
             for (std::size_t i = 0; i < labels.size(); ++i) {
-                if (ImGui::Selectable(labels[i].c_str(), static_cast<int>(i) == current)) {
+                if (ImGui::Selectable(fmt::format("{}##from{}", labels[i], i).c_str(), static_cast<int>(i) == current)) {
                     learn.setFilter(static_cast<int>(i) - 1, learn.filterChannel());
                 }
             }
             ImGui::EndCombo();
         }
+        tip("Which device it listens to while it learns");
+    }
+    beside(words("Any device"));
+    kit::check("Any device", &learnAnyDevice_);
+    tip("Every device may then move it. Off: only the one it was learned from.");
+    beside(words("Any channel"));
+    kit::check("Any channel", &learnAnyChannel_);
+    beside(words("Notes trigger"));
+    kit::check("Notes trigger", &learnAsTrigger_);
+    tip("A note is one short pulse. Off: it is on for as long as the key is held.");
+    static constexpr kit::Segment kScopes[] = {
+        {.label = "Scene", .tooltip = "Kept with this project, and used in this scene only"},
+        {.label = "Project", .tooltip = "Kept with this project, and used in every scene it shows"},
+        {.label = "Rig", .tooltip = "For every project, kept on this computer. What a project or a scene says itself comes first."}};
+    beside(ImGui::CalcTextSize("Keep in").x + 8.0f + 190.0f);
+    ImGui::AlignTextToFramePadding();
+    kit::muted("Keep in");
+    ImGui::SameLine(0.0f, 8.0f);
+    const int scope = learnScope_ == MidiScope::Project ? 1 : (learnScope_ == MidiScope::Rig ? 2 : 0);
+    if (const int pressed = kit::segmented("learn-scope", kScopes, 3, scope); pressed >= 0) {
+        learnScope_ = pressed == 1 ? MidiScope::Project : pressed == 2 ? MidiScope::Rig : MidiScope::Scene;
+    }
+    const bool idle = learn.state() == State::Idle;
+    const kit::ButtonLook look{.icon = idle ? kit::icon::kMidi : nullptr, .tooltip = idle ? "Listen for the next knob, fader, pad or key. What it moves can be chosen after." : nullptr};
+    kit::sameLineRight(kit::buttonSize(idle ? "Learn" : "Cancel", look).x);
+    if (kit::button(idle ? "Learn" : "Cancel", look)) {
+        if (idle) {
+            learn.arm();
+            learnMessage_.clear();
+        } else {
+            learn.cancel();
+        }
     }
 
     if (learn.state() == State::Listening) {
-        // Armed: impossible to miss.
+        // Armed: a field of its own colour over the whole row, so it can't be missed.
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetContentRegionAvail().x;
-        const float height = ImGui::GetFrameHeight() * 1.4f;
-        const float pulse = 0.55f + 0.45f * static_cast<float>(std::sin(ImGui::GetTime() * 6.0));
-        ImGui::GetWindowDrawList()->AddRectFilled(start, ImVec2(start.x + width, start.y + height),
-                                                  withAlpha(p.warning, 0.25f + 0.25f * pulse), 4.0f);
-        ImGui::GetWindowDrawList()->AddRect(start, ImVec2(start.x + width, start.y + height), p.warning, 4.0f, 0, 2.0f);
-        ImGui::SetCursorScreenPos(ImVec2(start.x + 8.0f, start.y + (height - ImGui::GetTextLineHeight()) * 0.5f));
-        ImGui::TextColored(colour(p.warning), "LISTENING");
-        ImGui::SameLine();
-        ImGui::TextUnformatted(hasTarget ? fmt::format("Move a control or play a note for {}  (Esc cancels)",
-                                                       destinationLabel(learnTarget_)).c_str()
-                                         : "Move a control or play a note  (Esc cancels)");
-        ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + height + ImGui::GetStyle().ItemSpacing.y));
-        ImGui::Dummy(ImVec2(0, 0));
+        const float height = kit::metrics().fieldHeight + 6.0f;
+        const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(ImGui::GetTime() * 4.0));
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(start, ImVec2(start.x + width, start.y + height), withAlpha(p.warning, 0.12f + 0.10f * pulse), 4.0f);
+        draw->AddRect(start, ImVec2(start.x + width, start.y + height), p.warning, 4.0f);
+        kit::markAt(draw, ImVec2(start.x + 18.0f, start.y + height * 0.5f), kit::icon::kMidi, p.warning);
+        ImGui::SetCursorScreenPos(ImVec2(start.x + 34.0f, start.y + std::floor((height - ImGui::GetTextLineHeight()) * 0.5f)));
+        kit::fitText(hasTarget ? fmt::format("Move a control or play a note for {}", destinationLabel(learnTarget_)) : std::string("Move a control or play a note"));
+        ImGui::SetCursorScreenPos(start);
+        ImGui::Dummy(ImVec2(width, height));
     } else if (learn.state() == State::Captured) {
         const control::MidiMessage& m = learn.captured();
         MidiBinding candidate =
             control::midiBindingFromMessage(m, devices, learnAnyDevice_, learnAnyChannel_, learnAsTrigger_);
         const auto& map = hub.map();
         const auto collisions = control::midiCollisions(map, hub.sceneKey(), candidate);
-        ImGui::TextColored(colour(p.accent), "Detected");
-        ImGui::SameLine();
-        ImGui::Text("%s  ·  ch %d  ·  %s", m.device < devices.size() ? slotLabel(devices, m.device).c_str() : "(no device)",
-                    m.channel + 1, control::midiSourceLabel(candidate).c_str());
-        ImGui::SameLine();
-        valueBar(learn.liveValue(), 90.0f);
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", control::midiMessageDescription(m).c_str());
-        if (collisions.empty()) {
-            ImGui::TextDisabled("Not assigned yet.");
-        } else {
-            ImGui::TextColored(colour(p.warning), "Already assigned:");
-            for (const MidiBinding* c : collisions) {
-                ImGui::BulletText("%s -> %s (%s)", control::midiSourceLabel(*c).c_str(), destinationLabel(c->target).c_str(),
-                                  control::midiScopeName(c->scope));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(fmt::format("{}, channel {}, {}", m.device < devices.size() ? slotLabel(devices, m.device) : std::string("No device"),
+                                           m.channel + 1, control::midiSourceLabel(candidate)).c_str());
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetNextItemWidth(170.0f);
+        kit::meter(learn.liveValue(), fmt::format("{:.2f}", learn.liveValue()));
+        tip(control::midiMessageDescription(m).c_str());
+        if (!collisions.empty()) {
+            std::string already = "It moves something already: ";
+            for (std::size_t i = 0; i < collisions.size(); ++i) {
+                already += (i > 0 ? "; " : "") + fmt::format("{} ({})", destinationLabel(collisions[i]->target), keptIn(collisions[i]->scope));
             }
-        }
-        if (!hasTarget) {
-            ImGui::TextColored(colour(p.warning), "Pick a destination above to assign it.");
+            kit::cardNote(kit::Tone::Warning, already);
         }
         candidate.target = learnTarget_;
         candidate.scope = learnScope_;
-        std::string invalid;
+        std::string invalid = hasTarget ? "" : "Choose what it moves.";
         if (candidate.kind == MidiBindKind::NoteEvent && learnTarget_.signal.empty() &&
             learnTarget_.action == control::MidiAction::None && hasTarget) {
-            invalid = "A trigger is a one-frame pulse: map it to a control channel (a route turns it into a flash), or "
-                      "untick Notes trigger for a gate.";
+            invalid = "A trigger is one short pulse: give it a control channel, and let a route turn it into a flash. Or untick Notes trigger.";
+            kit::cardNote(kit::Tone::Warning, invalid);
         }
-        if (!invalid.empty()) {
-            ImGui::TextColored(colour(p.warning), "%s", invalid.c_str());
-        }
-        ImGui::BeginDisabled(!hasTarget || !invalid.empty());
+        const session::Gate may = invalid.empty() ? session::Gate::ok() : off(invalid);
         const auto commit = [&](control::MidiLearnCommit how) {
             const std::string id = control::commitMidiLearn(hub.map(), hub.sceneKey(), candidate, how);
             hub.mappingsChanged();
             selected_ = id;
             learn.cancel();
-            learnMessage_ = fmt::format("Assigned {} to {}{}.", control::midiSourceLabel(candidate), destinationLabel(learnTarget_),
-                                        candidate.scope == MidiScope::Rig ? " in the rig (every scene)" : "");
+            learnMessage_ = fmt::format("{} moves {} now{}", control::midiSourceLabel(candidate), destinationLabel(learnTarget_),
+                                        candidate.scope == MidiScope::Rig ? ", in every scene" : "");
         };
         if (collisions.empty()) {
-            if (ImGui::Button("Assign")) {
+            if (kit::button("Assign", {.kind = kit::ButtonKind::Primary}, may)) {
                 commit(control::MidiLearnCommit::Add);
             }
         } else {
-            if (ImGui::Button("Add destination")) {
+            if (kit::button("Move both", {.kind = kit::ButtonKind::Primary, .tooltip = "What it moves already stays, and it moves this too"}, may)) {
                 commit(control::MidiLearnCommit::Add);
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Keep the existing assignments and drive this destination too.");
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Replace existing")) {
+            ImGui::SameLine(0.0f, 6.0f);
+            if (kit::button("This one only", {.tooltip = "What it moved before is switched off"}, may)) {
                 commit(control::MidiLearnCommit::Replace);
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Switch the existing assignments off (a default is kept, only switched off) and use this one.");
-            }
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Learn again")) {
+        ImGui::SameLine(0.0f, 6.0f);
+        if (kit::button("Learn again")) {
             learn.arm();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel##captured")) {
-            learn.cancel();
-        }
     } else if (!learnMessage_.empty()) {
-        ImGui::TextColored(colour(p.success), "%s", learnMessage_.c_str());
+        kit::cardNote(kit::Tone::Good, learnMessage_);
     }
+    kit::endCard();
 }
 
 // ---- the destination picker ------------------------------------------------------------------------------------------
 
 bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::BindingTarget& target, float width) {
     bool changed = false;
-    const std::string preview =
-        (target.signal.empty() && target.parameter.empty() && target.action == control::MidiAction::None)
-            ? std::string("Choose a destination...")
-            : destinationLabel(target);
-    if (ImGui::Button(fmt::format("{}{}", preview, id).c_str(), ImVec2(width, 0.0f))) {
-        ImGui::OpenPopup(id);
-        picker_.open(engine);
-    }
-    if (ImGui::IsItemHovered() && !target.parameter.empty()) {
+    const bool none = target.signal.empty() && target.parameter.empty() && target.action == control::MidiAction::None;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(380.0f, 240.0f), ImVec2(640.0f, 560.0f));
+    ImGui::SetNextItemWidth(width);
+    ImGui::PushStyleColor(ImGuiCol_Text, none ? palette().textMuted : palette().text);
+    const bool opened = kit::beginCombo(id, none ? std::string("Choose a value") : destinationLabel(target), ImGuiComboFlags_HeightLargest);
+    ImGui::PopStyleColor();
+    if (!opened && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !target.parameter.empty()) {
         if (const params::IParameter* param = engine.params().find(target.parameter)) {
-            tooltip("%s: base %.3f, range %.3g..%.3g", param->label().c_str(), static_cast<double>(param->baseComponent(0)),
+            tooltip("%s: %.3f now, from %.3g to %.3g", param->label().c_str(), static_cast<double>(param->baseComponent(0)),
                     static_cast<double>(param->softMin(0)), static_cast<double>(param->softMax(0)));
         } else {
             tooltip("%s is not in this scene.", target.parameter.c_str());
         }
     }
-    ImGui::SetNextWindowSizeConstraints(ImVec2(380.0f, 240.0f), ImVec2(640.0f, 560.0f));
-    if (!ImGui::BeginPopup(id)) {
+    if (!opened) {
         return false;
+    }
+    if (ImGui::IsWindowAppearing()) {
+        picker_.open(engine);
     }
     picker_.search("Search values and control channels");
     const std::string_view query = picker_.query();
@@ -486,14 +501,13 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
     // Control channels first: the modulation path (routes read them), and what the shipped scenes map.
     ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);
     if (ImGui::TreeNodeEx("Control channels", searching ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
-        ImGui::TextDisabled("A channel publishes control.<name>; the scene's routes decide what it moves.");
         for (const std::string& channel : engine.controlSource().channels()) {
             const std::string label = "control." + channel;
             if (!containsNoCase(label, query)) {
                 continue;
             }
             const bool event = engine.controlSource().isEventChannel(channel);
-            if (ImGui::Selectable(fmt::format("{}{}##ch-{}", label, event ? "  (event)" : "", channel).c_str(),
+            if (ImGui::Selectable(fmt::format("{}{}##ch-{}", label, event ? ", a trigger" : "", channel).c_str(),
                                   target.signal == channel && target.parameter.empty())) {
                 target = control::BindingTarget{};
                 target.signal = channel;
@@ -504,23 +518,20 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
             ImGui::TextDisabled("%.2f", static_cast<double>(engine.controlSource().value(channel)));
         }
         ImGui::SetNextItemWidth(160.0f);
-        ImGui::InputTextWithHint("##new-channel", "new channel", newChannel_, sizeof(newChannel_));
+        ImGui::InputTextWithHint("##new-channel", "New channel", newChannel_, sizeof(newChannel_));
         ImGui::SameLine();
-        ImGui::BeginDisabled(newChannel_[0] == '\0');
-        if (ImGui::Button("Use")) {
+        if (kit::button("Use", {}, newChannel_[0] == '\0' ? off("Give it a name.") : session::Gate::ok())) {
             target = control::BindingTarget{};
             target.signal = newChannel_;
             newChannel_[0] = '\0';
             changed = true;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndDisabled();
         ImGui::TreePop();
     }
 
     // ADR-1705: the app actions a press can fire, the keyboard's own commands.
     if (ImGui::TreeNodeEx("App actions", searching ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
-        ImGui::TextDisabled("Fired once per press, in every scene: map a pad or a button.");
         for (const control::MidiAction a : control::kMidiActions) {
             const std::string label = control::midiActionLabel(a);
             if (!containsNoCase(label, query) && !containsNoCase(control::midiActionName(a), query)) {
@@ -532,14 +543,11 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
                 changed = true;
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", control::midiActionName(a));
         }
         ImGui::TreePop();
     }
     if (pickerForRig_) {
-        ImGui::TextDisabled("For the rig: control channels, app actions and the engine's own parameters (post/, temporal/, "
-                            "camera lens/exposure/focus, sonic/response/, scene/brightness) exist in every scene. A parameter marked \"this scene\" is inactive in scenes without it.");
+        kit::muted("What is marked \"this scene\" does nothing in a scene without it.", true);
     }
 
     // Then every value a control can move, in the tree Inspect lists them in (ADR-3443).
@@ -559,7 +567,7 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
     }
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
-    ImGui::EndPopup();
+    ImGui::EndCombo();
     return changed;
 }
 
@@ -572,47 +580,12 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
     const double now = hub.clockSeconds();
     const Palette& p = palette();
 
-    // Toolbar.
-    ImGui::SetNextItemWidth(std::min(240.0f, ImGui::GetContentRegionAvail().x * 0.4f));
-    ImGui::InputTextWithHint("##midi-search", "Search source, device, destination", search_, sizeof(search_));
-    ImGui::SameLine();
-    const char* scopes[] = {"All scopes", "Defaults", "Rig", "Project", "Scene"}; // MidiScope order, after "All"
-    ImGui::SetNextItemWidth(110.0f);
-    ImGui::Combo("##midi-scope", &scopeFilter_, scopes, 5);
-    ImGui::SameLine();
-    ImGui::Checkbox("Inactive", &showInactive_);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Also list mappings that do not apply now: switched off, replaced, shadowed or for another scene.");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Reset scene mappings")) {
-        ImGui::OpenPopup("Reset this scene's MIDI mappings?");
-    }
-    // ADR-2663: the kit's dialog: padding, Cancel then Reset on the right, Return and Escape.
-    if (kit::beginDialog(nullptr, "", "Reset this scene's MIDI mappings?", false, 440.0f)) {
-        kit::muted("Removes your scene mappings for this scene and switches every default back on. Project mappings "
-                   "and the rig stay. Undo by not saving.",
-                   true);
-        const kit::DialogButton buttons[] = {
-            {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
-            {"Reset", kit::ButtonRole::Primary, session::Gate::ok()},
-        };
-        const int pressed = kit::dialogFooter(buttons);
-        if (pressed == 1) {
-            control::resetSceneMidiMappings(map, hub.sceneKey());
-            hub.mappingsChanged();
-        }
-        kit::endDialog(nullptr, "", pressed >= 0);
-    }
-
     const auto resolved = control::resolveMidiMappings(map, hub.sceneKey());
     int activeCount = 0;
     int inactiveCount = 0;
     for (const auto& r : resolved) {
         (r.state == MidiMappingState::Active ? activeCount : inactiveCount) += 1;
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%d active, %d inactive  ·  scene %s", activeCount, inactiveCount, hub.sceneKey().c_str());
 
     // Rows, filtered, by stable id.
     struct Row {
@@ -633,10 +606,10 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
         if (scopeFilter_ > 0 && static_cast<int>(b.scope) != scopeFilter_ - 1) {
             continue;
         }
-        Row row{&b, r.state, deviceLabel(b), b.invalid() ? std::string("(unreadable)") : control::midiSourceLabel(b),
+        Row row{&b, r.state, deviceLabel(b), b.invalid() ? std::string("Can't be read") : control::midiSourceLabel(b),
                 destinationLabel(b.target)};
         if (!query.empty() && !containsNoCase(row.device, query) && !containsNoCase(row.source, query) &&
-            !containsNoCase(row.destination, query) && !containsNoCase(control::midiScopeName(b.scope), query)) {
+            !containsNoCase(row.destination, query) && !containsNoCase(keptIn(b.scope), query)) {
             continue;
         }
         rows.push_back(std::move(row));
@@ -656,29 +629,33 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
     std::string actionId;
 
     // Wide (the bottom dock): the editor sits beside the table, which keeps its height. Narrow: below it.
+    const float foot = kit::metrics().fieldHeight + 8.0f;
     const bool sideBySide = !selected_.empty() && ImGui::GetContentRegionAvail().x > 1100.0f;
     const float editorHeight =
-        selected_.empty() || sideBySide ? 0.0f : std::min(300.0f, ImGui::GetContentRegionAvail().y * 0.5f);
-    editorBeside_ = sideBySide;
+        selected_.empty() || sideBySide ? 0.0f : std::min(340.0f, ImGui::GetContentRegionAvail().y * 0.55f);
     if (sideBySide) {
         ImGui::BeginChild("##midi-table-side", ImVec2(ImGui::GetContentRegionAvail().x * 0.6f, 0.0f));
     }
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable |
-                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit |
-                                  ImGuiTableFlags_Hideable;
-    if (ImGui::BeginTable("##midi-assignments", 10, flags, ImVec2(0.0f, -editorHeight))) {
+    // Where there is little room the kind goes, which the control says too, and what it moves and its range share the rest.
+    const bool tight = ImGui::GetContentRegionAvail().x < 900.0f;
+    if (rows.empty()) {
+        ImGui::BeginChild("##midi-none", ImVec2(0.0f, -editorHeight - foot));
+        kit::muted(map.midi.empty() && map.midiUser.empty() && map.midiRig.empty() ? "Nothing is assigned yet" : "Nothing like it");
+        ImGui::EndChild();
+    } else if (ImGui::BeginTable("##midi-assignments", 11, kLines | ImGuiTableFlags_Sortable | ImGuiTableFlags_Hideable, ImVec2(0.0f, -editorHeight - foot))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Device");
-        ImGui::TableSetupColumn("Ch");
-        ImGui::TableSetupColumn("Type");
-        ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_DefaultSort);
-        ImGui::TableSetupColumn("Destination", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Range / behaviour", ImGuiTableColumnFlags_NoSort);
-        ImGui::TableSetupColumn("Scope");
-        ImGui::TableSetupColumn("Status");
-        ImGui::TableSetupColumn("Live", ImGuiTableColumnFlags_NoSort);
-        ImGui::TableHeadersRow();
+        ImGui::TableSetupColumn("Channel");
+        ImGui::TableSetupColumn("Type", tight ? ImGuiTableColumnFlags_Disabled : ImGuiTableColumnFlags_None);
+        ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_DefaultSort);
+        ImGui::TableSetupColumn("Moves", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Range", ImGuiTableColumnFlags_NoSort | (tight ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_None));
+        ImGui::TableSetupColumn("Kept in");
+        ImGui::TableSetupColumn("State");
+        ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn("##do", ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthFixed, kit::metrics().valueAction * 2.0f + 4.0f);
+        kit::headersRow();
         if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs != nullptr && specs->SpecsCount > 0) {
             const ImGuiTableColumnSortSpecs& s = specs->Specs[0];
             const bool asc = s.SortDirection == ImGuiSortDirection_Ascending;
@@ -710,7 +687,7 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                 ImGui::TableNextColumn();
                 bool on = control::midiMappingEnabled(map, b.id);
                 ImGui::BeginDisabled(b.invalid());
-                if (ImGui::Checkbox("##on", &on)) {
+                if (kit::check("##on", &on)) {
                     action = Action::Toggle;
                     actionId = b.id;
                 }
@@ -720,13 +697,16 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                 if (inactive) {
                     ImGui::PushStyleColor(ImGuiCol_Text, colour(p.textDisabled));
                 }
+                ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+                ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset = 0.0f; // it is as tall as the box before it, and starts where it does
                 if (ImGui::Selectable(row.device.c_str(), selected,
-                                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
+                                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, kit::metrics().fieldHeight))) {
                     selected_ = b.id;
                 }
-                if (ImGui::BeginPopupContextItem("##row-menu")) {
+                ImGui::PopStyleVar();
+                if (const kit::MenuLook look; ImGui::BeginPopupContextItem("##row-menu")) {
                     selected_ = b.id;
-                    if (ImGui::MenuItem(on ? "Disable" : "Enable", nullptr, false, !b.invalid())) {
+                    if (ImGui::MenuItem(on ? "Switch off" : "Switch on", nullptr, false, !b.invalid())) {
                         action = Action::Toggle;
                         actionId = b.id;
                     }
@@ -742,8 +722,7 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                             actionId = b.id;
                         }
                         if (ImGui::IsItemHovered()) {
-                            tooltip("The rig is your controller setup for every scene, kept on this computer and never "
-                                    "in a project. A project's or a scene's own mapping still wins over it.");
+                            tooltip("For every project, kept on this computer. What a project or a scene says itself comes first.");
                         }
                     } else {
                         if (ImGui::MenuItem("Move into this scene", nullptr, false, !b.invalid())) {
@@ -751,19 +730,18 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                             actionId = b.id;
                         }
                         if (ImGui::IsItemHovered()) {
-                            tooltip("Takes it out of the rig (other scenes stop using it) and saves it with this project, "
-                                    "for scene %s.", hub.sceneKey().c_str());
+                            tooltip("Out of the rig, so other projects lose it, and into this project, for scene %s.", hub.sceneKey().c_str());
                         }
-                        if (ImGui::MenuItem("Override in this scene", nullptr, false, !b.invalid())) {
+                        if (ImGui::MenuItem("Change it in this scene only", nullptr, false, !b.invalid())) {
                             action = Action::RigOverride;
                             actionId = b.id;
                         }
                         if (ImGui::IsItemHovered()) {
-                            tooltip("Keeps it in the rig and makes a scene copy that replaces it here only.");
+                            tooltip("The rig keeps it, and this scene gets a copy of its own.");
                         }
                     }
                     if (b.scope == MidiScope::Default) {
-                        if (ImGui::MenuItem("Restore default")) {
+                        if (ImGui::MenuItem("Back to as shipped")) {
                             action = Action::Restore;
                             actionId = b.id;
                         }
@@ -773,20 +751,19 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                             actionId = b.id;
                         }
                         if (ImGui::IsItemHovered()) {
-                            tooltip("Removes it for every scene.");
+                            tooltip("It is gone in every project.");
                         }
                     } else {
-                        if (!b.overrides.empty() && ImGui::MenuItem("Restore the default it replaces")) {
+                        if (!b.overrides.empty() && ImGui::MenuItem("Back to as shipped")) {
                             action = Action::Restore;
                             actionId = b.overrides;
                         }
-                        if (ImGui::MenuItem("Make it a scene default", nullptr, false, !b.invalid())) {
+                        if (ImGui::MenuItem("Ship it with the scene", nullptr, false, !b.invalid())) {
                             action = Action::Promote;
                             actionId = b.id;
                         }
                         if (ImGui::IsItemHovered()) {
-                            tooltip("Moves this mapping into the scene's shipped defaults (control.midi.bindings) when "
-                                    "the project is saved. For scene authors.");
+                            tooltip("Whoever opens the scene gets it. It is written when the project is saved.");
                         }
                         if (ImGui::MenuItem("Remove")) {
                             action = Action::Remove;
@@ -796,31 +773,27 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                     ImGui::EndPopup();
                 }
                 ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted(channelLabel(b.channel).c_str());
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(control::midiBindKindName(b.kind));
+                ImGui::TextUnformatted(typeWord(b.kind));
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.source.c_str());
+                kit::monoText(row.source, inactive ? p.textDisabled : 0);
                 if (row.sources > 1) {
                     ImGui::SameLine();
-                    ImGui::TextColored(colour(p.accent), "x%d", row.sources);
+                    ImGui::TextColored(colour(p.accent), "+%d", row.sources - 1);
                     if (ImGui::IsItemHovered()) {
-                        tooltip("This source drives %d destinations.", row.sources);
+                        tooltip("It moves %d things.", row.sources);
                     }
                 }
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.destination.c_str());
+                kit::fitText(row.destination, inactive ? p.textDisabled : p.text);
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(b.invalid() ? "" : behaviourLabel(b).c_str());
+                if (!b.invalid()) {
+                    kit::fitText(behaviourLabel(b), inactive ? p.textDisabled : p.text);
+                }
                 ImGui::TableNextColumn();
-                if (b.scope == MidiScope::Rig && !inactive) {
-                    ImGui::TextColored(colour(p.accent), "rig"); // ADR-1705: every scene
-                } else {
-                    ImGui::TextUnformatted(control::midiScopeName(b.scope));
-                }
-                if (b.scope == MidiScope::Rig && ImGui::IsItemHovered()) {
-                    tooltip("Rig: your mapping for every scene, kept on this computer, not in the project.");
-                }
+                ImGui::TextUnformatted(keptIn(b.scope));
                 if (inactive) {
                     ImGui::PopStyleColor();
                 }
@@ -829,9 +802,18 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                 ImGui::TextColored(colour(st.colour), "%s", st.text.c_str());
                 ImGui::TableNextColumn();
                 activityDot(now, status != nullptr ? status->lastSeconds : -1.0);
-                if (status != nullptr && status->lastInput >= 0.0f) {
-                    ImGui::SameLine();
-                    valueBar(status->lastInput, 44.0f);
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::SetNextItemWidth(tight ? 40.0f : 64.0f);
+                kit::meter(status != nullptr ? std::max(status->lastInput, 0.0f) : 0.0f);
+                ImGui::TableNextColumn();
+                if (kit::iconButton("Change", kit::icon::kEdit, "Change it")) {
+                    selected_ = b.id;
+                }
+                ImGui::SameLine(0.0f, 4.0f);
+                if (kit::iconButton("Remove", kit::icon::kTrash, b.scope == MidiScope::Rig ? "Remove it from the rig: it is gone in every project" : "Remove it",
+                                    b.scope == MidiScope::Default ? off("It comes with the scene. Switch it off instead.") : session::Gate::ok())) {
+                    action = Action::Remove;
+                    actionId = b.id;
                 }
                 ImGui::PopID();
             }
@@ -856,15 +838,31 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
     if (action != Action::None) {
         hub.mappingsChanged();
     }
+    ImGui::AlignTextToFramePadding();
+    kit::muted(fmt::format("{} on, {} off", activeCount, inactiveCount));
+    tip(("Scene " + hub.sceneKey()).c_str());
+    kit::sameLineRight(kit::buttonSize("Reset the scene's...").x);
+    if (kit::button("Reset the scene's...", {.tooltip = "Take out what this scene says itself"})) {
+        ImGui::OpenPopup("Reset what this scene assigns?");
+    }
+    // ADR-2663: the kit's dialog: padding, Cancel then Reset on the right, Return and Escape.
+    if (kit::beginDialog(nullptr, "", "Reset what this scene assigns?", false, 440.0f)) {
+        ImGui::TextWrapped("What this scene assigns itself is removed, and everything it came with is on again. The project's and the "
+                           "rig's stay. Close the project without saving to get them back.");
+        const kit::DialogButton buttons[] = {
+            {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
+            {"Reset", kit::ButtonRole::Destructive, session::Gate::ok()},
+        };
+        const int pressed = kit::dialogFooter(buttons);
+        if (pressed == 1) {
+            control::resetSceneMidiMappings(map, hub.sceneKey());
+            hub.mappingsChanged();
+        }
+        kit::endDialog(nullptr, "", pressed >= 0);
+    }
     if (sideBySide) {
         ImGui::EndChild();
-        ImGui::SameLine();
-    }
-    if (rows.empty()) {
-        ImGui::TextDisabled(map.midi.empty() && map.midiUser.empty() && map.midiRig.empty()
-                                ? "No MIDI mappings yet. Pick a destination above and press Learn, or right-click a "
-                                  "parameter in the Parameters panel."
-                                : "Nothing matches the filter.");
+        ImGui::SameLine(0.0f, 12.0f);
     }
     if (!selected_.empty()) {
         drawEditor(engine);
@@ -876,71 +874,58 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
 void MidiPanel::drawEditor(app::Engine& engine) {
     auto& hub = engine.control();
     auto& map = hub.map();
-    const Palette& p = palette();
     const MidiBinding* shown = map.findMidi(selected_);
     if (shown == nullptr) {
         selected_.clear();
         return;
     }
-    if (!editorBeside_) {
-        ImGui::Separator(); // a separator beside the table would start a new line under it
-    }
     ImGui::BeginChild("##midi-editor", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
-    ImGui::PushTextWrapPos(0.0f);
     const control::MidiMappingStatus* status = hub.mapper().status(shown->id);
-    ImGui::Text("%s  ->  %s", control::midiSourceLabel(*shown).c_str(), destinationLabel(shown->target).c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("(%s, %s)", control::midiScopeName(shown->scope), shown->id.c_str());
+    kit::Heading heading{.text = keptIn(shown->scope)};
+    if (shown->scope == MidiScope::Default) {
+        heading.tooltip = "It comes with the scene. A change is kept as the scene's own, and this one stays as it is.";
+    } else if (shown->scope == MidiScope::Rig) {
+        heading.tooltip = "For every project, kept on this computer. A change here changes it everywhere.";
+    }
+    const std::string title = fmt::format("{} to {}", control::midiSourceLabel(*shown), destinationLabel(shown->target));
+    if (!kit::beginCard({.id = "Assignment", .title = title, .state = heading, .folds = false})) {
+        kit::endCard();
+        ImGui::EndChild();
+        return;
+    }
     if (shown->invalid()) {
-        ImGui::TextColored(colour(p.error), "This saved mapping could not be read: %s", shown->invalidReason.c_str());
-        ImGui::TextDisabled("It is kept as it was and written back on save. Remove it, or fix it in the project file.");
-        if (ImGui::Button("Remove it")) {
+        kit::cardNote(kit::Tone::Bad, "It was saved in a way that can't be read: " + shown->invalidReason);
+        if (kit::button("Remove")) {
             control::removeMidiMapping(map, shown->id);
             hub.mappingsChanged();
             selected_.clear();
         }
-        ImGui::PopTextWrapPos();
+        kit::endCard();
         ImGui::EndChild();
         return;
     }
-    if (shown->scope == MidiScope::Default) {
-        ImGui::TextColored(colour(p.textMuted),
-                           "Shipped with the scene. A change is saved as your scene mapping that replaces it; the default "
-                           "itself is never written.");
-    } else if (shown->scope == MidiScope::Rig) {
-        ImGui::TextColored(colour(p.accent), "Rig");
-        ImGui::SameLine();
-        ImGui::TextColored(colour(p.textMuted),
-                           "Your mapping for every scene, kept on this computer and never in a project. A change here "
-                           "changes it everywhere; to change it for this scene only, right-click it: Override in this "
-                           "scene.");
-    }
     if (status != nullptr && status->lastSeconds >= 0.0) {
-        ImGui::TextDisabled("last input %.3f  ->  output %.4g  ·  %.1f s ago%s", static_cast<double>(status->lastInput),
-                            static_cast<double>(status->lastOutput), hub.clockSeconds() - status->lastSeconds,
-                            status->held > 0 ? fmt::format("  ·  {} note(s) held", status->held).c_str() : "");
+        kit::textRow("Last", fmt::format("{:.3f} gave {:.4g}, {:.1f} s ago{}", status->lastInput, status->lastOutput, hub.clockSeconds() - status->lastSeconds,
+                                         status->held > 0 ? fmt::format(", {} held", status->held) : ""), kit::Tone::Muted);
     } else {
-        ImGui::TextDisabled("nothing received for it yet");
+        kit::textRow("Last", "Nothing came in", kit::Tone::Muted);
     }
 
     // Every edit goes through editableMidiMapping: a user mapping is edited in place, a default gets its overriding copy.
     MidiBinding edit = *shown;
     bool changed = false;
     const auto& devices = hub.midiDevices();
-    const float half = ImGui::GetContentRegionAvail().x * 0.5f - 8.0f;
-
-    if (ImGui::BeginTable("##midi-edit-cols", 2, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::PushItemWidth(std::min(220.0f, half * 0.6f));
-        ImGui::SeparatorText("Source");
+    const float shares[] = {1.0f, 1.0f};
+    const bool two = ImGui::GetContentRegionAvail().x > 620.0f;
+    if (kit::beginColumns("##midi-edit-cols", std::span(shares, two ? 2u : 1u))) {
         // Device.
         {
             std::string preview = deviceLabel(edit);
             if (status != nullptr && status->device == control::MidiDeviceState::Absent) {
-                preview += " (not connected)";
+                preview += ", not connected";
             }
-            if (ImGui::BeginCombo("Device", preview.c_str())) {
+            (void)kit::fieldRow("Device");
+            if (kit::beginCombo("##Device", preview)) {
                 if (ImGui::Selectable("Any device", edit.device.empty() && (edit.source == "*" || edit.source.empty()))) {
                     edit.device.clear();
                     edit.deviceName.clear();
@@ -949,7 +934,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
                 }
                 for (std::size_t i = 0; i < devices.size(); ++i) {
                     const std::string label =
-                        slotLabel(devices, i) + (devices[i].connected ? "" : "  (disconnected)") + "##dev" + std::to_string(i);
+                        slotLabel(devices, i) + (devices[i].connected ? "" : ", not connected") + "##dev" + std::to_string(i);
                     if (ImGui::Selectable(label.c_str(), edit.device == devices[i].id)) {
                         edit.device = devices[i].id;
                         edit.deviceName = devices[i].name;
@@ -959,139 +944,138 @@ void MidiPanel::drawEditor(app::Engine& engine) {
                 }
                 ImGui::EndCombo();
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("A specific device is matched by its system id; on another computer, by its name. Any device "
-                        "is an intentional choice: two instruments sending the same message will both drive it.");
-            }
+            kit::rowTip("On another computer it is found by its name. Any device: two that send the same both move it.");
         }
         // Channel.
         {
             int channel = edit.channel + 1;
             const char* channels[] = {"Any", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
                                       "15", "16"};
-            if (ImGui::Combo("Channel", &channel, channels, 17)) {
+            (void)kit::fieldRow("Channel", 90.0f);
+            if (kit::combo("##Channel", &channel, channels, 17)) {
                 edit.channel = channel - 1;
                 changed = true;
             }
         }
         // Type and number.
         int kind = static_cast<int>(edit.kind);
-        if (ImGui::Combo("Type", &kind, kKindLabels, IM_ARRAYSIZE(kKindLabels))) {
+        (void)kit::fieldRow("Type");
+        if (kit::combo("##Type", &kind, kKindLabels, IM_ARRAYSIZE(kKindLabels))) {
             edit.kind = static_cast<MidiBindKind>(kind);
             changed = true;
         }
         if (control::midiBindKindHasNumber(edit.kind)) {
             const bool wide = edit.kind == MidiBindKind::Nrpn || edit.kind == MidiBindKind::Rpn;
             int number = edit.number;
-            if (ImGui::InputInt(wide ? "Parameter" : (control::midiBindKindIsNote(edit.kind) ||
-                                                      edit.kind == MidiBindKind::PolyPressure
-                                                          ? "Note"
-                                                          : "Number"),
-                                &number)) {
+            const bool note = control::midiBindKindIsNote(edit.kind) || edit.kind == MidiBindKind::PolyPressure;
+            const auto beside = [](const std::string& text) {
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::AlignTextToFramePadding();
+                kit::muted(text);
+            };
+            (void)kit::fieldRow(wide ? "Parameter" : note ? "Note" : "Number", 90.0f);
+            if (kit::typed("##number", &number)) {
                 edit.number = std::clamp(number, -1, wide ? 16383 : 127);
                 changed = true;
             }
-            if (control::midiBindKindIsNote(edit.kind) || edit.kind == MidiBindKind::PolyPressure) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", edit.number < 0 ? "any" : control::midiNoteName(edit.number).c_str());
+            kit::rowTip("-1 is any");
+            if (note) {
+                beside(edit.number < 0 ? "Any" : control::midiNoteName(edit.number));
                 int high = edit.numberHigh;
-                if (ImGui::InputInt("to note", &high)) {
+                (void)kit::fieldRow("Up to", 90.0f);
+                if (kit::typed("##to note", &high)) {
                     edit.numberHigh = std::clamp(high, -1, 127);
                     changed = true;
                 }
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", edit.numberHigh < 0 ? "(one note)" : control::midiNoteName(edit.numberHigh).c_str());
+                kit::rowTip("-1 is that one note only");
+                beside(edit.numberHigh < 0 ? "One note" : control::midiNoteName(edit.numberHigh));
             } else if (edit.number < 0) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("any");
+                beside("Any");
             }
         }
         if (edit.kind == MidiBindKind::ControlChange) {
             int encoder = static_cast<int>(edit.encoder);
-            if (ImGui::Combo("Encoder", &encoder, kEncoderLabels, IM_ARRAYSIZE(kEncoderLabels))) {
+            (void)kit::fieldRow("It sends");
+            if (kit::combo("##Encoder", &encoder, kEncoderLabels, IM_ARRAYSIZE(kEncoderLabels))) {
                 edit.encoder = static_cast<control::MidiEncoder>(encoder);
                 changed = true;
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Absolute for knobs and faders. An endless encoder sends steps instead; which of the three "
-                        "formats it uses is in its manual (it is never guessed).");
-            }
+            kit::rowTip("Knobs and faders send where they stand. An endless knob sends steps, in one of three ways: its manual says which.");
         }
-        ImGui::PopItemWidth();
 
-        ImGui::TableNextColumn();
-        ImGui::PushItemWidth(std::min(220.0f, half * 0.6f));
-        ImGui::SeparatorText("Destination");
+        kit::nextColumn();
+        (void)kit::fieldRow("Moves");
         pickerForRig_ = shown->scope == MidiScope::Rig;
-        if (destinationPicker("##edit-destination", engine, edit.target, std::min(320.0f, half))) {
+        if (destinationPicker("##edit-destination", engine, edit.target, -1.0f)) {
             changed = true;
         }
         pickerForRig_ = false;
         if (status != nullptr && status->inactiveForScene) {
-            ImGui::TextDisabled("Inactive for this scene: it has no %s. Kept, and applied in every scene that has it.",
-                                edit.target.parameter.c_str());
+            kit::cardNote(kit::Tone::Muted, "This scene does not have it, so nothing moves here.");
         } else if (status != nullptr && status->destinationMissing) {
-            ImGui::TextColored(colour(p.warning), "Not in this scene: kept, and applied when a scene has it.");
+            kit::cardNote(kit::Tone::Warning, "This scene does not have it. It works again in one that does.");
         }
         if (!edit.target.parameter.empty()) {
             if (const params::IParameter* param = engine.params().find(edit.target.parameter);
                 param != nullptr && param->componentCount() > 1) {
                 int component = edit.target.component;
-                if (ImGui::InputInt("Component", &component)) {
+                (void)kit::fieldRow("Part", 90.0f);
+                if (kit::typed("##Component", &component)) {
                     edit.target.component = std::clamp(component, -1, static_cast<int>(param->componentCount()) - 1);
                     changed = true;
                 }
+                kit::rowTip("Which of its numbers, from 0. -1 is all of them.");
             }
         }
         const bool note = control::midiBindKindIsNote(edit.kind);
         const bool isAction = edit.target.action != control::MidiAction::None; // ADR-1705
         if (isAction) {
-            ImGui::TextDisabled("Fires once per press: a note-on, a program change, or the control crossing half-way up.");
+            kit::textRow("Happens", "Once with every press", kit::Tone::Muted);
+            kit::rowTip("When a note starts, a program changes, or the control passes half-way up");
         }
         if (note && !isAction) {
             int behaviour = edit.kind == MidiBindKind::NoteEvent ? 2 : (edit.toggle ? 1 : 0);
-            const char* behaviours[] = {"Gate (held = on)", "Toggle (each press flips)", "Trigger (one-frame pulse)"};
-            if (ImGui::Combo("Behaviour", &behaviour, behaviours, 3)) {
+            const char* behaviours[] = {"On while held", "Each press flips it", "One short pulse"};
+            (void)kit::fieldRow("A press");
+            if (kit::combo("##Behaviour", &behaviour, behaviours, 3)) {
                 edit.kind = behaviour == 2 ? MidiBindKind::NoteEvent : MidiBindKind::Note;
                 edit.toggle = behaviour == 1;
                 changed = true;
             }
             if (!(edit.kind == MidiBindKind::Note && edit.toggle)) {
-                changed |= ImGui::Checkbox("Velocity sets the level", &edit.velocity);
+                changed |= kit::checkRow("By how hard", &edit.velocity, "How hard the key is played sets the level");
             }
             if (edit.kind == MidiBindKind::NoteEvent && edit.target.signal.empty()) {
-                ImGui::TextColored(colour(p.warning),
-                                   "A trigger on a parameter sets it and leaves it there. For a flash, map the trigger "
-                                   "to a control channel and let a route shape it.");
+                kit::cardNote(kit::Tone::Warning, "A pulse sets a value and leaves it there. For a flash, move a control channel and let a route shape it.");
             }
         }
         float range[2] = {edit.target.min, edit.target.max};
-        if (!isAction && ImGui::DragFloat2(note ? "Off / on" : "Min / max", range, 0.01f)) {
-            edit.target.min = range[0];
-            edit.target.max = range[1];
-            changed = true;
+        if (!isAction) {
+            (void)kit::fieldRow(note ? "Off and on" : "From, to");
+            if (kit::numbers("##range", range, 2, -1.0e6f, 1.0e6f, "%.3g", 0.01f)) {
+                edit.target.min = range[0];
+                edit.target.max = range[1];
+                changed = true;
+            }
         }
-        changed |= ImGui::Checkbox("Invert", &edit.invert);
+        changed |= kit::checkRow("Turned round", &edit.invert, "Up is down");
         const bool relative = edit.kind == MidiBindKind::ControlChange && edit.encoder != control::MidiEncoder::Absolute;
         if (!relative && edit.kind != MidiBindKind::Program) {
             int curve = static_cast<int>(edit.curve);
-            if (ImGui::Combo(note ? "Velocity curve" : "Curve", &curve, kCurveLabels, IM_ARRAYSIZE(kCurveLabels))) {
+            (void)kit::fieldRow("Curve");
+            if (kit::combo("##Curve", &curve, kCurveLabels, IM_ARRAYSIZE(kCurveLabels))) {
                 edit.curve = static_cast<control::MidiCurve>(curve);
                 changed = true;
             }
         }
-        changed |= ImGui::SliderFloat(relative ? "Step size" : "Sensitivity", &edit.scale, 0.0f, 4.0f, "%.2f");
+        changed |= kit::sliderRow(relative ? "Step" : "Times", &edit.scale, 0.0f, 4.0f, "%.2f");
         if (!relative) {
-            changed |= ImGui::SliderFloat("Offset", &edit.offset, -1.0f, 1.0f, "%.2f");
+            changed |= kit::sliderRow("Plus", &edit.offset, -1.0f, 1.0f, "%.2f");
         }
         if (control::midiBindKindIsContinuous(edit.kind)) {
-            changed |= ImGui::SliderFloat("Smoothing", &edit.smoothMs, 0.0f, 1000.0f, "%.0f ms");
+            changed |= kit::sliderRow("Smooth", &edit.smoothMs, 0.0f, 1000.0f, "%.0f ms");
             if (!relative) {
-                changed |= ImGui::Checkbox("Pickup (soft takeover)", &edit.pickup);
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Wait until the knob reaches the destination's value before following it, so the first "
-                            "touch does not jump.");
-                }
+                changed |= kit::checkRow("Pick up", &edit.pickup, "It waits until the knob is where the value is, so the first touch does not jump");
             }
         }
         // Combination: a property of the destination, shared by every mapping on it.
@@ -1106,46 +1090,40 @@ void MidiPanel::drawEditor(app::Engine& engine) {
             }
             int policy = static_cast<int>(map.combineFor(key));
             ImGui::BeginDisabled(note && edit.kind == MidiBindKind::NoteEvent);
-            if (ImGui::Combo("Combine", &policy, kCombineLabels, IM_ARRAYSIZE(kCombineLabels))) {
+            (void)kit::fieldRow("With others");
+            if (kit::combo("##Combine", &policy, kCombineLabels, IM_ARRAYSIZE(kCombineLabels))) {
                 map.setCombine(key, static_cast<control::MidiCombine>(policy));
                 hub.mappingsChanged();
             }
             ImGui::EndDisabled();
-            if (ImGui::IsItemHovered()) {
-                tooltip("How several mappings on %s combine. Replace: the latest message wins. Max: the largest current "
-                        "value. Add: their sum, clamped to the destination. Applies to every mapping on it.",
-                        key.c_str());
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%d mapping(s) drive it", drivers);
+            kit::rowTip(fmt::format("{} move {}. This holds for all of them.", drivers, key).c_str());
         }
-        ImGui::PopItemWidth();
-        ImGui::EndTable();
+        kit::endColumns();
     }
 
-    // Actions.
+    // What can be done with it.
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
     const bool enabled = control::midiMappingEnabled(map, shown->id);
-    if (ImGui::Button(enabled ? "Disable" : "Enable")) {
+    if (kit::button(enabled ? "Switch off" : "Switch on")) {
         control::setMidiMappingEnabled(map, shown->id, !enabled);
         hub.mappingsChanged();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Duplicate")) {
+    if (kit::button("Duplicate")) {
         selected_ = control::duplicateMidiMapping(map, hub.sceneKey(), shown->id);
         hub.mappingsChanged();
         changed = false;
     }
     ImGui::SameLine();
     if (shown->scope == MidiScope::Default) {
-        ImGui::BeginDisabled(enabled && (status == nullptr || status->state != MidiMappingState::Overridden));
-        if (ImGui::Button("Restore default")) {
+        const bool asShipped = enabled && (status == nullptr || status->state != MidiMappingState::Overridden);
+        if (kit::button("Back to as shipped", {}, asShipped ? off("It is.") : session::Gate::ok())) {
             control::restoreMidiDefault(map, shown->id);
             hub.mappingsChanged();
         }
-        ImGui::EndDisabled();
     } else {
         if (!shown->overrides.empty()) {
-            if (ImGui::Button("Restore default")) {
+            if (kit::button("Back to as shipped")) {
                 const std::string def = shown->overrides;
                 control::restoreMidiDefault(map, def);
                 selected_ = def;
@@ -1154,7 +1132,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
             }
             ImGui::SameLine();
         }
-        if (ImGui::Button("Remove")) {
+        if (kit::button("Remove")) {
             control::removeMidiMapping(map, shown->id);
             selected_.clear();
             hub.mappingsChanged();
@@ -1164,8 +1142,11 @@ void MidiPanel::drawEditor(app::Engine& engine) {
         const int was = shown->scope == MidiScope::Project ? 1 : (shown->scope == MidiScope::Rig ? 2 : 0);
         int scope = was;
         const char* scopes[] = {"Scene", "Project", "Rig"};
-        ImGui::SetNextItemWidth(100.0f);
-        if (ImGui::Combo("Scope", &scope, scopes, 3) && scope != was) {
+        ImGui::AlignTextToFramePadding();
+        kit::muted("Keep in");
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::SetNextItemWidth(kit::comboWidth(scopes));
+        if (kit::combo("##Scope", &scope, scopes, 3) && scope != was) {
             const std::string id = shown->id;
             if (scope == 2) {
                 // ADR-1705: into the rig, out of the project.
@@ -1188,10 +1169,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
                 changed = true;
             }
         }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Scene: this project, this scene. Project: this project, every scene it shows. Rig: every scene and "
-                    "project, kept on this computer.");
-        }
+        tip("Scene: this scene of this project. Project: every scene of it. Rig: every project, kept on this computer.");
     }
     if (changed && !selected_.empty()) {
         if (MidiBinding* target = control::editableMidiMapping(map, hub.sceneKey(), selected_)) {
@@ -1210,7 +1188,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
             hub.mappingsChanged();
         }
     }
-    ImGui::PopTextWrapPos();
+    kit::endCard();
     ImGui::EndChild();
 }
 
@@ -1223,7 +1201,7 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
     const double now = hub.clockSeconds();
     const Palette& p = palette();
 
-    if (ImGui::Button(paused_ ? "Resume" : "Pause")) {
+    if (kit::button(paused_ ? "Go on###pause" : "Pause###pause", {.icon = paused_ ? kit::icon::kPlay : kit::icon::kPause})) {
         paused_ = !paused_;
         frozen_.clear();
         if (paused_) {
@@ -1233,20 +1211,20 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear")) {
+    if (kit::button("Clear")) {
         monitor.clear();
         frozen_.clear();
         monitorSelected_ = -1;
     }
     ImGui::SameLine();
     {
-        std::vector<std::string> labels{"All devices"};
+        std::vector<std::string> labels{"Every device"};
         for (std::size_t i = 0; i < devices.size(); ++i) {
             labels.push_back(slotLabel(devices, i));
         }
         int current = std::clamp(monitorDevice_ + 1, 0, static_cast<int>(labels.size()) - 1);
         ImGui::SetNextItemWidth(160.0f);
-        if (ImGui::BeginCombo("##mon-device", labels[static_cast<std::size_t>(current)].c_str())) {
+        if (kit::beginCombo("##mon-device", labels[static_cast<std::size_t>(current)].c_str())) {
             for (std::size_t i = 0; i < labels.size(); ++i) {
                 if (ImGui::Selectable(labels[i].c_str(), static_cast<int>(i) == current)) {
                     monitorDevice_ = static_cast<int>(i) - 1;
@@ -1258,28 +1236,28 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
     ImGui::SameLine();
     {
         int channel = monitorChannel_ + 1;
-        const char* channels[] = {"All ch", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+        const char* channels[] = {"Every channel", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
                                   "15", "16"};
-        ImGui::SetNextItemWidth(70.0f);
-        if (ImGui::Combo("##mon-channel", &channel, channels, 17)) {
+        ImGui::SetNextItemWidth(kit::comboWidth({"Every channel"}));
+        if (kit::combo("##mon-channel", &channel, channels, 17)) {
             monitorChannel_ = channel - 1;
         }
     }
     ImGui::SameLine();
-    const char* kinds[] = {"All types", "Notes", "CC", "Bend + pressure", "NRPN / RPN", "Program + system"};
-    ImGui::SetNextItemWidth(130.0f);
-    ImGui::Combo("##mon-kind", &monitorKind_, kinds, 6);
+    const char* kinds[] = {"Every kind", "Notes", "Controls", "Bend and pressure", "NRPN and RPN", "Programs and the rest"};
+    ImGui::SetNextItemWidth(kit::comboWidth(kinds));
+    kit::combo("##mon-kind", &monitorKind_, kinds, 6);
     ImGui::SameLine();
     bool coalesce = monitor.coalesce();
-    if (ImGui::Checkbox("Merge repeats", &coalesce)) {
+    if (kit::check("One line for a knob", &coalesce)) {
         monitor.setCoalesce(coalesce);
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("A knob sends a stream of values: shown as one row that updates (with a count) rather than a row each.");
+        tooltip("A turning knob is one line that changes, not one for every value");
     }
     ImGui::SameLine();
     bool clock = monitor.showClock();
-    if (ImGui::Checkbox("Clock", &clock)) {
+    if (kit::check("Clock too", &clock)) {
         monitor.setShowClock(clock);
     }
     ImGui::SameLine();
@@ -1289,7 +1267,8 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
     }
     activityDot(now, newest);
     ImGui::SameLine();
-    ImGui::TextDisabled(newest >= 0.0 && now - newest < 1.0 ? "receiving" : "idle");
+    ImGui::AlignTextToFramePadding();
+    kit::muted(newest >= 0.0 && now - newest < 1.0 ? "Receiving" : "Quiet");
 
     const auto passes = [&](const control::MidiMonitor::Row& row) {
         const control::MidiMessage& m = row.message;
@@ -1320,20 +1299,18 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
     }
 
     const float footer = ImGui::GetFrameHeightWithSpacing() * 1.2f;
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
-                                  ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable;
-    if (ImGui::BeginTable("##midi-monitor", 9, flags, ImVec2(0.0f, -footer))) {
+    if (ImGui::BeginTable("##midi-monitor", 9, kLines, ImVec2(0.0f, -footer))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Time");
         ImGui::TableSetupColumn("Device");
-        ImGui::TableSetupColumn("Ch");
+        ImGui::TableSetupColumn("Channel");
         ImGui::TableSetupColumn("Type");
         ImGui::TableSetupColumn("Number");
-        ImGui::TableSetupColumn("Raw");
+        ImGui::TableSetupColumn("Sent");
         ImGui::TableSetupColumn("Value");
         ImGui::TableSetupColumn("Meaning", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Mapped");
-        ImGui::TableHeadersRow();
+        ImGui::TableSetupColumn("Moves");
+        kit::headersRow();
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(rows.size()));
         while (clipper.Step()) {
@@ -1386,9 +1363,9 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
                 }
                 ImGui::TableNextColumn();
                 std::string meaning = control::midiMessageDescription(m);
-                if (row.repeats > 1) meaning += fmt::format("   (x{})", row.repeats);
-                if (part) meaning += "   (part of an NRPN/RPN)";
-                if (row.ignored) meaning += "   (device switched off)";
+                if (row.repeats > 1) meaning += fmt::format(", {} times", row.repeats);
+                if (part) meaning += ", part of an NRPN or RPN";
+                if (row.ignored) meaning += ", its device is switched off";
                 ImGui::TextUnformatted(meaning.c_str());
                 ImGui::TableNextColumn();
                 if (row.matched > 0) {
@@ -1404,17 +1381,15 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
     }
     // The reverse workflow: a message seen here becomes the source to assign.
     const bool haveRow = monitorSelected_ >= 0 && monitorSelected_ < static_cast<int>(rows.size());
-    ImGui::BeginDisabled(!haveRow ||
-                         !control::MidiLearn::learnable(rows[rows.size() - 1 - static_cast<std::size_t>(std::max(0, monitorSelected_))].message));
-    if (ImGui::Button("Learn from selected")) {
+    const bool can = haveRow && control::MidiLearn::learnable(rows[rows.size() - 1 - static_cast<std::size_t>(monitorSelected_)].message);
+    if (kit::button("Learn from this one", {.tooltip = "As if it had just been moved: then choose what it moves"},
+                    can ? session::Gate::ok() : off(haveRow ? "Nothing can be moved by it." : "Choose a line first."))) {
         hub.learn().captureFrom(rows[rows.size() - 1 - static_cast<std::size_t>(monitorSelected_)].message);
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        tooltip("Use the selected message as the detected source in the Learn bar, then pick its destination.");
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu of %zu rows (the last %zu are kept)", rows.size(), monitor.size(), control::MidiMonitor::kCapacity);
+    ImGui::SameLine(0.0f, 10.0f);
+    ImGui::AlignTextToFramePadding();
+    kit::muted(fmt::format("{} of {}", rows.size(), monitor.size()));
+    tip(fmt::format("The last {} are kept", control::MidiMonitor::kCapacity).c_str());
 }
 
 // ---- Devices ---------------------------------------------------------------------------------------------------------
@@ -1430,63 +1405,73 @@ void MidiPanel::drawDevices(app::Engine& engine) {
     const Palette& p = palette();
 
     if (!control::hasMidiBackend()) {
-        ImGui::TextColored(colour(p.warning), "No MIDI backend on this platform.");
+        kit::muted("This computer has no MIDI");
         return;
     }
-    if (status.midiOpen) {
-        ImGui::Text("Listening to %s  ·  %zu source(s) connected", map.midiFilter.empty() || map.midiFilter == "*" ||
-                                                                               status.midiChosenAbsent
-                                                                       ? "all MIDI inputs"
-                                                                       : fmt::format("inputs matching \"{}\"", map.midiFilter).c_str(),
-                    status.midiSources.size());
-    } else {
-        ImGui::TextColored(colour(p.warning), "MIDI closed%s%s", status.midiError.empty() ? "" : ": ", status.midiError.c_str());
-    }
-    if (map.midiFilter != "*" && !map.midiFilter.empty()) {
-        ImGui::SameLine();
-        if (ImGui::Button("Listen to all inputs")) {
-            map.midiEnabled = true;
-            map.midiFilter = "*";
-            hub.applyIo();
-            if (onInputChanged) {
-                onInputChanged("*");
+    const bool every = map.midiFilter.empty() || map.midiFilter == "*";
+    const bool twoCards = ImGui::GetContentRegionAvail().x > 760.0f;
+    const float shares[] = {1.0f, 1.0f};
+    if (kit::beginColumns("##midi-device-cards", std::span(shares, twoCards ? 2u : 1u))) {
+        kit::Heading state{.text = fmt::format("{} connected", status.midiSources.size()), .dot = 1};
+        if (!status.midiOpen) {
+            state = {.text = "Closed", .tone = kit::Tone::Warning};
+        }
+        if (kit::beginCard({.id = "Input", .title = "Input", .state = state})) {
+            if (status.midiOpen) {
+                kit::textRow("Listening to", every || status.midiChosenAbsent ? std::string("All MIDI inputs") : map.midiFilter);
+            } else if (!status.midiError.empty()) {
+                kit::cardNote(kit::Tone::Warning, status.midiError);
+            }
+            if (status.midiChosenAbsent) {
+                kit::cardNote(kit::Tone::Warning, control::midiAbsentNotice(map.midiFilter));
+            }
+            if (!every) {
+                if (kit::button("Listen to all inputs")) {
+                    map.midiEnabled = true;
+                    map.midiFilter = "*";
+                    hub.applyIo();
+                    if (onInputChanged) {
+                        onInputChanged("*");
+                    }
+                }
+                const ImVec2 lo = ImGui::GetItemRectMin();
+                const ImVec2 hi = ImGui::GetItemRectMax();
+                allInputsButton_ = {lo.x, lo.y, hi.x, hi.y};
+                ImGui::SameLine(0.0f, 6.0f);
+            }
+            if (kit::button("Look again", {.icon = kit::icon::kAgain, .tooltip = "Opens MIDI again. With all inputs, a device that is plugged in is found by itself."})) {
+                map.midiEnabled = true;
+                hub.applyIo(); // reopens: every current source is connected again (and a new one appears)
             }
         }
-        const ImVec2 lo = ImGui::GetItemRectMin();
-        const ImVec2 hi = ImGui::GetItemRectMax();
-        allInputsButton_ = {lo.x, lo.y, hi.x, hi.y};
+        kit::endCard();
+        kit::nextColumn();
+        if (kit::beginCard({.id = "Messages", .title = "Messages", .state = {.text = std::to_string(status.midi.messages)}})) {
+            kit::textRow("Put together", std::to_string(status.midi.coalesced), kit::Tone::Muted);
+            kit::rowTip("Values of one knob that came too fast to use each of them");
+            kit::textRow("Lost", std::to_string(status.midi.dropped), status.midi.dropped > 0 ? kit::Tone::Warning : kit::Tone::Muted);
+            kit::textRow("Passed by", std::to_string(status.ignored), kit::Tone::Muted);
+            kit::rowTip("From devices that are switched off");
+            drawClockDevice(engine, onClockDeviceChanged, &clockBox_); // ADR-3359
+        }
+        kit::endCard();
+        kit::endColumns();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Rescan")) {
-        map.midiEnabled = true;
-        hub.applyIo(); // reopens: every current source is connected again (and a new one appears)
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Reopen MIDI input. With all inputs selected a device that is plugged in connects by itself; this is "
-                "for anything else.");
-    }
-    if (status.midiChosenAbsent) {
-        ImGui::TextWrapped("%s", control::midiAbsentNotice(map.midiFilter).c_str());
-    }
-    ImGui::TextDisabled("received %llu  ·  merged under load %llu  ·  dropped %llu  ·  ignored (switched off) %llu",
-                        static_cast<unsigned long long>(status.midi.messages),
-                        static_cast<unsigned long long>(status.midi.coalesced),
-                        static_cast<unsigned long long>(status.midi.dropped), static_cast<unsigned long long>(status.ignored));
 
-    drawClockDevice(engine, onClockDeviceChanged, &clockBox_); // ADR-3359
-
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit |
-                                  ImGuiTableFlags_ScrollY;
-    if (ImGui::BeginTable("##midi-devices", 7, flags)) {
+    if (devices.empty()) {
+        kit::muted("No device has connected");
+        return;
+    }
+    if (ImGui::BeginTable("##midi-devices", 7, kLines)) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("On");
         ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Connection");
         ImGui::TableSetupColumn("Receiving");
-        ImGui::TableSetupColumn("Channels 1-16");
+        ImGui::TableSetupColumn("Channels 1 to 16");
         ImGui::TableSetupColumn("Messages");
         ImGui::TableSetupColumn("Clock");
-        ImGui::TableHeadersRow();
+        kit::headersRow();
         for (std::size_t i = 0; i < devices.size(); ++i) {
             const control::MidiDeviceSlot& d = devices[i];
             static const app::ControlHub::DeviceActivity none;
@@ -1495,7 +1480,7 @@ void MidiPanel::drawDevices(app::Engine& engine) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             bool on = hub.deviceEnabled(static_cast<std::uint16_t>(i));
-            if (ImGui::Checkbox("##on", &on)) {
+            if (kit::check("##on", &on)) {
                 std::vector<std::string> off = hub.disabledDevices();
                 std::erase(off, d.id);
                 if (!on) {
@@ -1507,27 +1492,28 @@ void MidiPanel::drawDevices(app::Engine& engine) {
                 }
             }
             if (ImGui::IsItemHovered()) {
-                tooltip("Off: this device's messages are shown in the monitor and otherwise ignored, on this computer.");
+                tooltip("Off: the Monitor shows it, and it moves nothing on this computer.");
             }
             ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(slotLabel(devices, i).c_str());
             if (ImGui::IsItemHovered()) {
-                tooltip("id %s%s", d.id.c_str(), d.virtualSource ? " (virtual source)" : "");
+                tooltip("%s%s", d.id.c_str(), d.virtualSource ? ", made by another program" : "");
             }
             ImGui::TableNextColumn();
             if (d.connected) {
-                ImGui::TextColored(colour(p.success), "connected");
+                ImGui::TextUnformatted("Connected");
             } else {
-                ImGui::TextDisabled("disconnected");
+                kit::muted("Not connected");
             }
             ImGui::TableNextColumn();
             // Receiving is about traffic, not connection: a connected keyboard nobody plays is not receiving.
             activityDot(now, a.lastSeconds);
             ImGui::SameLine();
             if (a.lastSeconds < 0.0) {
-                ImGui::TextDisabled("nothing yet");
+                kit::muted("Nothing yet");
             } else if (now - a.lastSeconds < 1.0) {
-                ImGui::TextUnformatted("receiving");
+                ImGui::TextUnformatted("Receiving");
             } else {
                 ImGui::TextDisabled("%.0f s ago", now - a.lastSeconds);
             }
@@ -1553,7 +1539,7 @@ void MidiPanel::drawDevices(app::Engine& engine) {
                             used += (used.empty() ? "" : ", ") + std::to_string(c + 1);
                         }
                     }
-                    tooltip("Channels heard from: %s", used.empty() ? "none yet" : used.c_str());
+                    tooltip("Heard on: %s", used.empty() ? "none yet" : used.c_str());
                 }
             }
             ImGui::TableNextColumn();
@@ -1563,10 +1549,6 @@ void MidiPanel::drawDevices(app::Engine& engine) {
             ImGui::PopID();
         }
         ImGui::EndTable();
-    }
-    if (devices.empty()) {
-        ImGui::TextDisabled("No MIDI device has connected. Plug one in (with all inputs selected it connects on arrival), "
-                            "or check the MIDI input in Show setup.");
     }
 }
 

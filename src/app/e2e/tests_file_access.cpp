@@ -1,5 +1,5 @@
 // What the assistant may read, and attached archives (ADR-3085..3089): the launch Studio gives Claude Code, Settings >
-// Claude > Readable folders driven with real input, and a zip attached in Create unpacked into references/.
+// Folders and files driven with real input, and a zip attached in Create unpacked into references/.
 //
 // Every Studio here runs the fake `claude` (never an account) with a scratch HOME, so "~/Desktop" is the scratch one.
 
@@ -273,43 +273,6 @@ std::string lanternBin() {
     return {reinterpret_cast<const char*>(tri), sizeof tri};
 }
 
-// Closes Settings with its title bar's close button (a real click): Escape does not reach it once focus has moved to
-// a nested child, which left it over the next test's workspace.
-StepResult closeSettings(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (!d.windowOpen(kSettings) || w == nullptr) {
-        return StepResult::done();
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
-
-// Wheels Settings > Claude down, one notch at a time, until "Add folder..." is wholly in view: how far that is depends on
-// what the page shows around the list of folders.
-StepResult scrollToAddFolder(Driver& d) {
-    const ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    if (d.phase() == 0) {
-        if (const auto* button = d.find(exactly(kSettings, "Add folder...")); button != nullptr && button->rect.y1 <= button->clip.y1) {
-            d.setNum("_notches", 0.0);
-            return StepResult::done();
-        }
-        d.setNum("_notches", d.num("_notches") + 1.0);
-        if (d.num("_notches") > 80.0) {
-            return StepResult::fail("Settings > Claude has no Add folder... button");
-        }
-    }
-    const StepResult r = d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -1.0f, 1);
-    if (r.state != StepState::Done) {
-        return r;
-    }
-    d.setPhase(0);
-    return StepResult::running("scrolling to Add folder...");
-}
-
 StepResult waitForSaved(Driver& d, const std::function<bool(const std::vector<std::string>&)>& ok, const std::string& what) {
     const auto now = savedFolders();
     if (ok(now)) {
@@ -550,13 +513,13 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                    })
             .take());
 
-    // ADR-3085: Settings > Claude > Readable folders with the pointer: add a folder through the picker, a closed place is
+    // ADR-3085: Settings > Folders and files with the pointer: add a folder through the picker, a closed place is
     // refused, remove the Desktop; each change is saved and reaches the next launch.
     out.push_back(
-        T("regress.settings-readable-folders", "regress", "Settings > Claude > Readable folders: add, refuse, remove")
-            .screen("Settings > Claude > Readable folders")
-            .component("Add folder..., Remove")
-            .expect("the Desktop is not listed until Add folder... picks it; a folder inside ~/.ssh is refused and not "
+        T("regress.settings-readable-folders", "regress", "Settings > Folders and files: add, refuse, remove")
+            .screen("Settings > Folders and files")
+            .component("Add a folder..., Remove")
+            .expect("the Desktop is not listed until Add a folder... picks it; a folder inside ~/.ssh is refused and not "
                     "saved; Remove takes the Desktop out; the next launch allows the new folder, not the Desktop, and still denies ~/.ssh")
             .tag("regress")
             .tag("real-input")
@@ -572,14 +535,12 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                   })
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Folders and files", exactly(kSettings, "Folders and files"))
             .frames("the page", 6)
-            .step("scroll to Add folder...", scrollToAddFolder, 30.0)
-            .frames("settled", 4)
             .check("the Desktop is not listed by default",
                    [](Driver& d) -> std::optional<std::string> {
-                       if (!d.present(exactly(kSettings, "Add folder..."))) {
-                           return std::string("Settings > Claude has no Add folder... button");
+                       if (!d.present(exactly(kSettings, "Add a folder..."))) {
+                           return std::string("Settings > Folders and files has no Add a folder... button");
                        }
                        for (const std::string& f : savedFolders()) {
                            if (f == "~/Desktop") {
@@ -593,7 +554,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                       d.answerNextDialog((home() / "Desktop").string());
                       return StepResult::done();
                   })
-            .click("Add folder... (adds the Desktop)", exactly(kSettings, "Add folder..."))
+            .click("Add a folder... (adds the Desktop)", exactly(kSettings, "Add a folder..."))
             .step("the Desktop is saved",
                   [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Desktop"); }, "~/Desktop"); },
                   15.0)
@@ -602,7 +563,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                       d.answerNextDialog((home() / "Moodboards").string());
                       return StepResult::done();
                   })
-            .click("Add folder...", exactly(kSettings, "Add folder..."))
+            .click("Add a folder...", exactly(kSettings, "Add a folder..."))
             .step("Moodboards is saved",
                   [](Driver& d) { return waitForSaved(d, [](const auto& v) { return has(v, "~/Moodboards"); }, "~/Moodboards"); },
                   15.0)
@@ -611,7 +572,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                       d.answerNextDialog((home() / ".ssh" / "keys-here").string());
                       return StepResult::done();
                   })
-            .click("Add folder... again", exactly(kSettings, "Add folder..."))
+            .click("Add a folder... again", exactly(kSettings, "Add a folder..."))
             .frames("applies", 8)
             .check("the closed place was refused",
                    [](Driver&) -> std::optional<std::string> {
@@ -629,7 +590,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                                           "[~/Moodboards] without ~/Desktop");
                   },
                   15.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .type("a message", byId(kThread, "##message"), "hello moodboards")
@@ -665,10 +626,8 @@ void addFileAccessTests(std::vector<TestDef>& out) {
             // Put the default back for whatever runs after, through the same controls.
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown again", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Folders and files", exactly(kSettings, "Folders and files"))
             .frames("the page", 6)
-            .step("scroll to Add folder...", scrollToAddFolder, 30.0)
-            .frames("settled", 4)
             .click("Remove Moodboards", exactly(kSettings, "Remove", 1))
             .step("only the default",
                   [](Driver& d) {
@@ -677,7 +636,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                                           "[~/Documents/AV Gen]");
                   },
                   15.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .take());
 
@@ -765,7 +724,7 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                      "the orchestrator to receive the unpacked paths", 30.0)
             // ADR-3041: Inspect > Assets lists references/, so what was unpacked shows there too. An earlier "last" test
             // may leave Settings open over the workspace; it is closed first so it cannot take the clicks.
-            .step("Settings closed", closeSettings)
+            .step("Settings closed", closeSettingsWithButton)
             .waitFor("no Settings window", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .step("show Assets",

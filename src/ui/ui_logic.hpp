@@ -94,11 +94,11 @@ inline constexpr std::string_view kIntermediatePrefixes[] = {
 // The one name each layer goes by, wherever a person picks it (the World panel's selector and Edit's).
 [[nodiscard]] inline const char* layerLabel(AuthoringLayer layer) {
     switch (layer) {
-    case AuthoringLayer::Beginner: return "Beginner";
-    case AuthoringLayer::Intermediate: return "Intermediate";
-    case AuthoringLayer::Advanced: return "Advanced";
+    case AuthoringLayer::Beginner: return "Basics";
+    case AuthoringLayer::Intermediate: return "More";
+    case AuthoringLayer::Advanced: return "Everything";
     }
-    return "Advanced";
+    return "Everything";
 }
 
 // A layer from the integer a combo hands back, clamped to the three that exist.

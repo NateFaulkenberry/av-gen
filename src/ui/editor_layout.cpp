@@ -20,8 +20,8 @@ constexpr int kFormatVersion = 1;
 // centre -- see DockRegion.
 constexpr std::array<EditorPanel, 12> kPanels{{
     {"World Builder", "World Builder", DockRegion::Left, true,
-     "recipe, Generate World and the job monitor",
-     "Recipe editing and Generate World, which replaces the open scene."},
+     "recipe, Generate world and the job monitor",
+     "Recipe editing and Generate world, which replaces the open scene."},
     // ADR-092. One panel, not two: the brush and the selection are the same job seen from two
     // sides, and an artist who has to remember which of two windows holds "rotate" has been given a
     // filing system rather than a tool. It shows the controls for the mode it is in.

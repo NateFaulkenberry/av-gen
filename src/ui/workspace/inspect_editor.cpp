@@ -8,6 +8,8 @@
 #include "ui/workspace/edit_timeline_tab.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/kit_logic.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/property_row.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
@@ -290,45 +292,49 @@ void InspectEditor::drawHistory() {
     }
     const std::string refusal = edits->writeRefusal();
     const Palette& p = palette();
-    if (ImGui::BeginChild("##history-list", ImVec2(0, 0), false)) {
-        for (std::size_t i = 0; i < history_.rows.size(); ++i) {
-            const edit::HistoryRow& row = history_.rows[i];
-            ImGui::PushID(static_cast<int>(i));
-            const bool future = row.kind == edit::HistoryRow::Kind::Future;
-            const edit::JumpGate gate = edit::jumpGate(row, refusal);
-            ImGui::BeginDisabled(!gate.allowed && !row.current);
-            if (ImGui::Selectable("##row", row.current, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap) &&
-                gate.allowed && host.jumpTo) {
-                host.jumpTo(row.depth);
-                historyRevision_ = ~std::uint64_t{0};
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                if (!gate.allowed && !row.current) {
-                    ImGui::SetTooltip("%s", gate.reason.c_str());
-                } else if (!row.affectedText.empty()) {
-                    ImGui::SetTooltip("%s", row.affectedText.c_str());
-                }
-            }
-            ImGui::SameLine(8.0f);
-            ImGui::PushStyleColor(ImGuiCol_Text, future ? p.textDisabled : p.text);
-            ImGui::TextUnformatted(row.label.c_str());
-            ImGui::PopStyleColor();
-            if (!row.author.empty()) {
-                ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, row.byAgent ? p.agent : p.textMuted);
-                ImGui::Text("  %s", row.author.c_str());
-                ImGui::PopStyleColor();
-            }
-            const char* marker = row.current && row.saved ? "now, saved" : row.current ? "now" : row.saved ? "saved" : "";
-            if (marker[0] != '\0') {
-                ImGui::SameLine();
-                ImGui::PushStyleColor(ImGuiCol_Text, row.current ? p.accent : p.textMuted);
-                ImGui::Text("  %s", marker);
-                ImGui::PopStyleColor();
-            }
-            ImGui::PopID();
+    const kit::Metrics& m = kit::metrics();
+    const auto wide = [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+    (void)kit::beginRows("##history-list", ImGui::GetContentRegionAvail().y);
+    for (std::size_t i = 0; i < history_.rows.size(); ++i) {
+        const edit::HistoryRow& row = history_.rows[i];
+        ImGui::PushID(static_cast<int>(i));
+        const bool future = row.kind == edit::HistoryRow::Kind::Future;
+        const edit::JumpGate gate = edit::jumpGate(row, refusal);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (i > 0) {
+            dl->AddLine(at, ImVec2(at.x + width, at.y), p.line);
         }
+        ImGui::BeginDisabled(!gate.allowed && !row.current);
+        if (ImGui::InvisibleButton("##row", ImVec2(width, m.listRow), ImGuiButtonFlags_EnableNav) && gate.allowed && host.jumpTo) {
+            host.jumpTo(row.depth);
+            historyRevision_ = ~std::uint64_t{0};
+        }
+        ImGui::EndDisabled();
+        const bool hot = gate.allowed && ImGui::IsItemHovered();
+        if (row.current || hot) {
+            dl->AddRectFilled(ImVec2(at.x - 6.0f, at.y + 1.0f), ImVec2(at.x + width + 6.0f, at.y + m.listRow), row.current ? p.selected : p.raised, m.radiusMark);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (!gate.allowed && !row.current) {
+                ui::tooltip("%s", gate.reason.c_str());
+            } else if (!row.affectedText.empty()) {
+                ui::tooltip("%s", row.affectedText.c_str());
+            }
+        }
+        const float midY = at.y + m.listRow * 0.5f;
+        const float author = at.x + std::round(width * 0.47f);
+        const char* marker = row.current && row.saved ? "Now, saved" : row.current ? "Now" : row.saved ? "Saved" : "";
+        const float right = at.x + width - wide(marker);
+        kit::textAt(dl, at.x, midY, kit::ellipsize(row.label, author - at.x - 12.0f, wide), future ? p.textMuted : p.text);
+        if (!row.author.empty()) {
+            kit::textAt(dl, author, midY, kit::ellipsize(row.author, std::max(1.0f, right - author - 12.0f), wide), row.byAgent ? p.agent : p.textMuted);
+        }
+        kit::textAt(dl, right, midY, marker, row.current ? p.text : p.textMuted);
+        ImGui::SetCursorScreenPos(at);
+        ImGui::Dummy(ImVec2(width, m.listRow - ImGui::GetStyle().ItemSpacing.y));
+        ImGui::PopID();
     }
     ImGui::EndChild();
 }
@@ -418,72 +424,94 @@ void InspectEditor::drawProblems() {
     const edit::CheckedAt at = checkedAt();
     const session::Gate gate = store_->availability.gate(tool::project_validate);
     const bool running = validateCall_.valid() && validateCall_.pending();
-    ImGui::BeginDisabled(running);
-    if (kit::gatedButton(running ? "Checking..." : "Check Project", gate)) {
+    const session::Gate can = running ? session::Gate{session::GateState::Disabled, "Checking now", {}} : gate;
+    if (kit::button(running ? "Checking...###check" : "Check project###check", {.width = kit::buttonSize("Check project").x}, can)) {
         (void)validate();
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    const std::string counts = edit::countsText(problems_.counts(at), problems_.validated());
-    muted(counts);
-    if (problems_.validated() && problems_.stale(at)) {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::TextUnformatted("  The project has changed since this check.");
-        ImGui::PopStyleColor();
+    const bool stale = problems_.validated() && problems_.stale(at);
+    std::string counts = edit::countsText(problems_.counts(at), problems_.validated());
+    if (stale) {
+        counts += ", before the last changes";
     }
-    if (!gate.enabled() && !gate.reason.empty()) {
-        muted(gate.reason + (gate.retry.empty() ? std::string{} : " (" + gate.retry + ")"), true);
-    }
+    kit::sameLineRight(ImGui::CalcTextSize(counts.c_str()).x);
+    kit::row();
+    ImGui::PushStyleColor(ImGuiCol_Text, stale ? palette().warning : palette().textMuted);
+    ImGui::TextUnformatted(counts.c_str());
+    ImGui::PopStyleColor();
     if (!goToNote_.empty()) {
         muted(goToNote_, true);
     }
-    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
     const std::vector<edit::Problem> list = problems_.problems(at, pointerContext());
     if (list.empty()) {
-        muted(problems_.validated() ? "Nothing to fix." : "Press Check Project to look for broken links, missing files and dead routes.", true);
+        if (problems_.validated()) {
+            muted("Nothing to fix.");
+        }
         return;
     }
     const Palette& p = palette();
-    if (ImGui::BeginChild("##problems-list", ImVec2(0, 0), false)) {
-        // One row per problem (problemRows): the kind and Go to on one line, the sentence and the detail each on their own
-        // wrapped line, so nothing runs on beside the next row or off the panel's edge. The route audit is its own group.
-        bool header = false;
-        int id = 0;
-        for (const edit::ProblemRow& row : edit::problemRows(list)) {
-            if (row.audit && !header) {
-                header = true;
-                ImGui::Spacing();
-                muted("Route audit: routes that cannot reach the picture, or may not do what they say", true);
-            }
-            ImGui::PushID(id++);
-            const bool error = row.severity == edit::Severity::Error;
-            const bool note = row.severity == edit::Severity::Note;
-            ImGui::PushStyleColor(ImGuiCol_Text, error ? p.error : note ? p.textMuted : p.warning);
-            ImGui::TextUnformatted(error ? kit::icon::kError : note ? kit::icon::kInfo : kit::icon::kWarning);
-            ImGui::PopStyleColor();
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, row.stale ? p.textDisabled : p.text);
-            ImGui::TextUnformatted(row.kind.c_str());
-            ImGui::PopStyleColor();
-            if (row.goTo) {
-                ImGui::SameLine();
-                if (ImGui::Button("Go to")) {
-                    goTo(list[row.problem]);
-                }
-                if (ImGui::IsItemHovered() && !list[row.problem].target.say.empty()) {
-                    ImGui::SetTooltip("%s", list[row.problem].target.say.c_str());
-                }
-            }
-            ImGui::Indent(18.0f);
-            muted(row.message, true);
-            if (!row.detail.empty()) {
-                kit::MonoScope mono;
-                muted(row.detail, true);
-            }
-            ImGui::Unindent(18.0f);
-            ImGui::PopID();
+    const kit::Metrics& m = kit::metrics();
+    (void)kit::beginRows("##problems-list", ImGui::GetContentRegionAvail().y);
+    // One row per problem (problemRows): its kind, the sentence beside it, or under it when it is longer than the line, the
+    // detail under both, and Go to at the end. The reactions' own check is a group of its own.
+    bool header = false;
+    bool first = true;
+    int id = 0;
+    for (const edit::ProblemRow& row : edit::problemRows(list)) {
+        if (row.audit && !header) {
+            header = true;
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            muted("Reactions that do nothing, or may not do what they say", true);
+            first = true;
         }
+        ImGui::PushID(id++);
+        const ImVec2 from = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (!first) {
+            dl->AddLine(from, ImVec2(from.x + width, from.y), p.line);
+        }
+        first = false;
+        const float line = 32.0f;
+        const float midY = from.y + line * 0.5f;
+        const bool error = row.severity == edit::Severity::Error;
+        const bool note = row.severity == edit::Severity::Note;
+        kit::markAt(dl, ImVec2(from.x + 8.0f, midY), error ? kit::icon::kError : note ? kit::icon::kInfo : kit::icon::kWarning,
+                    error ? p.error : note ? p.textMuted : p.warning);
+        const float x = from.x + 24.0f;
+        kit::textAt(dl, x, midY, row.kind, row.stale ? p.textDisabled : p.text);
+        const kit::ButtonLook go{.kind = kit::ButtonKind::Quiet, .tooltip = list[row.problem].target.say.empty() ? nullptr : list[row.problem].target.say.c_str()};
+        const float goWidth = row.goTo ? kit::buttonSize("Go to", go).x : 0.0f;
+        const float said = x + ImGui::CalcTextSize(row.kind.c_str()).x + 12.0f;
+        const float room = from.x + width - goWidth - 12.0f - said;
+        const bool beside = ImGui::CalcTextSize(row.message.c_str()).x <= room && row.message.find('\n') == std::string::npos;
+        if (beside) {
+            kit::textAt(dl, said, midY, row.message, p.textMuted);
+        }
+        if (row.goTo) {
+            ImGui::SetCursorScreenPos(ImVec2(from.x + width - goWidth, from.y + (line - m.fieldHeight) * 0.5f));
+            if (kit::button("Go to", go)) {
+                goTo(list[row.problem]);
+            }
+        }
+        ImGui::SetCursorScreenPos(ImVec2(from.x, from.y));
+        ImGui::Dummy(ImVec2(width, line - ImGui::GetStyle().ItemSpacing.y));
+        if (!row.engine.empty() && ImGui::IsItemHovered()) {
+            tooltip("%s", row.engine.c_str());
+        }
+        ImGui::Indent(24.0f);
+        if (!beside) {
+            muted(row.message, true);
+        }
+        if (!row.detail.empty()) {
+            kit::MonoScope mono;
+            muted(row.detail, true);
+        }
+        ImGui::Unindent(24.0f);
+        if (!beside || !row.detail.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        }
+        ImGui::PopID();
     }
     ImGui::EndChild();
 }

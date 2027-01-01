@@ -38,7 +38,6 @@ constexpr std::pair<const char*, const char*> kWords[] = {
     {"The art agent Reads the", "The art agent reads the"},
     {", Read /", ", read /"},
     {"music, Read ", "music, read "},
-    {"Settings > Claude", "Settings > Gemini"},
     // Delegation.
     {"to a subagent with the Agent tool (subagent_type below)", "to an agent with agent.start (its role below)"},
     {"The Agent call answers as soon as the agent has started, and its report reaches you by itself when it ends:",
@@ -84,8 +83,7 @@ std::string skillsText(const std::vector<std::string>& skills, const fs::path& p
         return {};
     }
     std::string out = "\n\nSKILLS. These files hold the methods this text calls skills. Read the first two before you start, and each other one when "
-                      "your work needs it. Where one says Glob, Grep or Read, use files.list, files.search or read_file; where one says "
-                      "Settings > Claude, it is Settings > Gemini.";
+                      "your work needs it. Where one says Glob, Grep or Read, use files.list, files.search or read_file.";
     for (const std::string& s : skills) {
         const std::string name = s.substr(s.find(':') + 1);
         out += fmt::format("\n- {}: {}", name, (pluginDir / "skills" / name / "SKILL.md").string());

@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "platform/window.hpp"
+#include "ui/kit/sized_columns.hpp"
 #include "ui/kit/tree_state.hpp"
 
 #include <SDL3/SDL.h>
@@ -26,6 +27,7 @@ Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(platform::Window& window,
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     kit::keepTreeStateInLayout(); // which headings are open, kept with the layout
+    kit::keepColumnSizesInLayout(); // and where the dividers of a page were left
     ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;

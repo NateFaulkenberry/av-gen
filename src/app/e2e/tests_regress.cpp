@@ -151,56 +151,6 @@ void writeFile(const std::filesystem::path& file, const std::string& bytes) {
     std::ofstream(file, std::ios::binary) << bytes;
 }
 
-// Settings' combos carry no label of their own: the Model column's are the unlabelled controls under the "Model" header,
-// top to bottom (Orchestrator, Engine agent, Art agent).
-std::pair<float, float> modelComboAt(Driver& d, int row, const char* column = "Model") {
-    float headerX = 0.0f;
-    float headerY = 0.0f;
-    for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && it.shown() == column) {
-            headerX = it.rect.x0;
-            headerY = it.rect.y1;
-        }
-    }
-    std::vector<const Item*> found;
-    for (const Item& it : d.items().items()) {
-        if (it.window.find("settings-content") != std::string::npos && !it.labelled && it.reachable() &&
-            std::abs(it.rect.x0 - headerX) < 6.0f && it.rect.y0 > headerY) {
-            found.push_back(&it);
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const Item* a, const Item* b) { return a->rect.y0 < b->rect.y0; });
-    if (headerX == 0.0f || static_cast<int>(found.size()) <= row) {
-        return {-1.0f, -1.0f};
-    }
-    return {found[static_cast<std::size_t>(row)]->centre().x, found[static_cast<std::size_t>(row)]->centre().y};
-}
-
-// Wheels Settings > Claude down, one notch at a time, until the Agents table's header and its rows 0..`lastRow` are in view:
-// how far that is depends on what the page shows above the table.
-StepResult scrollToAgents(Driver& d, int lastRow) {
-    const ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    if (d.phase() == 0) {
-        if (modelComboAt(d, lastRow).first >= 0.0f) {
-            d.setNum("_notches", 0.0);
-            return StepResult::done();
-        }
-        d.setNum("_notches", d.num("_notches") + 1.0);
-        if (d.num("_notches") > 40.0) {
-            return StepResult::fail("the Agents table did not come into view");
-        }
-    }
-    const StepResult r = d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -1.0f, 1);
-    if (r.state != StepState::Done) {
-        return r;
-    }
-    d.setPhase(0);
-    return StepResult::running("scrolling to the Agents table");
-}
-
 std::string fakeClaudeLog(Driver& d) {
     std::ifstream in(d.outDir() / "fake-claude.jsonl");
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -335,48 +285,26 @@ std::size_t countEvents(Driver& d, const std::string& event) {
     return n;
 }
 
-// Settings > Claude > Agents, the orchestrator's Model and Effort chosen by pointer, then Settings closed.
+// Settings > Agents, the orchestrator's Model and Effort chosen by pointer, then Settings closed.
 T& chooseOrchestrator(T& t, const std::string& model, const std::string& effort) {
     t.key("Cmd+,", "Cmd+,")
         .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-        .click("Claude", exactly(kSettings, "Claude"))
-        .frames("the page", 6)
-        .step("scroll to the Agents table",
-              [](Driver& d) { return scrollToAgents(d, 0); },
-              15.0)
-        .frames("settled", 4);
-    for (const auto& [column, choice] : {std::pair<const char*, std::string>{"Model", model}, {"Effort", effort}}) {
-        t.step(std::string(column) + " combo",
-               [column](Driver& d) {
-                   const auto [x, y] = modelComboAt(d, 0, column);
-                   return x < 0.0f ? StepResult::fail("the combo is not on screen") : d.clickAt(x, y);
-               })
+        .click("Agents", exactly(kSettings, "Agents"))
+        .frames("the page", 6);
+    for (const auto& [combo, choice] : {std::pair<const char*, std::string>{"##model", model}, {"##effort", effort}}) {
+        t.click(combo, withIndex(byId(kSettings, combo), 0))
             .frames("the list opens", 3)
             .click(choice, exactly("##Combo_", choice))
             .frames("applies", 4);
     }
-    return t.step("click Settings' close box",
-                  [](Driver& d) {
-                      ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                      if (w == nullptr) {
-                          return StepResult::fail("Settings has no window");
-                      }
-                      if (d.phase() == 0) {
-                          const ImGuiStyle& st = ImGui::GetStyle();
-                          const ImRect bar = w->TitleBarRect();
-                          const float sz = ImGui::GetFontSize();
-                          d.setNum("_closeX", bar.Max.x - st.FramePadding.x - sz * 0.5f);
-                          d.setNum("_closeY", bar.Min.y + st.FramePadding.y + sz * 0.5f);
-                      }
-                      return d.clickAt(static_cast<float>(d.num("_closeX")), static_cast<float>(d.num("_closeY")));
-                  })
+    return t.step("close Settings", closeSettingsWithButton)
         .waitFor("Settings is closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0);
 }
 
 void addModelSwitchTests(std::vector<TestDef>& out) {
     {
         T t("regress.model-switch-next-message", "regress", "a model and effort changed in Settings apply to the next message, resumed, and the chat says so once");
-        t.screen("Settings > Claude, Create > thread")
+        t.screen("Settings > Assistant, Create > thread")
             .component("orchestrator model and effort, session restart, status notice")
             .expect("after a message under Haiku/Low, switching to Sonnet/High launches nothing by itself; the next message "
                     "starts Claude with --model sonnet --effort high and --resume of the same conversation, and the thread "
@@ -453,7 +381,7 @@ void addModelSwitchTests(std::vector<TestDef>& out) {
     }
     {
         T t("regress.model-switch-mid-turn", "regress", "a model changed while a turn runs does not touch that turn; the next message uses it");
-        t.screen("Settings > Claude, Create > thread")
+        t.screen("Settings > Assistant, Create > thread")
             .component("orchestrator model, running turn, session restart")
             .expect("switching to Opus while a slow turn runs neither kills nor restarts Claude; the turn finishes; "
                     "the next message launches --model opus with --resume, after the notice \"Model: Sonnet -> Opus\" (once)")
@@ -585,8 +513,8 @@ void addChatTests(std::vector<TestDef>& out) {
         T("regress.chat-large-paste", "regress", "a 24,000-character spec pasted into the message box is sent whole")
             .screen("Create > composer")
             .component("message box, paste, Send")
-            .expect("Cmd+V puts the whole text in the box (nothing cut at a few thousand bytes), the box grows taller than "
-                    "three lines but stays within 40% of the panel, and Send hands the same text to Claude Code")
+            .expect("Cmd+V puts the whole text in the box (nothing cut at a few thousand bytes), the box grows from "
+                    "one line to more than three but stays within 40% of the panel, and Send hands the same text to Claude Code")
             .tag("regress")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
@@ -595,7 +523,7 @@ void addChatTests(std::vector<TestDef>& out) {
                 ImGui::SetClipboardText(pasteSpec().c_str());
                 return StepResult::done();
             })
-            .step("three lines to start", [](Driver& d) {
+            .step("as it starts", [](Driver& d) {
                 d.setNum("box0", d.create()->composerBoxHeightNow());
                 return StepResult::done();
             })
@@ -612,7 +540,7 @@ void addChatTests(std::vector<TestDef>& out) {
                        const float h = d.create()->composerBoxHeightNow();
                        const float line = ImGui::GetTextLineHeight();
                        if (h < line * 3.0f + 40.0f) {
-                           return fmt::format("the box is {:.0f} points tall: still about three lines ({:.0f} each)", h, line);
+                           return fmt::format("the box is {:.0f} points tall: not more than three lines ({:.0f} each)", h, line);
                        }
                        if (h > d.windowHeight() * 0.4f + 1.0f) {
                            return fmt::format("the box is {:.0f} points tall: more than 40% of the window", h);
@@ -779,7 +707,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("Home", [](Driver& d) {
                 return d.projectOpen() ? StepResult::skip("needs Home (run without --project)") : StepResult::done();
             })
-            .click("New Project...", exactly(kHome, "New Project..."))
+            .click("New project...", exactly(kHome, "New project..."))
             .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
             .key("Cmd+, (Settings)", "Cmd+,")
             .frames("let it open if it will", 6)
@@ -803,7 +731,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
             .check("Settings is in front", [](Driver& d) { return windowOnTopAndClickable(d, kSettings); })
             .capture("regress-settings-over-new-project")
-            .hover("the pointer reaches a control inside Settings", exactly(kSettings, "Rendering"))
+            .hover("the pointer reaches a control inside Settings", exactly(kSettings, "Live picture"))
             .key("Escape closes Settings", "Escape")
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0)
             .check("the sheet is still up", [](Driver& d) -> std::optional<std::string> {
@@ -1557,35 +1485,21 @@ void addRegressTests(std::vector<TestDef>& out) {
                 .take());
     }
 
-    // 4. Render's form rows clipped when the panels were narrow (the window small, or the dock splitters pulled in).
+    // 4. Render's form rows clipped when there was little room for them.
     out.push_back(
-        T("regress.render-narrow-rows", "regress", "Render's settings rows fit when the panel is pulled narrow")
-            .screen("Render > Settings")
-            .component("Render settings form rows")
-            .expect("with the splitter between Settings and the panel beside it dragged 220 pt left, nothing in "
-                    "Render's Settings is cut off at the panel's right edge")
+        T("regress.render-narrow-rows", "regress", "Render's rows fit in the smallest window")
+            .screen("Render")
+            .component("Render's rows")
+            .expect("in a window of 1280 x 720 no control of Render is cut off at a side")
             .tag("regress")
             .tag("layout")
             .step("project", needProject, 20.0)
+            .step("1280x720", [](Driver& d) { return d.resizeWindow(1280, 720); })
             .step("go to Render", [](Driver& d) { return goToWorkspace(d, "Render", "render"); })
-            .frames("settle", 10)
-            .step("drag the splitter left", [](Driver& d) { return dragDockRightEdge(d, "###render.settings", -220.0f); })
-            .frames("relayout", 20)
-            .check("the panel is narrower", [](Driver& d) -> std::optional<std::string> {
-                std::string why;
-                const ImGuiDockNode* node = panelDockNode("###render.settings", nullptr, &why);
-                if (node == nullptr) {
-                    return "Render > Settings is not docked: " + why;
-                }
-                if (node->Size.x < static_cast<float>(d.num("_dragW0")) - 100.0f) {
-                    return std::nullopt;
-                }
-                return fmt::format("the splitter drag did not narrow Settings ({:.0f} pt, was {:.0f})", node->Size.x,
-                                   d.num("_dragW0"));
-            })
+            .frames("settle", 20)
             .capture("regress-render-narrow")
             .check("no row is cut off", [](Driver& d) -> std::optional<std::string> {
-                const auto cut = d.clipped("###render.settings");
+                const auto cut = d.clipped("###render.body");
                 if (cut.empty()) {
                     return std::nullopt;
                 }
@@ -1593,10 +1507,9 @@ void addRegressTests(std::vector<TestDef>& out) {
                 for (std::size_t i = 0; i < cut.size() && i < 6; ++i) {
                     list += (i ? ", " : "") + fmt::format("\"{}\"", cut[i].label);
                 }
-                return fmt::format("{} control(s) in Render > Settings run past the panel's edge: {}", cut.size(), list);
+                return fmt::format("{} control(s) in Render run past its edge: {}", cut.size(), list);
             })
-            .cleanup("View > Reset This Workspace",
-                     [](Driver& d) { return openMenuItem(d, "View", "Reset This Workspace"); })
+            .cleanup("1600x1000", [](Driver& d) { return d.resizeWindow(1600, 1000); })
             .cleanup("relayout", [](Driver& d) { return d.wait(20); })
             .take());
 
@@ -1847,11 +1760,11 @@ void addRegressTests(std::vector<TestDef>& out) {
                      "the orchestrator to receive the message", 30.0)
             .take());
 
-    // Settings > Claude > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all
+    // Settings > Agents offered only Opus, Sonnet and Haiku (kAgentModels predates Fable). Choose Fable on all
     // three rows with the pointer; it must be saved and reach `claude --model` and the agents file the fake Claude gets.
     {
-        T t("regress.settings-fable-model", "regress", "Settings > Claude > Agents offers Fable on every row, and it reaches claude");
-        t.screen("Settings > Claude > Agents")
+        T t("regress.settings-fable-model", "regress", "Settings > Agents offers Fable on every row, and it reaches claude");
+        t.screen("Settings > Agents")
             .component("model combos")
             .expect("each of the Orchestrator, Engine agent and Art agent rows lists Fable; choosing it is saved in the "
                     "settings (orchestrator, engine and art) and the next message gives the engine and art agents fable in the agents file")
@@ -1862,17 +1775,10 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
-            .frames("the page", 6)
-            .step("scroll to the Agents table",
-                  [](Driver& d) { return scrollToAgents(d, 2); },
-                  15.0)
-            .frames("settled", 4);
+            .click("Agents", exactly(kSettings, "Agents"))
+            .frames("the page", 6);
         for (int row = 0; row < 3; ++row) {
-            t.step("model combo " + std::to_string(row), [row](Driver& d) {
-                const auto [x, y] = modelComboAt(d, row);
-                return x < 0.0f ? StepResult::fail("the Model column's combo is not on screen") : d.clickAt(x, y);
-            })
+            t.click("model combo " + std::to_string(row), withIndex(byId(kSettings, "##model"), row))
                 .frames("the list opens", 3)
                 .check("Fable is listed",
                        [](Driver& d) -> std::optional<std::string> {

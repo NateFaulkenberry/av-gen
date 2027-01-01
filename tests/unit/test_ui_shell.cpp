@@ -434,7 +434,7 @@ TEST_CASE("The bars say only what the engine reported", "[ui][shell][status]") {
     s.project.file = "/x/Tide Garden/tide-garden.json";
     s.revisions = {41, 3, 40, true};
     CHECK(projectTitle(s, false) == "tide-garden");
-    CHECK(saveStateText(s, false) == "Unsaved \xc2\xb7 rev 41");
+    CHECK(saveStateText(s, false) == "Unsaved changes");
 
     st::ShowSlice show;
     CHECK(showChipText(show).empty()); // a playing transport is not a show the UI infers

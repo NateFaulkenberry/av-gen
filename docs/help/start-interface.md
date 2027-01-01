@@ -26,13 +26,36 @@ the foot: the **status bar**. Between them, the current workspace.
 | Render | `Cmd+4` | output settings, one jobs list and the project's outputs |
 | Advanced | `Cmd+5` | every engineering panel, unchanged |
 
-Each workspace keeps its own layout, so switching is instant and changes nothing in the project. With no project
-open Studio shows Home. In this build every workspace but Advanced shows what will be there and points to Advanced,
-which has every panel; the others fill in as they are built. **Perform** (`Cmd+Shift+L`) is performance mode and is
-not in this build yet.
+Each workspace keeps its own layout, so switching is instant and changes nothing in the project. **Perform**
+(`Cmd+Shift+L`) is for a live show.
 
 **Go to Anything** (`Cmd+K`) finds a command, a workspace, a recent project or a Help topic. Start with `>` for
 commands only or `?` for Help only. A command that cannot run now is listed greyed, with the reason.
+
+## Home
+
+With no project open Studio shows Home: your projects, up to fifty, newest first. Press one to open it. Each has a small
+picture of its newest result. Studio makes that picture while the project is open, so a project you have not opened for a
+long time may have none yet.
+
+A project that is not where it was stays on Home as **Not found in ...**. **Find it...** points to where it is now.
+**Remove** takes it off Home and deletes nothing of the project.
+
+**New project...** and **Open...** are at the top, with **Describe a world...**, which makes a project and starts with your
+words. **Work without a project** opens Advanced with the built-in scene.
+
+## Overview
+
+| Section | What it holds |
+|---|---|
+| Latest results | the newest pictures and videos of the project; press one to see it in Create |
+| Creative direction | five boxes the agents read. Text an agent wrote is a **Draft** until you press **Keep** or change it |
+| What's in it | the scene, the music, the reactions, the lights and the timeline, and **Import into the project...** |
+| Needs attention | what is missing or does nothing, with a button where AV Gen can put it right, and **Check this project** |
+| Outside this project | files the project uses from other folders. **Import** copies one into the project |
+| Approved | what you told the agents to leave as it is |
+
+**Save** and **Describe a change...** are at the top of the page.
 
 ## The Advanced workspace's dockspace
 
@@ -57,11 +80,10 @@ by default on the right and bottom; the rest you open when you need them.
 
 | Panel | Region | What it holds |
 |---|---|---|
-| World Builder | left | recipe, Generate World, asset placement and the job monitor |
-| World | right | layers, inspector, scene states, direction, macros and debug draw |
+| World Builder | left | recipe, **Generate world** and the job monitor |
+| World | right | the world's list, one thing's values, states, direction, macros and debug draw |
 | Composition | right | the 2D layers over the frame: text, shapes, timing and keys |
 | Sequence | bottom | the piece in time: shots, scene cuts, character cues, lyrics and markers |
-| Render | right | offline render settings, progress and the queue |
 | Control | bottom | transport, audio response and performance |
 | Analysis | bottom | bands, spectrum, onsets and the waveform |
 | Modulation | bottom | routes, sources, presets, shaders, scene, timeline, control and outputs |
@@ -82,19 +104,19 @@ One line across the foot of the window. Everything on it is a fact the engine re
 
 | Field | Meaning |
 |---|---|
-| `Saved · rev N` / `Unsaved · rev N` | whether the project has changes since it was saved, and its revision |
+| `Saved` / `Unsaved changes` | whether the project has changes since it was saved |
 | `SHOW · output` | a show is running (an output window, a share, live input or the transport), with its reasons |
 | `GPU lock: ...` | during a show: whether Studio holds the machine's GPU lock, or which process it is waiting for |
 | `Jobs N · ...` | renders in progress or waiting, from you, the assistant and the Render workspace; held and paused are states, not failures |
 | `Agent: ...` | what an agent is doing |
 | the playhead | in the transport bar's format |
-| the bell | notifications, with the unread count |
-| `N fps` | click for the frame time, CPU and GPU time, the canvas size (`W x H`, in pixels), draws and triangles, and the adapter |
+| the bell | notifications; a dot on it says that some are new |
+| the information mark, at the far right | click for the frames per second, the frame time, CPU and GPU time, the canvas size (`W x H`, in pixels), draws and triangles, and the adapter |
 
 When the window is narrow, the least important fields drop first.
 
 > [!TIP]
-> The canvas size (in the fps popover) is worth a second look. The editor renders the world at the canvas's size times
+> The canvas size (in the performance pop-up) is worth a second look. The editor renders the world at the canvas's size times
 > the display's backing scale, so a window you think of as "1440x900" typically renders a canvas of
 > about 2880x1166 — around 2.6 times the pixels of a 1440x900 benchmark. This is the single most
 > common reason a scene feels slower in the editor than its published numbers suggest. See
@@ -102,13 +124,13 @@ When the window is narrow, the least important fields drop first.
 
 ## The authoring layer
 
-The World panel and Inspect each carry a **Beginner / Intermediate / Advanced** Layer selector, and it is one
-choice: change it in either and the other follows. It filters which parameter groups the World panel's Inspector and
-Inspect's **Other values** list (Inspect's **All values** and its search always list everything). It starts on Advanced:
+The World panel and Inspect each carry a **Basics / More / Everything** choice, and it is one
+choice: change it in either and the other follows. It filters which parameter groups the World panel's **Values** page and
+Inspect's **Other values** list (Inspect's **All values** and its search always list everything). It starts on Everything:
 
-- **Beginner**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
-- **Intermediate**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,
+- **Basics**: `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
+- **More**: the above plus `procedural/`, `field/`, `spline/`, `sdf/`, `material/`,
   `particles/`, `nodes/`
-- **Advanced**: everything
+- **Everything**: everything
 
 This is the control that hides parameters. If a parameter you expect is missing, raise the layer.

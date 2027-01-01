@@ -2,6 +2,7 @@
 #include "app/song_providers.hpp"
 #include "gpu/work_slicer.hpp"
 #include "app/live_audio_policy.hpp"
+#include "ui/warning_words.hpp"
 #include "ui/midi_input_setting.hpp"
 #include "ui/midi_clock_setting.hpp"
 #include "ui/studio/playing_line.hpp"
@@ -29,7 +30,9 @@
 #include "ui/shell/command_table.hpp"
 #include "ui/shell/keys.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/text_flow.hpp"
 #include "ui/kit/tokens.hpp"
 #include "control/midi_rig.hpp"
@@ -453,7 +456,7 @@ std::string usageText() {
            "  --capture-ui-panel <a,b>  open and raise these panels first, so a closed or\n"
            "                      tab-buried panel can be photographed; last named ends up on top\n"
            "  --capture-ui-open <a,b>  open Studio surfaces first: settings:<section> (general,\n"
-           "                      rendering, claude, claude-agents, advanced), account-menu, view-menu, menu:<name>,\n"
+           "                      assistant, agents, folders, live-picture, art-programs, filmed-takes, privacy), account-menu, view-menu, menu:<name>,\n"
            "                      notifications, palette, new-project, new-project-settings (the sheet, then\n"
            "                      Settings opened from it), save-as, sign-in:<label>,\n"
            "                      inspect-drag:<tab>[:<n>[:<word>]] (n real drags in Inspect, two if absent,\n"
@@ -1609,6 +1612,7 @@ Application::~Application() {
     }
     create_.reset();
     imageCache_.reset(); // ADR-2360: its texture before the device; its decode thread joined
+    homeImageCache_.reset();
     viewerImageCache_.reset();
     clipTextures_.reset();
     exporting::Exporter::shared().stopAndWait(); // ADR-3413: its process ends with this one
@@ -1777,7 +1781,7 @@ void Application::applyClaudeSettings() {
     setup.model = c.model;
     setup.effort = c.effort;
     {
-        // ADR-2419: the art agent's Blender lane. Found here (Settings > Claude > Agents, then the usual places) and never
+        // ADR-2419: the art agent's Blender lane. Found here (Settings > Art programs, then the usual places) and never
         // installed; without Blender or blender-mcp the art agent has no Blender tools and the lane's status says why.
         ai::ArtLaneConfig art;
         art.blender = ai::locateBlender(c.agents.blender, path != nullptr ? path : "");
@@ -1798,7 +1802,7 @@ void Application::applyClaudeSettings() {
         // ADR-3130: Substance 3D Painter, started per job, the person's files closed to it, driven only by Studio's fixed steps.
         art.painter.app = ai::locatePainter(c.agents.painter);
         art.painter.vramBudgetMb = c.agents.painterVramMb;
-        // The person's own folder of Substance materials (Settings > Claude > Agents > Material library): read in place.
+        // The person's own folder of Substance materials (Settings > Art programs > Material library): read in place.
         art.materialLibrary = c.agents.materialLibrary;
         // ADR-3131: Substance 3D Sampler, a normal launch with its network denied and the person's files closed, Studio's fixed job only.
         art.sampler.app = ai::locateSampler({});
@@ -1809,12 +1813,12 @@ void Application::applyClaudeSettings() {
     }
     // ADR-3296: the reader of filmed takes, once a person agreed to its licences there.
     footage::setReaderFolder(c.agents.filmReaderAgreed ? std::filesystem::path(c.agents.filmReader) : std::filesystem::path{});
-    // ADR-2451: Settings > Claude > Agents: each delegated agent's switch, model and effort, and how many run at once.
+    // ADR-2451: Settings > Agents: each delegated agent's switch, model and effort, and how many run at once.
     ai_->setAgents(ai::AgentPlan{{c.agents.engine.enabled, c.agents.engine.model, c.agents.engine.effort},
                                  {c.agents.art.enabled, c.agents.art.model, c.agents.art.effort},
                                  c.agents.atOnce,
                                  {c.agents.reviewer.enabled, c.agents.reviewer.model, c.agents.reviewer.effort}});
-    // ADR-3085: Settings > Claude > Readable folders (~/Documents/AV Gen by default), and the places that stay closed whatever
+    // ADR-3085: Settings > Folders and files (~/Documents/AV Gen by default), and the places that stay closed whatever
     // it says, worked out from this process's homes, the preferences folder and the art lane's temporary folder.
     ai_->setReadableFolders(c.readableFolders, ai::currentFileAccessEnv(prefs));
     if (ai::ClaudeSetup now = ai_->claude(); now.executable.filename() == "avgen_fake_claude") {
@@ -2026,9 +2030,7 @@ void Application::initStudioShell() {
     create_->commands = &commands_;
     create_->gates = [this] { return shellHost().gates; };
     create_->openSettings = [this] {
-        panel_->settings.show(ai_ != nullptr && ai_->assistant() == ai::AssistantKind::Gemini
-                                  ? ui::SettingsPanel::Section::Gemini
-                                  : ui::SettingsPanel::Section::Claude); // the sign-in section, in the shell's Settings
+        panel_->settings.show(ui::SettingsPanel::Section::Assistant); // where to sign in, in the shell's Settings
         shell_.openSettings();
     };
     create_->client = operatorClient_.get(); // C0.3: `output.list` for the Results
@@ -2554,17 +2556,33 @@ void Application::initShowSetup() {
     if (store_ == nullptr || panel_ == nullptr || engine_ == nullptr || perform_ == nullptr) {
         return;
     }
-    setup_ = std::make_unique<ui::workspace::ShowSetupWorkspace>(*store_);
+    setup_ = std::make_unique<ui::workspace::ShowSetupWorkspace>();
     ui::workspace::ShowSetupHost& h = setup_->host;
     h.facts = [this] { return showSetupFacts(); };
-    h.drawAudio = [this] { panel_->refreshLiveDevices(); panel_->drawLiveAudio(*engine_); };
-    h.drawMidi = [this] { panel_->drawLiveMidi(*engine_); };
-    h.drawOsc = [this] { panel_->drawLiveOsc(*engine_); };
-    h.drawOutputs = [this] { panel_->drawOutputs(*engine_); };
-    h.drawProjection = [this] { panel_->drawLiveProjection(*engine_); };
-    h.drawProjectionButton = [this] { panel_->drawProjectionButton(); };
-    h.drawQuality = [this] { panel_->drawLiveQuality(*engine_); };
-    h.drawFeel = [this] { panel_->drawLiveFeel(*engine_); };
+    h.refresh = [this] { panel_->refreshLiveDevices(); };
+    h.drawSound = [this](bool locked) { panel_->drawLiveAudio(*engine_, locked); };
+    h.drawControl = [this](bool locked) {
+        panel_->drawLiveMidi(*engine_, locked);
+        panel_->drawLiveTempoCard(*engine_, locked);
+        panel_->drawLiveOsc(*engine_, locked);
+    };
+    h.drawProjection = [this](bool locked) { panel_->drawLiveProjection(locked); };
+    h.drawOutputs = [this](bool locked) {
+        panel_->drawOutputs(locked);
+        panel_->drawShare(locked);
+    };
+    h.drawQuality = [this](bool locked) { panel_->drawLiveQuality(locked); };
+    h.projecting = [this] { return panel_->projection.active; };
+    h.startProjection = [this] {
+        if (panel_->onStartProjection) {
+            panel_->onStartProjection();
+        }
+    };
+    h.stopProjection = [this] {
+        if (panel_->onStopProjection) {
+            panel_->onStopProjection();
+        }
+    };
     h.setList = [this] { return setListView(); };
     h.moveEntry = [this](std::size_t index, int delta) {
         if (setList_.move(index, delta) >= 0) {
@@ -2596,7 +2614,6 @@ void Application::initShowSetup() {
     };
     static_cast<ui::workspace::TakesHost&>(h) = takesHost();
     h.goLive = [this] { perform_->requestGoLive(); };
-    h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(
         ui::shell::cmd::kShowSetup, [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Setup); },
         [this] {
@@ -2852,6 +2869,7 @@ void Application::initRenderWorkspace() {
     h.videosFolder = [this] { return std::filesystem::path(settings_.studio.videosFolder); };
     h.allowFolder = [this](const std::filesystem::path& folder) { return allowPersonsFolder(folder); };
     h.projectAway = [this] { return engine_->projectGone(); };
+    h.takes = [this] { return takesList(); };
     // Choose...: a video is a file and a sequence is a folder full of them, so two different dialogs.
     h.chooseOutput = [this](bool video, std::function<void(std::string)> done) {
         if (window_ == nullptr) {
@@ -3178,12 +3196,11 @@ void Application::drawCameraModals() {
     }
     // ADR-2663: the kit's dialog: Keep It (Cancel) then Discard on the right; Escape keeps it.
     if (ui::kit::beginDialog(nullptr, "", "Discard the director's cut?", false, 460.0f)) {
-        ui::kit::muted("This deletes the cut: the camera moves, and the timing that world effects such as the hero pulse "
-                       "follow. Enable Auto-director makes a new cut, but not the same one.",
-                       true);
+        ImGui::TextWrapped("The camera moves are deleted, and the timing that world effects such as the hero pulse follow. "
+                           "You can't undo this. Enable Auto-director makes a new cut, but not the same one.");
         const ui::kit::DialogButton buttons[] = {
-            {"Keep It", ui::kit::ButtonRole::Cancel, ui::session::Gate::ok()},
-            {"Discard", ui::kit::ButtonRole::Primary, ui::session::Gate::ok()},
+            {"Keep it", ui::kit::ButtonRole::Cancel, ui::session::Gate::ok()},
+            {"Discard", ui::kit::ButtonRole::Destructive, ui::session::Gate::ok()},
         };
         const int pressed = ui::kit::dialogFooter(buttons);
         if (pressed == 1 && panel_ != nullptr && panel_->onDiscardDirectorsCut) {
@@ -3872,7 +3889,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
             }
         };
         host.accountMenu.manage = [this] {
-            panel_->settings.show(ui::SettingsPanel::Section::Claude);
+            panel_->settings.show(ui::SettingsPanel::Section::Assistant);
             shell_.openSettings();
         };
         host.accountMenu.opened = [this] { claudeAccounts_->checkAll(); };
@@ -3881,7 +3898,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (geminiInUse) { // ADR-3400: the same menu, for the assistant in use
         host.accountMenu = ui::shell::accountMenuFrom(*gemini_, store_->prefs.manualOnly);
         host.accountMenu.manage = [this] {
-            panel_->settings.show(ui::SettingsPanel::Section::Gemini);
+            panel_->settings.show(ui::SettingsPanel::Section::Assistant);
             shell_.openSettings();
         };
         host.accountMenu.opened = [this] { gemini_->check(); };
@@ -3973,6 +3990,9 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     if (viewerImageCache_ != nullptr) {
         viewerImageCache_->pump();
     }
+    if (render_ != nullptr) {
+        render_->host.images = imageCache_.get();
+    }
     if (create_ != nullptr) {
         create_->images = imageCache_.get();
         create_->viewerImages = viewerImageCache_.get();
@@ -4025,7 +4045,7 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
                 return true;
             }
             if (id == ui::shell::WorkspaceId::Render && render_ != nullptr) { // ADR-2398 (E-11)
-                render_->draw(dockspace, rebuild);
+                render_->draw(dockspace);
                 return true;
             }
             if (id == ui::shell::WorkspaceId::Setup && setup_ != nullptr) { // ADR-2426 (F-8)
@@ -4249,6 +4269,17 @@ void Application::initProjectExperience() {
     for (const ExampleInfo& ex : bundledExamples_) {
         exampleFiles.push_back(ex.file);
     }
+    homeFiles_ = std::make_unique<ui::studio::HomeFiles>(platform::preferencesDirectory() / "project-pictures");
+    {
+        std::vector<std::filesystem::path> known;
+        for (const RecentEntry& e : recent_.entries()) {
+            known.push_back(e.path);
+        }
+        homeFiles_->tidy(known);
+    }
+    hooks.presence = [this](const RecentEntry& e) { return homeFiles_->presence(e); };
+    hooks.recentMoved = [this](const std::filesystem::path& from, const std::filesystem::path& to) { homeFiles_->moved(from, to); };
+    hooks.recentRemoved = [this](const std::filesystem::path& file) { homeFiles_->removed(file); };
     projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_,
                                                                  std::move(exampleFiles), std::move(settings),
                                                                  std::move(hooks));
@@ -4413,6 +4444,17 @@ ui::studio::SurfaceHost Application::projectSurfaceHost() {
         store_->setScratch(true);
         (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced);
     };
+    if (render_ != nullptr) {
+        host.results = [this] { return render_->overviewResults(); };
+        host.openResult = [this](const std::string& job) { render_->host.review({.a = job}); };
+    }
+    host.images = imageCache_.get();
+    host.largeImages = viewerImageCache_.get();
+    host.projectPicture = [this](const std::filesystem::path& project) {
+        ui::kit::Picture plain{.mark = ui::kit::icon::kBox};
+        const auto shown = homeFiles_->picture(project);
+        return shown && homeImageCache_ != nullptr ? ui::kit::pictureOf(homeImageCache_->get(shown->file, shown->version), plain.mark) : plain;
+    };
     host.modals = &shell_.modals();
     return host;
 }
@@ -4422,7 +4464,36 @@ void Application::drawProjectExperience() {
     if (projectUi_ == nullptr || store_ == nullptr || window_ == nullptr) {
         return;
     }
+    serviceHomeFiles();
     ui::studio::drawProjectSurfaces(*projectUi_, *store_, projectSurfaces_, projectSurfaceHost());
+}
+
+// Home's own pictures (ADR-3453): uploaded while Home shows, and made of the open project's newest result.
+void Application::serviceHomeFiles() {
+    homeFiles_->pump();
+    if (!store_->session.projectOpen()) {
+        if (homeImageCache_ == nullptr && context_ != nullptr) {
+            ui::kit::ImageCache::Options o;
+            o.atlas = 2560;
+            o.slotWidth = ui::studio::HomeFiles::kWidth;
+            o.slotHeight = ui::studio::HomeFiles::kHeight;
+            homeImageCache_ = std::make_unique<ui::kit::ImageCache>(o, ui::kit::makeGpuTextureSink(*context_));
+        }
+        if (homeImageCache_ != nullptr) {
+            homeImageCache_->pump();
+        }
+        return;
+    }
+    // Not during a show: reading a video is work.
+    if (render_ == nullptr || store_->show.active || store_->show.performanceMode || store_->session.project.file.empty()) {
+        return;
+    }
+    for (const ui::studio::OverviewResult& one : render_->overviewResults().latest) {
+        if (!one.picture.empty()) {
+            homeFiles_->keep(store_->session.project.file, one.picture, one.version);
+            break;
+        }
+    }
 }
 
 void Application::restoreVersion(const std::string& name) {
@@ -4528,6 +4599,7 @@ ui::studio::ProjectHooks::Followed Application::followProject() {
             log::warn("recent files: {}", r.error().message);
         }
         panel_->recentProjects = recent_.presentPaths();
+        homeFiles_->moved(was, file);
     }
     bool settingsChanged = false;
     if (setList_.relocate(was, file)) {
@@ -4878,17 +4950,16 @@ void Application::serviceClaudeAccounts() {
         static_cast<std::uint64_t>(std::max(2, options_.captureUiFrame - 12));
     for (const std::string& what : options_.captureUiOpen) {
         if (what.starts_with("settings:") && shellFrames_ == 1) {
-            std::string section = what.substr(9);
-            if (section == "claude-agents") { // ADR-2451: the Claude section, scrolled to Agents
-                section = "claude";
-                panel_->settings.scrollToAgents = true;
-            }
+            const std::string section = what.substr(9);
             static const std::pair<const char*, ui::SettingsPanel::Section> kSections[] = {
-                {"general", ui::SettingsPanel::Section::General}, {"rendering", ui::SettingsPanel::Section::Rendering},
-                {"claude", ui::SettingsPanel::Section::Claude},
-                {"gemini", ui::SettingsPanel::Section::Gemini},
+                {"general", ui::SettingsPanel::Section::General},
+                {"assistant", ui::SettingsPanel::Section::Assistant},
+                {"agents", ui::SettingsPanel::Section::Agents},
+                {"folders", ui::SettingsPanel::Section::Folders},
+                {"live-picture", ui::SettingsPanel::Section::LivePicture},
+                {"art-programs", ui::SettingsPanel::Section::ArtPrograms},
                 {"filmed-takes", ui::SettingsPanel::Section::FilmedTakes},
-                {"advanced", ui::SettingsPanel::Section::Advanced}};
+                {"privacy", ui::SettingsPanel::Section::Privacy}};
             for (const auto& [name, id] : kSections) {
                 if (section == name) {
                     panel_->settings.show(id);
@@ -4919,7 +4990,7 @@ void Application::serviceClaudeAccounts() {
         } else if (what == "new-project-settings" && shellFrames_ == 30) {
             projectSurfaceHost().openSettings(); // the sheet's "Choose..." / settings link, as a click would
         } else if (what == "save-as" && shellFrames_ == 2) {
-            ui::studio::openSaveAsSheet(projectSurfaces_, "Untitled");
+            (void)commands_.invoke(ui::shell::cmd::kSaveProjectAs, shellHost().gates); // with the name the menu would suggest
         } else if (what == "account-menu" && shellFrames_ == menuFrame) {
             shell_.openAccountMenu();
         } else if (what.starts_with("create-") && shellFrames_ == 1 && create_ != nullptr) {
@@ -5203,7 +5274,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         }
     }
     if (!options.headless) {
-        recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json");
+        recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json", RecentFiles::kOnHome);
         if (auto r = recent_.load(); !r) {
             log::warn("recent files: {}", r.error().message);
         }
@@ -5378,7 +5449,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             api::SessionOptions session = ai::studioSessionOptions();
             session.policy = api::HostPolicy::Live;
             // What an assistant may read: the open project's own folder (the session's rule) and the folders the person
-            // lists under Readable folders, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
+            // lists in Settings > Folders and files, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
             // not the Desktop, nor the app's own examples and its source tree's assets/ (ADR-3449). The engine still loads
             // whatever an open scene references.
             autosaveAppContent_ = appContentFolders(executablePath);
@@ -5582,6 +5653,12 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
         panel_->settings.canvasRenderScale = &panel_->canvasRenderScale;
         panel_->settings.settingsFile = settingsPath_.generic_string();
+        panel_->settings.version = api::version().engine;
+        panel_->settings.showInFinder = [](const std::string& file) { revealFile(file); };
+        panel_->settings.liveNow = [this] {
+            const auto& q = panel_->liveQuality;
+            return q.available ? fmt::format("{}, {:.0f} fps", q.level, q.targetFps) : std::string{};
+        };
         panel_->settings.onChanged = [this] { saveSettings(); };
         panel_->settings.artAppNotes = [this] {
             std::vector<ui::SettingsPanel::ArtAppNote> out;
@@ -5589,11 +5666,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 return out;
             }
             for (const ai::AppStatus& a : ai_->artLaneStatus().apps.apps) {
-                // Blender is the art agent's own application: why it cannot run is always shown. Another one only once
-                // it is installed (a missing optional application is the person's choice, not a fault).
-                if (a.app == "blender" || a.installed) {
-                    out.push_back({a.title, a.available, a.reason});
-                }
+                out.push_back({a.app, a.title, a.installed, a.available, a.reason});
             }
             return out;
         };
@@ -5604,7 +5677,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             }
             return static_cast<int>(ai::listMaterialLibrary(folder, {".sbsar", ".spsm"}).size());
         };
-        // ADR-3085: Settings > Claude > Readable folders: the OS folder picker, and the check each launch makes.
+        // ADR-3085: Settings > Folders and files: the OS folder picker, and the check each launch makes.
         panel_->settings.pickFolder = [this](std::function<void(std::string)> done) {
             const char* h = std::getenv("HOME");
             window_->chooseFolderDialog(std::move(done), h != nullptr ? std::string(h) : std::string{});
@@ -6228,6 +6301,10 @@ void Application::loadAudio(const std::filesystem::path& path) {
 
 void Application::applyShare(const std::string& kind, const std::string& name) {
     share_.close();
+    if (panel_) {
+        panel_->shareOpen = false;
+        panel_->shareFailed = false;
+    }
     if (kind == "off") {
         if (panel_) panel_->shareStatus = share::TextureShare::describe();
         return;
@@ -6238,6 +6315,7 @@ void Application::applyShare(const std::string& kind, const std::string& name) {
         if (panel_) {
             panel_->setStatus(r.error().message);
             panel_->shareStatus = r.error().message;
+            panel_->shareFailed = true;
         }
         return;
     }
@@ -7377,11 +7455,13 @@ void Application::rememberProject(const std::filesystem::path& path) {
             // pass, 2026-09-28: GV3 opened outside the repository showed the orb and no error).
             log::error("project '{}': its scene did not load: {}", path.filename().string(),
                        engine_->projectSceneError());
-            panel_->setStatus("The project's scene did not load (what is showing is not it): " +
-                              engine_->projectSceneError());
+            panel_->setStatus("The project's scene can't be read, so this is not it. " +
+                              ui::fileTroubleInWords(engine_->projectSceneError()));
         } else if (!engine_->projectWarnings().empty()) {
-            panel_->setStatus(std::to_string(engine_->projectWarnings().size()) + " project warning(s): " +
-                              engine_->projectWarnings().front());
+            const std::vector<std::string>& all = engine_->projectWarnings();
+            const auto said = ui::warningWords(all.front());
+            panel_->setStatus((all.size() > 1 ? std::to_string(all.size()) + " things need attention. " : std::string()) +
+                              (said ? said->sentence : all.front()));
         }
     }
     refreshWindowTitle();
@@ -10511,10 +10591,14 @@ int Application::runLive() {
             }
             if (fpsFrames % 30 == 0) {
                 const auto st = share_.stats();
-                panel_->shareStatus = fmt::format("{} '{}': {} frames{}{}", share::TextureShare::kindName(share_.kind()),
-                                                  share_.name(), st.framesPublished,
-                                                  st.clients >= 0 ? fmt::format(", {} client(s)", st.clients) : std::string(),
-                                                  st.lastError.empty() ? std::string() : ", error: " + st.lastError);
+                panel_->shareOpen = true;
+                panel_->shareFailed = !st.lastError.empty();
+                panel_->shareStatus = panel_->shareFailed
+                                          ? st.lastError
+                                          : fmt::format("{} frames as \"{}\"{}", st.framesPublished, share_.name(),
+                                                        st.clients < 0    ? std::string()
+                                                        : st.clients == 0 ? std::string(", nobody is watching")
+                                                                          : fmt::format(", to {}", st.clients));
             }
         }
         outputs_.pumpEvents(/*pumpQueue*/ false); // the primary window already pumped this frame
@@ -12159,7 +12243,7 @@ ui::workspace::RecordFacts Application::recordFacts() {
         return f;
     }
     f.countIn = takes_->countIn();
-    f.status = fmt::format("REC {}  {:.0f} MB  {:.1f} GB free", take::takeTimeText(takes_->seconds()),
+    f.status = fmt::format("{}, {:.0f} MB, {:.1f} GB free", take::takeTimeText(takes_->seconds()),
                            static_cast<double>(takes_->bytes()) / 1.0e6,
                            static_cast<double>(takes_->freeBytes()) / 1.0e9);
     if (const auto rms = engine_->signals().find("audio.rms")) {
@@ -12279,13 +12363,17 @@ void Application::drawTakePlayback() {
         ImGui::OpenPopup(kTitle);
     }
     const ImGuiViewport* view = ImGui::GetMainViewport();
+    ui::kit::pushDialogLook(0.0f);
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x * 0.5f, view->WorkPos.y + 48.0f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::kit::metrics().cardPad, ui::kit::metrics().cardPad)); // a bar
     ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // the picture is what is watched
     bool stopped = false;
-    if (ImGui::BeginPopupModal(kTitle, nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
-                                   ImGuiWindowFlags_NoMove)) {
+    const bool open = ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                                                  ImGuiWindowFlags_NoMove);
+    ImGui::PopStyleVar();
+    ui::kit::popDialogLook();
+    if (open) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(fmt::format("Playing {}  {} / {}{}", watching_->name(),
                                            take::takeTimeText(watching_->seconds()),
@@ -12293,7 +12381,7 @@ void Application::drawTakePlayback() {
                                            watching_->hasSound() ? "" : "  No sound")
                                    .c_str());
         ImGui::SameLine();
-        stopped = ImGui::Button("Stop###take.stop");
+        stopped = ui::kit::button("Stop###take.stop", {.icon = ui::kit::icon::kStop});
         if (stopped) {
             ImGui::CloseCurrentPopup();
         }
@@ -12397,6 +12485,8 @@ void Application::serviceProjection() {
     }
     auto& view = panel_->projection;
     view.active = projection_.active();
+    view.display = projection_.displayName();
+    view.slow = out != nullptr && out->open() && out->pacer.interval() > 1;
     if (out != nullptr && out->open()) {
         view.status = fmt::format("Projecting on {}: {}x{} px, the picture {}x{}. Esc in that window, or Stop, ends it.",
                                   projection_.displayName().empty() ? "the default display" : projection_.displayName(),

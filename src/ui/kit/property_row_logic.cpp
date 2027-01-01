@@ -199,12 +199,28 @@ std::string readableLabel(const std::string& label, const std::string& path) {
     return head;
 }
 
-const char* rowUnitSuffix(const std::string& path) {
-    const std::string last = lastSegment(path);
+namespace {
+
+// A name that ends in its unit: where the name ends, and the unit as it stands after a number.
+std::pair<std::size_t, const char*> unitIn(const std::string& label) {
+    static constexpr std::pair<std::string_view, const char*> kUnits[] = {
+        {" (deg)", " deg"}, {" (m)", " m"}, {" (m/s)", " m/s"}, {" (s)", " s"}, {" (Hz)", " Hz"}, {" (radians)", " rad"}};
+    for (const auto& [end, unit] : kUnits) {
+        if (label.size() > end.size() && label.ends_with(end)) {
+            return {label.size() - end.size(), unit};
+        }
+    }
+    return {label.size(), ""};
+}
+
+} // namespace
+
+std::string rowUnit(const RowFacts& f) {
+    const std::string last = lastSegment(f.path);
     if (last == "temperature" || last == "colorTemperature" || last == "colourTemperature") {
         return " K";
     }
-    return "";
+    return f.base.size() == 1 ? unitIn(f.label).second : "";
 }
 
 std::vector<std::string> rowChoices(const std::string& path) {
@@ -224,7 +240,7 @@ std::vector<std::pair<int, std::string>> rowChoices(const RowFacts& facts) {
     return facts.base.size() == 1 ? out : std::vector<std::pair<int, std::string>>{};
 }
 
-std::string rowValueFormat(const std::string& path, const std::vector<float>& values) {
+std::string rowValueFormat(const RowFacts& facts, const std::vector<float>& values) {
     float mag = 0.0f;
     for (const float v : values) {
         if (std::isfinite(v)) {
@@ -237,7 +253,7 @@ std::string rowValueFormat(const std::string& path, const std::vector<float>& va
     } else if (mag > 0.0f && mag < 1.0e-3f) {
         f = "%.6f";
     }
-    return f + rowUnitSuffix(path);
+    return f + rowUnit(facts);
 }
 
 std::string overrideWarning(const std::vector<std::string>& notes) {
@@ -245,11 +261,15 @@ std::string overrideWarning(const std::vector<std::string>& notes) {
         return {};
     }
     std::string s = notes.front();
-    if (!s.empty()) {
+    if (s.starts_with("the timeline sets ")) {
+        s = "The timeline sets this on every frame.";
+    } else if (s.starts_with("modulation route ")) {
+        s = s.ends_with(" multiplies this value") ? "A modulation route multiplies this on every frame." : "A modulation route sets this on every frame.";
+    } else if (!s.empty()) {
         s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     }
     if (notes.size() > 1) {
-        s += fmt::format(" (and {} more)", notes.size() - 1);
+        s += fmt::format(" {} more {} it too.", notes.size() - 1, notes.size() == 2 ? "changes" : "change");
     }
     return s;
 }
@@ -268,7 +288,7 @@ std::string shownValues(const RowFacts& f, const std::vector<float>& values) {
             return values[0] >= 0.5f ? "On" : "Off";
         }
     }
-    return formatRowValues(values) + rowUnitSuffix(f.path);
+    return formatRowValues(values) + rowUnit(f);
 }
 
 } // namespace
@@ -278,9 +298,9 @@ RowColumns rowColumns(float width) {
     RowColumns c;
     c.actionsX = std::max(0.0f, width - 2.0f * m.valueAction);
     c.controlEnd = c.actionsX - m.grid;
-    // At a usual panel's width the names get what a 120 pt control leaves, up to 164: two long names that start alike are
+    // At a usual panel's width the names get what a 120 pt control leaves, up to 176: two long names that start alike are
     // told apart. A wide panel shares the room instead.
-    c.controlX = std::round(std::max(width * 0.42f, std::min(164.0f, c.controlEnd - 120.0f)));
+    c.controlX = std::round(std::max(width * 0.42f, std::min(176.0f, c.controlEnd - 120.0f)));
     c.labelEnd = c.controlX - m.itemSpacingX;
     if (c.controlEnd - c.controlX < 96.0f) {
         c.stacked = true;
@@ -294,6 +314,7 @@ RowColumns rowColumns(float width) {
 RowView rowView(const RowFacts& f) {
     RowView v;
     v.label = readableLabel(f.label, f.path);
+    v.label.resize(unitIn(v.label).first);
     v.base = formatRowValues(f.base);
     if (const auto choices = rowChoices(f); !choices.empty()) {
         for (const auto& [value, name] : choices) {
@@ -301,14 +322,11 @@ RowView rowView(const RowFacts& f) {
                 v.base = name;
             }
         }
-    } else if (*rowUnitSuffix(f.path) != '\0') {
-        v.base += rowUnitSuffix(f.path);
+    } else {
+        v.base += rowUnit(f);
     }
     if (!f.modulated.empty()) {
-        v.modulated = formatRowValues(f.modulated);
-        if (*rowUnitSuffix(f.path) != '\0') {
-            v.modulated += rowUnitSuffix(f.path);
-        }
+        v.modulated = formatRowValues(f.modulated) + rowUnit(f);
     }
     v.keyed = f.automated;
     v.keyHere = f.automated && f.keyHere;

@@ -89,13 +89,7 @@ bool savedCleanup(bool on) {
 // Closes Settings with its title bar's close button: Cmd+, after a click in the page brings it forward and leaves it open,
 // over every test after this one.
 StepResult closeSettingsWithButton(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (!d.windowOpen(kSettings) || w == nullptr) {
-        return StepResult::done();
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+    return d.windowOpen(kSettings) || d.phase() != 0 ? d.click(exactly(kSettings, "Close")) : StepResult::done();
 }
 
 void addApprovedTests(std::vector<TestDef>& out) {
@@ -198,22 +192,22 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .take());
 
     out.push_back(
-        T("approved.reviewer-switch", "direction", "Settings > Claude > Agents: the Reviewer row switches the reviewer off and on")
+        T("approved.reviewer-switch", "direction", "Settings > Agents: the Reviewer row switches the reviewer off and on")
             .screen("Settings")
             .component("Agents table")
-            .expect("the third agent's row, Reviewer, is on; a click writes it off to the settings file, another writes it on")
+            .expect("the row Reviewer is on; a click writes it off to the settings file, another writes it on")
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Agents", exactly(kSettings, "Agents"))
             .frames("the page", 6)
-            .click("switch it off", withIndex(byId(kSettings, "##on"), 2))
+            .click("switch it off", exactly(kSettings, "Reviewer"))
             .waitFor("written off",
                      [](Driver&) {
                          const auto r = savedReviewer();
                          return r.is_object() && !r.value("enabled", true);
                      },
                      "settings.json to have it off", 10.0)
-            .click("switch it on", withIndex(byId(kSettings, "##on"), 2))
+            .click("switch it on", exactly(kSettings, "Reviewer"))
             .waitFor("written on",
                      [](Driver&) {
                          const auto r = savedReviewer();
@@ -234,17 +228,18 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .expect("Least and More are written as chosen; off is written, the slider then changes nothing; on is written")
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Folders and files", exactly(kSettings, "Folders and files"))
             .frames("the page", 6)
             .step("slide to Least", [](Driver& d) { return pressKeep(d, 0.04f); })
             .waitFor("written as least", [](Driver&) { return savedKeep("least"); }, "settings.json to have least", 10.0)
             .step("slide to More", [](Driver& d) { return pressKeep(d, 0.96f); })
             .waitFor("written as more", [](Driver&) { return savedKeep("more"); }, "settings.json to have more", 10.0)
-            .click("switch it off", byId(kSettings, "Clean up projects automatically"))
+            .click("switch it off", byId(kSettings, "##clean-up"))
             .waitFor("written off", [](Driver&) { return savedCleanup(false); }, "settings.json to have it off", 10.0)
             .step("press the slider while it is off", [](Driver& d) { return pressKeep(d, 0.04f); })
             .frames("a moment", 30)
             .capture("settings-cleanup-off")
-            .click("switch it on", byId(kSettings, "Clean up projects automatically"))
+            .click("switch it on", byId(kSettings, "##clean-up"))
             .waitFor("written on", [](Driver&) { return savedCleanup(true); }, "settings.json to have it on", 10.0)
             .check("the slider is where it was",
                    [](Driver&) { return savedKeep("more") ? std::nullopt : std::optional<std::string>("it moved while off"); })

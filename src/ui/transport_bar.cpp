@@ -2,6 +2,12 @@
 
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/widgets.hpp"
 
 #include "app/transport.hpp"
 #include "core/log.hpp"
@@ -18,111 +24,10 @@
 namespace avgen::ui {
 namespace {
 
-// What a transport button draws. Named rather than parameterised because every one of them is a
-// specific, recognised shape and a generic "draw n triangles" helper would be harder to read than
-// the shapes.
-enum class Glyph { Play, Pause, Stop, Start, End, StepBack, StepForward, Rewind, Forward, Loop };
-
-// The glyph's ink, by what it means. Taken from the application's palette rather than written as
-// literals here, so the transport answers a theme change like every other panel: these were four
-// fixed colours and they stayed the same in light mode, where `kOn` is nearly white on nearly
-// white.
-ImU32 inkOn() { return palette().text; }
-ImU32 inkOff() { return palette().textMuted; }
-ImU32 inkLit() { return palette().accent; }
-ImU32 inkPlaying() { return palette().success; }
-
-void triangle(ImDrawList* list, ImVec2 c, float r, ImU32 colour, bool pointRight) {
-    const float d = pointRight ? 1.0f : -1.0f;
-    list->AddTriangleFilled(ImVec2(c.x - d * r * 0.55f, c.y - r), ImVec2(c.x - d * r * 0.55f, c.y + r),
-                            ImVec2(c.x + d * r * 0.75f, c.y), colour);
-}
-
-void bar(ImDrawList* list, ImVec2 c, float r, ImU32 colour, float offsetX, float width) {
-    list->AddRectFilled(ImVec2(c.x + offsetX - width * 0.5f, c.y - r),
-                        ImVec2(c.x + offsetX + width * 0.5f, c.y + r), colour);
-}
-
-void drawGlyph(ImDrawList* list, Glyph glyph, ImVec2 c, float r, ImU32 colour) {
-    switch (glyph) {
-    case Glyph::Play:
-        triangle(list, c, r, colour, true);
-        break;
-    case Glyph::Pause:
-        bar(list, c, r, colour, -r * 0.42f, r * 0.42f);
-        bar(list, c, r, colour, r * 0.42f, r * 0.42f);
-        break;
-    case Glyph::Stop:
-        list->AddRectFilled(ImVec2(c.x - r * 0.8f, c.y - r * 0.8f), ImVec2(c.x + r * 0.8f, c.y + r * 0.8f),
-                            colour, 1.0f);
-        break;
-    case Glyph::Start:
-        bar(list, c, r, colour, -r * 0.8f, r * 0.3f);
-        triangle(list, ImVec2(c.x + r * 0.15f, c.y), r, colour, false);
-        break;
-    case Glyph::End:
-        triangle(list, ImVec2(c.x - r * 0.15f, c.y), r, colour, true);
-        bar(list, c, r, colour, r * 0.8f, r * 0.3f);
-        break;
-    case Glyph::StepBack:
-        // One frame back: an arrow against a wall, the wall on the side it is moving toward.
-        bar(list, c, r * 0.85f, colour, -r * 0.75f, r * 0.28f);
-        triangle(list, ImVec2(c.x + r * 0.25f, c.y), r * 0.8f, colour, false);
-        break;
-    case Glyph::StepForward:
-        triangle(list, ImVec2(c.x - r * 0.25f, c.y), r * 0.8f, colour, true);
-        bar(list, c, r * 0.85f, colour, r * 0.75f, r * 0.28f);
-        break;
-    case Glyph::Rewind:
-        triangle(list, ImVec2(c.x - r * 0.45f, c.y), r * 0.85f, colour, false);
-        triangle(list, ImVec2(c.x + r * 0.55f, c.y), r * 0.85f, colour, false);
-        break;
-    case Glyph::Forward:
-        triangle(list, ImVec2(c.x - r * 0.55f, c.y), r * 0.85f, colour, true);
-        triangle(list, ImVec2(c.x + r * 0.45f, c.y), r * 0.85f, colour, true);
-        break;
-    case Glyph::Loop: {
-        // A rounded rectangle with an arrow head: the cycle symbol, at a size where a circle with an
-        // arrow on it reads as a blob.
-        const ImVec2 lo(c.x - r * 0.85f, c.y - r * 0.6f);
-        const ImVec2 hi(c.x + r * 0.85f, c.y + r * 0.6f);
-        list->AddRect(lo, hi, colour, r * 0.5f, 0, 1.6f);
-        triangle(list, ImVec2(c.x + r * 0.2f, lo.y), r * 0.42f, colour, true);
-        break;
-    }
-    }
-}
-
-// Returns true when clicked. `lit` colours it as an active state rather than a press.
-bool glyphButton(const char* id, Glyph glyph, const char* tooltip, bool enabled = true,
-                 ImU32 colour = 0) {
-    if (colour == 0) {
-        colour = inkOff();
-    }
-    const float height = ImGui::GetFrameHeight();
-    const ImVec2 size(height * 1.25f, height);
-    const ImVec2 lo = ImGui::GetCursorScreenPos();
-    ImGui::BeginDisabled(!enabled);
-    const bool clicked = ImGui::Button((std::string("##") + id).c_str(), size);
-    ImGui::EndDisabled();
-    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    if (hovered && tooltip != nullptr) {
-        tooltipUnformatted(tooltip);
-    }
-    // A button says it is a button. These are the controls a person reaches for most often in the
-    // application and the pointer was an arrow over every one of them.
-    if (hovered && enabled) {
-        setHoverCursor(ImGuiMouseCursor_Hand);
-    }
-    ImU32 shade = colour;
-    if (!enabled) {
-        shade = palette().textDisabled;
-    } else if (hovered && colour == inkOff()) {
-        shade = inkOn();
-    }
-    drawGlyph(ImGui::GetWindowDrawList(), glyph, ImVec2(lo.x + size.x * 0.5f, lo.y + size.y * 0.5f),
-              height * 0.26f, shade);
-    return clicked;
+// One of the bar's marks; true when it was pressed. `lit`: what it stands for is on.
+bool mark(const char* id, const char* glyph, const char* tip, ImU32 lit = 0) {
+    const float side = kit::metrics().fieldHeight;
+    return kit::iconButton(id, glyph, tip, session::Gate::ok(), lit != 0 ? lit : palette().text, ImVec2(side, side));
 }
 
 const char* const kRateNames[] = {"0.25x", "0.5x", "1x", "2x", "4x"};
@@ -169,37 +74,37 @@ std::string TransportBar::format(const app::TransportSnapshot& snapshot, double 
 
 void TransportBar::drawTransportButtons(app::Engine& engine, const app::TransportSnapshot& snapshot) {
     const bool playing = snapshot.playing();
-
-    if (glyphButton("start", Glyph::Start, "Return to start (Return)")) {
+    const auto next = [] { ImGui::SameLine(0.0f, 2.0f); };
+    if (mark("##start", kit::icon::kToStart, "Return to start (Return)")) {
         engine.seekSeconds(engine.transport().playStartSeconds());
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("rew", Glyph::Rewind, "Back one beat (Shift+Left)")) {
+    next();
+    if (mark("##rew", kit::icon::kRewind, "Back one beat (Shift+Left)")) {
         engine.stepBeats(-1);
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("stepback", Glyph::StepBack, "Back one frame (Left)")) {
+    next();
+    if (mark("##stepback", kit::icon::kStepBack, "Back one frame (Left)")) {
         engine.stepFrames(-1);
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("play", playing ? Glyph::Pause : Glyph::Play,
-                    playing ? "Pause (Space)" : "Play (Space)", true, playing ? inkPlaying() : inkOff())) {
+    next();
+    if (mark("##play", playing ? kit::icon::kPause : kit::icon::kPlay, playing ? "Pause (Space)" : "Play (Space)",
+             playing ? palette().success : 0)) {
         engine.togglePlay();
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("stop", Glyph::Stop, "Stop and return to the start")) {
+    next();
+    if (mark("##stop", kit::icon::kStop, "Stop and return to the start")) {
         engine.stop();
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("stepfwd", Glyph::StepForward, "Forward one frame (Right)")) {
+    next();
+    if (mark("##stepfwd", kit::icon::kStepForward, "Forward one frame (Right)")) {
         engine.stepFrames(1);
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("ffwd", Glyph::Forward, "Forward one beat (Shift+Right)")) {
+    next();
+    if (mark("##ffwd", kit::icon::kFastForward, "Forward one beat (Shift+Right)")) {
         engine.stepBeats(1);
     }
-    ImGui::SameLine(0.0f, 2.0f);
-    if (glyphButton("end", Glyph::End, "Go to the end")) {
+    next();
+    if (mark("##end", kit::icon::kToEnd, "Go to the end")) {
         engine.seekSeconds(engine.transport().playEndSeconds());
     }
 }
@@ -211,25 +116,30 @@ void TransportBar::drawTimeDisplay(app::Engine& engine, const app::TransportSnap
     const std::string position = format(snapshot, snapshot.positionSeconds);
     const std::string duration = format(snapshot, snapshot.durationSeconds);
     const std::string label = position + " / " + duration;
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.82f, 0.88f, 0.98f, 1.0f));
-    if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(ImGui::CalcTextSize(label.c_str()).x + 8.0f, 0.0f))) {
-        format_ = static_cast<TimeFormat>((static_cast<int>(format_) + 1) % 4);
+    {
+        const kit::MonoScope mono;
+        const float h = kit::metrics().fieldHeight;
+        const float width = ImGui::CalcTextSize(label.c_str()).x + 8.0f;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##time", ImVec2(width, h))) {
+            format_ = static_cast<TimeFormat>((static_cast<int>(format_) + 1) % 4);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + width, at.y + h), palette().hover, kit::metrics().radiusFrame);
+        }
+        kit::textAt(ImGui::GetWindowDrawList(), at.x + 4.0f, at.y + h * 0.5f, label, palette().text);
     }
-    ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) {
-        tooltip("%s -- click to change: seconds, timecode, frames, bars",
-                          snapshot.durationSeconds > 0.0 ? "position / length"
-                                                         : "position (this project has no stated length)");
+        tooltip("%s. Click to change: seconds, timecode, frames, bars",
+                snapshot.durationSeconds > 0.0 ? "Position and length" : "Position (this project has no stated length)");
     }
     static_cast<void>(engine);
 }
 
 void TransportBar::drawLoopControls(app::Engine& engine, const app::TransportSnapshot& snapshot) {
     app::Transport& transport = engine.transport();
-    if (glyphButton("loop", Glyph::Loop,
-                    snapshot.loop.enabled ? "Looping -- play the range over and over (L)"
-                                          : "Loop the range over and over (L)",
-                    true, snapshot.loop.enabled ? inkLit() : inkOff())) {
+    if (mark("##loop", kit::icon::kLoop, snapshot.loop.enabled ? "Playing the range over and over (L)" : "Play the range over and over (L)",
+             snapshot.loop.enabled ? palette().accent : 0)) {
         transport.setLoopEnabled(!snapshot.loop.enabled);
         if (transport.loop().enabled && !transport.loop().usable() && snapshot.durationSeconds > 0.0) {
             // Turning the loop on with no range set would light a button that does nothing. A first
@@ -243,13 +153,11 @@ void TransportBar::drawLoopControls(app::Engine& engine, const app::TransportSna
     auto start = static_cast<float>(snapshot.loop.startSeconds);
     auto end = static_cast<float>(snapshot.loop.endSeconds);
     ImGui::SameLine(0.0f, 6.0f);
-    ImGui::SetNextItemWidth(70.0f);
-    const bool movedStart = ImGui::DragFloat("##loopstart", &start, 0.05f, 0.0f, 1e6f, "%.2f");
-    ImGui::SameLine(0.0f, 2.0f);
-    ImGui::TextUnformatted("..");
-    ImGui::SameLine(0.0f, 2.0f);
-    ImGui::SetNextItemWidth(70.0f);
-    const bool movedEnd = ImGui::DragFloat("##loopend", &end, 0.05f, 0.0f, 1e6f, "%.2f");
+    const bool movedStart = kit::number("##loopstart", &start, 0.0f, 1e6f, "%.2f s", 74.0f, 0.05f);
+    ImGui::SameLine(0.0f, 6.0f);
+    kit::words("to");
+    ImGui::SameLine(0.0f, 6.0f);
+    const bool movedEnd = kit::number("##loopend", &end, 0.0f, 1e6f, "%.2f s", 74.0f, 0.05f);
     if (movedStart || movedEnd) {
         transport.setLoop(app::TransportLoop{true, static_cast<double>(start), static_cast<double>(end)});
     }
@@ -270,9 +178,9 @@ void TransportBar::draw(app::Engine& engine, bool compact) {
     drawLoopControls(engine, snapshot);
 
     ImGui::SameLine(0.0f, 10.0f);
-    ImGui::SetNextItemWidth(72.0f);
+    ImGui::SetNextItemWidth(kit::comboWidth(kRateNames));
     int rate = rateIndex(snapshot.rate);
-    if (ImGui::Combo("##rate", &rate, kRateNames, IM_ARRAYSIZE(kRateNames))) {
+    if (kit::combo("##rate", &rate, kRateNames, IM_ARRAYSIZE(kRateNames))) {
         engine.transport().setRate(kRates[rate]);
     }
     if (ImGui::IsItemHovered()) {
@@ -284,15 +192,15 @@ void TransportBar::draw(app::Engine& engine, bool compact) {
     }
 
     ImGui::SameLine(0.0f, 10.0f);
-    ImGui::TextDisabled("%.6g fps", snapshot.frameRate.fps());
+    kit::words(fmt::format("{:.6g} fps", snapshot.frameRate.fps()));
     if (ImGui::IsItemHovered()) {
         tooltip("The project's frame rate: what a frame step moves by and what timecode "
-                          "counts in.\nSet it in Render.");
+                          "counts in. Set it in Render.");
     }
     drawTempo(engine, snapshot);
     if (snapshot.rate != 1.0 && engine.hasAudio()) {
         ImGui::SameLine(0.0f, 10.0f);
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1.0f), "audio silent at %s", kRateNames[rate]);
+        kit::words(fmt::format("No sound at {}", kRateNames[rate]), palette().warning);
     }
 }
 
@@ -316,7 +224,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     // Editable in place. An artist who can see a tempo must be able to change it; a number they can
     // only read is the defect, not the feature.
     auto bpm = static_cast<float>(tempo.bpm);
-    ImGui::SetNextItemWidth(78.0f);
+    ImGui::SetNextItemWidth(92.0f);
     const bool clockDrives = engine.clockDrivesLiveTempo(); // ADR-3359: then there is nothing to set
     const bool overridden = tempo.source == audio::TempoProvenance::UserOverride;
     if (!overridden) {
@@ -351,7 +259,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
         detail += "\nRight-click to clear it and return to the file or the analyzer.";
     }
     // What a BPM does not give you, said where somebody might assume otherwise.
-    detail += "\n\nA tempo gives seconds per beat. The beat grid -- phase, downbeat, bars --\n"
+    detail += "\n\nA tempo gives seconds per beat. The beat grid (phase, downbeat, bars) "
               "comes from analysis, unless a beat is marked (Mark beat).";
     if (ImGui::IsItemHovered()) {
         // `tooltip` is `IM_FMTARGS(1)` -- printf-style -- and `detail` carries
@@ -369,16 +277,16 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     ImGui::SameLine(0.0f, 4.0f);
     switch (tempo.source) {
     case audio::TempoProvenance::UserOverride:
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(palette().accent), "set");
+        kit::words("set", palette().accent);
         break;
     case audio::TempoProvenance::EmbeddedMetadata:
-        ImGui::TextDisabled("file");
+        kit::words("file");
         break;
     case audio::TempoProvenance::ExternalClock:
-        ImGui::TextDisabled("midi");
+        kit::words("midi");
         break;
     case audio::TempoProvenance::Detected:
-        ImGui::TextDisabled("analysis");
+        kit::words("analysis");
         break;
     case audio::TempoProvenance::TransportDefault: // nothing typed: the number needs no origin
     case audio::TempoProvenance::None:
@@ -389,7 +297,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     // the playhead as beat 1 of a bar; marked, it shows where, a click re-marks and a right-click clears.
     ImGui::SameLine(0.0f, 8.0f);
     if (engine.liveTempo()) { // ADR-3359: live the button says where beat 1 is, now
-        ImGui::SmallButton("Beat 1 now##beatmark");
+        kit::button("Beat 1 now##beatmark");
         beatButton_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x,
                        ImGui::GetItemRectMax().y};
         if (ImGui::IsItemActivated()) {
@@ -398,18 +306,12 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
         return;
     }
     const std::optional<double> anchor = engine.beatAnchor();
-    const std::string label = anchor ? fmt::format("beat 1 @ {:.2f} s##beatmark", *anchor) : std::string("Mark beat##beatmark");
-    if (anchor) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(palette().accent));
-    }
-    if (ImGui::SmallButton(label.c_str())) {
+    const std::string label = anchor ? fmt::format("Beat 1 at {:.2f} s##beatmark", *anchor) : std::string("Mark beat##beatmark");
+    if (kit::button(label.c_str(), {.ink = anchor ? palette().accent : 0})) {
         engine.setBeatAnchor(snapshot.positionSeconds);
     }
     beatButton_ = {ImGui::GetItemRectMin().x, ImGui::GetItemRectMin().y, ImGui::GetItemRectMax().x,
                    ImGui::GetItemRectMax().y};
-    if (anchor) {
-        ImGui::PopStyleColor();
-    }
     if (ImGui::IsItemHovered()) {
         tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, "
                                     "which is beat 1 of a bar. It overrides the analysed grid; a running MIDI clock "

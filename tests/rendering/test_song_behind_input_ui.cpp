@@ -265,9 +265,9 @@ TEST_CASE("Inspect: Assets shows the project's song, also while a live input set
         }
         REQUIRE(rig.ready(Bottom::Assets));
         CHECK(rig.shows(listed ? "night-song" : "night-song.wav"));
-        CHECK(rig.text.find("not in use") == std::string::npos);
+        CHECK(rig.text.find("Not in use") == std::string::npos);
         rig.openInput();
-        CHECK(rig.shows("not in use"));
+        CHECK(rig.shows("Not in use"));
         CHECK(rig.text.find("night-song") != std::string::npos);
         std::error_code ec;
         fs::remove_all(outside, ec);

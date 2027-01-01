@@ -3,13 +3,16 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/kit_logic.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui_internal.h> // ClearActiveID: Esc ends the drag the widget still holds
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 
@@ -36,11 +39,14 @@ Widget widgetFor(const RowFacts& f) {
     return Widget::Drag;
 }
 
+// The number beside a slider: room for "-12.34", or for "-12.3 deg", and never more than the slider has.
+float numberPart(const RowFacts& f, float width) { return std::min(rowUnit(f).empty() ? 52.0f : 84.0f, width * 0.45f); }
+
 // Draws the value widget over `values` (the number of components the parameter has). True when the person changed it.
 bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width, bool logarithmic) {
     ImGui::PushItemWidth(width);
     bool changed = false;
-    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f.path, values);
+    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f, values);
     const char* fmtStr = fmtOwned.c_str();
     switch (w) {
     case Widget::Toggle: {
@@ -72,21 +78,39 @@ bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float 
         break;
     }
     case Widget::Slider:
-        changed = ImGui::SliderFloat("##v", values.data(), f.softMin, f.softMax, fmtStr,
-                                     logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None);
+        changed = slider("##v", values.data(), f.softMin, f.softMax, fmtStr,
+                         logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None, {f.hardMin, f.hardMax}, numberPart(f, width));
         break;
     case Widget::Whole: {
-        int whole = static_cast<int>(std::lround(values[0]));
-        changed = ImGui::SliderInt("##v", &whole, static_cast<int>(f.softMin), static_cast<int>(f.softMax));
-        if (changed) {
-            values[0] = static_cast<float>(whole);
+        values[0] = std::round(values[0]);
+        changed = slider("##v", values.data(), std::round(f.softMin), std::round(f.softMax), "%.0f", ImGuiSliderFlags_None, {f.hardMin, f.hardMax},
+                         numberPart(f, width));
+        values[0] = std::round(values[0]);
+        break;
+    }
+    case Widget::Drag: {
+        // Three numbers share a narrow row: one that would be cut is in the small size, as are its neighbours.
+        const float n = static_cast<float>(values.size());
+        const float field = (width - (n - 1.0f) * ImGui::GetStyle().ItemInnerSpacing.x) / n;
+        float widest = 0.0f;
+        for (const float v : values) {
+            std::array<char, 64> text{};
+            ImFormatString(text.data(), text.size(), fmtStr, static_cast<double>(v));
+            widest = std::max(widest, ImGui::CalcTextSize(text.data()).x);
+        }
+        const bool small = values.size() > 1 && widest + 6.0f > field;
+        if (small) {
+            ImGui::PushFont(nullptr, metrics().fontCaption);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, (metrics().valueRowHeight - ImGui::GetFontSize()) * 0.5f));
+        }
+        changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), static_cast<int>(values.size()), 0.01f,
+                                     nullptr, nullptr, fmtStr);
+        if (small) {
+            ImGui::PopStyleVar();
+            ImGui::PopFont();
         }
         break;
     }
-    case Widget::Drag:
-        changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), static_cast<int>(values.size()), 0.01f,
-                                     nullptr, nullptr, fmtStr);
-        break;
     }
     ImGui::PopItemWidth();
     if (changed) {
@@ -146,7 +170,7 @@ void valueControl(const RowFacts& facts, const RowView& view, PropertyRowEnv& en
             shownName = value == current ? name : shownName;
         }
         ImGui::SetNextItemWidth(width);
-        if (!ImGui::BeginCombo("##v", shownName.c_str())) {
+        if (!beginCombo("##v", shownName)) {
             return;
         }
         for (const auto& [value, name] : choices) {
@@ -181,7 +205,8 @@ void valueControl(const RowFacts& facts, const RowView& view, PropertyRowEnv& en
         const ImVec2 a = ImGui::GetItemRectMin();
         const ImVec2 b = ImGui::GetItemRectMax();
         const float t = std::clamp((facts.modulated[0] - facts.softMin) / (facts.softMax - facts.softMin), 0.0f, 1.0f);
-        const float x = a.x + 3.0f + t * (b.x - a.x - 6.0f);
+        const float track = b.x - a.x - numberPart(facts, width) - metrics().itemInnerX;
+        const float x = a.x + 3.0f + t * (track - 6.0f);
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x - 1.0f, b.y - 5.0f), ImVec2(x + 1.0f, b.y - 1.0f), palette().accent);
     }
     const bool activated = w != Widget::Colour && ImGui::IsItemActivated();
@@ -396,9 +421,16 @@ PropertyRowResult propertyRow(const char* id, const RowFacts& facts, PropertyRow
     return out;
 }
 
+float headingHeight(bool strong) { return strong ? metrics().pageButton : metrics().valueRowHeight; }
+
+float headingPitch(bool strong, bool open) {
+    return headingHeight(strong) + metrics().valueRowGap + (strong && open ? 6.0f : 0.0f); // the first row stands off its card
+}
+
 HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
     const Palette& pal = palette();
     const Metrics& m = metrics();
+    const float tall = headingHeight(spec.strong);
     HeadingResult out;
     ImGui::PushID(spec.id);
     const Placed at = place(env);
@@ -409,21 +441,22 @@ HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
         const float indent = at.at.x - at.left;
         const ImVec2 origin(ImGui::GetWindowPos().x - ImGui::GetScrollX(), ImGui::GetWindowPos().y - ImGui::GetScrollY());
         if (spec.strong) {
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(origin.x + at.left, origin.y + at.at.y),
-                                                      ImVec2(origin.x + at.left + width, origin.y + at.at.y + m.valueRowHeight),
-                                                      pal.lane, m.radiusFrame);
+            const ImVec2 corner(origin.x + at.left, origin.y + at.at.y);
+            const ImVec2 end(corner.x + width, corner.y + tall);
+            ImGui::GetWindowDrawList()->AddRectFilled(corner, end, pal.card, m.radiusCard);
+            ImGui::GetWindowDrawList()->AddRect(corner, end, pal.line, m.radiusCard);
         }
         // The heading's own item ends where its switch and buttons begin, so a click on one is never a click on the other.
         const bool gated = spec.gated || spec.gate != nullptr;
-        const float switchX = c.stacked ? width - m.valueRowHeight : c.controlX;
+        const float switchX = c.stacked ? width - tall : c.controlX;
         const float selectX = !gated ? width - m.valueAction : (c.stacked ? switchX : c.actionsX) - m.grid - m.valueAction;
         const float itemEnd = gated && !c.stacked    ? c.labelEnd
                               : !spec.select.empty() ? selectX - m.grid
                               : gated                ? switchX - m.grid
                                                      : width;
-        const float inner = 3.0f;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(inner, (m.valueRowHeight - ImGui::GetFontSize()) * 0.5f));
-        const float textX = indent + ImGui::GetFontSize() + inner * 2.0f;
+        const float inner = spec.strong && itemEnd > 180.0f ? 9.0f : 3.0f; // a card keeps its arrow off its edge, where there is room
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(inner, (tall - ImGui::GetFontSize()) * 0.5f));
+        const float textX = indent + inner + ImGui::GetFontSize() + (spec.strong ? 6.0f : 3.0f);
         const std::string count = spec.count > 0 ? std::to_string(spec.count) : std::string{};
         std::string title;
         float titleW = 0.0f;
@@ -438,9 +471,10 @@ HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
             ImGui::PushStyleColor(ImGuiCol_HeaderHovered, pal.hover);
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, pal.active);
             ImGui::PushStyleColor(ImGuiCol_Header, 0);
+            ImGui::PushStyleColor(ImGuiCol_Text, 0); // its arrow and its words are drawn below, as the cards draw theirs
             ImGui::SetNextItemOpen(spec.open, ImGuiCond_Always);
             ImGui::PushClipRect(ImVec2(origin.x + at.at.x, origin.y + at.at.y - 1.0f),
-                                ImVec2(origin.x + at.left + itemEnd, origin.y + at.at.y + m.valueRowHeight + 1.0f), true);
+                                ImVec2(origin.x + at.left + itemEnd, origin.y + at.at.y + tall + 1.0f), true);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, false);
             // SpanAvailWidth takes the window's width: the item itself ends at itemEnd too, not only what is seen of it.
             ImGuiWindow* window = ImGui::GetCurrentWindow();
@@ -451,21 +485,26 @@ HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
             window->WorkRect.Max.x = workEnd;
             ImGui::PopItemFlag();
             out.toggled = ImGui::IsItemToggledOpen();
+            ImGui::PopStyleColor(4);
+            const float midY = origin.y + at.at.y + tall * 0.5f;
+            markAt(ImGui::GetWindowDrawList(), ImVec2(origin.x + at.left + indent + inner + ImGui::GetFontSize() * 0.5f, midY),
+                   spec.open ? icon::kChevronDown : icon::kChevronRight, ImGui::GetColorU32(pal.textMuted), 14.0f);
+            textAt(ImGui::GetWindowDrawList(), origin.x + at.left + textX, midY, title, ImGui::GetColorU32(pal.text));
             ImGui::PopClipRect();
-            ImGui::PopStyleColor(3);
         }
         ImGui::PopStyleVar();
         if (title != spec.title && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", spec.title.c_str());
+            ui::tooltip("%s", spec.title.c_str());
         }
         if (!count.empty() && textX + titleW + m.itemSpacingX + textWidth(count) <= itemEnd) {
-            drawText(ImVec2(origin.x + at.left + textX + titleW + m.itemSpacingX, origin.y + at.at.y), pal.textMuted, count);
+            textAt(ImGui::GetWindowDrawList(), origin.x + at.left + textX + titleW + m.itemSpacingX, origin.y + at.at.y + tall * 0.5f, count,
+                   ImGui::GetColorU32(pal.textMuted));
         }
         if (!spec.select.empty()) {
-            ImGui::SetCursorPos(ImVec2(at.left + selectX, at.at.y + std::round((m.valueRowHeight - m.valueAction) * 0.5f)));
+            ImGui::SetCursorPos(ImVec2(at.left + selectX, at.at.y + std::round((tall - m.valueAction) * 0.5f)));
             out.selected = iconButton("select", icon::kSelect, spec.select.c_str(), session::Gate::ok(), pal.textMuted);
         }
-        float bottom = at.at.y + m.valueRowPitch();
+        float bottom = at.at.y + headingPitch(spec.strong, spec.open);
         if (spec.gate != nullptr) {
             RowFacts gate = *spec.gate;
             gate.label = spec.title; // "Set Bloom" in the history, not "Set Enabled"
@@ -474,9 +513,9 @@ HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
                 env.gesture->poll(env.now);
             }
             ImGui::SetCursorPos(ImVec2(at.left + switchX, at.at.y));
-            valueControl(gate, view, env, m.valueRowHeight, out.gate);
+            valueControl(gate, view, env, tall, out.gate);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s\n%s", gate.base.empty() || gate.base[0] < 0.5f ? "Off" : "On", gate.path.c_str());
+                ui::tooltip("%s\n%s", gate.base.empty() || gate.base[0] < 0.5f ? "Off" : "On", gate.path.c_str());
             }
             rowContextMenu(gate, env, out.gate);
             if (!c.stacked) { // in a narrow panel the title has their room; the switch's menu has both

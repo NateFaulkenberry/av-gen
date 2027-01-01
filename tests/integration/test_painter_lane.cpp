@@ -910,7 +910,7 @@ TEST_CASE("Real Substance 3D Painter: a generated sphere textured with a plain m
     fs::remove_all(root); // nothing made from Adobe's materials is kept
 }
 
-TEST_CASE("Settings > Claude > Agents: the Painter path and VRAM budget round-trip; a relative path is dropped, the budget "
+TEST_CASE("Settings > Art programs: the Painter path and VRAM budget round-trip; a relative path is dropped, the budget "
           "clamped",
           "[ai][art][painter]") {
     app::claude::ClaudeSettings s;

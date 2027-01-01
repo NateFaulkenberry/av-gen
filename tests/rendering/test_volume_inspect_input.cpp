@@ -130,7 +130,7 @@ public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1600.0f, 1000.0f);
+        io.DisplaySize = ImVec2(1600.0f, 1200.0f);
         io.IniFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -228,7 +228,7 @@ public:
         }
         return centreOf(window, label, index, exact, fullLabel).x >= 0.0f;
     }
-    // The first bare widget (one that reports no label, as a combo does) under a card's head, right of its label column.
+    // The first list of the scene's grids under a card's head, right of its label column.
     // Returns its centre, or (-1,-1) while it is not reachable.
     ImVec2 comboUnder(const std::string& window, const std::string& headLabel) {
         e2e::Query q;
@@ -240,7 +240,7 @@ public:
             return ImVec2(-1.0f, -1.0f);
         }
         for (const e2e::Item& it : e2e::ItemRegistry::get().items()) {
-            if (it.order > head->order && it.window == head->window && !it.labelled && !it.disabled && it.reachable() &&
+            if (it.order > head->order && it.window == head->window && it.label == "##grid" && !it.disabled && it.reachable() &&
                 it.rect.y0 >= head->rect.y1 - 1.0f && it.rect.x0 > head->rect.x0 + 60.0f) {
                 return it.centre();
             }

@@ -499,15 +499,15 @@ TEST_CASE("Viewport notes: Cmd held while a text field has the keyboard makes no
 
 namespace {
 
-// Whether this frame's draw data holds an accent-coloured vertex within `tol` points of `p`: the box's outline corner.
-bool accentVertexNear(ImVec2 p, float tol = 3.0f) {
+// Whether this frame's draw data holds a vertex in the colour of a person's mark within `tol` points of `p`: the box's outline corner.
+bool personVertexNear(ImVec2 p, float tol = 3.0f) {
     const ImDrawData* data = ImGui::GetDrawData();
     if (data == nullptr) {
         return false;
     }
     for (int i = 0; i < data->CmdListsCount; ++i) {
         for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-            if (v.col == palette().accent && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
+            if (v.col == palette().warning && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
                 return true;
             }
         }
@@ -577,14 +577,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     // The box is on the picture on every frame the field is open, not only while the pointer is down.
     for (int i = 0; i < 5; ++i) {
         h.frame();
-        CHECK(accentVertexNear(corner0));
-        CHECK(accentVertexNear(corner1));
+        CHECK(personVertexNear(corner0));
+        CHECK(personVertexNear(corner1));
     }
     h.type("move the tree left");
     h.key(ImGuiKey_Enter);
     REQUIRE(model.notes().live().size() == 1);
     h.frames(2);
-    CHECK(accentVertexNear(corner0)); // the saved note's own box takes over
+    CHECK(personVertexNear(corner0)); // the saved note's own box takes over
 
     // A second box, cancelled with Escape: gone.
     h.move(at(picture, 0.70f, 0.70f));
@@ -598,12 +598,12 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     h.cmdUp();
     REQUIRE(notes.composing());
     h.frame();
-    CHECK(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    CHECK(personVertexNear(at(picture, 0.70f, 0.70f)));
     h.frames(2);
     h.key(ImGuiKey_Escape);
     CHECK_FALSE(notes.composing());
     h.frames(2);
-    CHECK_FALSE(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    CHECK_FALSE(personVertexNear(at(picture, 0.70f, 0.70f)));
     std::filesystem::remove_all(dir);
 }
 
@@ -877,19 +877,19 @@ TEST_CASE("Clip viewer: a note belongs to its frame, lists with its time, seeks 
     CHECK(std::abs(*n->outputClipTime - 3.0 / 30.0) < 1e-6);
     const std::string id = n->id;
     r.h.frames(2);
-    CHECK(accentVertexNear(pin, 4.0f)); // on its frame
+    CHECK(personVertexNear(pin, 4.0f)); // on its frame
 
     // Away: the note is not drawn. Back: it is.
     r.h.move(r.onStage(0.9f, 0.1f));
     r.h.key(ImGuiKey_RightArrow);
     REQUIRE(r.settle());
     CHECK(r.player().frame() == 4);
-    CHECK_FALSE(accentVertexNear(pin, 4.0f));
+    CHECK_FALSE(personVertexNear(pin, 4.0f));
     r.h.key(ImGuiKey_LeftArrow);
     REQUIRE(r.settle());
     CHECK(r.player().frame() == 3);
     r.h.frames(2);
-    CHECK(accentVertexNear(pin, 4.0f));
+    CHECK(personVertexNear(pin, 4.0f));
 
     // It lists with its frame and time.
     CHECK(momentLabel(*n).find("frame 3") != std::string::npos);
@@ -951,8 +951,8 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     REQUIRE(r.notes.composing());
     for (int i = 0; i < 5; ++i) {
         r.h.frame();
-        CHECK(accentVertexNear(c0));
-        CHECK(accentVertexNear(c1));
+        CHECK(personVertexNear(c0));
+        CHECK(personVertexNear(c1));
     }
     r.h.type("brighter");
     r.h.key(ImGuiKey_Enter);
@@ -960,7 +960,7 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     CHECK(r.model.notes().live().front()->kind == "region");
     CHECK(r.model.notes().live().front()->outputFrame == std::optional<std::int64_t>(1));
     r.h.frames(2);
-    CHECK(accentVertexNear(c0)); // handed over to the saved note
+    CHECK(personVertexNear(c0)); // handed over to the saved note
 }
 
 // ---- the pencil (ADR-3271) ---------------------------------------------------------------------------------------------
@@ -1250,7 +1250,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
     CHECK(r.model.notes().openDrawings().size() == 1); // panning drew nothing
 
     // The line's width on screen is the same at any zoom: one stroke, the same outline thickness in points.
-    // (Measured as the extent of dark-outline vertices across the stroke at its middle.)
+    // (Measured as the height of the dark round cap at its start.)
     const auto thickness = [&](const ViewRect& img) {
         const ImDrawData* data = ImGui::GetDrawData();
         const float cx = img.x + img.w * 0.3f; // the stroke's round start cap
@@ -1258,7 +1258,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
         const ImU32 dark = IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255);
         for (int i = 0; i < data->CmdListsCount; ++i) {
             for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-                if (v.col == dark && std::abs(v.pos.x - cx) < 4.0f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
+                if (v.col == dark && std::abs(v.pos.x - cx) < 20.0f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 20.0f) {
                     lo = std::min(lo, v.pos.y);
                     hi = std::max(hi, v.pos.y);
                 }
@@ -1673,15 +1673,15 @@ TEST_CASE("The swap button's arrows sit in its middle, as far from A as from B, 
             CHECK(mark.y >= c.swap.y);
             CHECK(right(mark) <= right(c.swap));
             CHECK(mark.y + mark.h <= c.swap.y + c.swap.h);
-            CHECK(std::abs(middle.x - (c.swap.x + c.swap.w * 0.5f)) <= 0.5f);
-            CHECK(std::abs(middle.y - (c.swap.y + c.swap.h * 0.5f)) <= 0.5f);
+            CHECK(std::abs(middle.x - (c.swap.x + c.swap.w * 0.5f)) <= 0.51f); // it sits on whole pixels
+            CHECK(std::abs(middle.y - (c.swap.y + c.swap.h * 0.5f)) <= 0.51f);
             const float before = c.swap.x - right(c.a);
             const float after = c.b.x - right(c.swap);
             CHECK(std::abs(before - after) < 0.01f);
             CHECK(before >= 6.0f);
             CHECK(c.a.y == c.b.y);
             CHECK(right(c.b) <= width);
-            CHECK((c.zoom.x >= right(c.b) || c.zoom.y >= c.b.y + c.b.h)); // beside the pair or under it
+            CHECK((c.zoom.x >= right(c.b) || c.zoom.y >= c.b.y + c.b.h || c.zoom.y + c.zoom.h <= c.a.y)); // never over the pair
         }
     }
 

@@ -18,7 +18,7 @@ for shapes and for putting maps on a model; Designer never makes geometry.
    `procedurals`, `generators`). Substance 3D Painter installs a few hundred materials Studio can use in place; their
    references start with `painter:`. The project's own compiled materials are listed too.
    **The person's own library comes first.** They fill a folder with `.sbsar` files downloaded from Substance 3D Assets
-   (Settings > Claude > Agents > Material library). Its materials show with `"source": "library"` and their folder as
+   (Settings > Art programs > Material library). Its materials show with `"source": "library"` and their folder as
    `group`; take one by `library:<group>/<name>`, by `<group>/<name>` or by its name. Search it first, with words from the
    request: `designer.list_materials` with `"category": "library"`. Studio reads the file where it
    is, read-only; never copy it into the project. When nothing in the library or Designer's bundled set fits, write a

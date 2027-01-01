@@ -52,7 +52,7 @@ struct AgentRole {
     [[nodiscard]] std::string server() const;
 };
 
-// ADR-2451: what Settings > Claude > Agents says about the delegated roles. An empty model or effort keeps the role's
+// ADR-2451: what Settings > Agents says about the delegated roles. An empty model or effort keeps the role's
 // own. `maxConcurrent` is CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.
 struct AgentChoice {
     bool enabled = true;

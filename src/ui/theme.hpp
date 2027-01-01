@@ -57,6 +57,18 @@ struct Palette {
     ImU32 playing = 0;  // under the playhead right now: a wash, not an outline
 
     // Meaning, not decoration.
+    ImU32 primary = 0;   // the fill of the one button that goes on with the work ...
+    ImU32 onPrimary = 0; // ... and the words on it
+    ImU32 bar = 0;       // the top bar
+    ImU32 card = 0;      // a section's card on a page (ADR-3453) ...
+    ImU32 line = 0;      // ... the thin line round it and between its rows
+    ImU32 scroll = 0;    // a scroll bar's handle
+    ImU32 track = 0;     // the empty part of a slider or a meter
+    ImU32 dialog = 0;
+    ImU32 dialogCard = 0;
+    ImU32 picked = 0;    // the tab that is open ...
+    ImU32 onPicked = 0;  // ... and the words on it
+    ImU32 danger = 0;    // the fill of a button that does what can't be undone
     ImU32 accent = 0;
     ImU32 accentMuted = 0;
     ImU32 processing = 0;
@@ -73,6 +85,8 @@ struct Palette {
     ImU32 live = 0;    // the only red fill: a show is running
     ImU32 draft = 0;
     ImU32 agent = 0;
+    ImU32 agentFill = 0;
+    ImU32 art = 0;
     ImU32 dirty = 0;
     ImU32 held = 0;
     ImU32 waiting = 0;
@@ -88,6 +102,18 @@ struct Palette {
 // is the dark palette, so a panel drawn by a tool that never applied a theme still gets coherent
 // colours rather than zeroes.
 [[nodiscard]] const Palette& palette();
+
+// While one lives, `palette()` is the dark one: what is drawn over the picture is dark in both themes.
+class OverPicture {
+public:
+    OverPicture();
+    ~OverPicture();
+    OverPicture(const OverPicture&) = delete;
+    OverPicture& operator=(const OverPicture&) = delete;
+
+private:
+    Palette was_;
+};
 
 // Applies the complete global palette and metrics. Call after ImGui::CreateContext and again only
 // when the preference or resolved system appearance changes.

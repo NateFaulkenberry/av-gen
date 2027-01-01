@@ -129,6 +129,14 @@ Result<void> checkNoCredential(const json& node, const std::string& where) {
 
 } // namespace
 
+std::string agentModelName(std::string_view model) {
+    std::string out(model);
+    if (!out.empty() && std::find(kAgentModels.begin(), kAgentModels.end(), model) != kAgentModels.end()) {
+        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    }
+    return out;
+}
+
 // ---- settings --------------------------------------------------------------------------------------------------------
 
 bool keyNamesCredential(std::string_view key) {

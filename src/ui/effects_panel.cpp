@@ -14,12 +14,21 @@
 #include "ui/edit_history.hpp"
 #include "ui/effects_panel_logic.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 #include "world/atmospherics.hpp"
 #include "world/effects/effect_params.hpp"
 #include "world/effects/effect_registry.hpp"
 #include "world/effects/effect_stack.hpp"
 #include "world/effects/field_bus.hpp"
 
+#include <fmt/format.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -34,34 +43,22 @@
 namespace avgen::ui {
 namespace {
 
-constexpr ImVec4 kMuted(0.6f, 0.62f, 0.66f, 1.0f);
-constexpr ImVec4 kOk(0.5f, 0.85f, 0.6f, 1.0f);
-constexpr ImVec4 kWarning(1.0f, 0.6f, 0.35f, 1.0f);
-
 // The drag-and-drop payload type for reordering a card within its owner's stack.
 constexpr const char* kCardPayload = "AVGEN_EFFECT_CARD";
 
-const char* const kGroundGlowNames[] = {"off", "subtle", "strong"};
-const char* const kSkyAnchorNames[] = {"a fixed world point", "the camera"};
+const char* const kGroundGlowNames[] = {"Off", "Subtle", "Strong"};
+const char* const kSkyAnchorNames[] = {"A place in the world", "The camera"};
 // §68. Index 0 of the Follows combo is always the empty subscription, whatever the scene publishes.
-const char* const kNoFieldLabel = "nothing (still air)";
+const char* const kNoFieldLabel = "Nothing (still air)";
 
-ImVec4 severityColour(BadgeSeverity s) {
-    switch (s) {
-    case BadgeSeverity::Ok: return kOk;
-    case BadgeSeverity::Warning: return kWarning;
-    case BadgeSeverity::Muted: break;
-    }
-    return kMuted;
+kit::Tone toneOf(BadgeSeverity s) {
+    return s == BadgeSeverity::Ok ? kit::Tone::Good : s == BadgeSeverity::Warning ? kit::Tone::Warning : kit::Tone::Muted;
 }
 
-// A label column wide enough for the longest label a card draws, then the widget. Measured from
-// where this line starts, so a row inside the Advanced tree (indented twice) keeps its label clear.
-void rowLabel(const char* label) {
-    const float start = ImGui::GetCursorPosX();
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(start + ImGui::CalcTextSize("Sparkle brightness  ").x + ImGui::GetStyle().ItemSpacing.x);
-    ImGui::SetNextItemWidth(-1.0f);
+// A few rows that belong together.
+void part(const char* name) {
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    kit::strong(name);
 }
 
 params::ModRoute* findRoute(params::Modulator& modulator, const std::string& source, const std::string& target) {
@@ -156,28 +153,24 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
     ImGui::PushID(static_cast<int>(owner.kind));
     ImGui::PushID(owner.name.c_str());
 
-    ImGui::SeparatorText("Effects");
+    kit::strong("Effects");
 
     const std::vector<world::EffectInstance>& list = authoredEffects(engine);
     const std::vector<std::size_t> stack = world::effectsOf(list, owner);
 
     // ---- + Add Effect, from the registry ----
     const std::vector<AddEffectGroup> menu = addEffectMenu(owner.kind);
-    if (menu.empty()) {
-        ImGui::BeginDisabled();
-        ImGui::Button("+ Add Effect");
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("No effect type can be attached to %s yet.", targetNoun(owner.kind));
-    } else {
-        if (ImGui::Button("+ Add Effect")) {
-            ImGui::OpenPopup("##addeffect");
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Attach a new effect to %s. It goes to the bottom of the stack.", owner.label().c_str());
-        }
-        if (ImGui::BeginPopup("##addeffect")) {
+    kit::sameLineRight(kit::buttonSize("Add effect", {.icon = kit::icon::kAdd}).x);
+    const session::Gate can = menu.empty() ? session::Gate{session::GateState::Disabled, std::string("No effect can go on ") + targetNoun(owner.kind) + " yet.", {}}
+                                           : session::Gate::ok();
+    const std::string adds = "Puts a new effect on " + owner.label() + ", after the others";
+    if (kit::button("Add effect", {.icon = kit::icon::kAdd, .tooltip = adds.c_str()}, can)) {
+        ImGui::OpenPopup("##addeffect");
+    }
+    {
+        if (const kit::MenuLook look; ImGui::BeginPopup("##addeffect")) {
             for (const AddEffectGroup& group : menu) {
-                ImGui::SeparatorText(group.name);
+                ImGui::SeparatorText(group.name); // a heading in the menu
                 for (const AddEffectEntry& entry : group.entries) {
                     if (ImGui::MenuItem(entry.label)) {
                         pendingAdd_ = entry.kind;
@@ -191,9 +184,7 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
         }
     }
     if (!status_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        ImGui::TextWrapped("%s", status_.c_str());
-        ImGui::PopStyleColor();
+        kit::cardNote(kit::Tone::Warning, status_);
     }
 
     // §68: a subscription naming a field this scene does not publish, said where the artist is.
@@ -205,26 +196,18 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
             subs.push_back(list[i].flow);
         }
         for (const world::fields::DeadSubscription& d : engine.fieldBus().unresolved(names, subs)) {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-            ImGui::TextWrapped("'%s' follows a field called '%s', which this scene does not provide, so it stays still.",
-                               d.subscriber.c_str(), d.field.c_str());
-            ImGui::PopStyleColor();
+            kit::cardNote(kit::Tone::Warning, d.subscriber + " follows a field called " + d.field + ", which is not in this scene, so it stays still.");
         }
     }
     // A cut is what a camera-gated effect activates against; a scene with none never fires one.
     // ADR-947: the cut is the director's schedule or, without one, the authored camera track.
     if (engine.effectShots().empty() &&
         std::any_of(stack.begin(), stack.end(), [&](std::size_t i) { return activationNeedsCut(list[i].activation); })) {
-        ImGui::TextColored(kWarning, "No cut with a subject: effects gated on the cut cannot fire.");
-        if (ImGui::IsItemHovered()) {
-            tooltip("Camera > Enable Auto-director, or cut to cameras that aim at or follow a subject\n"
-                    "(or set a shot's 'Focuses on' on the camera track), or set the activation to\n"
-                    "Always or a window.");
-        }
+        kit::cardNote(kit::Tone::Warning, "No cut goes to a subject, so an effect that waits for one never starts.");
     }
 
     if (stack.empty()) {
-        ImGui::TextDisabled("No effects on %s.", owner.isWorld() ? "the World" : owner.label().c_str());
+        kit::muted("None");
     }
     for (const std::size_t i : stack) {
         drawCard(engine, list[i]);
@@ -240,15 +223,13 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
                 continue;
             }
             if (!header) {
-                ImGui::Spacing();
-                ImGui::TextColored(kWarning, "Attached to something that is not in this scene:");
+                kit::cardNote(kit::Tone::Warning, "On something that is not in this scene:");
                 header = true;
             }
             ImGui::PushID(e.id.c_str());
-            ImGui::BulletText("%s  (on %s '%s')", e.name.c_str(), world::effectTargetName(e.owner.kind),
-                              e.owner.name.c_str());
-            ImGui::SameLine();
-            if (ImGui::Button("Remove")) {
+            const std::string on = std::string(world::effectTargetName(e.owner.kind)) + " " + e.owner.name;
+            const kit::RowMark marks[] = {{.id = "Remove", .glyph = kit::icon::kTrash, .tooltip = "Remove"}};
+            if (kit::listRow("orphan", {.name = e.name, .detail = on, .first = true}, marks) == 0) {
                 const std::string id = e.id;
                 queue("Remove " + e.name, [id](std::vector<world::EffectInstance>& l) -> Result<void> {
                     if (!world::removeEffect(l, id)) {
@@ -305,9 +286,10 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
     ImGui::PushID(effect.id.c_str());
     const std::string header = effect.name + "###card";
     if (badge.severity == BadgeSeverity::Warning) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
     }
-    const bool open = ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen |
+    const ImVec2 bar = ImGui::GetCursorScreenPos();
+    const bool open = kit::sectionBar(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen |
                                                                   ImGuiTreeNodeFlags_AllowOverlap);
     if (badge.severity == BadgeSeverity::Warning) {
         ImGui::PopStyleColor();
@@ -340,27 +322,32 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
     }
     if (ImGui::IsItemHovered() && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
         const world::EffectSchema* schema = world::effectSchema(effect.kind);
-        tooltip("%s -- %s stage. Drag to reorder.", schema != nullptr ? schema->displayName : "unknown type",
-                schema != nullptr ? world::renderStageName(schema->stage) : "no");
+        tooltip("%s", schema != nullptr ? schema->displayName : "AV Gen does not know this effect");
     }
 
     // ---- the right-hand cluster: status, on/off, menu ----
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float menuWidth = ImGui::CalcTextSize("...").x + style.FramePadding.x * 2.0f;
-    const float cluster = ImGui::CalcTextSize(badge.label).x + ImGui::GetFrameHeight() + menuWidth +
-                          style.ItemSpacing.x * 3.0f;
-    ImGui::SameLine(std::max(ImGui::GetContentRegionAvail().x - cluster, 120.0f));
-    ImGui::TextColored(severityColour(badge.severity), "%s", badge.label);
-    if (ImGui::IsItemHovered()) {
+    const float side = kit::metrics().valueAction;
+    const float gap = 8.0f;
+    const float barHeight = kit::metrics().listRow;
+    const float right = bar.x + ImGui::GetContentRegionAvail().x - 4.0f;
+    const float words = ImGui::CalcTextSize(badge.label).x;
+    const ImVec2 under = ImGui::GetCursorScreenPos();
+    kit::textAt(ImGui::GetWindowDrawList(), right - side - gap - 16.0f - gap - words, bar.y + barHeight * 0.5f, badge.label,
+                ImGui::GetColorU32(kit::toneColour(toneOf(badge.severity))));
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(right - side - gap * 2.0f - 16.0f - words, bar.y),
+                                                               ImVec2(right - side - gap - 20.0f, bar.y + barHeight))) {
         tooltipUnformatted(badge.explanation);
     }
-    ImGui::SameLine();
+    ImGui::SetCursorScreenPos(ImVec2(right - side - gap - 16.0f, bar.y + (barHeight - ImGui::GetFrameHeight()) * 0.5f));
     drawEnableBox(engine, effect);
-    ImGui::SameLine();
-    if (ImGui::Button("...")) {
+    ImGui::SetCursorScreenPos(ImVec2(right - side, bar.y + (barHeight - side) * 0.5f));
+    if (kit::iconButton("More", kit::icon::kMore, "More")) {
         ImGui::OpenPopup("##cardmenu");
     }
-    if (ImGui::BeginPopup("##cardmenu")) {
+    ImGui::SetCursorScreenPos(under);
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::SetCursorScreenPos(under);
+    if (const kit::MenuLook look; ImGui::BeginPopup("##cardmenu")) {
         menuSubject(name);
         if (ImGui::MenuItem("Move up", nullptr, false, pos.canMoveUp)) {
             queue("Move " + name + " up", [id](std::vector<world::EffectInstance>& l) -> Result<void> {
@@ -387,12 +374,11 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
                 return {};
             });
         }
-        if (ImGui::MenuItem("Reset parameters")) {
+        if (ImGui::MenuItem("Reset values")) {
             queueInstance("Reset " + name, id, [](world::EffectInstance& e) { resetEffectParameters(e); });
         }
         if (ImGui::IsItemHovered()) {
-            tooltip("Put the type's own values back on every row of this effect.\n"
-                    "Timing, activation, source and anchor are left as they are.");
+            tooltip("Every value back as the effect comes. When and where it is stay as they are.");
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Remove")) {
@@ -407,10 +393,10 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
     }
 
     if (open) {
-        ImGui::Indent();
+        ImGui::Indent(kit::metrics().valueIndent);
         drawCardBody(engine, effect);
-        ImGui::Unindent();
-        ImGui::Spacing();
+        ImGui::Unindent(kit::metrics().valueIndent);
+        ImGui::Dummy(ImVec2(0.0f, 4.0f));
     }
     ImGui::PopID();
 }
@@ -419,41 +405,38 @@ void EffectsSection::drawEnableBox(app::Engine& engine, const world::EffectInsta
     const std::string path = world::effectParameterPrefix(effect.id) + "enabled";
     params::IParameter* p = engine.params().find(path);
     if (p == nullptr) {
-        ImGui::TextDisabled("--");
+        ImGui::Dummy(ImVec2(16.0f, ImGui::GetFrameHeight()));
         return;
     }
     std::vector<float> before = baseComponents(engine, path);
     bool on = p->baseComponent(0) >= 0.5f;
-    if (ImGui::Checkbox("##on", &on)) {
+    if (kit::check("##on", &on)) {
         p->setBaseComponent(0, on ? 1.0f : 0.0f);
         noteParamEdit(engine, path, std::move(before), (on ? "Enable " : "Disable ") + effect.name);
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("On / off. The parameter %s -- key it, route it, cue it.", path.c_str());
+        tooltipUnformatted(on ? "On" : "Off");
     }
 }
 
 void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstance& effect) {
     const StatusBadge badge = effectStatusBadge(engine.effectStatus(effect.id));
     if (badge.severity == BadgeSeverity::Warning) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
-        ImGui::TextWrapped("%s", badge.explanation);
         // ADR-703: the builder's own sentence -- which budget, which part -- when it gave one.
-        if (const std::string_view why = engine.effectStatusReason(effect.id); !why.empty()) {
-            ImGui::TextWrapped("%.*s", static_cast<int>(why.size()), why.data());
-        }
-        ImGui::PopStyleColor();
+        const std::string_view why = engine.effectStatusReason(effect.id);
+        kit::cardNote(kit::Tone::Warning, std::string(badge.explanation) + (why.empty() ? "" : " ") + std::string(why));
     }
 
     const world::EffectSchema* schema = world::effectSchema(effect.kind);
     if (schema == nullptr) {
         // Said out loud rather than drawn as an empty card (ADR-392): a card with nothing in it
         // looks like an effect with no controls, not like a type this build does not know.
-        ImGui::TextColored(kWarning, "This effect's type is not registered: nothing can be changed "
-                                     "here and nothing renders it.");
+        kit::cardNote(kit::Tone::Warning, "AV Gen does not know this effect, so it draws nothing.");
         return;
     }
-    ImGui::TextColored(kMuted, "%s  -  %s", schema->displayName, world::renderStageName(schema->stage));
+    if (effect.name != schema->displayName) {
+        kit::textRow("Kind", schema->displayName);
+    }
 
     // ---- preset ----
     if (!schema->styles.empty()) {
@@ -463,9 +446,9 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
                 current = static_cast<int>(s);
             }
         }
-        rowLabel("Preset");
-        const char* preview = current >= 0 ? schema->styles[static_cast<std::size_t>(current)].name : "custom";
-        if (ImGui::BeginCombo("##preset", preview)) {
+        (void)kit::fieldRow("Preset");
+        const char* preview = current >= 0 ? schema->styles[static_cast<std::size_t>(current)].name : "Your own";
+        if (kit::beginCombo("##preset", preview)) {
             for (std::size_t s = 0; s < schema->styles.size(); ++s) {
                 const world::EffectStyle& st = schema->styles[s];
                 if (ImGui::Selectable(st.name, static_cast<int>(s) == current)) {
@@ -497,8 +480,8 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
     // ---- ground glow (ADR-230 §6): three words, structural; how much is a parameter ----
     if (schema->groundGlow) {
         int ground = static_cast<int>(effect.ground.mode);
-        rowLabel("Ground glow");
-        if (ImGui::Combo("##ground", &ground, kGroundGlowNames, 3)) {
+        (void)kit::fieldRow("Ground glow");
+        if (kit::combo("##ground", &ground, kGroundGlowNames, 3)) {
             const auto mode = static_cast<world::GroundGlow>(std::clamp(ground, 0, 2));
             queueInstance("Ground glow on " + effect.name, effect.id,
                           [mode](world::EffectInstance& e) { e.ground.mode = mode; });
@@ -519,30 +502,25 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
     {
         const std::vector<EffectRouteLine> routes = effectRoutesOn(engine.modulator().routes(), effect, *schema);
         if (!routes.empty()) {
-            ImGui::TextColored(kMuted, "moved by %zu route%s:", routes.size(), routes.size() == 1 ? "" : "s");
-            if (ImGui::IsItemHovered()) {
-                tooltip("Modulation routes onto this effect's parameters. They are separate from the\n"
-                        "effect's own response to the music; edit, mute or delete them in the\n"
-                        "Modulation panel.");
-            }
+            part("Moved by");
             constexpr std::size_t kShown = 6;
             for (std::size_t i = 0; i < routes.size() && i < kShown; ++i) {
                 const EffectRouteLine& r = routes[i];
-                ImGui::TextColored(kMuted, "  %s%s%s", r.text.c_str(), r.enabled ? "" : "  (off)",
-                                   r.planned ? "  [plan]" : "");
+                kit::listRow(("route" + std::to_string(i)).c_str(), {.name = r.text, .detail = !r.enabled ? "Off" : r.planned ? "From a plan" : "", .first = i == 0,
+                                                                     .tone = kit::Tone::Muted});
             }
             if (routes.size() > kShown) {
-                ImGui::TextColored(kMuted, "  and %zu more (Modulation panel)", routes.size() - kShown);
+                kit::muted("and " + std::to_string(routes.size() - kShown) + " more in Modulation");
             }
         }
     }
 
     // ---- endpoints: what the effect is about ----
     if (schema->getSource != nullptr && schema->setSource != nullptr) {
-        ImGui::SeparatorText("Source");
+        part("Source");
         drawEndpoint(engine, effect, false);
         if (schema->getTarget != nullptr && schema->setTarget != nullptr && schema->hasTarget != nullptr) {
-            ImGui::SeparatorText("Target");
+            part("Target");
             drawEndpoint(engine, effect, true);
         }
     }
@@ -551,7 +529,7 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
     const bool hasAdvanced = !rows.advanced.empty() || !rows.groundAdvanced.empty() || !rows.flow.empty() ||
                              effectHasFlowPicker(*schema) ||
                              (schema->anchorSection != nullptr && schema->getAnchor != nullptr);
-    if (hasAdvanced && ImGui::TreeNode("Advanced")) {
+    if (hasAdvanced && kit::cardPart("Advanced", "More")) {
         if (effectHasFlowPicker(*schema)) {
             drawFlowPicker(engine, effect);
         }
@@ -559,10 +537,10 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
             drawField(engine, effect, *field);
         }
         if (schema->anchorSection != nullptr && schema->getAnchor != nullptr && schema->setAnchor != nullptr) {
-            ImGui::SeparatorText(schema->anchorSection);
+            part(schema->anchorSection);
             int anchor = static_cast<int>(schema->getAnchor(effect));
-            rowLabel("Anchored to");
-            if (ImGui::Combo("##anchor", &anchor, kSkyAnchorNames, 2)) {
+            (void)kit::fieldRow("Anchored to");
+            if (kit::combo("##anchor", &anchor, kSkyAnchorNames, 2)) {
                 const auto setAnchor = schema->setAnchor;
                 const auto value = static_cast<world::SkyAnchor>(std::clamp(anchor, 0, 1));
                 queueInstance("Anchor " + effect.name, effect.id,
@@ -580,15 +558,14 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
         for (const world::EffectField* field : rows.groundAdvanced) {
             drawField(engine, effect, *field);
         }
-        ImGui::TreePop();
     }
 
     // ---- Timing ----
-    if (ImGui::TreeNode("Timing")) {
+    if (kit::cardPart("Timing", "When")) {
         const std::span<const char* const> labels = activationLabels();
         int activation = static_cast<int>(effect.activation);
-        rowLabel("Activation");
-        if (ImGui::Combo("##activation", &activation, labels.data(), static_cast<int>(labels.size()))) {
+        (void)kit::fieldRow("Activation");
+        if (kit::combo("##activation", &activation, labels.data(), static_cast<int>(labels.size()))) {
             const auto value =
                 static_cast<world::Activation>(std::clamp(activation, 0, static_cast<int>(labels.size()) - 1));
             queueInstance("Activation of " + effect.name, effect.id,
@@ -600,10 +577,8 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
         for (const world::EffectField* field : rows.timing) {
             drawField(engine, effect, *field);
         }
-        ImGui::TreePop();
     }
 
-    ImGui::TextColored(kMuted, "Parameters: %s...", world::effectParameterPrefix(effect.id).c_str());
 }
 
 // ---- one row --------------------------------------------------------------------------------------
@@ -611,14 +586,15 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
 void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance& effect,
                                const world::EffectField& field) {
     if (field.section != nullptr && field.section[0] != '\0') {
-        ImGui::SeparatorText(field.section);
+        part(field.section);
     }
     const std::string path = world::effectParameterPrefix(effect.id) + field.leaf;
     params::IParameter* p = engine.params().find(path);
     if (p == nullptr) {
         // A row naming a parameter nobody registered is said, not drawn as an empty box (ADR-392).
-        rowLabel(field.label);
-        ImGui::TextColored(kWarning, "not registered: %s", path.c_str());
+        (void)kit::fieldRow(field.label);
+        ImGui::AlignTextToFramePadding();
+        kit::fitText("Not there", palette().warning);
         return;
     }
     std::vector<float> before = baseComponents(engine, path);
@@ -629,10 +605,10 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
     switch (field.type) {
     case world::FieldType::Float: {
         float v = p->baseComponent(0);
-        rowLabel(field.label);
+        (void)kit::fieldRow(field.label);
         const ImGuiSliderFlags flags = field.logarithmic ? ImGuiSliderFlags_Logarithmic : 0;
         const char* format = field.format[0] != '\0' ? field.format : "%.2f";
-        if (ImGui::SliderFloat("##v", &v, p->softMin(0), p->softMax(0), format, flags)) {
+        if (kit::slider("##v", &v, p->softMin(0), p->softMax(0), format, flags, {p->hardMin(0), p->hardMax(0)})) {
             p->setBaseComponent(0, v);
             changed = true;
         }
@@ -643,8 +619,8 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
             break;
         }
         int index = std::clamp(static_cast<int>(p->baseComponent(0) + 0.5f), 0, field.choiceCount - 1);
-        rowLabel(field.label);
-        if (ImGui::Combo("##v", &index, field.choices, field.choiceCount)) {
+        (void)kit::fieldRow(field.label);
+        if (kit::combo("##v", &index, field.choices, field.choiceCount)) {
             p->setBaseComponent(0, static_cast<float>(index));
             changed = true;
         }
@@ -652,9 +628,9 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
     }
     case world::FieldType::Color: {
         float rgb[3] = {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2)};
-        rowLabel(field.label);
+        (void)kit::fieldRow(field.label);
         if (ImGui::ColorEdit3("##v", rgb,
-                              ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_NoOptions)) {
+                              ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_NoOptions)) {
             for (std::size_t i = 0; i < 3; ++i) {
                 p->setBaseComponent(i, rgb[i]);
             }
@@ -664,18 +640,19 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
     }
     case world::FieldType::Bool: {
         bool b = p->baseComponent(0) >= 0.5f;
-        if (ImGui::Checkbox(field.label, &b)) {
+        (void)kit::fieldRow(field.label);
+        if (kit::check("##v", &b)) {
             p->setBaseComponent(0, b ? 1.0f : 0.0f);
             changed = true;
         }
         break;
     }
     }
-    if (field.tip != nullptr && field.tip[0] != '\0' && ImGui::IsItemHovered()) {
-        tooltipUnformatted(field.tip);
+    if (field.tip != nullptr && field.tip[0] != '\0') {
+        kit::rowTip(field.tip);
     }
     // The same right-click the Inspector's rows and the Parameters panel offer.
-    if (ImGui::BeginPopupContextItem("##rowmenu")) {
+    if (const kit::MenuLook look; ImGui::BeginPopupContextItem("##rowmenu")) {
         menuSubject(path);
         if (ImGui::MenuItem("Reset to default")) {
             noteParamEdit(engine, path, before, "Reset " + undoLabel);
@@ -691,8 +668,7 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
     if (field.type == world::FieldType::Float) {
         const float finalValue = p->finalComponent(0);
         if (std::abs(finalValue - p->baseComponent(0)) > 1e-4f) {
-            ImGui::SameLine();
-            ImGui::TextColored(kMuted, "= %.2f", static_cast<double>(finalValue));
+            kit::textRow("Now", fmt::format("{:.2f}", finalValue), kit::Tone::Muted);
         }
     }
     ImGui::PopID();
@@ -717,8 +693,8 @@ void EffectsSection::drawBeatResponse(app::Engine& engine, const world::EffectIn
     params::ModRoute* route = findRoute(modulator, beatResponseSource(), target);
     const float softRange = driven != nullptr ? std::max(driven->softMax(0) - driven->softMin(0), 1e-3f) : 1.0f;
     float amount = route != nullptr ? std::clamp(route->amount / softRange, 0.0f, 1.0f) : 0.0f;
-    rowLabel("Beat response");
-    if (ImGui::SliderFloat("##beat", &amount, 0.0f, 1.0f, amount > 0.0f ? "%.2f" : "off")) {
+    (void)kit::fieldRow("Beat response");
+    if (kit::slider("##beat", &amount, 0.0f, 1.0f, amount > 0.0f ? "%.2f" : "Off")) {
         if (amount <= 0.0f) {
             std::erase_if(modulator.routes(), [&](const params::ModRoute& r) {
                 return r.source == beatResponseSource() && r.target == target;
@@ -739,8 +715,7 @@ void EffectsSection::drawBeatResponse(app::Engine& engine, const world::EffectIn
         }
     }
     if (ImGui::IsItemHovered()) {
-        tooltip("Writes a beat.pulse -> %s route.\nEdit or delete it in the Modulation panel like any other.",
-                target.c_str());
+        tooltip("How far the beat moves it. It is a route in Modulation like any other.");
     }
 }
 
@@ -757,7 +732,7 @@ void EffectsSection::drawTextRows(app::Engine& engine, const world::EffectInstan
         // look the same in a text box (the deformer and field-subscription pickers make the same choice).
         const std::vector<std::string> names = gridFieldNames(engine.scene().fields);
         const std::string held = effectTextValue(effect, *schema, row);
-        std::vector<const char*> labels{"(none)"};
+        std::vector<const char*> labels{"None"};
         int current = 0;
         for (std::size_t i = 0; i < names.size(); ++i) {
             labels.push_back(names[i].c_str());
@@ -767,12 +742,12 @@ void EffectsSection::drawTextRows(app::Engine& engine, const world::EffectInstan
         }
         std::string dead;
         if (!held.empty() && current == 0) {
-            dead = held + "  (not a grid in this scene)";
+            dead = held + " (not in this scene)";
             labels.push_back(dead.c_str());
             current = static_cast<int>(labels.size()) - 1;
         }
-        rowLabel(row.label);
-        if (ImGui::Combo("##text", &current, labels.data(), static_cast<int>(labels.size()))) {
+        (void)kit::fieldRow(row.label);
+        if (kit::combo("##text", &current, labels.data(), static_cast<int>(labels.size()))) {
             std::string chosen;
             if (current > 0 && current <= static_cast<int>(names.size())) {
                 chosen = names[static_cast<std::size_t>(current) - 1];
@@ -799,7 +774,7 @@ void EffectsSection::drawTextRows(app::Engine& engine, const world::EffectInstan
 // ---- the field subscription (§68) -----------------------------------------------------------------
 
 void EffectsSection::drawFlowPicker(app::Engine& engine, const world::EffectInstance& effect) {
-    ImGui::SeparatorText("Field");
+    part("Field");
     const std::vector<std::string_view> published = engine.fieldBus().names();
     std::vector<std::string> storage(published.begin(), published.end());
     std::vector<const char*> labels;
@@ -815,12 +790,12 @@ void EffectsSection::drawFlowPicker(app::Engine& engine, const world::EffectInst
     // "nothing" would be a lie an artist could not act on.
     std::string dead;
     if (!effect.flow.field.empty() && current == 0) {
-        dead = effect.flow.field + "  (not published by this scene)";
+        dead = effect.flow.field + " (not in this scene)";
         labels.push_back(dead.c_str());
         current = static_cast<int>(labels.size()) - 1;
     }
-    rowLabel("Follows");
-    if (ImGui::Combo("##flowfield", &current, labels.data(), static_cast<int>(labels.size()))) {
+    (void)kit::fieldRow("Follows");
+    if (kit::combo("##flowfield", &current, labels.data(), static_cast<int>(labels.size()))) {
         std::string chosen;
         if (current > 0 && current <= static_cast<int>(storage.size())) {
             chosen = storage[static_cast<std::size_t>(current) - 1];
@@ -863,12 +838,12 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
 
     if (target) {
         bool want = has;
-        if (ImGui::Checkbox("Aims at a target", &want)) {
+        (void)kit::fieldRow("Has one");
+        if (kit::check("##aims", &want)) {
             commit("Target", want, ep);
         }
         if (ImGui::IsItemHovered()) {
-            tooltip("Something for a directional effect to point towards. The directions that need\n"
-                    "one (source to target, camera to target, blended) use it.");
+            tooltip("Something for the effect to point towards");
         }
         if (!has) {
             ImGui::PopID();
@@ -886,14 +861,14 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
             current = static_cast<int>(i);
         }
     }
-    rowLabel(target ? "Target" : "Source");
-    if (ImGui::Combo("##kind", &current, kindLabels.data(), static_cast<int>(kindLabels.size()))) {
+    (void)kit::fieldRow(target ? "Target" : "Source");
+    if (kit::combo("##kind", &current, kindLabels.data(), static_cast<int>(kindLabels.size()))) {
         world::EffectEndpoint next = ep;
         next.kind = kinds[static_cast<std::size_t>(current)];
         commit(target ? "Target" : "Source", true, next);
     }
     if (ep.kind == world::SourceKind::Owner && owner_ != nullptr && owner_->isWorld()) {
-        ImGui::TextColored(kWarning, "The World has no position to lend, so this never activates.");
+        kit::cardNote(kit::Tone::Warning, "The world has no place of its own, so this never starts.");
     }
 
     // Name: a combo of the things that exist, never a text box -- a typo and a thing nobody has
@@ -912,11 +887,11 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
             }
         }
         const bool missing = !ep.name.empty() && std::find(names.begin(), names.end(), ep.name) == names.end();
-        const std::string preview = ep.name.empty() ? std::string("(choose)")
-                                    : missing       ? ep.name + "  (not in this scene)"
+        const std::string preview = ep.name.empty() ? std::string("Choose one")
+                                    : missing       ? ep.name + " (not in this scene)"
                                                     : ep.name;
-        rowLabel(ep.kind == world::SourceKind::Hero ? "Hero" : "Node");
-        if (ImGui::BeginCombo("##name", preview.c_str())) {
+        (void)kit::fieldRow(ep.kind == world::SourceKind::Hero ? "Hero" : "Node");
+        if (kit::beginCombo("##name", preview.c_str())) {
             for (const std::string& n : names) {
                 if (ImGui::Selectable(n.c_str(), n == ep.name) && n != ep.name) {
                     world::EffectEndpoint next = ep;
@@ -925,12 +900,12 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
                 }
             }
             if (names.empty()) {
-                ImGui::TextDisabled("nothing of that kind in this scene");
+                kit::muted("None in this scene");
             }
             ImGui::EndCombo();
         }
         if (missing) {
-            ImGui::TextColored(kWarning, "'%s' is not in this scene.", ep.name.c_str());
+            kit::cardNote(kit::Tone::Warning, ep.name + " is not in this scene.");
         }
     }
 
@@ -938,8 +913,8 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
     const std::string key = effect.id + (target ? "/target" : "/source");
     if (endpointNeedsPosition(ep.kind)) {
         glm::vec3 v = dragKey_ == key + "/pos" ? dragValue_ : ep.position;
-        rowLabel("Position");
-        if (ImGui::DragFloat3("##pos", &v.x, 0.5f, 0.0f, 0.0f, "%.1f")) {
+        (void)kit::fieldRow("Position");
+        if (kit::numbers("##pos", &v.x, 3, -1.0e6f, 1.0e6f, "%.1f", 0.5f)) {
             dragKey_ = key + "/pos";
             dragValue_ = v;
         }
@@ -952,14 +927,13 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
     }
     {
         float offset = dragKey_ == key + "/drop" ? dragValue_.x : ep.groundOffset;
-        rowLabel("Drop to base");
-        if (ImGui::SliderFloat("##drop", &offset, -20.0f, 40.0f, "%.2f m")) {
+        (void)kit::fieldRow("Lower by");
+        if (kit::slider("##drop", &offset, -20.0f, 40.0f, "%.2f m")) {
             dragKey_ = key + "/drop";
             dragValue_.x = offset;
         }
         if (ImGui::IsItemHovered()) {
-            tooltip("Metres to drop the resolved origin, for a thing whose transform is\n"
-                    "somewhere up its stem.");
+            tooltip("For a thing whose own middle is up its stem");
         }
         if (ImGui::IsItemDeactivatedAfterEdit() && dragKey_ == key + "/drop") {
             world::EffectEndpoint next = ep;

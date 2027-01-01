@@ -39,7 +39,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   you place the returned id. Sound comes in with `asset.import_audio` or `audio.import_stem`, and only when the person
   asked for that sound in this project. The other project is only
   read: never open it, and never put a path outside this project in a node, a material or a patch. If a path is refused,
-  the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
+  the person can add its folder in Settings > Folders and files; say which folder, and do not look for a way
   round it.
 - **Size things from the camera before you model them.** At distance `d`, a camera with vertical field of view `v`
   sees a height of `2 * d * tan(v / 2)` (width: that times the aspect). Check the subject's size, the lens and the

@@ -14,7 +14,7 @@
 //   │ (O) Orchestrator  3 min ago                       │ [thumb]                                                    │
 //   │     I added two groups ...                        │                                                            │
 //   │ 2 messages waiting for the orchestrator           │                                                            │
-//   │ [Attach] [ Message the orchestrator...  ] [Send]  │                                                            │
+//   │ [@ Message the orchestrator          (X) (Send) ] │                                                            │
 //   └───────────────────────────────────────────────────┴────────────────────────────────────────────────────────────┘
 //                                                       Details (a drawer over the right): Steps, What changed, Undo
 //
@@ -34,6 +34,7 @@
 #include "ui/workspace/create_logic.hpp"
 #include "ui/workspace/create_results_logic.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
+#include "ui/workspace/create_usage_logic.hpp"
 #include "ui/workspace/result_viewer.hpp"
 #include "ui/workspace/review_driver.hpp"
 #include "ui/workspace/notes_panel.hpp"
@@ -202,6 +203,8 @@ public:
     void closeDetails() { detailsOpen_ = false; }
     void openDetails() { detailsOpen_ = true; }
     [[nodiscard]] bool detailsOpen() const { return detailsOpen_; }
+    // The last frame Details drew its turning mark in (the Studio E2E reads it).
+    [[nodiscard]] int detailsBusyFrame() const { return detailsBusyFrame_; }
     // How many delegation cards in the thread are unfolded now (the Studio E2E reads it).
     [[nodiscard]] std::size_t openDelegationCount() const { return expanded_.size(); }
     // What has been made again since the start (ADR-3374): none of these moves over frames in which nothing changed.
@@ -237,7 +240,7 @@ public:
         }
         return out;
     }
-    [[nodiscard]] float composerBoxHeightNow() const { return composerBoxH_; }
+    [[nodiscard]] float composerBoxHeightNow() const { return composerTextHeight(); }
     // ADR-3425: what the line above the message box says now ("": no line).
     [[nodiscard]] std::string accessLine() const;
 
@@ -271,7 +274,15 @@ private:
     void prepareDrawings(BriefingFacts& facts);
     // Undo steps for drawings that were sent, or whose result is gone, are taken out of the history (no dead steps).
     void pruneDrawingUndo(const std::set<std::string>* presentJobs);
-    void drawAttachments();
+    struct Pill { // where an attachment is drawn, from the first one's corner
+        ImVec2 at;
+        float width = 0.0f;
+        std::string text;
+    };
+    [[nodiscard]] std::vector<Pill> attachmentPills(float width) const;
+    void drawAttachments(ImVec2 at, const std::vector<Pill>& pills);
+    [[nodiscard]] float composerTextHeight(bool most = false) const; // `most`: the tallest it gets
+    void drawComposerLine(const ComposerFacts& facts);
     void drawAccessLine();
     [[nodiscard]] float accessLineHeight() const;
     // The same world under another name (Save As): the words and the attached files go with it.
@@ -352,13 +363,16 @@ private:
     HeaderState header_;
     std::uint64_t headerBuilds_ = 0;
     void drawDetails(ImGuiID dockspace);
+    void drawDetailsHead(const Iteration* it);
+    void drawDetailsBody(const Iteration& it);
     void drawNotConfigured(bool compact);
     void drawAssistantStep(const ComposerFacts& facts); // ADR-3400: in the message box's place
     float stepH_ = 0.0f;   // its content's height, last frame
     float stepMax_ = 0.0f; // what it may take of the column
     void drawSteps(const Iteration& it);
     void drawChanges(const Iteration& it);
-    void drawUsage(const Iteration& it); // ADR-2450: Details > Usage
+    [[nodiscard]] UsageSummary usageOf(const Iteration& it) const; // ADR-2450: Details > Usage
+    void drawUsage(const UsageSummary& u);
 
     CreateModel model_;
     NotesController notes_;
@@ -377,6 +391,7 @@ private:
     bool endEdit_ = false;        // the box's words were changed from outside: its own copy of them is let go
     bool pictureKeyHeld_ = false; // Cmd+V pasted a picture and V is still down: its repeats are not text
     bool detailsOpen_ = false;
+    int detailsBusyFrame_ = -1;
     std::string status_;
     // ADR-3088: an archive being unpacked off the main thread. `cancel` stops it; the result is taken once `ready`.
     struct Unpacking {
@@ -413,6 +428,7 @@ private:
     std::set<std::string> expanded_;
     bool expandAll_ = false; // `--capture-ui-open create-expand`: a capture opens every delegation row
     std::string stepsFilter_;
+    bool allSteps_ = false; // Details > Steps lists them all, not only the newest
     std::string changesFilter_; // ADR-2450: What changed' agent chip ("" = All)
     std::deque<std::string> scriptedSends_;
     ResultFilter filter_ = ResultFilter::Everything;
@@ -433,11 +449,9 @@ private:
     std::map<std::string, bool> thumbsNow_;
     float resultsScrollY_ = 0.0f;
     bool resultsScrollReset_ = false;
-    // The composer box: its height as last drawn, and the wrapped height of the draft it was measured for.
-    float composerBoxH_ = 0.0f;
+    // The message box: its text's height as last laid out, and the height of all that is round the text.
     float draftTextH_ = 0.0f;
-    std::size_t draftMeasuredHash_ = 0;
-    float draftMeasuredW_ = 0.0f;
+    float composerRest_ = 80.0f;
 
     // The Results' last `output.list`.
     nlohmann::json outputs_;
@@ -448,6 +462,7 @@ private:
 
     // The header region (the dock node above the two regions), kept to its content: the banner comes and goes.
     ImGuiID headerNode_ = 0;
+    float headerH_ = 0.0f; // the header's height, as last drawn
 };
 
 } // namespace avgen::ui::workspace

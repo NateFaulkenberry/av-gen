@@ -61,6 +61,18 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.selected = col(t.selected);
     p.active = col(t.active);
     p.playing = col(t.playing);
+    p.primary = col(t.primary);
+    p.onPrimary = col(t.onPrimary);
+    p.bar = col(t.bar);
+    p.card = col(t.card);
+    p.line = col(t.line);
+    p.track = col(t.track);
+    p.scroll = col(t.scroll);
+    p.dialog = col(t.dialog);
+    p.dialogCard = col(t.dialogCard);
+    p.picked = col(t.picked);
+    p.onPicked = col(t.onPicked);
+    p.danger = col(t.danger);
     p.accent = col(t.accent);
     p.accentMuted = col(t.accentMuted);
     p.processing = col(t.processing);
@@ -72,6 +84,8 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.live = col(t.live);
     p.draft = col(t.draft);
     p.agent = col(t.agent);
+    p.agentFill = col(t.agentFill);
+    p.art = col(t.art);
     p.dirty = col(t.dirty);
     p.held = col(t.held);
     p.waiting = col(t.waiting);
@@ -90,6 +104,9 @@ Palette g_palette = darkPalette();
 
 const Palette& palette() { return g_palette; }
 
+OverPicture::OverPicture() : was_(g_palette) { g_palette = darkPalette(); }
+OverPicture::~OverPicture() { g_palette = was_; }
+
 void applyTheme(app::AppearanceTheme preference) {
     ImGuiStyle& style = ImGui::GetStyle();
     const bool light = resolveTheme(preference) == ResolvedTheme::Light;
@@ -99,7 +116,7 @@ void applyTheme(app::AppearanceTheme preference) {
         ImGui::StyleColorsLight(&style);
     }
 
-    // ADR-2291: the metrics are the tokens' (19 pt controls, 23 pt rows, square panels, 2 pt frames, 3 pt popups).
+    // ADR-2291: the metrics are the tokens' (24 pt controls, 28 pt rows, square panels, 4 pt frames, 6 pt popups).
     const kit::Metrics& m = kit::metrics();
     style.FontSizeBase = m.fontUi;
     style.WindowPadding = ImVec2(m.windowPadX, m.windowPadY);
@@ -131,10 +148,10 @@ void applyTheme(app::AppearanceTheme preference) {
     // `DockingSeparatorSize` is what is *drawn* between two docked panels, and
     // `WindowBorderHoverPadding` is how far either side of a border still counts as being on it --
     // the second is the one that actually matters, because it is the hit target rather than the
-    // picture of one. Four points of reach around a two-point line is a ten-point target, which is
+    // picture of one. Four and a half points of reach around a one-point line is a ten-point target, which is
     // comfortable without making the border ambiguous with the first widget inside the panel.
-    style.DockingSeparatorSize = 2.0f;
-    style.WindowBorderHoverPadding = 4.0f;
+    style.DockingSeparatorSize = 1.0f;
+    style.WindowBorderHoverPadding = 4.5f;
     // Slightly generous around every other widget too. ImGui's own note warns against growing this
     // far, because overlapping widgets resolve to whichever was submitted first -- one point is
     // below the size of any gap in this UI, so nothing can overlap that did not already.
@@ -168,6 +185,8 @@ void applyTheme(app::AppearanceTheme preference) {
     c[ImGuiCol_WindowBg] = solid(p.panel);
     c[ImGuiCol_ChildBg] = solid(p.lane);
     c[ImGuiCol_PopupBg] = solid(p.raised);
+    c[ImGuiCol_ModalWindowDimBg] = v(p.penOutline); // the page behind a dialog, darker in both themes
+    c[ImGuiCol_ModalWindowDimBg].w = 0.5f;
     c[ImGuiCol_Border] = v(p.border);
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_Text] = solid(p.text);
@@ -182,8 +201,8 @@ void applyTheme(app::AppearanceTheme preference) {
     c[ImGuiCol_TitleBgCollapsed] = solid(p.ground);
     c[ImGuiCol_MenuBarBg] = solid(p.ground);
     c[ImGuiCol_ScrollbarBg] = solid(p.ground);
-    c[ImGuiCol_ScrollbarGrab] = solid(p.raised);
-    c[ImGuiCol_ScrollbarGrabHovered] = solid(p.hover);
+    c[ImGuiCol_ScrollbarGrab] = solid(p.scroll);
+    c[ImGuiCol_ScrollbarGrabHovered] = solid(p.border);
     c[ImGuiCol_ScrollbarGrabActive] = solid(p.accentMuted);
 
     // A button is a raised surface that brightens, and only *commits* to the accent while it is
@@ -199,9 +218,9 @@ void applyTheme(app::AppearanceTheme preference) {
 
     c[ImGuiCol_Tab] = solid(p.ground);
     c[ImGuiCol_TabHovered] = solid(p.hover);
-    c[ImGuiCol_TabSelected] = solid(p.lane);
+    c[ImGuiCol_TabSelected] = solid(p.raised);
     c[ImGuiCol_TabDimmed] = solid(p.ground);
-    c[ImGuiCol_TabDimmedSelected] = solid(p.panel);
+    c[ImGuiCol_TabDimmedSelected] = solid(p.card);
     // The one line that says which tab is live. A selected tab differs from its neighbours by a
     // surface that is one step lighter, which is legible and quiet; the accent overline is what
     // makes it unambiguous without shouting.

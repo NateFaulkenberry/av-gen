@@ -1,6 +1,6 @@
 // Studio E2E: Substance 3D Designer for the art agent (ADR-3093), driven as a person does.
 //
-// The person points Settings > Claude > Agents at Substance 3D Designer (here a stand-in in the scratch home's
+// The person points Settings > Art programs at Substance 3D Designer (here a stand-in in the scratch home's
 // Applications, which tools/studio-e2e/run.sh puts there), then asks Create for a floor texture in plain words. The fake
 // Claude delegates to the art agent, whose designer tools render the project's material on the art lane, in the real
 // sandbox; the maps land in art/materials/<name>/ under the shared names and the delegation row lists them.
@@ -73,23 +73,6 @@ StepResult writeLibrary(Driver&) {
 
 fs::path materialsFolder(Driver& d) { return d.projectFile().parent_path() / "art" / "materials" / "wet_cobble"; }
 
-StepResult closeSettings(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (!d.windowOpen(kSettings) || w == nullptr) {
-        return StepResult::done();
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
-
-StepResult scrollSettingsToEnd(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -40.0f, 8);
-}
 
 // The project's own material: the stand-in's format (a stone with every map AV Gen reads, a colour and a preset).
 StepResult writeMaterial(Driver& d) {
@@ -120,7 +103,7 @@ void addDesignerTests(std::vector<TestDef>& out) {
     out.push_back(
         T("regress.designer-floor-texture", "regress",
           "Set Substance 3D Designer in Settings, ask for a floor texture: the maps land in art/materials")
-            .screen("Settings > Claude > Agents; Create > composer")
+            .screen("Settings > Art programs; Create > composer")
             .component("the Substance 3D Designer path field; the art agent's designer tools")
             .expect("typing the Designer path into Settings saves it; asking Create for a wet cobblestone floor texture "
                     "has the art agent render the project's material, and art/materials/wet_cobble/ holds "
@@ -140,15 +123,13 @@ void addDesignerTests(std::vector<TestDef>& out) {
             .step("a material in the project", writeMaterial)
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Art programs", exactly(kSettings, "Art programs"))
             .frames("the page", 6)
-            .step("scroll to the end", scrollSettingsToEnd, 15.0)
-            .frames("settled", 4)
             .type("the Designer path", byId(kSettings, "##designer-path"), fakeDesigner().string())
             .key("Enter", "Enter")
             .waitFor("the path is saved", [](Driver&) { return savedDesignerPath() == fakeDesigner().string(); },
                      "settings.json to name the Designer", 10.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .type("the request", byId(kThread, "##message"), kRequest)
@@ -183,8 +164,8 @@ void addDesignerTests(std::vector<TestDef>& out) {
 void addDesignerLibraryTests(std::vector<TestDef>& out) {
     out.push_back(
         T("regress.settings-material-library", "regress",
-          "Settings > Claude > Agents > Material library: type a folder, choose one, see how many materials it holds")
-            .screen("Settings > Claude > Agents")
+          "Settings > Art programs > Material library: type a folder, choose one, see how many materials it holds")
+            .screen("Settings > Art programs")
             .component("the Material library field and its Choose... button")
             .expect("typing a folder that is not there saves it and says Folder not found; Choose... with the library folder "
                     "saves it and says 3 materials (hidden folders not counted); a path that is not a full path is refused "
@@ -197,10 +178,8 @@ void addDesignerLibraryTests(std::vector<TestDef>& out) {
             .step("a library of materials", writeLibrary)
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Art programs", exactly(kSettings, "Art programs"))
             .frames("the page", 6)
-            .step("scroll to the end", scrollSettingsToEnd, 15.0)
-            .frames("settled", 4)
             .type("a folder that is not there", byId(kSettings, "##material-library"), (home() / "No Such Library").string())
             .key("Enter", "Enter")
             .waitFor("it is saved", [](Driver&) { return savedMaterialLibrary() == (home() / "No Such Library").string(); },
@@ -230,7 +209,7 @@ void addDesignerLibraryTests(std::vector<TestDef>& out) {
             .key("Enter", "Enter")
             .waitFor("the setting is cleared", [](Driver&) { return savedMaterialLibrary().empty(); },
                      "settings.json to hold no library", 10.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .take());
 }
 

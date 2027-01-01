@@ -35,7 +35,7 @@ memory when it is opened; the file on disk is only rewritten when you save.
 | Composition layers you made by hand | |
 | References to the audio, scene, environment and shader files | The contents of those files |
 
-**A project saves overrides, not a snapshot** (ADR-2132). A project's parameters are applied over its
+**A project saves overrides, not a snapshot**. A project's parameters are applied over its
 scene, so a saved value is one the scene file can no longer change. A save therefore writes a parameter
 only when its value differs from the scene's own (or, for an engine setting, from the default), or when
 the project file already named it. Edit the scene file afterwards and the change shows, unless the
@@ -124,7 +124,7 @@ The file dialogs filter as follows. Audio: `wav`, `flac`, `mp3`, `ogg`, `aif`, `
 ## Live scenes
 
 A live scene is a project made to be played with live audio and MIDI rather than rendered. Opening one turns live
-input on; pick the audio input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
+input on; pick the sound input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
 **View ▸ Show setup**). Perform's set list lists the scenes you play; its Previous and Next buttons, PageUp and
 PageDown step through the same list, and a MIDI program change n opens scene n. Show setup's **Target** holds the
 live picture to 30, 60, 90 or 120 fps.
@@ -140,7 +140,8 @@ In SDL's preferences directory for AV Gen:
 
 | File | Holds |
 |---|---|
-| `recent.json` | the recent-projects list, up to ten entries |
+| `recent.json` | the recent-projects list, up to fifty entries |
+| `project-pictures/` | the small pictures of your projects on Home |
 | `editor-layout.ini` | the dock tree and window geometry (Dear ImGui's own format) |
 | `editor-layout.json` | which panels are open |
 

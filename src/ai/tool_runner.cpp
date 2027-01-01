@@ -349,30 +349,6 @@ void ToolRunner::work(bool art) {
     }
 }
 
-namespace {
-
-// What a tool says about Settings names Claude's page; Gemini's person has the same settings on Gemini's.
-json geminiSettings(json value) {
-    if (value.is_structured()) {
-        for (json& v : value) {
-            v = geminiSettings(std::move(v));
-        }
-    } else if (value.is_string()) {
-        constexpr std::string_view kFrom = "Settings > Claude";
-        std::string text = value.get<std::string>();
-        bool changed = false;
-        for (std::size_t at = 0; (at = text.find(kFrom, at)) != std::string::npos; changed = true) {
-            text.replace(at, kFrom.size(), "Settings > Gemini");
-        }
-        if (changed) {
-            value = std::move(text);
-        }
-    }
-    return value;
-}
-
-} // namespace
-
 void ToolRunner::runOne(Pending& pending, bool art) {
     const api::AttachCall& call = pending.call;
     // ADR-2413: which delegation this call belongs to, from the stream (never from the connection or the arguments); empty
@@ -467,9 +443,6 @@ void ToolRunner::runOne(Pending& pending, bool art) {
     bool success = false;
     std::string summary;
     json envelope = invoke(call, delegation, *task, success, summary);
-    if (task->assistant() == AssistantKind::Gemini) {
-        envelope = geminiSettings(std::move(envelope));
-    }
     const double durationMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     {
         const std::lock_guard lock(mutex_);

@@ -463,7 +463,7 @@ constexpr LeafName kLightNames[] = {
     {"width", "Width (m)"},       {"height", "Height (m)"},          {"radius", "Radius (m)"},
     {"castsShadow", "Cast shadows"}, {"angularSize", "Angular size (deg)"}, {"volumetric", "In-scatter"},
 };
-constexpr LeafName kNodeNames[] = {{"rotation", "Rotation (degrees)"}, {"journey/distance", "Journey anchor"}};
+constexpr LeafName kNodeNames[] = {{"rotation", "Rotation (deg)"}, {"journey/distance", "Journey anchor"}};
 
 } // namespace
 

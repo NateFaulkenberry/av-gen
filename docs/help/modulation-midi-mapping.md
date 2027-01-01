@@ -28,23 +28,23 @@ It lands in the same frame it arrives in. The engine reads MIDI before it evalua
 
 1. Plug the device in. With **All MIDI inputs** chosen (the default, here or in Show setup), it connects as soon
    as it appears.
-2. Open the **Devices** tab. Every input the session has seen is listed with:
+2. Open the **Devices** page. Every input the session has seen is listed with:
    - **Connection**: whether it is plugged in.
    - **Receiving**: whether it is actually sending. A connected keyboard that nobody plays is not receiving.
-   - **Channels 1-16**: which channels it has sent on. Each cell lights up as messages arrive.
+   - **Channels 1 to 16**: which channels it has sent on. Each cell lights up as messages arrive.
    - Its message and clock counts.
-   **Clock from** on the same tab chooses whose clock is followed (see
+   **Clock from** on the same page chooses whose clock is followed (see
    [MIDI and OSC](help://modulation/external-control)).
 3. Untick a device to switch it off on this computer. Its messages are still listed in the monitor, marked
-   *switched off*, and nothing else uses them. The choice is saved in the app settings, not in the project.
-4. **Rescan** reopens MIDI input. **Listen to all inputs** clears a device filter that a project or Show setup
+   as switched off, and nothing else uses them. The choice is saved in the app settings, not in the project.
+4. **Look again** reopens MIDI input. **Listen to all inputs** clears a device filter that a project or Show setup
    set.
 
 ## MIDI Learn
 
-The Learn bar at the top of the panel is always visible.
+The Learn card at the top of the panel is always visible.
 
-1. Choose a **Destination**. The button opens a searchable list:
+1. Choose what it moves, in the first box. It opens a searchable list:
    - the control channels;
    - the **App actions** (see below);
    - every parameter you can modulate, in the same tree Inspect lists every value in, with its current value.
@@ -52,8 +52,8 @@ The Learn bar at the top of the panel is always visible.
 
    You can also right-click a value in **Edit** and choose **MIDI Learn…**. That picks the
    destination and starts listening in one step.
-2. Choose **Scene**, **Project** or **Rig** (see below).
-3. Press **Learn**. An amber **LISTENING** bar appears.
+2. Under **Keep in**, choose **Scene**, **Project** or **Rig** (see below).
+3. Press **Learn**. An amber line says what it waits for.
 4. Move a knob or fader, press a pad, or play a note.
 
 AV Gen then shows what it detected: the device, the channel, the message (for example *CC 74* or *Note C4*) and its
@@ -61,8 +61,8 @@ live value. It also shows whether that control is already assigned, and to what.
 
 5. Confirm or cancel:
    - **Assign** when the control is free.
-   - **Add destination** keeps the existing assignments and drives this destination as well.
-   - **Replace existing** switches the existing assignments off. A scene default is never deleted, only switched
+   - **Move both** keeps the existing assignments and drives this destination as well.
+   - **This one only** switches the existing assignments off. A scene default is never deleted, only switched
      off.
    - **Learn again** listens for a different control.
    - **Cancel** (or **Esc**) assigns nothing.
@@ -82,7 +82,7 @@ Learn never captures:
 - channel mode messages (CC 120-127);
 - the CCs that carry an NRPN (see below). The decoded NRPN is captured instead.
 
-The "from every device" selector restricts Learn to one device.
+The **From any device** box restricts Learn to one device.
 
 ### Learn options
 
@@ -95,90 +95,90 @@ The "from every device" selector restricts Learn to one device.
 
 ### Learn from the monitor
 
-You can work the other way round. Select a row in the **Monitor** tab and press **Learn from selected**. That message
+You can work the other way round. Select a line on the **Monitor** page and press **Learn from this one**. That message
 becomes the detected source, and you then pick its destination.
 
 ## The assignments
 
-The **Assignments** tab lists every mapping: the active ones and, with **Inactive** ticked, the rest. For each it
+The **Assignments** page lists every mapping: the ones that work now and, with **Show switched off** ticked, the rest. For each it
 shows:
 
 - whether it is on;
 - the device;
 - the channel;
 - the message type and source;
-- the destination;
+- what it moves;
 - its range and behaviour;
-- its scope;
-- its status;
+- where it is kept;
+- its state;
 - a live activity light with the latest value.
 
-A source that drives several destinations is marked **x2**, **x3** and so on. You can search by source, device,
+A source that drives several destinations is marked **+1**, **+2** and so on. You can search by source, device,
 destination or scope, and sort by any column. Rows are identified by a stable mapping id, so sorting and filtering
 never edit the wrong one.
 
 Right-click a row to:
 
-- **Enable / Disable** it;
+- **Switch off / Switch on**;
 - **Duplicate** it;
 - **Remove** it (**Remove from the rig** for a rig mapping, which removes it for every scene);
-- **Restore default**;
-- **Make it a scene default**;
+- **Back to as shipped**;
+- **Ship it with the scene**;
 - **Move to the rig** (a project or scene mapping), or **Copy to the rig** (a default, which stays the scene's);
-- **Move into this scene** or **Override in this scene** (a rig mapping; see *Your rig* below).
+- **Move into this scene** or **Change it in this scene only** (a rig mapping; see *Your rig* below).
 
 ### The editor
 
-Select a row to edit it below the table. Only the controls that apply to its source are shown.
+Select a row to edit it beside the table, or below it when there is no room. Only the controls that apply to its source are shown.
 
-**Source**
+**What sends it**
 - **Device**: any device, or a specific one.
 - **Channel**: any, or 1-16.
 - **Type** and **Number**.
-- For notes, a note range (**to note**).
-- For CCs, the **Encoder** setting (below).
+- For notes, a note range (**Up to**).
+- For CCs, what **It sends** (below).
 
 **Continuous sources** (CC, pitch bend, pressure, NRPN)
-- **Min / max**, in the destination's units.
-- **Invert**.
+- **From, to**, in the destination's units.
+- **Turned round**.
 - **Curve**:
-  - linear;
-  - exponential, which gives fine control at the bottom;
-  - logarithmic, which gives fine control at the top;
-  - S-curve, which gives fine control at both ends.
-- **Sensitivity** and **Offset**.
-- **Smoothing**, in milliseconds.
-- **Pickup**: soft takeover. The value does not jump on your first touch; it waits until the knob reaches it.
+  - straight;
+  - fine at the bottom;
+  - fine at the top;
+  - fine at both ends.
+- **Times** and **Plus**.
+- **Smooth**, in milliseconds.
+- **Pick up**: soft takeover. The value does not jump on your first touch; it waits until the knob reaches it.
 
 **Notes**
-- **Behaviour**:
-  - **Gate**: high while any note of the range is held.
-  - **Toggle**: each press flips it.
-  - **Trigger**: a one-frame pulse.
-- **Velocity sets the level**.
-- **Off / on**: the two values the destination moves between.
-- **Velocity curve**.
+- **A press**:
+  - **On while held** (a gate): high while any note of the range is held.
+  - **Each press flips it**: each press flips it.
+  - **One short pulse** (a trigger): a one-frame pulse.
+- **By how hard**: how hard the key is played sets the level.
+- **Off and on**: the two values the destination moves between.
+- **Curve**, for how hard it is played.
 
 **The sustain pedal** (CC 64) holds gates. A key let go while the pedal of its device and channel is down stays held
 until the pedal comes up. Toggles, triggers and app actions are not affected. A mapping of CC 64 itself still receives
 the pedal, so a project that does its own pedal logic keeps it, and its gates are now held by the pedal as well.
 
-**Combine** says what happens when several mappings drive one destination:
+**With others** says what happens when several mappings drive one destination:
 
-- **Replace**: the latest message wins. This is the default, and what bindings always did.
-- **Max**: the largest current value wins. For example, a pad held high over a fader's level.
-- **Add**: the sum, clamped to the destination's range.
+- **The latest wins**: the latest message wins. This is the default, and what bindings always did.
+- **The largest wins**: the largest current value wins. For example, a pad held high over a fader's level.
+- **They add up**: the sum, clamped to the destination's range.
 
-Combine belongs to the destination, so it applies to every mapping on it.
+It belongs to the destination, so it applies to every mapping on it.
 
-**Encoder** is for endless encoders that send steps instead of positions. Choose **two's complement**, **binary
-offset** or **sign-magnitude**, as the device's manual says. AV Gen never guesses this from the device. A relative
+**It sends** is for endless encoders that send steps instead of positions. Choose **two's complement**, **binary
+offset** or **sign and size**, as the device's manual says. AV Gen never guesses this from the device. A relative
 mapping starts from the destination's current value, so the first detent moves it one step.
 
 A trigger mapped to a parameter sets the parameter and leaves it there. For a flash, map the trigger to a control
 channel and let a route shape it. The editor says so when you set this up.
 
-**Scope** moves the mapping between **Scene**, **Project** and **Rig**.
+**Keep in** moves the mapping between **Scene**, **Project** and **Rig**.
 
 ### App actions
 
@@ -212,9 +212,9 @@ The precedence is exact:
 
 1. **Switching a default off** records its id in `control.midi.disabledDefaults`. The default itself is untouched.
 2. **Editing a default** never writes the default. AV Gen creates a scene mapping that *overrides* it, and the
-   default is shown as *replaced by your edit*.
+   default is shown as *Replaced by yours*.
 3. When a higher scope (scene over project over rig over default) maps an **overlapping** source to the **same
-   destination**, the lower mapping is **shadowed**: it is shown, but not applied. Sources overlap when they are the
+   destination**, the lower mapping is *hidden* by it: it is shown, but not applied. Sources overlap when they are the
    same type with overlapping numbers, channels and devices; "any" overlaps everything. So one physical control
    never drives one destination twice by accident.
 4. Different destinations from one source all apply, whatever their scopes.
@@ -222,11 +222,11 @@ The precedence is exact:
 
 To undo:
 
-- **Restore default** removes the default's tombstone and any edit that overrides it.
-- **Reset scene mappings** removes this scene's mappings and switches every default back on. Project mappings and the
+- **Back to as shipped** removes the default's tombstone and any edit that overrides it.
+- **Reset the scene's...** removes this scene's mappings and switches every default back on. Project mappings and the
   rig stay.
 
-A scene's author can also turn a mapping into one of the scene's own defaults with **Make it a scene default**. It is
+A scene's author can also turn a mapping into one of the scene's own defaults with **Ship it with the scene**. It is
 written to `control.midi.bindings` when the project is saved.
 
 > [!NOTE]
@@ -235,7 +235,7 @@ written to `control.midi.bindings` when the project is saved.
 
 ### Your rig
 
-The rig is your controller setup, mapped once for every scene. Choose **Rig** in the Learn bar, or right-click an
+The rig is your controller setup, mapped once for every scene. Choose **Rig** in the Learn card, or right-click an
 existing mapping and choose **Move to the rig**. The rig:
 
 - applies in every live scene and every project you open;
@@ -243,14 +243,14 @@ existing mapping and choose **Move to the rig**. The rig:
 - is saved on this computer within a second of a change, and when AV Gen quits, in `midi-rig.json` beside AV Gen's
   settings. It is never written into a project, so a project you share or save is exactly what it would be without
   a rig;
-- is shown with a **rig** label in the Assignments table.
+- is shown as **Rig** under **Kept in** in the Assignments table.
 
 A project's own mapping or a scene's own mapping wins over the rig on the same control and destination. To change a
-rig mapping for one scene only, right-click it and choose **Override in this scene**. That makes a scene copy which
+rig mapping for one scene only, right-click it and choose **Change it in this scene only**. That makes a scene copy which
 replaces it in this scene, and the rig keeps applying everywhere else. **Move into this scene** takes it out of the
 rig and saves it with this project instead.
 
-If you Learn at Scene or Project scope and choose **Replace existing** over a rig mapping, the rig mapping is switched
+If you Learn at Scene or Project scope and choose **This one only** over a rig mapping, the rig mapping is switched
 off in that scene or project only.
 
 What a rig mapping can drive in every scene:
@@ -268,14 +268,14 @@ What a rig mapping can drive in every scene:
   A scene that draws with its own renderer may ignore some of them, for example the camera's lens settings. The
   parameter is still there, so the mapping stays active.
 
-A rig mapping to a parameter that the current scene does not have is listed as **inactive for this scene**. That is
+A rig mapping to a parameter that the current scene does not have is listed as *Not in this scene*. That is
 not an error: it is kept, and it applies again in every scene that has the parameter.
 
-After a scene switch, every held note is released, and a rig knob with **Pickup** waits until it reaches the new
+After a scene switch, every held note is released, and a rig knob with **Pick up** waits until it reaches the new
 scene's value before it moves it.
 
-How several mappings combine on one destination (**Combine**) belongs to the open project. A rig mapping uses the
-project's setting for its destination, **Replace** unless the project says otherwise.
+How several mappings combine on one destination (**With others**) belongs to the open project. A rig mapping uses the
+project's setting for its destination, **The latest wins** unless the project says otherwise.
 
 ## Saving
 
@@ -287,18 +287,17 @@ parameter moves that parameter's value, as a slider does, and that value is save
 
 A mapping refers to its device by the system's stable id and keeps the device's name:
 
-- If the device is **not connected**, the mapping is kept and marked *device not connected*. It works again when the
+- If the device is **not connected**, the mapping is kept and marked *Device not connected*. It works again when the
   device comes back.
 - On **another computer** the id is different. If a connected device has the saved name, that device is used and the
-  mapping says *device matched by name*. Otherwise, pick the device again in the editor, or choose **Any device**.
-- A mapping whose **parameter is not in this scene** is kept and marked *not in this scene*. For a rig mapping, it
-  is *inactive for this scene*.
+  mapping says *On, found by its name*. Otherwise, pick the device again in the editor, or choose **Any device**.
+- A mapping whose **parameter is not in this scene** is kept and marked *Not in this scene*.
 - A saved mapping that this version **cannot read** is kept exactly as it was, reported when the project loads, and
   written back on save. It is never applied, and never deleted for you.
 
 ## The monitor
 
-The **Monitor** tab shows the most recent incoming MIDI. It keeps the last 512 rows. Each row shows:
+The **Monitor** page shows the most recent incoming MIDI. It keeps the last 512 rows. Each row shows:
 
 - the time;
 - the device;
@@ -315,8 +314,8 @@ The controls:
 
 - **Pause** and **Clear**.
 - Filters by device, channel and type.
-- **Merge repeats** turns a turning knob into one updating row with a count.
-- **Clock** shows clock messages. They are hidden by default; the Devices tab counts them.
+- **One line for a knob** turns a turning knob into one updating row with a count.
+- **Clock too** shows clock messages. They are hidden by default; the Devices page counts them.
 
 The monitor is a diagnostic view. It costs the same whether it is open or not, and mapping never waits for it.
 
@@ -346,7 +345,7 @@ carrying the parameter number, and treats them as one control:
 - The null RPN (127/127) deselects the parameter.
 - Data entry with nothing selected is an ordinary CC 6.
 
-The monitor lists the CCs that carry an NRPN greyed, marked *part of an NRPN/RPN*, next to the decoded message.
+The monitor lists the CCs that carry an NRPN greyed, marked *part of an NRPN or RPN*, next to the decoded message.
 
 AV Gen shows only the NRPN's **number**. Which synth parameter a number means differs from synth to synth, and AV Gen
 does not know it.
@@ -361,9 +360,9 @@ is changed. Open the Monitor and turn the knob:
   *Param Transmit*, *Knob Send*, *CC/NRPN Out* or *Local Control*. Set it to send CC or NRPN, check the MIDI channel,
   and check that MIDI out goes to the USB port or cable you are using. The synth's manual names the exact setting;
   AV Gen has no list of them.
-- **Rows appear, but greyed and marked *switched off***: tick the device in the Devices tab.
-- **A mapping is marked *shadowed*, *replaced*, *other scene*, *inactive for this scene* or *device not
-  connected***: the status column says why it does not apply.
+- **Rows appear, but greyed and marked as switched off**: tick the device on the Devices page.
+- **A mapping is marked *Hidden by*, *Replaced*, *For scene*, *Not in this scene* or *Device not
+  connected***: the **State** column says why it does not apply.
 
 ## How it works
 
@@ -383,7 +382,6 @@ is changed. Open the Monitor and turn the knob:
   On an M2 Max, four devices at 3,000 messages a second each added about 0.2 ms to a frame. Looking up one message
   among a thousand mappings took about 0.1 µs.
 
-The decisions are recorded in ADR-1700 to ADR-1705.
 
 ## Device profiles
 

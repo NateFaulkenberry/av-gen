@@ -9,6 +9,12 @@
 #include "app/engine.hpp"
 #include "directing/plan.hpp"
 #include "ui/director_panel_logic.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 
 #include <imgui.h>
 #include <fmt/format.h>
@@ -25,43 +31,20 @@ using avgen::ai::ActivityKind;
 using avgen::ai::AgentTask;
 using avgen::ai::TaskState;
 
-const ImVec4 kOk(0.45f, 0.85f, 0.55f, 1.0f);
-const ImVec4 kWarn(1.0f, 0.78f, 0.35f, 1.0f);
-const ImVec4 kBlocked(1.0f, 0.45f, 0.40f, 1.0f);
+kit::Tone toneOf(ItemMark mark) {
+    return mark == ItemMark::Ok ? kit::Tone::Good : mark == ItemMark::Warning ? kit::Tone::Warning : kit::Tone::Bad;
+}
 
-// A check, an exclamation or a cross, drawn: the UI font is ASCII, and "[x]" reads as "selected".
-void markIcon(ItemMark mark) {
-    const float h = ImGui::GetTextLineHeight();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec4 c = mark == ItemMark::Ok ? kOk : mark == ItemMark::Warning ? kWarn : kBlocked;
-    const ImU32 col = ImGui::ColorConvertFloat4ToU32(c);
-    const float t = std::max(1.5f, h * 0.12f);
-    const ImVec2 o(p.x + 2.0f, p.y + 2.0f);
-    const float s = h - 4.0f;
-    switch (mark) {
-    case ItemMark::Ok:
-        dl->AddLine(ImVec2(o.x, o.y + s * 0.55f), ImVec2(o.x + s * 0.38f, o.y + s * 0.9f), col, t);
-        dl->AddLine(ImVec2(o.x + s * 0.38f, o.y + s * 0.9f), ImVec2(o.x + s, o.y + s * 0.1f), col, t);
-        break;
-    case ItemMark::Warning:
-        dl->AddLine(ImVec2(o.x + s * 0.5f, o.y), ImVec2(o.x + s * 0.5f, o.y + s * 0.62f), col, t);
-        dl->AddCircleFilled(ImVec2(o.x + s * 0.5f, o.y + s * 0.9f), t * 0.75f, col);
-        break;
-    case ItemMark::Blocked:
-        dl->AddLine(ImVec2(o.x + s * 0.1f, o.y + s * 0.1f), ImVec2(o.x + s * 0.9f, o.y + s * 0.9f), col, t);
-        dl->AddLine(ImVec2(o.x + s * 0.9f, o.y + s * 0.1f), ImVec2(o.x + s * 0.1f, o.y + s * 0.9f), col, t);
-        break;
+std::string capital(std::string s) {
+    if (!s.empty()) {
+        s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     }
-    ImGui::Dummy(ImVec2(h, h));
-    ImGui::SameLine();
+    return s;
 }
 
-void heading(const char* text) {
-    ImGui::Spacing();
-    ImGui::TextDisabled("%s", text);
-    ImGui::Separator();
-}
+std::string counted(std::size_t n, const char* one, const char* more) { return std::to_string(n) + " " + (n == 1 ? one : more); }
+
+session::Gate gateOf(const Button& b) { return b.enabled ? session::Gate::ok() : session::Gate{session::GateState::Disabled, b.why, {}}; }
 
 // The newest task that proposed a plan, or the newest task at all: the conversation the panel is about.
 std::shared_ptr<AgentTask> directorTask(const avgen::ai::ControlPlane& plane) {
@@ -139,41 +122,32 @@ void DirectorPanel::drawProjectPlans(app::Engine& engine) {
     if (plans.empty()) {
         return;
     }
-    heading("Plans in this project");
-    for (const directing::Plan& p : plans) {
-        ImGui::BulletText("%s  -  revision %d, %zu piece(s) of content", p.title.empty() ? p.id.c_str() : p.title.c_str(),
-                          p.revision, p.produced.size());
-        if (p.routes.empty()) {
-            continue;
-        }
-        // ADR-924: the routes the plan made are ordinary routes in the Modulation panel's Routes tab,
-        // marked "[plan: <key>]", where they are edited; this is why each one is there.
-        ImGui::Indent(ImGui::GetTextLineHeight() + 6.0f);
-        ImGui::PushID(p.id.c_str());
-        if (ImGui::TreeNode("##reactivity", "Reactivity: %s", reactivityHeading(p).c_str())) {
-            std::string level;
-            for (const ReactivityRow& row : reactivityRows(p, engine.modulator().routes())) {
-                if (row.level != level) {
-                    level = row.level;
-                    ImGui::TextDisabled("%s", level.c_str());
+    if (kit::beginCard({.id = "Plans", .title = "Plans in this project", .state = {.text = std::to_string(plans.size())}, .startsOpen = false})) {
+        for (std::size_t i = 0; i < plans.size(); ++i) {
+            const directing::Plan& p = plans[i];
+            ImGui::PushID(p.id.c_str());
+            const std::string about = fmt::format("Version {}, {}", p.revision, counted(p.produced.size(), "thing made", "things made"));
+            kit::listRow("plan", {.name = p.title.empty() ? p.id : p.title, .detail = about, .first = i == 0});
+            // ADR-924: the routes the plan made are ordinary routes in the Modulation panel's Routes tab,
+            // marked "[plan: <key>]", where they are edited; this is why each one is there.
+            if (!p.routes.empty() && kit::cardPart("reactivity", "Reactions", {.text = std::to_string(p.routes.size()), .tooltip = reactivityHeading(p)})) {
+                std::string level;
+                for (const ReactivityRow& row : reactivityRows(p, engine.modulator().routes())) {
+                    const bool first = row.level != level;
+                    if (first) {
+                        level = row.level;
+                        kit::caption(capital(level));
+                    }
+                    const bool asMade = row.state == "as made";
+                    const std::string tip = row.what + (row.reason.empty() ? "" : "\n" + row.reason);
+                    kit::listRow(row.key.c_str(), {.name = row.what, .detail = asMade ? std::string() : capital(row.state), .first = first,
+                                                   .tooltip = tip.c_str(), .tone = asMade ? kit::Tone::Plain : kit::Tone::Warning});
                 }
-                ImGui::PushID(row.key.c_str());
-                const bool asMade = row.state == "as made";
-                ImGui::TextWrapped("%s  %s", row.key.c_str(), row.what.c_str());
-                if (ImGui::IsItemHovered() && !row.reason.empty()) {
-                    ImGui::SetTooltip("%s", row.reason.c_str());
-                }
-                if (!asMade) {
-                    ImGui::SameLine();
-                    ImGui::TextColored(kWarn, "(%s)", row.state.c_str());
-                }
-                ImGui::PopID();
             }
-            ImGui::TreePop();
+            ImGui::PopID();
         }
-        ImGui::PopID();
-        ImGui::Unindent(ImGui::GetTextLineHeight() + 6.0f);
     }
+    kit::endCard();
 }
 
 void DirectorPanel::drawSetPieces(app::Engine& engine) {
@@ -195,45 +169,32 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
         setPieceState_ = state;
         setPiecePlans_ = plans.size();
     }
-    heading("UFO set pieces");
-    ImGui::TextWrapped("Each change here is a new revision of its plan, applied as one undo. The Parameters panel's "
-                       "staging > setpiece/<name> sliders fine-tune what the plan made.");
     std::optional<std::pair<std::size_t, SetPieceEdit>> pending;
-    for (std::size_t i = 0; i < setPieceRows_.size(); ++i) {
+    const bool shown = kit::beginCard({.id = "Set pieces", .title = "UFO set pieces", .state = {.text = std::to_string(setPieceRows_.size())}});
+    for (std::size_t i = 0; shown && i < setPieceRows_.size(); ++i) {
         SetPieceRow& row = setPieceRows_[i];
         ImGui::PushID(static_cast<int>(i));
         const bool errors = !row.lines.empty() && !row.seconds;
-        markIcon(row.state != "as made" ? ItemMark::Warning
-                 : errors                ? ItemMark::Blocked
-                 : !row.lines.empty()    ? ItemMark::Warning
-                                         : ItemMark::Ok);
-        const bool open = ImGui::TreeNode("##setpiece", "%s  -  %s", row.key.c_str(), row.when.c_str());
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s\n%s\n%s\nplan: %s", row.what.c_str(), row.where.c_str(), row.how.c_str(),
-                              row.planTitle.c_str());
-        }
-        if (open) {
-            ImGui::TextWrapped("%s", row.what.c_str());
-            ImGui::TextWrapped("where: %s", row.where.c_str());
-            ImGui::TextWrapped("%s", row.how.c_str());
-            if (row.state != "as made") {
-                ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
-                ImGui::TextWrapped("%s: %s", row.state.c_str(), row.whyNot.c_str());
-                ImGui::PopStyleColor();
+        const bool asMade = row.state == "as made";
+        const std::string tip = row.what + "\n" + row.where + "\n" + row.how + "\n" + row.planTitle;
+        const kit::Tone tone = errors && asMade ? kit::Tone::Bad : !asMade || !row.lines.empty() ? kit::Tone::Warning : kit::Tone::Muted;
+        if (kit::cardPart("setpiece", row.key, {.text = row.when, .tone = tone, .tooltip = tip})) {
+            kit::muted(row.what + ", " + row.where + ". " + row.how, true);
+            if (!asMade) {
+                kit::cardNote(kit::Tone::Warning, capital(row.state) + ": " + row.whyNot);
             }
             for (const std::string& line : row.lines) {
-                ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
-                ImGui::TextWrapped("! %s", line.c_str());
-                ImGui::PopStyleColor();
+                kit::cardNote(kit::Tone::Warning, line);
             }
             ImGui::BeginDisabled(!row.editable || edits == nullptr);
             SetPieceEdit edit;
             bool changed = false;
             // What kind of event: the template.
             static constexpr const char* kTemplates[] = {"abduction", "survey", "flyby"};
-            if (ImGui::BeginCombo("event", row.templateName.c_str())) {
+            (void)kit::fieldRow("Event");
+            if (kit::beginCombo("##event", capital(row.templateName))) {
                 for (const char* t : kTemplates) {
-                    if (ImGui::Selectable(t, row.templateName == t) && row.templateName != t) {
+                    if (ImGui::Selectable(capital(t).c_str(), row.templateName == t) && row.templateName != t) {
                         edit.templateName = t;
                         changed = true;
                     }
@@ -241,7 +202,8 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 ImGui::EndCombo();
             }
             // When: the moment the time places, and the time.
-            if (ImGui::BeginCombo("placed moment", row.moment.c_str())) {
+            (void)kit::fieldRow("Moment");
+            if (kit::beginCombo("##moment", row.moment)) {
                 for (const std::string& m : row.moments) {
                     if (ImGui::Selectable(m.c_str(), row.moment == m) && row.moment != m) {
                         edit.moment = m;
@@ -250,21 +212,22 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 }
                 ImGui::EndCombo();
             }
+            (void)kit::fieldRow("At", 120.0f);
             double seconds = row.seconds.value_or(0.0);
-            if (ImGui::InputDouble("at (s)", &seconds, 0.1, 1.0, "%.3f")) {
+            if (kit::typed("##at", &seconds, "%.3f s")) {
                 row.seconds = seconds;
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.seconds = row.seconds.value_or(0.0);
                 changed = true;
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                ImGui::SetTooltip("the plan wrote %s; an edit here writes seconds", row.timeText.c_str());
-            }
+            const std::string written = "The plan says " + row.timeText;
+            kit::rowTip(written.c_str());
             // Where.
             if (row.point) {
+                (void)kit::fieldRow("Over");
                 float xz[2] = {row.x, row.z};
-                if (ImGui::DragFloat2("over x, z (m)", xz, 0.5f)) {
+                if (kit::numbers("##over", xz, 2, -1.0e6f, 1.0e6f, "%.1f m", 0.5f)) {
                     row.x = xz[0];
                     row.z = xz[1];
                 }
@@ -272,37 +235,38 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                     edit.point = std::make_pair(row.x, row.z);
                     changed = true;
                 }
+                kit::rowTip("East and south of the world's middle");
             } else {
-                ImGui::TextDisabled("placed %s: change that in the plan", row.where.c_str());
+                kit::textRow("Where", row.where + ", from the plan");
             }
             // Variation.
             const bool flyby = row.templateName == "flyby";
             if (row.templateName == "abduction") {
                 if (row.namedAnimals) {
-                    ImGui::TextDisabled("lifts the animals the plan names (%d)", row.animals);
+                    kit::textRow("Lifts", counted(static_cast<std::size_t>(row.animals), "animal", "animals") + ", named in the plan");
                 } else {
-                    ImGui::SliderInt("animals lifted", &row.animals, 1, 3);
-                    if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    (void)kit::fieldRow("Lifts");
+                    static constexpr kit::Segment kCounts[] = {{.label = "1"}, {.label = "2"}, {.label = "3"}};
+                    if (const int to = kit::segmented("##animals", kCounts, 3, row.animals - 1); to >= 0 && to + 1 != row.animals) {
+                        row.animals = to + 1;
                         edit.slots.emplace_back("animals", static_cast<float>(row.animals));
                         changed = true;
                     }
                 }
             }
-            ImGui::SliderFloat(flyby ? "flies toward (deg, 0 = north)" : "comes in from (deg, 0 = north)", &row.bearing,
-                               0.0f, 360.0f, "%.0f");
+            kit::sliderRow(flyby ? "Flies toward" : "Comes from", &row.bearing, 0.0f, 360.0f, "%.0f deg", "0 is north");
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.slots.emplace_back(flyby ? "pathBearing" : "approachBearing", row.bearing);
                 changed = true;
             }
-            ImGui::SliderFloat(flyby ? "height above the ground (m)" : "hover height above the ground (m)", &row.height,
-                               flyby ? 5.0f : 4.0f, flyby ? 1000.0f : 120.0f, "%.1f");
+            kit::sliderRow("Height", &row.height, flyby ? 5.0f : 4.0f, flyby ? 1000.0f : 120.0f, "%.1f m", "Above the ground");
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.slots.emplace_back(flyby ? "altitude" : "hoverHeight", row.height);
                 changed = true;
             }
             if (!flyby) {
                 bool coloured = row.beamColor.has_value();
-                if (ImGui::Checkbox("coloured beam", &coloured)) {
+                if (kit::checkRow("Own beam", &coloured, "A colour of its own for the beam")) {
                     edit.beamColor = coloured ? std::optional<std::array<float, 3>>(std::array<float, 3>{1.0f, 0.3f, 0.2f})
                                               : std::optional<std::array<float, 3>>();
                     changed = true;
@@ -310,7 +274,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 if (row.beamColor) {
                     ImGui::SameLine();
                     float rgb[3] = {(*row.beamColor)[0], (*row.beamColor)[1], (*row.beamColor)[2]};
-                    if (ImGui::ColorEdit3("beam colour", rgb, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+                    if (ImGui::ColorEdit3("##beam-colour", rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
                         row.beamColor = std::array<float, 3>{rgb[0], rgb[1], rgb[2]};
                     }
                     if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -320,7 +284,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 }
             }
             float framing = row.framingMetres.value_or(0.0f);
-            if (ImGui::SliderFloat("meant to be seen from (m, 0 = not said)", &framing, 0.0f, 1000.0f, "%.0f")) {
+            if (kit::sliderRow("Seen from", &framing, 0.0f, 1000.0f, "%.0f m", "How far away it is meant to be seen from. 0: not said.")) {
                 row.framingMetres = framing > 0.0f ? std::optional<float>(framing) : std::nullopt;
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -328,41 +292,38 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 changed = true;
             }
             ImGui::EndDisabled();
-            if (!row.editable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !row.whyNot.empty()) {
-                ImGui::SetTooltip("%s", row.whyNot.c_str());
-            }
             if (changed) {
                 pending = std::make_pair(i, std::move(edit));
             }
-            ImGui::TreePop();
         }
         ImGui::PopID();
     }
+    if (shown && !setPieceStatus_.empty()) {
+        kit::cardNote(kit::Tone::Muted, setPieceStatus_);
+    }
+    kit::endCard();
     // Applied after the loop: an apply moves the history, which rebuilds the rows being drawn.
     if (pending && edits != nullptr) {
         const SetPieceRow& row = setPieceRows_[pending->first];
         const auto plan = std::find_if(plans.begin(), plans.end(), [&](const directing::Plan& p) { return p.id == row.plan; });
         if (plan == plans.end()) {
-            setPieceStatus_ = "the set piece's plan is no longer in the project";
+            setPieceStatus_ = "Its plan is no longer in the project.";
         } else if (auto compiled = compileSetPieceEdit(*plan, row.key, pending->second, app::sceneFactsFor(engine));
                    !compiled) {
             setPieceStatus_ = fmt::format("{}: {}", setPieceEditLabel(row.key, pending->second), compiled.error().message);
         } else {
             const std::string label = setPieceEditLabel(row.key, pending->second);
             setPieceStatus_ = app::applyCompilation(engine, edits->history(), *compiled, label)
-                                  ? label + " (revision " + std::to_string(compiled->plan.revision) + ", one undo)"
-                                  : label + ": could not be installed";
+                                  ? label + ", version " + std::to_string(compiled->plan.revision)
+                                  : label + ": it could not be used";
         }
         setPieceState_ = ~std::uint64_t{0};
-    }
-    if (!setPieceStatus_.empty()) {
-        ImGui::TextDisabled("%s", setPieceStatus_.c_str());
     }
 }
 
 void DirectorPanel::draw(app::Engine& engine) {
     if (plane == nullptr) {
-        ImGui::TextWrapped("The Director needs the AI assistant, which is not available in this session.");
+        kit::cardNote(kit::Tone::Muted, "The Director needs the assistant, which is off.");
         drawProjectPlans(engine);
         drawSetPieces(engine);
         return;
@@ -373,38 +334,41 @@ void DirectorPanel::draw(app::Engine& engine) {
     const TaskState state = task ? task->state() : TaskState::Completed;
     const bool awaiting = task && state == TaskState::AwaitingApproval && task == plane->currentTask();
 
-    // ---- the request, beside its context ------------------------------------------------------
-    if (ImGui::BeginTable("##director-top", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableNextColumn();
-        heading("Conversation");
-        if (!task) {
-            ImGui::TextWrapped("Nothing asked yet. Describe a shot in the AI panel, e.g. \"At 1:30 cut to Rook "
-                               "running past Umbra, low-angle chase\".");
-        } else {
+    // All of it scrolls but the decision, which stays in sight under it: a long plan must not push the buttons out of the
+    // window, where neither a person nor the UI script can reach them.
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+    ImGui::BeginChild("##director-body", ImVec2(0.0f, -std::max(1.0f, decisionHeight_)));
+    ImGui::PopStyleColor();
+
+    // ---- the request, and its context ---------------------------------------------------------
+    if (kit::beginCard({.id = "Request", .title = "Request", .state = {.text = task ? capital(avgen::ai::taskStateName(state)) : std::string("Nothing asked yet")}})) {
+        if (task) {
             ImGui::TextWrapped("%s", task->prompt().c_str());
-            ImGui::TextDisabled("%s", avgen::ai::taskStateName(state));
             for (const auto& a : task->activities()) {
                 if (a.kind == ActivityKind::ModelText && !a.detail.empty()) {
-                    ImGui::TextWrapped("%s", a.detail.c_str());
+                    kit::muted(a.detail, true);
                 }
             }
+        } else {
+            kit::muted("Describe a shot in Create.", true);
         }
-        ImGui::TableNextColumn();
-        heading("Context");
         const directing::Plan* resolved = compiled_ ? &compiled_->plan : nullptr;
         const ContextView ctx = contextView(resolved != nullptr ? *resolved : directing::Plan{},
                                             app::musicalContextFor(engine), engine.positionSeconds());
-        ImGui::Text("Playhead %s%s%s", ctx.time.c_str(), ctx.section.empty() ? "" : "  -  ", ctx.section.c_str());
-        ImGui::TextWrapped("Project: %s", engine.projectPath().empty() ? "(unsaved)"
-                                                                       : app::package::shownItem(engine.projectPath()).filename().string().c_str());
-        for (const std::string& s : ctx.subjects) {
-            ImGui::BulletText("%s", s.c_str());
+        kit::textRow("Playhead", ctx.time + (ctx.section.empty() ? "" : ", " + ctx.section));
+        kit::textRow("Project", engine.projectPath().empty() ? std::string("Not saved") : app::package::shownItem(engine.projectPath()).filename().string());
+        for (std::size_t i = 0; i < ctx.subjects.size(); ++i) {
+            kit::textRow(i == 0 ? "About" : "", ctx.subjects[i]);
         }
-        ImGui::EndTable();
     }
+    kit::endCard();
+    drawPlan(engine, task, proposal.has_value());
+    // ---- what the project already carries --------------------------------------------------------
+    drawProjectPlans(engine);
+    drawSetPieces(engine);
+    ImGui::EndChild();
+    const float decisionTop = ImGui::GetCursorPosY();
 
-    // The decision first, under the request it answers: a long plan must not push the buttons out of
-    // the window, where neither a person nor the UI script can reach them.
     // ---- the decision ----------------------------------------------------------------------------
     if (!previewTask_.empty() && task && previewTask_ != task->id()) {
         (void)endPreview(engine); // the proposal it previewed is gone
@@ -445,11 +409,8 @@ void DirectorPanel::draw(app::Engine& engine) {
     ps.previewIsNewest = ps.previewing && edits != nullptr && edits->history().canUndo() &&
                          edits->history().stateId() == previewState_;
     const PanelActions actions = panelActions(ps);
-    ImGui::Separator();
-    const auto button = [](const char* label, const Button& b, Rect& where) {
-        ImGui::BeginDisabled(!b.enabled);
-        const bool pressed = ImGui::Button(label);
-        ImGui::EndDisabled();
+    const auto button = [](const char* label, const Button& b, Rect& where, kit::ButtonKind kind = kit::ButtonKind::Normal) {
+        const bool pressed = kit::button(label, {.kind = kind, .tooltip = b.enabled && !b.why.empty() ? b.why.c_str() : nullptr}, gateOf(b));
         const ImVec2 lo = ImGui::GetItemRectMin();
         const ImVec2 hi = ImGui::GetItemRectMax();
         // In view means WHOLLY inside the window: a button half past a narrow dock's edge is drawn
@@ -458,11 +419,21 @@ void DirectorPanel::draw(app::Engine& engine) {
         const ImVec2 whi(wlo.x + ImGui::GetWindowSize().x, wlo.y + ImGui::GetWindowSize().y);
         const bool inside = lo.x >= wlo.x && lo.y >= wlo.y && hi.x <= whi.x && hi.y <= whi.y;
         where = Rect{lo.x, lo.y, hi.x - lo.x, hi.y - lo.y, ImGui::IsItemVisible() && inside};
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !b.why.empty()) {
-            ImGui::SetTooltip("%s", b.why.c_str());
-        }
         return pressed;
     };
+    if (recording_.running()) {
+        kit::busyGlyph();
+        ImGui::SameLine();
+        kit::muted(capital(recording_.phase()));
+    }
+    if (!stills.note.empty() && task && stills.task == task->id()) {
+        kit::muted(capital(stills.note), true);
+    }
+    if (!status_.empty()) {
+        kit::muted(capital(status_), true);
+    } else if (awaiting) {
+        kit::muted("Nothing changes until you accept.");
+    }
     if (ps.previewing) {
         if (button("End preview", actions.endPreview, buttons_.preview)) {
             status_ = endPreview(engine) ? "preview ended; nothing is changed" : status_;
@@ -481,14 +452,8 @@ void DirectorPanel::draw(app::Engine& engine) {
             status_ = "the preview could not be installed";
         }
     }
-    ImGui::SameLine();
-    if (button("Accept", actions.accept, buttons_.accept)) {
-        if (actions.revertPreviewFirst) {
-            (void)endPreview(engine);
-        }
-        status_ = plane->approveCurrentTask() ? "applied as one undo" : "could not apply";
-    }
-    ImGui::SameLine();
+    const float accept = kit::buttonSize("Accept", {.kind = kit::ButtonKind::Primary}).x;
+    kit::sameLineRight(kit::buttonSize("Reject").x + ImGui::GetStyle().ItemSpacing.x + accept);
     if (button("Reject", actions.reject, buttons_.reject)) {
         if (actions.revertPreviewFirst) {
             (void)endPreview(engine);
@@ -496,12 +461,19 @@ void DirectorPanel::draw(app::Engine& engine) {
         (void)plane->rejectCurrentTask();
         status_ = "rejected; nothing was changed";
     }
+    ImGui::SameLine();
+    if (button("Accept", actions.accept, buttons_.accept, kit::ButtonKind::Primary)) {
+        if (actions.revertPreviewFirst) {
+            (void)endPreview(engine);
+        }
+        status_ = plane->approveCurrentTask() ? "done; Undo takes it back" : "it could not be done";
+    }
     // ADR-770: a follow-up, and what to do with it -- revise this plan, or ask again from the top.
     {
         std::string buffer = followUp;
         buffer.resize(std::max<std::size_t>(buffer.size() + 256, 512), '\0');
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::InputTextWithHint("##director-followup", "what to change, e.g. \"hold the chase lower\"",
+        if (ImGui::InputTextWithHint("##director-followup", "What to change",
                                      buffer.data(), buffer.size())) {
             followUp = std::string(buffer.c_str());
         }
@@ -550,83 +522,72 @@ void DirectorPanel::draw(app::Engine& engine) {
     ImGui::SameLine();
     Button stillsButton;
     stillsButton.enabled = compiled_.has_value() && compiled_->changesAnything() && static_cast<bool>(onRequestStills);
-    stillsButton.why = "renders one small frame per proposed shot, at its middle, from a scratch copy";
+    stillsButton.why = "Makes one small picture of each shot, without changing the project";
     if (button("Stills", stillsButton, buttons_.stills) && compiled_) {
         onRequestStills(task->id(), *compiled_);
     }
-    if (recording_.running()) {
-        ImGui::TextDisabled("%s", recording_.phase().c_str());
-    }
-    if (!stills.note.empty() && task && stills.task == task->id()) {
-        ImGui::TextDisabled("%s", stills.note.c_str());
-    }
-    if (!status_.empty()) {
-        ImGui::TextDisabled("%s", status_.c_str());
-    } else if (awaiting) {
-        ImGui::TextDisabled("nothing is changed until you accept");
-    }
+    decisionHeight_ = ImGui::GetCursorPosY() - decisionTop + ImGui::GetStyle().ItemSpacing.y;
+}
 
-    // ---- the plan --------------------------------------------------------------------------------
+// The plan the request proposed: each part with what the check said about it, and what it would change.
+void DirectorPanel::drawPlan(app::Engine& engine, const std::shared_ptr<AgentTask>& task, bool proposed) {
+    (void)engine;
     if (!compileError_.empty()) {
-        ImGui::TextColored(kBlocked, "%s", compileError_.c_str());
+        kit::cardNote(kit::Tone::Bad, compileError_);
     }
-    if (compiled_) {
-        const directing::Compilation& c = *compiled_;
-        heading(("Plan: " + (c.plan.title.empty() ? c.plan.id : c.plan.title) +
-                 (c.plan.revision > 1 ? "  (revision " + std::to_string(c.plan.revision) + ")" : ""))
-                    .c_str());
-        for (const PlanItemRow& row : planItemRows(c.plan, c.validation)) {
+    if (!compiled_) {
+        if (task && !proposed) {
+            kit::muted("This request proposed no plan.");
+        }
+        return;
+    }
+    const directing::Compilation& c = *compiled_;
+    const std::vector<PlanItemRow> rows = planItemRows(c.plan, c.validation);
+    const std::string name = c.plan.title.empty() ? c.plan.id : c.plan.title;
+    const std::string state = counted(rows.size(), "part", "parts") + (c.plan.revision > 1 ? fmt::format(", version {}", c.plan.revision) : "");
+    if (kit::beginCard({.id = "Plan", .title = name, .state = {.text = state}})) {
+        bool first = true;
+        for (const PlanItemRow& row : rows) {
             ImGui::PushID(row.key.c_str());
-            markIcon(row.mark);
-            ImGui::TextWrapped("%s %s%s%s", row.kind.c_str(), row.key.c_str(), row.label.empty() ? "" : "  -  ",
-                               row.label.c_str());
+            kit::listRow("item", {.name = row.label.empty() ? row.key : row.label, .detail = capital(row.kind), .first = first,
+                                  .tooltip = row.key.c_str(), .tone = row.mark == ItemMark::Ok ? kit::Tone::Plain : toneOf(row.mark)});
+            first = false;
             if (stills.texture != 0 && task && stills.task == task->id()) {
                 if (const auto s = stills.byItem.find(row.key); s != stills.byItem.end()) {
-                    ImGui::Indent(ImGui::GetTextLineHeight() + 6.0f);
                     ImGui::Image(static_cast<ImTextureID>(stills.texture), ImVec2(stills.width, stills.height),
                                  ImVec2(s->second.u0, s->second.v0), ImVec2(s->second.u1, s->second.v1));
                     ImGui::SameLine();
-                    ImGui::TextDisabled("at %s", clockText(s->second.seconds).c_str());
+                    kit::monoText(clockText(s->second.seconds), palette().textMuted);
                     if (!s->second.framing.empty()) {
-                        // Under the still, wrapped: a narrow dock must not squeeze it into a column.
-                        ImGui::PushStyleColor(ImGuiCol_Text, kWarn);
-                        ImGui::TextWrapped("! %s", s->second.framing.c_str());
-                        ImGui::PopStyleColor();
+                        kit::cardNote(kit::Tone::Warning, s->second.framing);
                     }
-                    ImGui::Unindent(ImGui::GetTextLineHeight() + 6.0f);
                 }
             }
-            ImGui::Indent(ImGui::GetTextLineHeight() + 6.0f);
             for (const std::string& line : row.lines) {
-                ImGui::PushStyleColor(ImGuiCol_Text, row.mark == ItemMark::Blocked ? kBlocked : kWarn);
-                ImGui::TextWrapped("%s", line.c_str());
-                ImGui::PopStyleColor();
+                kit::cardNote(toneOf(row.mark), line);
             }
-            ImGui::Unindent(ImGui::GetTextLineHeight() + 6.0f);
             ImGui::PopID();
         }
+    }
+    kit::endCard();
 
-        heading("Proposed changes");
-        const std::vector<ChangeGroup> groups = changeGroups(c.diff);
-        if (groups.empty()) {
-            ImGui::TextDisabled("nothing would change");
-        }
+    const std::vector<ChangeGroup> groups = changeGroups(c.diff);
+    std::size_t count = 0;
+    for (const ChangeGroup& g : groups) {
+        count += g.lines.size();
+    }
+    if (kit::beginCard({.id = "Changes", .title = "What it changes", .state = {.text = count == 0 ? std::string("Nothing") : std::to_string(count)}, .startsOpen = false})) {
         for (const ChangeGroup& g : groups) {
             for (const directing::DiffLine& l : g.lines) {
-                const ImVec4 colour = l.sign == '+' ? kOk : l.sign == '-' ? kBlocked : kWarn;
-                ImGui::PushStyleColor(ImGuiCol_Text, colour);
-                ImGui::TextWrapped("%c %s", l.sign, l.text.c_str());
+                ImGui::PushStyleColor(ImGuiCol_Text, l.sign == '+' ? palette().success : l.sign == '-' ? palette().error : palette().warning);
+                kit::monoText(std::string(1, l.sign));
                 ImGui::PopStyleColor();
+                ImGui::SameLine();
+                ImGui::TextWrapped("%s", l.text.c_str());
             }
         }
-    } else if (task && !proposal) {
-        ImGui::Spacing();
-        ImGui::TextDisabled("This request proposed no plan.");
     }
-
-    // ---- what the project already carries --------------------------------------------------------
-    drawProjectPlans(engine);
-    drawSetPieces(engine);
+    kit::endCard();
 }
 
 } // namespace avgen::ui

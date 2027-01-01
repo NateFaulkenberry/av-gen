@@ -30,6 +30,7 @@
 #include "app/job_system.hpp"
 #include "app/world_builder.hpp"
 #include "app/recent_files.hpp"
+#include "ui/studio/home_files.hpp"
 #include "app/render_job.hpp"
 #include "app/offline_render.hpp"
 #include "api/engine_host.hpp"
@@ -844,7 +845,7 @@ private:
     // worse trap than a slower editor, so it is one checkbox away.
     bool liftViewportLimits_ = false;
     bool viewportSuspended_ = false; // this frame's policy, for the Render workspace's line
-    // ADR-320: the frames the running render writes, the Render workspace's "Show output frames" (its `enabled` is the
+    // ADR-320: the frames the running render writes, Render's "Show each finished frame" (its `enabled` is the
     // switch, remembered in the settings file).
     ui::RenderFramePreview renderPreview_;
     // ADR-320's upload target: ONE 512x512 RGBA8 texture, created on the first frame that needs it
@@ -926,6 +927,8 @@ private:
     void restartToUpdate();
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
+    std::unique_ptr<ui::studio::HomeFiles> homeFiles_;         // Home's small pictures, in Studio's own folder
+    std::unique_ptr<ui::kit::ImageCache> homeImageCache_;      // ... as textures, from the first time Home shows
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
     std::unique_ptr<ui::kit::ImageCache> viewerImageCache_; // C1: large slots for the result viewer's pictures
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
@@ -1320,7 +1323,7 @@ private:
     AppSettings settings_;
     std::filesystem::path settingsPath_;
     void saveSettings();
-    // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
+    // ADR-2298: the Claude accounts (Settings > Assistant and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
     // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.
@@ -1387,6 +1390,7 @@ private:
     // ADR-2272: the project experience, once the operator session and the examples exist; drawn in the UI frame.
     void initProjectExperience();
     void drawProjectExperience();
+    void serviceHomeFiles();
     [[nodiscard]] ui::studio::SurfaceHost projectSurfaceHost();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
     // ADR-3454: the start, behind the splash main() put up (null: none). The window is concealed until Studio, and a

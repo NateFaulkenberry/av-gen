@@ -28,9 +28,14 @@
 #include "song/section_cue.hpp"
 #include "ui/edit/document_edit.hpp"
 #include "ui/contact_lane.hpp"
+#include "ui/kit/menu.hpp"
 #include "ui/session/availability.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/widgets.hpp"
 
 #include <glm/trigonometric.hpp> // degrees/radians for the drift control
 
@@ -38,6 +43,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -73,10 +79,10 @@ constexpr float kMarkerHeight = 16.0f;
 constexpr float kEdgeGrab = 7.0f;
 // The header column down the left (the brief's section 12). Wide enough for an actor's id and the
 // visibility dot beside it, and no wider: every point here is a point of music not shown.
-constexpr float kGutterWidth = 112.0f;
+constexpr float kGutterWidth = 150.0f;
 // The playhead's handle.
 constexpr float kPlayheadHalfWidth = 6.0f;
-constexpr float kPlayheadHandleHeight = 13.0f;
+constexpr float kPlayheadHandleHeight = 11.0f;
 // The shortest a block may be trimmed to. A block of zero length cannot be grabbed again, so a
 // trim that reached zero would be a delete with no way back -- and this panel has no undo.
 // `snapMode_` is stored as an int and `ui::arrowNudge` reads it as one (ADR-357). These pin the two
@@ -93,11 +99,6 @@ constexpr const char* kStripContextId = "strip-context";
 // How much of the panel is kept back for the inspector under the strip, so that compressing the
 // lanes to fit never squeezes the thing they are inspected in down to nothing.
 constexpr float kStripBottomReserve = 46.0f + 12.0f; // + the lane-zoom grip under the lanes
-// What the toolbar's second column needs before it is worth putting beside the buttons rather than
-// under them. Two combos, two sliders and two buttons at their set widths, plus the spacing between
-// them and the labels to their right -- measured from the row rather than guessed, and deliberately
-// a little generous so the column is never drawn touching the panel's edge.
-constexpr float kStripControlsWidth = 960.0f;
 // A selected audio clip's outline. Amber rather than the shared accent: the waveform is drawn in the
 // same blue family the accent belongs to, so the accent vanished into it.
 constexpr ImU32 kClipSelected = IM_COL32(255, 196, 64, 255);
@@ -148,7 +149,7 @@ ImU32 shotColour(int index) {
 }
 
 const char* kSnapNames[] = {"Off", "Frames", "Beats", "Markers"};
-const char* kSectionSnapNames[] = {"free", "beat", "bar"};
+const char* kSectionSnapNames[] = {"Free", "Beat", "Bar"};
 
 // One colour per section function, so the shape of a song is readable without reading any of it.
 // Warm for the payoffs, cool for the passages, grey for "the detector did not claim anything".
@@ -166,12 +167,13 @@ ImU32 sectionColour(avgen::song::SectionCategory c, bool selected, bool hovered)
     case avgen::song::SectionCategory::Cinematic:  base = pal.success; break;
     case avgen::song::SectionCategory::Custom:     base = pal.accentMuted; break;
     }
+    base = avgen::ui::mixColour(pal.panel, base, 0.55f); // the name on it has to be easy to read
     return avgen::ui::interactionFill(base, hovered, selected, false);
 }
 
 } // namespace
 
-void SequencePanel::draw(app::Engine& engine) {
+void SequencePanel::draw(app::Engine& engine, bool afterTransport) {
     // Before anything is drawn, so a finished analysis is on screen in the frame it finished in
     // rather than the one after.
     pollStructureAnalysis(engine);
@@ -190,52 +192,66 @@ void SequencePanel::draw(app::Engine& engine) {
     if (std::exchange(openAudioClips_, false)) {
         ImGui::OpenPopup("audio-clips");
     }
-    drawToolbar(engine);
-    ImGui::Separator();
-    drawTrackFilter(engine);
-    if (!engine.sequence().actors.empty()) {
-        drawLayoutControls(engine);
+    drawToolbar(engine, afterTransport);
+    {
+        const kit::LowControls low;
+        drawStrip(engine);
+        // Under the lanes: the scrollbar belongs to the time they sit on, the grip to their height.
+        drawTimeScrollbar(lastDuration_, lastSpan_);
+        drawLaneZoomGrip();
     }
-    drawStrip(engine);
-    // Under the lanes and above the vertical grip: the scrollbar belongs to the horizontal axis the
-    // lanes sit on, and the grip belongs to their height. Two edges, two handles, each at the edge
-    // it moves.
-    drawTimeScrollbar(lastDuration_, lastSpan_);
-    drawLaneZoomGrip();
     drawStripStatus(engine);
-    ImGui::Separator();
     drawInspector(engine);
     installIfDirty(engine);
 }
 
 // ---- the toolbar -------------------------------------------------------------------------------
 
-void SequencePanel::drawToolbar(app::Engine& engine) {
-    seq::Sequence& piece = engine.sequence();
+void SequencePanel::drawToolbar(app::Engine& engine, bool afterTransport) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(kit::metrics().itemSpacingX, 6.0f));
+    drawName(engine, afterTransport);
+    drawAdds(engine);
+    drawView(engine);
+    ImGui::PopStyleVar();
+    drawPopups(engine);
+}
 
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
-    // The toolbar is two columns of two rows each, and both columns read the same way: a line of
-    // text that says what you are looking at, then the row of controls that act on it. The right
-    // column is built below, after the left one has been drawn and its width is therefore known.
-    const float toolbarTop = ImGui::GetCursorPosY();
-    float leftEdge = 0.0f;
-    const auto widen = [&leftEdge]() {
-        leftEdge = std::max(leftEdge, ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x +
-                                          ImGui::GetScrollX());
-    };
-    ImGui::PushItemWidth(160);
+// The piece's name and what it holds, at the end of the transport's line when there is room.
+void SequencePanel::drawName(app::Engine& engine, bool afterTransport) {
+    seq::Sequence& piece = engine.sequence();
+    const auto some = [](std::size_t n, const char* one) { return fmt::format("{} {}{}", n, one, n == 1 ? "" : "s"); };
+    const std::string holds = some(piece.shots.size(), "shot") + ", " + some(piece.actors.size(), "actor") + ", " + some(piece.overlays.size(), "cue");
+    const float words = ImGui::CalcTextSize(holds.c_str()).x;
+    kit::Line line(!afterTransport);
+    line.end(110.0f + line.space + words);
     std::strncpy(nameBuffer_, piece.name.c_str(), sizeof(nameBuffer_) - 1);
     nameBuffer_[sizeof(nameBuffer_) - 1] = '\0';
+    ImGui::SetNextItemWidth(110.0f);
     if (ImGui::InputText("##name", nameBuffer_, sizeof(nameBuffer_))) {
         piece.name = nameBuffer_;
     }
-    ImGui::PopItemWidth();
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s | %zu shot(s), %zu actor(s), %zu cue(s)", clock(piece.duration()).c_str(),
-                        piece.shots.size(), piece.actors.size(), piece.overlays.size());
-    widen();
+    if (ImGui::IsItemHovered()) {
+        tooltip("The name of this piece");
+    }
+    line.next(words);
+    kit::words(holds);
+    if (ImGui::IsItemHovered()) {
+        const seq::InstallReport& report = engine.sequenceReport();
+        tooltip("%s long. Made into %s, %s and %s.", clock(piece.duration()).c_str(), some(static_cast<std::size_t>(std::max(report.trackCount, 0)), "track").c_str(),
+                some(static_cast<std::size_t>(std::max(report.keyCount, 0)), "key").c_str(), some(static_cast<std::size_t>(std::max(report.layersRealised, 0)), "layer").c_str());
+    }
+}
 
-    if (ImGui::Button("Add Shot")) {
+// What makes something, and the grids things land on.
+void SequencePanel::drawAdds(app::Engine& engine) {
+    seq::Sequence& piece = engine.sequence();
+    kit::Line line;
+    const auto add = [&](const char* label, const kit::ButtonLook& look, const session::Gate& gate = session::Gate::ok()) {
+        line.next(look.width > 0.0f ? look.width : kit::buttonSize(label, look).x);
+        return kit::button(label, look, gate);
+    };
+    const char* const plus = kit::icon::kAdd;
+    if (add("Shot", {.icon = plus, .tooltip = "Add a shot at the end of the piece"})) {
         // A new shot starts where the piece currently ends, so shots never overlap by accident --
         // which validate() would refuse anyway, loudly, on the next install.
         const double start = piece.shots.empty() ? 0.0 : piece.shots.back().endSeconds();
@@ -265,8 +281,7 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         selected_ = static_cast<int>(piece.shots.size()) - 1;
         touch();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Add Lyric")) {
+    if (add("Lyric", {.icon = plus, .tooltip = "Add words at the playhead"})) {
         const double at = engine.timelineClock().seconds;
         seq::OverlayCue cue;
         cue.id = fmt::format("cue{:03}", piece.overlays.size() + 1);
@@ -282,22 +297,17 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         selected_ = static_cast<int>(piece.overlays.size()) - 1;
         touch();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Add Actor")) {
+    if (add("Actor", {.icon = plus, .tooltip = "Move an object of the scene with keys on the timeline, and choose its movements"})) {
         ImGui::OpenPopup("add-actor");
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Take over a node in the scene: its transform becomes keyframes and, if it\n"
-                          "carries a rig, its animation states become cues.");
-    }
-    if (ImGui::BeginPopup("add-actor")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("add-actor")) {
         // Every node the scene has, so the one thing an actor needs -- a node that exists -- cannot
         // be got wrong by typing.
         scene::Composition* composition = engine.composition();
         if (composition == nullptr) {
-            ImGui::TextDisabled("The current scene is not a composition.");
+            kit::muted("This scene has no objects.");
         } else {
-            ImGui::TextUnformatted("Drive which node?");
+            kit::muted("Object");
             for (const auto& nodePtr : composition->nodes()) {
                 const scene::CompositionNode* n = nodePtr.get();
                 if (n == nullptr) {
@@ -307,7 +317,7 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
                                                [&](const seq::Actor& a) { return a.nodeName() == n->name; });
                 ImGui::BeginDisabled(taken);
                 const std::string label =
-                    n->rigs.empty() ? n->name : fmt::format("{}  (rig)", n->name);
+                    n->rigs.empty() ? n->name : fmt::format("{}, with movements", n->name);
                 if (ImGui::Selectable(label.c_str())) {
                     seq::Actor actor;
                     actor.id = n->name;
@@ -335,8 +345,7 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Add Border")) {
+    if (add("Border", {.icon = plus, .tooltip = "Add a thin line around the picture, under the words"})) {
         seq::OverlayCue cue;
         cue.id = "border";
         cue.kind = seq::OverlayKind::Shape;
@@ -352,197 +361,201 @@ void SequencePanel::drawToolbar(app::Engine& engine) {
         piece.overlays.push_back(std::move(cue));
         touch();
     }
-    ImGui::SameLine();
+    line.gap();
     const bool busy = work_ != nullptr;
-    ImGui::BeginDisabled(engine.track() == nullptr || busy);
-    if (ImGui::Button(busy ? "Analyzing..." : "Analyze Song")) {
-        // Re-running merges rather than replacing: `seq::reanalyze` puts back what a person moved
-        // or named and reports it (ADR-215). Pressing this twice is safe, which is the property
-        // that makes it worth having a button at all.
+    const session::Gate song = busy                         ? session::Gate{session::GateState::Disabled, "The song is being analyzed", {}}
+                               : engine.track() == nullptr ? session::Gate{session::GateState::Disabled, "Import a song first", {}}
+                                                           : session::Gate::ok();
+    if (add(busy ? "Analyzing...###analyze" : "Analyze song###analyze",
+            {.tooltip = "Find the song's sections and its beats. What you changed by hand is kept.", .width = kit::buttonSize("Analyze song").x}, song)) {
+        // Again is safe: `seq::reanalyze` puts back what a person moved or named (ADR-215).
         startStructureAnalysis(engine, !piece.sectionTimeline.sections.empty());
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        tooltip("Find the song's sections and lay them on the timeline, and draw its beats.\n"
-                          "Runs in the background. Anything you have edited is kept.\n"
-                          "Needs audio.");
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button("Import Audio...")) {
+    if (add("Import audio...", {.tooltip = "Bring a song in. Also in the File menu, and O"})) {
         ImGui::OpenPopup("import-audio");
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Bring a song in. Also on the File menu, and on O.");
-    }
-
-    ImGui::SameLine();
-    if (ImGui::Button("Audio...")) {
+    if (add("Audio...", {.tooltip = "The sound files of this piece, and the stems"})) {
         ImGui::OpenPopup("audio-clips");
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("The files this piece is made of. Several are allowed: they are mixed into "
-                          "one, and the strip shows where each one starts.");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Import Lyrics...")) {
+    if (add("Import lyrics...", {.tooltip = "Words with their times, from an LRC, SRT or WebVTT file"})) {
         if (onImportLyrics) {
             onImportLyrics();
         } else {
             ImGui::OpenPopup("import-lyrics");
         }
     }
-    widen();
-
-    // ---- the second column ---------------------------------------------------------------------
-    //
-    // The strip's own controls -- snap, the two zooms, Fit, Rebuild -- used to sit *under* the
-    // strip, and the note at `drawStripControls` records why they were moved there: they cost two
-    // rows above a panel that had none to spare, and the shots lane fell below the fold.
-    //
-    // Beside the buttons they cost **no rows at all**, because the left column is already two rows
-    // tall and the space to its right was empty. So the strip gains back the two rows it lost under
-    // it as well, and the original complaint is answered more completely than moving them down
-    // answered it.
-    //
-    // The fallback matters: on a narrow window the column will not fit, and a control row that runs
-    // off the right edge is worse than one on its own line. Below the width it needs, the block goes
-    // back under the buttons -- still above the strip, still two rows, simply stacked.
-    const float afterLeft = ImGui::GetCursorPosY();
-    const float columnX = leftEdge + ImGui::GetStyle().ItemSpacing.x * 4.0f;
-    if (ImGui::GetWindowContentRegionMax().x - columnX >= kStripControlsWidth) {
-        ImGui::SetCursorPos(ImVec2(columnX, toolbarTop));
-        drawStripControls(engine);
-        ImGui::SetCursorPosY(std::max(afterLeft, ImGui::GetCursorPosY()));
-    } else {
-        drawStripControls(engine);
+    const auto wide = [](const char* t) { return ImGui::CalcTextSize(t).x; };
+    const float snapWide = kit::comboWidth(kSnapNames);
+    const float sectionWide = kit::comboWidth(kSectionSnapNames);
+    line.end(wide("Snap") + snapWide + wide("Sections") + sectionWide + 3.0f * line.space);
+    kit::words("Snap");
+    line.next(snapWide);
+    ImGui::SetNextItemWidth(snapWide);
+    kit::combo("##snap", &snapMode_, kSnapNames, IM_ARRAYSIZE(kSnapNames));
+    if (ImGui::IsItemHovered()) {
+        tooltip("What shots, words and cues land on while you drag them");
     }
-    ImGui::PopStyleVar();
-    if (ImGui::BeginPopup("import-audio")) {
+    line.next(wide("Sections") + line.space + sectionWide);
+    kit::words("Sections");
+    line.next(sectionWide);
+    ImGui::SetNextItemWidth(sectionWide);
+    kit::combo("##section-snap", &sectionSnap_, kSectionSnapNames, IM_ARRAYSIZE(kSectionSnapNames));
+    if (ImGui::IsItemHovered()) {
+        tooltip("What the edge of a section lands on while you drag it. Free keeps it where you let go.");
+    }
+}
+
+// Which tracks are shown and how, then how much of the piece. Nothing here is saved in the project or is an edit, except
+// the height and Flat (the project's own view of itself).
+void SequencePanel::drawView(app::Engine& engine) {
+    const bool cast = !engine.sequence().actors.empty();
+    const bool flat = engine.timelineView().flat;
+    const bool groups = !engine.timelineGroups().groups.empty();
+    const float side = kit::metrics().fieldHeight;
+    const auto wide = [](const char* label) { return kit::buttonSize(label).x; };
+    kit::Line line;
+    const float sp = line.space;
+    constexpr float kMark = 16.0f;
+    constexpr float kZoom = 130.0f;
+    constexpr float kNumber = 58.0f;
+    const float rightEnd = 2.0f * (kMark + 4.0f + kZoom) + wide("Fit") + side + wide("Catch playhead") + 4.0f * sp;
+    const bool filtered = !filter_.empty();
+    const std::string found = fmt::format("{} of {} tracks", filterShown_, engine.sequence().actors.size());
+    const float heightWide = kit::comboWidth({"Compact", "Normal", "Expanded"});
+    const float extra = filtered ? wide("Clear") + ImGui::CalcTextSize(found.c_str()).x + 2.0f * sp : 0.0f;
+    const float fixed = wide("Active now") + wide("Clips in view") + wide("Selected") + heightWide + wide("Flat") + 2.0f * side + 7.0f * sp + kit::Line::kGap + extra;
+    // ADR-3000: the field gives way first, so the line stays one line for longer.
+    const float find = std::clamp(line.room() - fixed - rightEnd - 2.0f * sp, 110.0f, 190.0f);
+
+    ImGui::PushID("track-filter");
+    line.next(find);
+    if (std::exchange(filterReset_, false) && ImGui::GetActiveID() == ImGui::GetID("##find-tracks")) {
+        // Letting go of an edited field makes Dear ImGui write its text back on the next frame (its "deactivated
+        // after edit" state); that text is the one being cleared, so the write-back goes too.
+        ImGui::ClearActiveID();
+        ImGui::GetCurrentContext()->InputTextDeactivatedState.ID = 0;
+    }
+    char text[256] = {};
+    const std::size_t n = std::min(filter_.text.size(), sizeof(text) - 1);
+    std::copy_n(filter_.text.data(), n, text);
+    ImGui::BeginDisabled(!cast && !filtered);
+    if (kit::searchBox("##find-tracks", "Find a track", text, sizeof(text), find)) {
+        filter_.text = text;
+    }
+    const auto toggle = [&](const char* label, bool& on, const char* tip) {
+        line.next(wide(label));
+        if (kit::button(label, {.tooltip = tip, .on = on})) {
+            on = !on;
+        }
+    };
+    toggle("Active now", filter_.activeAtPlayhead, "Only the tracks that do something at the playhead");
+    toggle("Clips in view", filter_.clipsInRange, "Only the tracks that do something in the stretch shown");
+    toggle("Selected", filter_.selectedOnly, "Only the tracks that are selected");
+    ImGui::EndDisabled();
+    if (filtered) {
+        line.next(wide("Clear"));
+        if (kit::button("Clear")) {
+            filter_ = {};
+            (void)revealSelected(engine); // ADR-3012: the track picked while searching stays in sight
+        }
+        line.next(ImGui::CalcTextSize(found.c_str()).x);
+        kit::words(found);
+    }
+    ImGui::PopID();
+
+    // ADR-3010/3012
+    line.gap();
+    line.next(heightWide);
+    const TrackDensity current = density(engine);
+    ImGui::SetNextItemWidth(heightWide);
+    ImGui::BeginDisabled(!cast);
+    if (kit::beginCombo("##track-height", densityLabel(current))) {
+        for (const TrackDensity d : kTrackDensities) {
+            if (ImGui::Selectable(densityLabel(d), d == current)) {
+                setDensity(engine, d);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        tooltip("How tall the tracks are");
+    }
+    const session::Gate none{session::GateState::Disabled, "There are no groups", {}};
+    line.next(wide("Flat"));
+    if (kit::button("Flat", {.tooltip = "Show the tracks without their groups", .on = flat}, groups || flat ? session::Gate::ok() : none)) {
+        setFlat(engine, !flat);
+    }
+    const session::Gate fold = !groups ? none : flat ? session::Gate{session::GateState::Disabled, "Flat shows no groups", {}} : session::Gate::ok();
+    line.next(side);
+    if (kit::iconButton("Expand all", kit::icon::kExpandAll, "Open all groups", fold, palette().text, ImVec2(side, side))) {
+        expandAll(engine);
+    }
+    line.next(side);
+    if (kit::iconButton("Collapse all", kit::icon::kCollapseAll, "Close all groups", fold, palette().text, ImVec2(side, side))) {
+        collapseAll(engine);
+    }
+
+    line.end(rightEnd);
+    const auto zoom = [&](const char* id, const char* glyph, float* value, float low, float high, const char* tip) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + kMark * 0.5f, at.y + side * 0.5f), glyph, palette().textMuted);
+        ImGui::Dummy(ImVec2(kMark, side));
+        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SetNextItemWidth(kZoom);
+        kit::slider(id, value, low, high, "%.2fx", ImGuiSliderFlags_None, {}, kNumber);
+        if (ImGui::IsItemHovered()) {
+            tooltip("%s", tip);
+        }
+    };
+    zoom("##horizontal zoom", kit::icon::kWide, &zoom_, 0.25f, 8.0f, "How much of the piece is shown");
+    line.next(kMark + 4.0f + kZoom);
+    zoom("##vertical zoom", kit::icon::kTall, &laneZoom_, kLaneZoomMin, kLaneZoomMax, "How tall the lanes are");
+    line.next(wide("Fit"));
+    if (kit::button("Fit", {.tooltip = "Show the whole piece"})) {
+        zoom_ = 1.0f;
+        laneZoom_ = 1.0f;
+        view_ = 0.0;
+    }
+    line.next(side);
+    if (kit::iconButton("Rebuild", kit::icon::kAgain, "Put the piece on the timeline again. It does this by itself after an edit; use it when the scene changed.",
+                        session::Gate::ok(), palette().text, ImVec2(side, side))) {
+        dirty_ = true;
+    }
+    line.next(wide("Catch playhead"));
+    if (kit::button("Catch playhead", {.tooltip = "Keep the playhead in sight while it plays, and zoom around it", .on = catchPlayhead_})) {
+        catchPlayhead_ = !catchPlayhead_;
+        catchUpNow_ = catchPlayhead_ || catchUpNow_; // on: it catches up at once, not when the playhead next leaves the view
+    }
+}
+
+void SequencePanel::drawPopups(app::Engine& engine) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("import-audio")) {
         drawImportPopup(engine);
         ImGui::EndPopup();
     }
-    if (ImGui::BeginPopup("audio-clips")) {
-        ImGui::SetNextItemWidth(460.0f);
+    if (const kit::MenuLook look; ImGui::BeginPopup("audio-clips")) {
+        ImGui::Dummy(ImVec2(560.0f, 0.0f));
         drawAudioClips(engine);
         drawStems(engine);
         ImGui::EndPopup();
     }
-    if (ImGui::BeginPopup("import-lyrics")) {
-        ImGui::TextUnformatted("LRC, SRT or WebVTT");
+    if (const kit::MenuLook look; ImGui::BeginPopup("import-lyrics")) {
+        kit::strong("Import lyrics");
+        ImGui::Dummy(ImVec2(420.0f, 0.0f));
         char buffer[512];
         std::strncpy(buffer, lyricPath_.c_str(), sizeof(buffer) - 1);
         buffer[sizeof(buffer) - 1] = '\0';
-        ImGui::SetNextItemWidth(420);
-        if (ImGui::InputText("path", buffer, sizeof(buffer))) {
+        (void)kit::fieldRow("File");
+        if (ImGui::InputTextWithHint("##path", "An LRC, SRT or WebVTT file", buffer, sizeof(buffer))) {
             lyricPath_ = buffer;
         }
-        if (ImGui::Button("Import")) {
+        if (kit::button("Import", {.kind = kit::ButtonKind::Primary})) {
             importLyrics(engine, lyricPath_);
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
-
-}
-
-// ---- the view's own controls, under the strip (the brief's section 22) ------------------------
-//
-// These were above the strip, and that is what made the sequencer unusable at the size the editor
-// opens at. Measured with `--ui-script strip` on a 1440x900 window: **190 points of toolbar above
-// a 272-point panel**, leaving 82 points for a 195-point strip -- the ruler, the sections and the
-// waveform fitted and the shots lane did not, so the one gesture the panel exists for could not be
-// performed until somebody dragged the divider.
-//
-// Snap, zoom and the bake's report are all things you consult *about* the strip rather than things
-// you reach for before touching it, so they belong under it. The buttons that make something -- add
-// a shot, import a song -- stay above, where a toolbar belongs. That is roughly where a timeline's
-// zoom control sits in every editor this borrows from anyway.
-void SequencePanel::drawStripControls(app::Engine& engine) {
-    // Where this block starts, remembered because the second row has to start there too. A new
-    // ImGui line begins at the window's own left edge, not at wherever the previous line began, so
-    // a two-row block placed in a second column comes apart on its second row unless it is told.
-    const float columnX = ImGui::GetCursorPosX();
-
-    // The text row first, then the controls -- the same shape as the column beside it. Aligned to a
-    // frame's padding so that this row is as tall as the left column's, whose first row contains an
-    // input field; without it the two columns' second rows sit at different heights.
-    const seq::InstallReport& report = engine.sequenceReport();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%d track(s), %d key(s), %d layer(s)", report.trackCount, report.keyCount,
-                        report.layersRealised);
-
-    // The row wraps rather than running off the side. At 1000 points wide it used to end in a
-    // "Catch playhead" button drawn half outside the window: clipped, and unreachable, because a
-    // docked panel has no horizontal scrollbar to scroll it back into view. Each step asks whether
-    // the next control fits before committing to the same line.
-    ImGui::SetCursorPosX(columnX);
-    ImGui::SetNextItemWidth(110);
-    ImGui::Combo("snap", &snapMode_, kSnapNames, IM_ARRAYSIZE(kSnapNames));
-    sameLineOrWrap(labelledItemWidth(90.0f, "sections"), columnX);
-    ImGui::SetNextItemWidth(90);
-    ImGui::Combo("sections", &sectionSnap_, kSectionSnapNames, IM_ARRAYSIZE(kSectionSnapNames));
-    if (ImGui::IsItemHovered()) {
-        tooltip("What a section boundary snaps to while you drag it.\n"
-                          "`free` keeps whatever you land on, to the millisecond.\n"
-                          "A snapped boundary takes the beat's own time, not a rounded one.");
-    }
-    sameLineOrWrap(labelledItemWidth(110.0f, "horizontal zoom"), columnX);
-    ImGui::SetNextItemWidth(110);
-    ImGui::SliderFloat("horizontal zoom", &zoom_, 0.25f, 8.0f, "%.2fx");
-    if (ImGui::IsItemHovered()) {
-        tooltip("How much of the piece fits across the strip.");
-    }
-    sameLineOrWrap(labelledItemWidth(110.0f, "vertical zoom"), columnX);
-    ImGui::SetNextItemWidth(110);
-    // Scales every lane together rather than one of them, so the strip keeps its proportions and a
-    // taller waveform does not come at the cost of the lanes beside it.
-    ImGui::SliderFloat("vertical zoom", &laneZoom_, 0.5f, 4.0f, "%.2fx");
-    if (ImGui::IsItemHovered()) {
-        tooltip("How tall the lanes are. Useful for reading the waveform, or for fitting\n"
-                          "a long cast on screen at once.");
-    }
-    sameLineOrWrap(buttonWidth("Fit"), columnX);
-    if (ImGui::Button("Fit")) {
-        zoom_ = 1.0f;
-        laneZoom_ = 1.0f;
-        view_ = 0.0;
-    }
-    sameLineOrWrap(buttonWidth("Rebuild"), columnX);
-    if (ImGui::Button("Rebuild")) {
-        dirty_ = true;
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Bake the sequence onto the timeline again.\n"
-                          "Happens on its own after an edit; this is for after a scene change.");
-    }
-    sameLineOrWrap(buttonWidth("Catch playhead"), columnX);
-    // A toggle drawn as a pressed button rather than a checkbox, because it is a mode the strip is
-    // in and the strip's behaviour changes while it is on -- and because it sits in a row of
-    // buttons, where a checkbox reads as a setting rather than a state.
-    {
-        const bool on = catchPlayhead_;
-        if (on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        }
-        if (ImGui::Button("Catch playhead")) {
-            catchPlayhead_ = !catchPlayhead_;
-            // Turning it on catches up immediately rather than waiting for the playhead to next
-            // reach the edge: the request is "follow it", and a mode that visibly does nothing for
-            // the next twenty seconds reads as broken.
-            if (catchPlayhead_) {
-                catchUpNow_ = true;
-            }
-        }
-        if (on) {
-            ImGui::PopStyleColor();
-        }
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Keep the playhead on screen while it plays, and zoom about it rather than about the left edge.\n\n"
-                "The view pages when the playhead reaches the right-hand edge instead of scrolling every frame.");
-    }
-
 }
 
 // The horizontal scrollbar under the lanes.
@@ -573,10 +586,10 @@ void SequencePanel::drawTimeScrollbar(double duration, double span) {
     const Palette& pal = palette();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float trackY = origin.y + kTimeScrollbarHeight * 0.5f;
-    draw->AddLine(ImVec2(origin.x, trackY), ImVec2(origin.x + width, trackY), pal.border, 1.0f);
     if (!scrollable) {
-        return;
+        return; // its room stays, so nothing moves when it comes
     }
+    draw->AddLine(ImVec2(origin.x, trackY), ImVec2(origin.x + width, trackY), pal.border, 1.0f);
 
     const float frac = static_cast<float>(std::min(1.0, span / duration));
     // A thumb that vanishes at high zoom cannot be grabbed, so it has a floor in points rather than
@@ -632,17 +645,10 @@ void SequencePanel::drawLaneZoomGrip() {
         }
     }
 
-    // Three short rules rather than a bar: a filled bar across the whole panel reads as a divider
-    // between two things, and this is a handle on one of them.
     const Palette& pal = palette();
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 tint = active ? pal.accent : (hovered ? pal.borderStrong : pal.border);
-    const float midY = origin.y + kLaneZoomGripHeight * 0.5f;
-    const float midX = origin.x + width * 0.5f;
-    for (int i = -1; i <= 1; ++i) {
-        const float y = midY + static_cast<float>(i) * 3.0f;
-        draw->AddLine(ImVec2(midX - 18.0f, y), ImVec2(midX + 18.0f, y), tint, 1.0f);
-    }
+    const ImU32 tint = active ? pal.accent : (hovered ? pal.textMuted : pal.borderStrong);
+    const ImVec2 mid(origin.x + width * 0.5f, origin.y + kLaneZoomGripHeight * 0.5f);
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(mid.x - 17.0f, mid.y - 1.5f), ImVec2(mid.x + 17.0f, mid.y + 1.5f), tint, 1.5f);
     if (hovered || active) {
         tooltip("Drag down for taller lanes, up for shorter. (%.2fx)",
                           static_cast<double>(laneZoom_));
@@ -656,10 +662,9 @@ void SequencePanel::drawLaneZoomGrip() {
 void SequencePanel::drawStripStatus(app::Engine& engine) {
     const seq::InstallReport& report = engine.sequenceReport();
     if (!report.unresolved.empty()) {
-        // The one failure that must never be left to the log: a track that binds to nothing
-        // evaluates perfectly and changes nothing, forever (ADR-075).
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%zu target(s) name nothing in this scene",
-                           report.unresolved.size());
+        // A track that is about nothing plays and changes nothing, so it is said here (ADR-075).
+        const std::size_t n = report.unresolved.size();
+        kit::words(n == 1 ? std::string("1 track is about something this scene does not have") : fmt::format("{} tracks are about things this scene does not have", n), palette().danger);
         if (ImGui::IsItemHovered()) {
             std::string all;
             for (const std::string& target : report.unresolved) {
@@ -669,72 +674,43 @@ void SequencePanel::drawStripStatus(app::Engine& engine) {
         }
     }
     if (work_ != nullptr) {
-        // The honest progress report job_system.hpp asks for: the stage, because the detector does
-        // not report a fraction of itself and a bar invented here would be indistinguishable from
-        // a real one.
         app::JobStatus job;
-        const bool known = jobs != nullptr && workJob_ != 0 && jobs->status(workJob_, job);
-        ImGui::TextColored(ImVec4(0.6f, 0.82f, 0.95f, 1.0f), "analyzing the song%s%s",
-                           known && !job.stageName.empty() ? ": " : "...",
-                           known && !job.stageName.empty() ? job.stageName.c_str() : "");
+        const bool known = jobs != nullptr && workJob_ != 0 && jobs->status(workJob_, job) && !job.stageName.empty();
+        kit::words(known ? "Analyzing the song: " + job.stageName : std::string("Analyzing the song"), palette().processing);
     }
     if (!status_.empty()) {
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1.0f), "%s", status_.c_str());
+        kit::words(status_, palette().warning);
     }
 }
 
 void SequencePanel::drawImportPopup(app::Engine& engine) {
-    ImGui::TextUnformatted("Import audio");
-    ImGui::Separator();
-    ImGui::Checkbox("Analyze song structure", &analyzeOnImport_);
+    ImGui::Dummy(ImVec2(300.0f, 0.0f));
+    kit::strong("Import audio");
+    kit::check("Find the song's sections", &analyzeOnImport_);
     if (ImGui::IsItemHovered()) {
-        tooltip("Find the sections -- intro, verse, chorus -- and lay them on the\n"
-                          "timeline, where you can move and rename them.");
+        tooltip("Intro, verse, chorus and the others, on the timeline, where you can move and rename them");
     }
-    // **Two systems, and they are not a chain.** Analysis above feeds the Song Director -- sections,
-    // shot intents, cameras -- and needs nothing else to produce a first film. What follows is the
-    // *performer* side: character actions from the same section boundaries, going to the entity
-    // action system and never to a camera.
-    //
-    // They used to sit together with the second one called "Generate initial Director sequence"
-    // (the historical label, kept here only to explain the change),
-    // which made a disabled checkbox about characters read as a blocked camera workflow. The
-    // separator and the heading are the fix: the Song Director path is complete above this line.
-    ImGui::Separator();
-    ImGui::TextDisabled("Performers (optional -- not needed for Song Mode)");
-
-    const std::size_t performerRows = engine.sequence().sectionPerformance.entries.size();
-    ImGui::BeginDisabled(performerRows == 0);
-    ImGui::Checkbox("Generate performer actions", &generateOnImport_);
+    // Two things that do not need one another: the sections feed the cameras, the rules below move characters.
+    const std::size_t rules = engine.sequence().sectionPerformance.entries.size();
+    ImGui::BeginDisabled(rules == 0);
+    kit::check("Make what the performers do", &generateOnImport_);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (performerRows == 0) {
-            tooltip(
-                "Makes characters move, pose and react on section boundaries.\n\n"
-                "This project has no performer rules yet, so there is nothing to generate. Rules say what a kind of "
-                "section should make happen (\"on a Drop, the alien reacts\") and live in the project's "
-                "`sectionPerformance`.\n\nSong Mode does not use these.");
+        if (rules == 0) {
+            tooltip("This project has no rules under Performers yet");
         } else {
-            tooltip("Makes characters move, pose and react on section boundaries, using\n"
-                              "this project's %zu rule(s). Sections whose kind the rules do not\n"
-                              "name are skipped, and the panel says which.\n\n"
-                              "Independent of Song Mode, which directs cameras rather than cast.",
-                              performerRows);
+            tooltip("Characters move, pose and react when a section starts, by this project's %zu rule%s. Sections with no rule are skipped.", rules, rules == 1 ? "" : "s");
         }
     }
-    ImGui::Separator();
-    if (ImGui::Button("Choose file...")) {
+    kit::words(engine.hasAudio() ? engine.audioPath().filename().string() : std::string("No sound yet"));
+    if (kit::button("Choose file...", {.kind = kit::ButtonKind::Primary})) {
         if (onOpenAudio) {
             onOpenAudio();
         } else {
-            status_ = "no file dialog available";
+            status_ = "A file can't be chosen here.";
         }
         ImGui::CloseCurrentPopup();
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", engine.hasAudio()
-                                  ? engine.audioPath().filename().string().c_str()
-                                  : "nothing loaded (you can also drop a file on the window)");
 }
 
 // ---- the strip ---------------------------------------------------------------------------------
@@ -937,6 +913,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     const float axisRight = axisX + width;
 
     draw->AddRectFilled(origin, ImVec2(origin.x + total, origin.y + height), pal.ground, 4.0f);
+    draw->AddRect(origin, ImVec2(origin.x + total, origin.y + height), pal.line, 4.0f);
 
     stripRect_ = StripRect{.x = origin.x,
                            .y = origin.y,
@@ -975,15 +952,12 @@ void SequencePanel::drawStrip(app::Engine& engine) {
 
     // ---- lane backgrounds and the header column (the brief's section 12) ------------------------
     //
-    // Structure rather than borders. Each lane gets a surface a shade off the strip's own and the
-    // gaps between them stay the ground colour, so the rows separate without a grid drawn over the
-    // music. A border per lane was tried and it reads as a spreadsheet.
-    const auto laneBackground = [&](float top, float h, bool emphasised) {
-        draw->AddRectFilled(ImVec2(axisX, origin.y + top), ImVec2(axisRight, origin.y + top + h),
-                            emphasised ? mixColour(pal.lane, pal.panel, 0.45f) : pal.lane, 2.0f);
+    // A thin line under each lane and one between the headers and the time.
+    const auto laneBackground = [&](float top, float h) {
+        const float y = std::floor(origin.y + top + h + lanes.gap * 0.5f) + 0.5f;
+        draw->AddLine(ImVec2(origin.x, y), ImVec2(axisRight, y), pal.line);
     };
-    // The header itself. `accentLine` marks the lane the selection is in, which is the one piece of
-    // state a header carries that the lane cannot show on its own when it happens to be empty.
+    // The header. The lane the selection is in has the selection's colour.
     const auto laneHeader = [&](float top, float h, const char* label, bool active) {
         if (lanes.gutter <= 0.0f) {
             return std::pair<ImVec2, ImVec2>{ImVec2(0, 0), ImVec2(0, 0)};
@@ -991,18 +965,19 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         const ImVec2 a(origin.x, origin.y + top);
         const ImVec2 b(origin.x + lanes.gutter - 1.0f, origin.y + top + h);
         const bool over = hovered && overGutter && localY >= top && localY < top + h;
-        draw->AddRectFilled(a, b, interactionFill(pal.panel, over, active, false), 2.0f);
-        if (active) {
-            // A three-point bar rather than a fill: the header's job is to name the lane, and a
-            // header that lights up as strongly as a selected clip competes with the clip.
-            draw->AddRectFilled(a, ImVec2(a.x + 3.0f, b.y), pal.accent, 1.0f);
+        if (active || over) {
+            draw->AddRectFilled(ImVec2(a.x, a.y - 1.0f), ImVec2(b.x, b.y + 1.0f), active ? pal.selected : pal.hover, 2.0f);
         }
-        draw->PushClipRect(ImVec2(a.x + 7.0f, a.y), ImVec2(b.x - 4.0f, b.y), true);
-        draw->AddText(ImVec2(a.x + 9.0f, a.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-                      active ? pal.text : pal.textMuted, label);
-        draw->PopClipRect();
+        if (label[0] != '\0') {
+            draw->PushClipRect(ImVec2(a.x + 7.0f, a.y), ImVec2(b.x - 4.0f, b.y), true);
+            kit::textAt(draw, a.x + 9.0f, (a.y + b.y) * 0.5f, label, pal.text);
+            draw->PopClipRect();
+        }
         return std::pair<ImVec2, ImVec2>{a, b};
     };
+    if (lanes.gutter > 0.0f) {
+        draw->AddRectFilled(origin, ImVec2(axisX - 1.0f, origin.y + height), pal.card, 4.0f, ImDrawFlags_RoundCornersLeft);
+    }
 
     // ---- the ruler (the brief's section 11) -----------------------------------------------------
     //
@@ -1012,7 +987,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     // never collide and the minors never close into a grey band -- both of which the single fixed
     // ladder here before did at the ends of its zoom range.
     draw->AddRectFilled(ImVec2(axisX, origin.y), ImVec2(axisRight, origin.y + kRulerHeight + kMarkerHeight),
-                        mixColour(pal.ground, pal.panel, 0.7f), 0.0f);
+                        pal.card, 0.0f);
     const RulerTicks ticks = rulerTicks(span, width);
     if (ticks.minor > 0.0) {
         for (double t = std::floor(view_ / ticks.minor) * ticks.minor; t <= view_ + span; t += ticks.minor) {
@@ -1043,13 +1018,10 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             std::snprintf(label, sizeof(label), "%d:%02d", static_cast<int>(t / 60.0),
                           static_cast<int>(std::fmod(t, 60.0)));
         }
-        draw->AddText(ImVec2(x + 4.0f, origin.y + 3.0f), pal.textMuted, label);
+        kit::captionAt(draw, x + 5.0f, origin.y + kRulerHeight * 0.5f, label, pal.textMuted);
     }
     if (lanes.gutter > 0.0f) {
-        // The ruler's own header names the unit, so nobody has to infer it from the labels.
-        draw->AddRectFilled(origin, ImVec2(origin.x + lanes.gutter - 1.0f, origin.y + kRulerHeight + kMarkerHeight),
-                            pal.panel, 2.0f);
-        draw->AddText(ImVec2(origin.x + 9.0f, origin.y + 3.0f), pal.textMuted, "min:sec");
+        kit::textAt(draw, origin.x + 9.0f, origin.y + kRulerHeight * 0.5f, "Time", pal.textMuted);
     }
 
     // ---- beats and markers (spec 19, 20) ----
@@ -1085,7 +1057,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         }
         const ImU32 colour = marker.kind == seq::MarkerKind::Section ? pal.success : pal.warning;
         draw->AddLine(ImVec2(x, markerTop), ImVec2(x, origin.y + height), colour);
-        draw->AddText(ImVec2(x + 3.0f, markerTop), colour, marker.name.c_str());
+        kit::captionAt(draw, x + 4.0f, markerTop + kMarkerHeight * 0.5f, marker.name, colour);
     }
 
     // ---- the section lane (ADR-216) ----
@@ -1104,7 +1076,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     if (!sections.empty()) {
         const float top = origin.y + lanes.sectionsTop();
         const float bottom = top + lanes.sectionLaneHeight;
-        laneBackground(lanes.sectionsTop(), lanes.sectionLaneHeight, false);
+        laneBackground(lanes.sectionsTop(), lanes.sectionLaneHeight);
         laneHeader(lanes.sectionsTop(), lanes.sectionLaneHeight, "Sections",
                    selection_ == Selection::Section);
         for (std::size_t i = 0; i < sections.size(); ++i) {
@@ -1136,8 +1108,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             }
             if (b.x - a.x > 26.0f) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                draw->AddText(ImVec2(a.x + 5.0f, a.y + 3.0f), pal.text,
-                              piece.shotLanguage.displayName(section).c_str());
+                kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, piece.shotLanguage.displayName(section), pal.text);
                 draw->PopClipRect();
             }
         }
@@ -1174,7 +1145,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     float laneY = origin.y + lanes.audioTop();
     if (hasAudio) {
         const audio::WaveformSummary& wave = waveform(engine);
-        laneBackground(lanes.audioTop(), lanes.audioLaneHeight, false);
+        laneBackground(lanes.audioTop(), lanes.audioLaneHeight);
         laneHeader(lanes.audioTop(), lanes.audioLaneHeight, "Audio", audioSelected_ >= 0);
         const float mid = laneY + lanes.audioLaneHeight * 0.5f;
         const float halfHeight = lanes.audioLaneHeight * 0.5f - 3.0f;
@@ -1222,12 +1193,11 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             }
             draw->AddLine(ImVec2(lo.x, mid), ImVec2(hi.x, mid), mixColour(pal.lane, pal.text, 0.18f));
             const std::string clipLabel = clip.name.empty() ? clip.file.filename().string() : clip.name;
-            draw->AddText(ImVec2(lo.x + 5.0f, lo.y + 2.0f),
-                          clip.enabled ? pal.text : pal.textDisabled, clipLabel.c_str());
-            if (!clip.enabled) {
-                draw->AddText(ImVec2(lo.x + 5.0f, lo.y + 2.0f + ImGui::GetTextLineHeight()),
-                              pal.textDisabled, "muted");
-            }
+            const std::string said = clip.enabled ? clipLabel : clipLabel + ", off";
+            // On a ground of its own, so the sound behind it does not run through the letters.
+            const float saidEnd = lo.x + 7.0f + kit::captionWidth(said) + 6.0f;
+            draw->AddRectFilled(lo, ImVec2(std::min(saidEnd, hi.x), hi.y), withAlpha(body, 0.82f), 3.0f, ImDrawFlags_RoundCornersLeft);
+            kit::captionAt(draw, lo.x + 7.0f, mid, said, clip.enabled ? pal.text : pal.textDisabled);
             draw->PopClipRect();
 
             if (chosen) {
@@ -1251,7 +1221,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     // The one lane whose blocks move and resize, so it is the one lane that has to *say* so. The
     // grips are drawn only under the pointer: two vertical pips on every shot edge at rest would be
     // a picket fence, and the affordance is needed at the moment somebody reaches for it.
-    laneBackground(lanes.shotsTop(), lanes.laneHeight, true);
+    laneBackground(lanes.shotsTop(), lanes.laneHeight);
     laneHeader(lanes.shotsTop(), lanes.laneHeight, "Shots", selection_ == Selection::Shot);
     const double now = engine.timelineClock().seconds;
     for (std::size_t i = 0; i < piece.shots.size(); ++i) {
@@ -1285,19 +1255,21 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         if (playing) {
             draw->AddRectFilled(a, b, pal.playing, 3.0f);
         }
-        if (b.x - a.x > 24.0f) {
-            draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-            draw->AddText(ImVec2(a.x + 6.0f, a.y + 4.0f), pal.text, shot.name.c_str());
-            draw->PopClipRect();
-        }
         // A fade is drawn where it happens, so a dip to black is visible without opening anything.
+        // Less dark on a light page, where the name over it is dark too.
+        const ImU32 fade = IM_COL32(0, 0, 0, ((pal.panel >> IM_COL32_G_SHIFT) & 0xFFU) > 128U ? 60 : 140);
         if (shot.in.kind == seq::TransitionKind::FadeIn && shot.in.seconds > 0.0) {
             draw->AddRectFilled(a, ImVec2(toX(shot.startSeconds + shot.in.seconds), b.y),
-                                IM_COL32(0, 0, 0, 140), 3.0f);
+                                fade, 3.0f);
         }
         if (shot.out.kind == seq::TransitionKind::FadeOut && shot.out.seconds > 0.0) {
             draw->AddRectFilled(ImVec2(toX(shot.endSeconds() - shot.out.seconds), a.y), b,
-                                IM_COL32(0, 0, 0, 140), 3.0f);
+                                fade, 3.0f);
+        }
+        if (b.x - a.x > 24.0f) {
+            draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
+            kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, shot.name, pal.text);
+            draw->PopClipRect();
         }
         drawEdgeGrip(draw, a, b, zone, dragging ? drag_ : Drag::None, true);
         if (const ImU32 outline = interactionOutline(over, isSelected, dragging); outline != 0) {
@@ -1319,7 +1291,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         const bool reading = !scans.running().job.empty();
         const float top = lanes.contactsTop();
         const float h = lanes.contactLaneHeight;
-        laneBackground(top, h, false);
+        laneBackground(top, h);
         const auto [ha, hb] = laneHeader(top, h, "Contacts", false);
         contactsFind_ = !current && !reading && client != nullptr && availability != nullptr &&
                         availability->gate(session::tool::contact_summary).enabled();
@@ -1328,15 +1300,15 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             const ImVec2 at(hb.x - 11.0f, 0.5f * (ha.y + hb.y));
             const bool over = overGutter && hoverLane == StripLane::Contacts && mouse.x >= hb.x - 20.0f;
             const ImU32 ink = contactsFind_ ? (over ? pal.text : pal.textMuted) : pal.textDisabled;
-            const float turn = reading ? static_cast<float>(std::fmod(ImGui::GetTime(), 1.0)) * 6.2831853f : 0.0f;
-            const float r = std::min(4.5f, 0.32f * h);
-            draw->PathArcTo(at, r, turn + 0.6f, turn + 5.6f, 12);
-            draw->PathStroke(ink, 0, 1.5f);
-            const ImVec2 tip(at.x + r * std::cos(turn + 5.6f), at.y + r * std::sin(turn + 5.6f));
-            draw->AddTriangleFilled(ImVec2(tip.x - 2.6f, tip.y - 1.0f), ImVec2(tip.x + 2.6f, tip.y - 1.0f),
-                                    ImVec2(tip.x, tip.y + 2.8f), ink);
+            if (reading) {
+                const float turn = static_cast<float>(std::fmod(ImGui::GetTime(), 1.0)) * 6.2831853f;
+                draw->PathArcTo(at, std::min(4.5f, 0.32f * h), turn + 0.6f, turn + 5.6f, 12);
+                draw->PathStroke(ink, 0, 1.5f);
+            } else {
+                kit::markAt(draw, at, kit::icon::kAgain, ink, 12.0f);
+            }
             if (over) {
-                ImGui::SetTooltip("%s", reading ? "Finding contacts" : (current ? "Contacts are up to date" : "Find contacts"));
+                ui::tooltip("%s", reading ? "Finding contacts" : (current ? "Contacts are up to date" : "Find contacts"));
             }
         }
         const double perPixel = span / static_cast<double>(width);
@@ -1378,7 +1350,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         }
         draw->PopClipRect();
         if (contactHover_) {
-            ImGui::SetTooltip("%s", contacts_.label(*contactHover_).c_str());
+            ui::tooltip("%s", contacts_.label(*contactHover_).c_str());
         }
         contactsArea_ = ContactsArea{.x = axisX, .y = y0, .width = width, .height = h,
                                      .findX = lanes.gutter > 0.0f ? hb.x - 11.0f : -1.0f, .find = contactsFind_, .reading = reading,
@@ -1400,9 +1372,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         draw->PushClipRect(ImVec2(origin.x, tracksTopY), ImVec2(origin.x + total, tracksBottomY), true);
     }
     const double endOfPiece = piece.duration();
-    const std::function<float(std::string_view)> measureText = [](std::string_view text) {
-        return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
-    };
+    const std::function<float(std::string_view)> measureText = [](std::string_view text) { return kit::captionWidth(text); };
     for (std::size_t ri = firstRow; ri < lastRow; ++ri) {
         const seq::GroupRow& row = rows_[ri];
         const float laneTop = lanes.rowTop(ri);
@@ -1436,7 +1406,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                     const float h = rowH * (0.35f + 0.65f * density);
                     draw->AddRectFilled(ImVec2(axisX + perColumn * static_cast<float>(run.first), bottom - h),
                                         ImVec2(axisX + perColumn * static_cast<float>(run.last), bottom),
-                                        mixColour(pal.lane, tint, 0.45f + 0.45f * density));
+                                        mixColour(pal.lane, tint, isSection ? 0.30f + 0.25f * density : 0.45f + 0.45f * density));
                 }
                 // The count under the pointer, and a hand: a click there opens the group at that moment.
                 if (overAxis && hoverLane == StripLane::Actors && hoverRowIndex == static_cast<int>(ri) &&
@@ -1461,16 +1431,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 // The fold arrow, then the name and how many tracks are inside.
                 const float cx = ha.x + 12.0f + indent;
                 const float cy = (ha.y + hb.y) * 0.5f;
-                const ImU32 arrow = pal.textMuted;
-                if (row.collapsed) {
-                    draw->AddTriangleFilled(ImVec2(cx - kFoldArrow * 0.6f, cy - kFoldArrow),
-                                            ImVec2(cx - kFoldArrow * 0.6f, cy + kFoldArrow),
-                                            ImVec2(cx + kFoldArrow, cy), arrow);
-                } else {
-                    draw->AddTriangleFilled(ImVec2(cx - kFoldArrow, cy - kFoldArrow * 0.6f),
-                                            ImVec2(cx + kFoldArrow, cy - kFoldArrow * 0.6f),
-                                            ImVec2(cx, cy + kFoldArrow), arrow);
-                }
+                kit::markAt(draw, ImVec2(cx, cy), row.collapsed ? kit::icon::kChevronRight : kit::icon::kChevronDown, pal.textMuted, 13.0f);
                 if (accent != 0) {
                     draw->AddRectFilled(ImVec2(ha.x, ha.y), ImVec2(ha.x + 3.0f, hb.y), tint, 1.0f);
                 }
@@ -1478,19 +1439,16 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 float countWidth = ImGui::CalcTextSize(count.c_str()).x;
                 if (group != nullptr && group->locked) {
                     // ADR-3011: a locked group says so beside its count.
-                    const float lockW = ImGui::CalcTextSize(kit::icon::kLock).x;
-                    draw->AddText(ImVec2(hb.x - countWidth - lockW - 10.0f, ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
-                                  pal.textMuted, kit::icon::kLock);
+                    const float lockW = 12.0f;
+                    kit::markAt(draw, ImVec2(hb.x - countWidth - lockW * 0.5f - 10.0f, cy), kit::icon::kLock, pal.textMuted, lockW);
                     countWidth += lockW + 6.0f;
                 }
-                const float textY = ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
                 if (renaming_ != row.id) {
                     draw->PushClipRect(ImVec2(cx + 8.0f, ha.y), ImVec2(hb.x - countWidth - 8.0f, hb.y), true);
-                    draw->AddText(ImVec2(cx + 9.0f, textY), picked ? pal.text : mixColour(pal.textMuted, pal.text, 0.5f),
-                                  label.c_str());
+                    kit::textAt(draw, cx + 10.0f, cy, label, pal.text);
                     draw->PopClipRect();
                 }
-                draw->AddText(ImVec2(hb.x - countWidth - 5.0f, textY), pal.textDisabled, count.c_str());
+                kit::textAt(draw, hb.x - ImGui::CalcTextSize(count.c_str()).x - 7.0f, cy, count, pal.textMuted);
                 rowRects_.push_back(RowRect{.group = !isSection,
                                             .kind = isSection ? "section" : "group",
                                             .id = row.id,
@@ -1528,7 +1486,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 (!isParam && item >= items_.routes.size())) {
                 continue; // the items changed under the cached rows this frame; they are rebuilt on the next
             }
-            laneBackground(laneTop, rowH, ri % 2 == 1);
+            laneBackground(laneTop, rowH);
             const float y0 = origin.y + laneTop;
             const float y1 = y0 + rowH;
             const ImU32 base = accent != 0 ? accent : (isParam ? pal.accent : pal.warning);
@@ -1586,8 +1544,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                     }
                 }
                 const std::string amount = fmt::format("{:+.2f}", route.amount);
-                draw->AddText(ImVec2(axisX + 6.0f, y0 + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
-                              route.enabled ? pal.textMuted : pal.textDisabled, amount.c_str());
+                kit::captionAt(draw, axisX + 7.0f, y0 + rowH * 0.5f, amount, route.enabled ? pal.textMuted : pal.textDisabled);
             }
             const auto [ha, hb] = laneHeader(laneTop, rowH, "", picked);
             if (lanes.gutter > 0.0f) {
@@ -1598,8 +1555,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 const std::string& label = labels[item];
                 draw->PushClipRect(ImVec2(textX - 2.0f, ha.y), ImVec2(hb.x - 4.0f, hb.y), true);
                 const ImU32 nameColour = picked ? pal.text : pal.textMuted;
-                draw->AddText(ImVec2(textX, ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
-                              accent != 0 && !picked ? mixColour(nameColour, accent, 0.30f) : nameColour, label.c_str());
+                kit::textAt(draw, textX, (ha.y + hb.y) * 0.5f, label, accent != 0 && !picked ? mixColour(nameColour, accent, 0.30f) : nameColour);
                 draw->PopClipRect();
                 rowRects_.push_back(RowRect{.group = false,
                                             .kind = isParam ? "param" : "route",
@@ -1627,7 +1583,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         }
         const seq::Actor& actor = piece.actors[ai];
         const bool isSelected = isChosen(Selection::Actor, static_cast<int>(ai)) || picked;
-        laneBackground(laneTop, rowH, ri % 2 == 1);
+        laneBackground(laneTop, rowH);
         // The actor's own header: its id, and a dot that says whether it is visible. `Actor::visible`
         // is real state the bake reads, so the dot is a control rather than a decoration -- which is
         // why it is here and why there is no mute dot on the shots lane, where there is nothing for
@@ -1643,9 +1599,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                 draw->AddRectFilled(ImVec2(textX - 8.0f, ha.y + 3.0f), ImVec2(textX - 5.0f, hb.y - 3.0f), accent, 1.0f);
             }
             draw->PushClipRect(ImVec2(textX - 2.0f, ha.y), ImVec2(hb.x - 20.0f, hb.y), true);
-            const ImU32 nameColour = isSelected ? pal.text : pal.textMuted;
-            draw->AddText(ImVec2(textX, ha.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f),
-                          accent != 0 && !isSelected ? mixColour(nameColour, accent, 0.30f) : nameColour, actor.id.c_str());
+            kit::textAt(draw, textX, (ha.y + hb.y) * 0.5f, actor.id, accent != 0 && !isSelected ? mixColour(pal.text, accent, 0.30f) : pal.text);
             draw->PopClipRect();
             const ImVec2 dot(hb.x - 12.0f, (ha.y + hb.y) * 0.5f);
             if (row.locked) {
@@ -1699,8 +1653,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             if (const ClipLabel label = clipLabelFor(cue.clip, cue.speed, b.x - a.x - 9.0f, measureText);
                 label.tier != ClipLabelTier::None) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                draw->AddText(ImVec2(a.x + 6.0f, a.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), pal.text,
-                              label.text.c_str());
+                kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, label.text, pal.text);
                 draw->PopClipRect();
             }
             if (const ImU32 outline = interactionOutline(over, isSelected, false); outline != 0) {
@@ -1735,7 +1688,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
 
     // ---- the overlay lane (spec 23, 26) ----
     if (!piece.overlays.empty()) {
-        laneBackground(lanes.overlaysTop(), lanes.laneHeight, false);
+        laneBackground(lanes.overlaysTop(), lanes.laneHeight);
         laneHeader(lanes.overlaysTop(), lanes.laneHeight, "Overlays", selection_ == Selection::Overlay);
         for (std::size_t i = 0; i < piece.overlays.size(); ++i) {
             const seq::OverlayCue& cue = piece.overlays[i];
@@ -1766,7 +1719,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             draw->AddRectFilled(a, b, interactionFill(base, over, isSelected, dragging), 3.0f);
             if (b.x - a.x > 22.0f) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                draw->AddText(ImVec2(a.x + 6.0f, a.y + 4.0f), pal.text, cue.content.c_str());
+                kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, cue.content, pal.text);
                 draw->PopClipRect();
             }
             drawEdgeGrip(draw, a, b, zone, dragging ? drag_ : Drag::None, false);
@@ -1816,32 +1769,10 @@ void SequencePanel::drawStrip(app::Engine& engine) {
     if (playX >= axisX - kPlayheadHalfWidth && playX <= axisRight + kPlayheadHalfWidth) {
         const float clampedX = std::clamp(playX, axisX, axisRight);
         draw->PushClipRect(ImVec2(axisX, origin.y), ImVec2(axisRight, origin.y + height), true);
-        // The line: a dark under-stroke first, so it stays legible over a pale section block as
-        // well as over the dark ground.
-        draw->AddLine(ImVec2(clampedX, origin.y + kRulerHeight), ImVec2(clampedX, origin.y + height),
-                      IM_COL32(0, 0, 0, 120), 3.0f);
-        draw->AddLine(ImVec2(clampedX, origin.y + kRulerHeight), ImVec2(clampedX, origin.y + height),
-                      pal.playhead, 1.0f);
-        // The handle: a flat-topped teardrop sitting in the ruler.
-        const float top = origin.y + 2.0f;
-        const float shoulder = top + kPlayheadHandleHeight * 0.62f;
-        const float tip = top + kPlayheadHandleHeight;
-        const bool grabbing = drag_ == Drag::Playhead;
-        const ImU32 handle = grabbing ? mixColour(pal.playhead, pal.text, 0.4f) : pal.playhead;
-        draw->PathClear();
-        draw->PathLineTo(ImVec2(clampedX - kPlayheadHalfWidth, top));
-        draw->PathLineTo(ImVec2(clampedX + kPlayheadHalfWidth, top));
-        draw->PathLineTo(ImVec2(clampedX + kPlayheadHalfWidth, shoulder));
-        draw->PathLineTo(ImVec2(clampedX, tip));
-        draw->PathLineTo(ImVec2(clampedX - kPlayheadHalfWidth, shoulder));
-        draw->PathFillConvex(handle);
-        draw->PathClear();
-        draw->PathLineTo(ImVec2(clampedX - kPlayheadHalfWidth, top));
-        draw->PathLineTo(ImVec2(clampedX + kPlayheadHalfWidth, top));
-        draw->PathLineTo(ImVec2(clampedX + kPlayheadHalfWidth, shoulder));
-        draw->PathLineTo(ImVec2(clampedX, tip));
-        draw->PathLineTo(ImVec2(clampedX - kPlayheadHalfWidth, shoulder));
-        draw->PathStroke(IM_COL32(0, 0, 0, 90), ImDrawFlags_Closed, 1.0f);
+        const ImU32 head = drag_ == Drag::Playhead ? mixColour(pal.playhead, pal.text, 0.4f) : pal.playhead;
+        draw->AddLine(ImVec2(clampedX, origin.y + 2.0f), ImVec2(clampedX, origin.y + height), head, 2.0f);
+        draw->AddRectFilled(ImVec2(clampedX - kPlayheadHalfWidth, origin.y + 1.0f), ImVec2(clampedX + kPlayheadHalfWidth, origin.y + 1.0f + kPlayheadHandleHeight),
+                            head, kPlayheadHalfWidth, ImDrawFlags_RoundCornersBottom);
         draw->PopClipRect();
     }
 
@@ -3408,1359 +3339,6 @@ void SequencePanel::drawEdgeGrip(ImDrawList* draw, ImVec2 a, ImVec2 b, BlockZone
 }
 
 
-// ---- inspectors --------------------------------------------------------------------------------
-
-void SequencePanel::drawInspector(app::Engine& engine) {
-    seq::Sequence& piece = engine.sequence();
-    // The selected thing first, then the piece-wide collections. What a person is looking at should
-    // be at the top of what they are looking at: Scenes and Performers belong to the whole piece and
-    // do not change when the selection does, so they were pushing the thing that DID change off the
-    // bottom of the panel.
-    switch (selection_) {
-    case Selection::Shot:
-        if (selected_ >= 0 && selected_ < static_cast<int>(piece.shots.size())) {
-            drawShotInspector(engine, piece.shots[static_cast<std::size_t>(selected_)]);
-        }
-        break;
-    case Selection::Actor:
-        if (selected_ >= 0 && selected_ < static_cast<int>(piece.actors.size())) {
-            // ADR-3011: a track in a locked group is shown, not edited.
-            const bool locked = actorLocked(engine, selected_);
-            ImGui::BeginDisabled(locked);
-            drawActorInspector(engine, piece.actors[static_cast<std::size_t>(selected_)]);
-            ImGui::EndDisabled();
-        }
-        break;
-    case Selection::Overlay:
-        if (selected_ >= 0 && selected_ < static_cast<int>(piece.overlays.size())) {
-            drawOverlayInspector(engine, piece.overlays[static_cast<std::size_t>(selected_)]);
-        }
-        break;
-    case Selection::Section:
-        if (selected_ >= 0 && selected_ < static_cast<int>(piece.sectionTimeline.sections.size())) {
-            drawSectionInspector(engine, static_cast<std::size_t>(selected_));
-        }
-        break;
-    case Selection::Clip: {
-        // An audio clip has an inspector already -- the Audio... dialog, which owns adding,
-        // removing, gain and audition. Repeating those controls here would be a second place to
-        // edit one thing, so this says what is selected and what the two ways to act on it are.
-        const auto& clips = engine.audioClips();
-        if (audioSelected_ >= 0 && audioSelected_ < static_cast<int>(clips.size())) {
-            const audio::AudioClip& clip = clips[static_cast<std::size_t>(audioSelected_)];
-            ImGui::TextUnformatted(clip.name.empty() ? clip.file.filename().string().c_str()
-                                                     : clip.name.c_str());
-            ImGui::TextDisabled("audio clip -- %s to remove it, or open Audio... to set its gain.",
-                                shortcut::kDelete);
-            if (ImGui::SmallButton("Audio clips...")) {
-                openAudioClips_ = true;
-            }
-        } else {
-            ImGui::TextDisabled("the selected clip is gone.");
-        }
-        break;
-    }
-    case Selection::None:
-        ImGui::TextDisabled("Click a section, a shot, a character lane or a lyric to edit it.");
-        break;
-    }
-    ImGui::Spacing();
-    drawSceneSlots(engine);
-    drawPerformerRules(engine);
-}
-
-void SequencePanel::drawSectionInspector(app::Engine& engine, std::size_t index) {
-    seq::Sequence& piece = engine.sequence();
-    song::Section& section = piece.sectionTimeline.sections[index];
-    ImGui::SeparatorText("Section");
-
-    std::strncpy(labelBuffer_, section.label.c_str(), sizeof(labelBuffer_) - 1);
-    labelBuffer_[sizeof(labelBuffer_) - 1] = '\0';
-    ImGui::SetNextItemWidth(200);
-    if (ImGui::InputText("name", labelBuffer_, sizeof(labelBuffer_))) {
-        if (song::setSectionLabel(piece.sectionTimeline, index, labelBuffer_)) {
-            piece.refreshSectionMarkers();
-            touch();
-        }
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("What events call this section. Leave it empty to use the type's name.");
-    }
-
-    // The type, from the `ShotLanguage` -- which is the person's vocabulary, built-ins and their own
-    // together. This used to offer `analysis::allSectionFunctions()`: the DETECTOR's thirteen
-    // categories, which is a different list for a different purpose. A person choosing what a
-    // passage *is* is choosing from their own vocabulary, and "Ocean Ambience" has to be in it or
-    // the custom-type feature has nowhere to appear.
-    {
-        const std::vector<const song::SectionType*> types = piece.shotLanguage.types();
-        int current = 0;
-        std::vector<const char*> names;
-        names.reserve(types.size());
-        for (std::size_t i = 0; i < types.size(); ++i) {
-            names.push_back(types[i]->name.c_str());
-            if (types[i]->id == section.type) {
-                current = static_cast<int>(i);
-            }
-        }
-        ImGui::SetNextItemWidth(200);
-        if (!names.empty() &&
-            ImGui::Combo("type", &current, names.data(), static_cast<int>(names.size()))) {
-            if (song::setSectionType(piece.sectionTimeline, index,
-                                     types[static_cast<std::size_t>(current)]->id,
-                                     piece.shotLanguage)) {
-                piece.refreshSectionMarkers();
-                touch();
-                sectionsEdited();
-            }
-        }
-        if (ImGui::IsItemHovered() && current < static_cast<int>(types.size())) {
-            tooltip("%s", types[static_cast<std::size_t>(current)]->description.c_str());
-        }
-    }
-
-    // The treatment. Storing the ABSENCE of an override is what makes "change the type and the
-    // treatment follows, unless I chose one" fall out of the model rather than needing a rule, so
-    // the first entry clears the override rather than setting a value equal to the default.
-    {
-        const song::SectionType* type = piece.shotLanguage.type(section.type);
-        const std::vector<const song::ShotIntent*> intents = piece.shotLanguage.intents();
-        std::vector<std::string> owned;
-        owned.emplace_back(type != nullptr
-                               ? fmt::format("default ({})", type->defaultShotIntent)
-                               : std::string("default"));
-        int current = 0;
-        for (std::size_t i = 0; i < intents.size(); ++i) {
-            owned.push_back(intents[i]->name);
-            if (section.shotIntent && *section.shotIntent == intents[i]->id) {
-                current = static_cast<int>(i) + 1;
-            }
-        }
-        std::vector<const char*> names;
-        names.reserve(owned.size());
-        for (const std::string& n : owned) {
-            names.push_back(n.c_str());
-        }
-        ImGui::SetNextItemWidth(200);
-        if (ImGui::Combo("shot", &current, names.data(), static_cast<int>(names.size()))) {
-            const bool ok =
-                current == 0
-                    ? song::clearSectionShotIntent(piece.sectionTimeline, index)
-                    : song::setSectionShotIntent(piece.sectionTimeline, index,
-                                                 intents[static_cast<std::size_t>(current - 1)]->id,
-                                                 piece.shotLanguage);
-            if (ok) {
-                touch();
-                sectionsEdited();
-            }
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("What this section should look like. 'default' follows the type, so "
-                              "changing the type changes the treatment too.");
-        }
-        // ADR-921: what the treatment does to the cutting, said where the treatment is chosen -- the
-        // one place an accelerating riser or a held suspension can be traced to from the picture.
-        const song::ShotIntent& treatment = piece.shotLanguage.intentFor(section);
-        ImGui::TextDisabled("cuts: %s", app::arcCutNote(treatment.arc));
-        if (ImGui::IsItemHovered()) {
-            tooltip("How Song Mode paces this section's shots, from its treatment's arc. The\n"
-                    "Camera section's Direction rows (Edit) 'Shortest shot', 'Shortest build shot' and\n"
-                    "'Longest shot' set the range; the treatment's cut rate and the music's density set where\n"
-                    "in it this section sits. Every cut lands on a beat.");
-        }
-        // ...and how far the arc carries the cut rate across this section, read through the cue --
-        // the treatment with its arc applied at a second, the same arithmetic the director's
-        // `SongPlanSection::intentAt` uses (ADR-920).
-        if (treatment.arc != song::Arc::Steady) {
-            const std::vector<song::SectionCue> cues = song::cueSheet(piece.sectionTimeline, piece.shotLanguage);
-            if (index < cues.size()) {
-                const song::SectionCue& cue = cues[index];
-                ImGui::TextDisabled("cut rate %.0f%% at its start, %.0f%% at its end",
-                                    static_cast<double>(cue.intentAt(cue.startSeconds).cutFrequency) * 100.0,
-                                    static_cast<double>(cue.intentAt(cue.endSeconds).cutFrequency) * 100.0);
-            }
-        }
-    }
-    // ADR-937: and what the treatment is, dial by dial -- editable when it is the project's own.
-    drawTreatmentSettings(engine, index);
-
-    // ADR-899: the number `section.energy` publishes while the playhead is in this section -- what a
-    // route keyed to it reads -- and what the audio under the span measures (level-free), so a
-    // section's sound can be read where the section is. Read-only: the energy is the timeline's
-    // (detected, or typed into the project), the profile is the track's.
-    ImGui::TextDisabled("section.energy %.2f", static_cast<double>(section.energy));
-    if (ImGui::IsItemHovered()) {
-        tooltip("What the section.energy signal carries in this section -- route it to scale anything\n"
-                "by the section. Detected sections carry the analysis's energy; authored ones what\n"
-                "their author typed.");
-    }
-    if (const analysis::AnalysisTrack* track = engine.track(); track != nullptr && !track->empty()) {
-        const analysis::SpanProfile p = analysis::profileSpan(*track, section.startSeconds, section.endSeconds);
-        if (p.measured()) {
-            ImGui::TextDisabled("measured: energy %.2f, %.1f onsets/s, brightness %.0f Hz",
-                                static_cast<double>(p.energy), static_cast<double>(p.onsetRate),
-                                static_cast<double>(p.brightnessHz));
-            if (ImGui::IsItemHovered()) {
-                tooltip("The audio under this section, measured independently of loudness: the energy\n"
-                        "composite (audio.energy), onsets per second (audio.onsetRate) and the mean\n"
-                        "spectral centroid.");
-            }
-        }
-    }
-
-    // **Making a type, which until now had to be done by editing the project file.**
-    //
-    // The model has supported custom types since ADR-247 and the picker above lists them, but there
-    // was no way to *create* one from the editor -- so "Ocean Ambience", the spec's own proof that
-    // the architecture is not hard-coded around Verse and Chorus, was unreachable in the feature
-    // built to hold it.
-    //
-    // Two fields and a treatment, which is what `SectionType` needs and no more. The id is derived
-    // from the name rather than asked for: an id is a stable key a project file carries and a person
-    // should not have to invent one, and `song::makeId` is the one place that derivation lives.
-    if (ImGui::Button("+ New type...")) {
-        newTypeName_[0] = '\0';
-        newTypeDescription_[0] = '\0';
-        newTypeIntent_ = 0;
-        ImGui::OpenPopup("new-section-type");
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Add a section type of your own -- \"Ocean Ambience\", \"Dream "
-                          "Sequence\" -- and give it a default treatment.");
-    }
-    if (ImGui::BeginPopup("new-section-type")) {
-        ImGui::SetNextItemWidth(220);
-        ImGui::InputText("name", newTypeName_, sizeof(newTypeName_));
-        ImGui::SetNextItemWidth(220);
-        ImGui::InputText("description", newTypeDescription_, sizeof(newTypeDescription_));
-
-        const std::vector<const song::ShotIntent*> intents = piece.shotLanguage.intents();
-        std::vector<const char*> intentNames;
-        intentNames.reserve(intents.size());
-        for (const song::ShotIntent* intent : intents) {
-            intentNames.push_back(intent->name.c_str());
-        }
-        ImGui::SetNextItemWidth(220);
-        if (!intentNames.empty()) {
-            ImGui::Combo("default shot", &newTypeIntent_, intentNames.data(),
-                         static_cast<int>(intentNames.size()));
-        }
-
-        // The id is shown, not editable: a person should see the key their project will carry
-        // without being asked to choose it, and seeing it is what makes "that name is already taken"
-        // comprehensible when it happens.
-        const std::optional<song::SectionTypeId> id = song::makeId(newTypeName_);
-        const bool taken = id && piece.shotLanguage.hasType(*id);
-        if (id) {
-            ImGui::TextDisabled("id: %s%s", id->c_str(), taken ? "  (already exists)" : "");
-        } else {
-            ImGui::TextDisabled("id: --");
-        }
-
-        const bool ready = id && !taken && !intents.empty();
-        ImGui::BeginDisabled(!ready);
-        if (ImGui::Button("Create")) {
-            song::SectionType type;
-            type.id = *id;
-            type.name = newTypeName_;
-            type.description = newTypeDescription_;
-            type.category = song::SectionCategory::Custom;
-            type.defaultShotIntent = intents[static_cast<std::size_t>(newTypeIntent_)]->id;
-            if (auto ok = piece.shotLanguage.defineType(std::move(type)); !ok) {
-                status_ = ok.error().message;
-            } else {
-                // Applied to the section the inspector is on, because a person who just made a type
-                // while looking at a section meant it for that section. If they did not, the picker
-                // above takes it back in one click.
-                (void)song::setSectionType(piece.sectionTimeline, index, *id, piece.shotLanguage);
-                piece.refreshSectionMarkers();
-                touch();
-                sectionsEdited();
-                ImGui::CloseCurrentPopup();
-            }
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-
-    // Times in full, because a boundary at 1:02.409117 is the thing this whole feature is about and
-    // a display rounded to two places would hide the precision it is claiming to keep.
-    ImGui::Text("%s -> %s   (%.3f s)", clock(section.startSeconds).c_str(),
-                clock(section.endSeconds).c_str(), section.durationSeconds());
-    ImGui::TextDisabled("%.6f -> %.6f s", section.startSeconds, section.endSeconds);
-
-    // Provenance, which the film's model records per FIELD rather than per section: a boundary a
-    // person dragged and a label they typed are different claims on a re-analysis, and ADR-247's
-    // whole reconciliation rests on telling them apart.
-    const std::vector<std::string> editedFields = song::sectionFieldNames(section.edited);
-    std::string originText;
-    if (section.authored) {
-        originText = "authored";
-    } else if (editedFields.empty()) {
-        originText = "detected";
-    } else {
-        originText = "edited: ";
-        for (std::size_t i = 0; i < editedFields.size(); ++i) {
-            originText += (i == 0 ? "" : ", ") + editedFields[i];
-        }
-    }
-    if (!section.authored && editedFields.empty()) {
-        ImGui::TextDisabled("%s", originText.c_str());
-    } else {
-        ImGui::TextColored(ImVec4(0.96f, 0.88f, 0.58f, 1.0f), "%s -- kept when you analyze again",
-                           originText.c_str());
-    }
-    // The detector's confidences are deliberately NOT shown here any more. They are a claim about
-    // `analysis::SongStructure`'s sections, and this inspector now edits the film's -- which a person
-    // may have moved, split or retyped since. A number carried across that boundary would be a
-    // confidence about a span that no longer exists, which is worse than no number (ADR-215 makes
-    // the same argument about a touched section).
-
-    // The third face of one operation (ADR-356). It used to split here, in its own three lines, with
-    // `snapSection` and no undo step; it now plans and performs exactly as Cmd+click and the context
-    // menu do, so the playhead, the pointer and the menu cannot land a cut in three different places.
-    if (ImGui::Button("Split at playhead")) {
-        const SlicePlan plan =
-            planSliceAt(engine, StripLane::Sections, engine.timelineClock().seconds, -1);
-        if (performSlice(engine, plan)) {
-            status_ = "split; the new section is yours, not the analyzer's";
-        }
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(piece.sectionTimeline.sections.size() <= 1);
-    if (ImGui::Button("Delete")) {
-        if (song::removeSection(piece.sectionTimeline, index)) {
-            selection_ = Selection::None;
-            selected_ = -1;
-            piece.refreshSectionMarkers();
-            touch();
-        }
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        tooltip("Its time goes to the section before it, so the song stays covered.");
-    }
-}
-
-// The performer rules, as a list somebody can actually edit (ADR-216).
-//
-// These were authored by hand in the project JSON until now, which made the one control that
-// consumes them permanently greyed out for anybody who had not read the file format. The rules are
-// small -- a section kind, who, what, and the verb's object -- so this is a list rather than a
-// system.
-//
-// **Every field is a picker where a picker is possible**, and that is the whole design. A free text
-// box here would let somebody name an entity the scene does not have or a verb the action system
-// cannot map, and both of those fail at RUN time with a log line nobody is reading. Choosing from
-// what exists cannot produce either.
-void SequencePanel::drawPerformerRules(app::Engine& engine) {
-    seq::Sequence& piece = engine.sequence();
-    // Open when this project HAS rules: a collapsed header is the right default for something
-    // nobody has used, and the wrong one for something already in the file, where it hides the only
-    // place those rules are visible.
-    const ImGuiTreeNodeFlags flags =
-        piece.sectionPerformance.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen;
-    if (!ImGui::CollapsingHeader("Performers", flags)) {
-        return;
-    }
-    ImGui::TextDisabled("What the CAST does on a section boundary -- walk, turn, pose, react.\n"
-                        "Separate from Song Mode, which directs cameras. Neither needs the other.");
-
-    scene::Composition* composition = engine.composition();
-    if (composition == nullptr) {
-        ImGui::TextDisabled("no scene loaded");
-        return;
-    }
-
-    // What this scene actually contains, so a rule cannot name something that is not there.
-    std::vector<const char*> entityNames;
-    for (const auto& entity : composition->entityWorld().entities()) {
-        entityNames.push_back(entity->name().c_str());
-    }
-    if (entityNames.empty()) {
-        ImGui::TextDisabled("this scene has no characters to direct");
-        return;
-    }
-
-    static constexpr const char* kVerbs[] = {"wait", "move",    "face",    "pose",
-                                             "interact", "equip", "unequip", "set"};
-    const auto sections = signals::allMusicalSections();
-    std::vector<const char*> sectionNames;
-    sectionNames.reserve(sections.size());
-    for (const signals::MusicalSection kind : sections) {
-        sectionNames.push_back(signals::musicalSectionName(kind));
-    }
-
-    const auto indexOf = [](const std::vector<const char*>& list, std::string_view value) {
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            if (value == list[i]) {
-                return static_cast<int>(i);
-            }
-        }
-        return 0;
-    };
-
-    int removeAt = -1;
-    for (std::size_t i = 0; i < piece.sectionPerformance.entries.size(); ++i) {
-        ImGui::PushID(static_cast<int>(i));
-        seq::SectionPerformanceEntry& entry = piece.sectionPerformance.entries[i];
-
-        int section = indexOf(sectionNames, signals::musicalSectionName(entry.kind));
-        ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("##section", &section, sectionNames.data(),
-                         static_cast<int>(sectionNames.size()))) {
-            entry.kind = sections[static_cast<std::size_t>(section)];
-            touch();
-        }
-        ImGui::SameLine();
-
-        int subject = indexOf(entityNames, entry.direction.subject);
-        ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("##subject", &subject, entityNames.data(),
-                         static_cast<int>(entityNames.size()))) {
-            entry.direction.subject = entityNames[static_cast<std::size_t>(subject)];
-            touch();
-        }
-        ImGui::SameLine();
-
-        int verb = indexOf({std::begin(kVerbs), std::end(kVerbs)}, entry.direction.verb);
-        ImGui::SetNextItemWidth(90);
-        if (ImGui::Combo("##verb", &verb, kVerbs, IM_ARRAYSIZE(kVerbs))) {
-            entry.direction.verb = kVerbs[verb];
-            // The argument means something different for the new verb, so keeping the old one would
-            // produce a rule that reads sensibly and does nothing -- an activity name in a target
-            // slot, or an entity name where an activity belongs.
-            entry.direction.argument.clear();
-            touch();
-        }
-        ImGui::SameLine();
-
-        // **The argument follows the verb**, which is the difference between a form you can use and
-        // one where you have to already know the answer. `move` and `face` travel toward a
-        // character; `pose` names an activity the rig has; the rest are free or take nothing.
-        const std::string& v = entry.direction.verb;
-        if (v == "move" || v == "face") {
-            int target = indexOf(entityNames, entry.direction.argument);
-            ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("##argument", &target, entityNames.data(),
-                             static_cast<int>(entityNames.size()))) {
-                entry.direction.argument = entityNames[static_cast<std::size_t>(target)];
-                touch();
-            }
-        } else if (v == "pose") {
-            // The activities this particular character has, not a fixed list: the packs differ, and
-            // offering a clip a rig does not carry is how a rule silently does nothing.
-            std::vector<const char*> activities;
-            if (const entity::Entity* e = composition->entityWorld().find(entry.direction.subject)) {
-                for (const auto& [activity, clip] : e->desc().clips) {
-                    static_cast<void>(clip);
-                    activities.push_back(activity.c_str());
-                }
-            }
-            if (activities.empty()) {
-                ImGui::TextDisabled("(no activities)");
-            } else {
-                int activity = indexOf(activities, entry.direction.argument);
-                ImGui::SetNextItemWidth(110);
-                if (ImGui::Combo("##argument", &activity, activities.data(),
-                                 static_cast<int>(activities.size()))) {
-                    entry.direction.argument = activities[static_cast<std::size_t>(activity)];
-                    touch();
-                }
-            }
-        } else if (v == "wait") {
-            ImGui::TextDisabled("(nothing to aim at)");
-        } else {
-            char buffer[96];
-            std::strncpy(buffer, entry.direction.argument.c_str(), sizeof(buffer) - 1);
-            buffer[sizeof(buffer) - 1] = '\0';
-            ImGui::SetNextItemWidth(110);
-            if (ImGui::InputText("##argument", buffer, sizeof(buffer))) {
-                entry.direction.argument = buffer;
-                touch();
-            }
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
-            removeAt = static_cast<int>(i);
-        }
-        ImGui::PopID();
-    }
-    if (removeAt >= 0) {
-        piece.sectionPerformance.entries.erase(piece.sectionPerformance.entries.begin() + removeAt);
-        touch();
-    }
-
-    if (ImGui::Button("+ Add rule")) {
-        seq::SectionPerformanceEntry entry;
-        entry.kind = sections.front();
-        entry.direction.subject = entityNames.front();
-        entry.direction.verb = "pose";
-        piece.sectionPerformance.entries.push_back(std::move(entry));
-        touch();
-    }
-    if (!piece.sectionPerformance.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%zu rule(s) -- tick \"Generate performer actions\" when you import",
-                            piece.sectionPerformance.entries.size());
-    }
-}
-
-// ---- the treatment's dials (ADR-937) -----------------------------------------------------------
-//
-// Under the "shot" picker, for the treatment the section resolves to. The project's own treatments are
-// edited in place: an edit replaces the definition in the project's shot language, so every section
-// using it follows, the project's save writes it, and each gesture is one undo step (the whole
-// sequence, shot language included, is what `beginEdit` photographs). A built-in is code: its dials are
-// shown greyed, and "Edit a copy" makes a custom one for this section. Song Mode re-cuts when a gesture
-// ends -- not on every frame of a drag, as `onSectionsEdited` asks.
-void SequencePanel::drawTreatmentSettings(app::Engine& engine, std::size_t index) {
-    seq::Sequence& piece = engine.sequence();
-    if (index >= piece.sectionTimeline.sections.size()) {
-        return;
-    }
-    const song::ShotIntent shown = piece.shotLanguage.intentFor(piece.sectionTimeline.sections[index]);
-    const bool editable = ui::treatmentEditable(piece.shotLanguage, shown.id);
-    const bool open = ImGui::TreeNode("treatment-settings", "treatment settings: %s", shown.name.c_str());
-    if (ImGui::IsItemHovered()) {
-        tooltip(editable ? "This project's own treatment. Its dials set how Song Mode cuts every section\n"
-                           "that uses it; edits are saved with the project."
-                         : "A built-in treatment: its dials are shown here. 'Edit a copy' makes one of\n"
-                           "the project's own for this section, which you can then change.");
-    }
-    if (!open) {
-        return;
-    }
-    if (editable) {
-        const std::size_t users = ui::treatmentUsers(piece.sectionTimeline, piece.shotLanguage, shown.id);
-        ImGui::TextDisabled("this project's own; an edit reaches the %zu section%s using it", users,
-                            users == 1 ? "" : "s");
-    } else {
-        ImGui::TextDisabled("built in: shown, not edited");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Edit a copy")) {
-            beginEdit(engine);
-            const auto copied = ui::copyTreatmentForSection(piece.shotLanguage, piece.sectionTimeline, index);
-            if (copied) {
-                commitEdit(engine, "Edit a copy of " + shown.name);
-                touch();
-                sectionsEdited();
-            } else {
-                abandonEdit();
-                status_ = copied.error().message;
-            }
-            ImGui::TreePop();
-            return; // the section's treatment changed under this frame's `shown`
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Makes a copy of '%s' that belongs to this project, gives it to this section,\n"
-                    "and opens its dials for editing. Other sections keep the built-in.",
-                    shown.name.c_str());
-        }
-    }
-
-    song::ShotIntent draft = shown;
-    // One gesture, one undo step: the first change photographs the sequence, the edit lands at once
-    // (so the cut notes above follow a drag), and the gesture's end records it and re-cuts.
-    const auto settle = [&](bool changed, bool continuous) {
-        if (changed && editable) {
-            if (!pendingEdit_) {
-                beginEdit(engine);
-            }
-            if (auto ok = ui::editTreatment(piece.shotLanguage, draft); !ok) {
-                status_ = ok.error().message;
-            }
-            touch();
-        }
-        const bool finished = continuous ? ImGui::IsItemDeactivatedAfterEdit() : changed;
-        if (finished && pendingEdit_) {
-            commitEdit(engine, "Treatment " + draft.name);
-            sectionsEdited();
-        }
-    };
-    ImGui::BeginDisabled(!editable);
-    if (treatmentEditing_ != shown.id) {
-        treatmentEditing_ = shown.id;
-        std::snprintf(treatmentName_, sizeof(treatmentName_), "%s", shown.name.c_str());
-        std::snprintf(treatmentDescription_, sizeof(treatmentDescription_), "%s", shown.description.c_str());
-    }
-    ImGui::SetNextItemWidth(200);
-    const bool renamed = ImGui::InputText("treatment name", treatmentName_, sizeof(treatmentName_));
-    if (renamed) {
-        draft.name = treatmentName_;
-    }
-    settle(renamed && !draft.name.empty(), true);
-    ImGui::SetNextItemWidth(200);
-    const bool described =
-        ImGui::InputText("description", treatmentDescription_, sizeof(treatmentDescription_));
-    if (described) {
-        draft.description = treatmentDescription_;
-    }
-    settle(described, true);
-
-    for (const ui::TreatmentDial& dial : ui::treatmentDials()) {
-        ImGui::PushID(dial.key);
-        ImGui::SetNextItemWidth(200);
-        switch (dial.kind) {
-        case ui::TreatmentDialKind::Amount: {
-            settle(ImGui::SliderFloat(dial.label, &(draft.*dial.amount), 0.0f, 1.0f, "%.2f"), true);
-            break;
-        }
-        case ui::TreatmentDialKind::Focus: {
-            const std::span<const song::SubjectFocus> all = song::allSubjectFocuses();
-            bool changed = false;
-            if (ImGui::BeginCombo(dial.label, ui::focusLabel(draft.focus))) {
-                for (const song::SubjectFocus f : all) {
-                    if (ImGui::Selectable(ui::focusLabel(f), f == draft.focus) && f != draft.focus) {
-                        draft.focus = f;
-                        changed = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            settle(changed, false);
-            break;
-        }
-        case ui::TreatmentDialKind::Framing: {
-            // Two pickers, each offering only the sizes that keep tightest <= widest, so the pair can
-            // never be made into one the treatment would refuse.
-            bool changed = false;
-            if (ImGui::BeginCombo("tightest shot", ui::framingLabel(draft.framing.tightest))) {
-                for (const song::Framing f : song::allFramings()) {
-                    if (f <= draft.framing.widest &&
-                        ImGui::Selectable(ui::framingLabel(f), f == draft.framing.tightest) &&
-                        f != draft.framing.tightest) {
-                        draft.framing.tightest = f;
-                        changed = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("%s", dial.tip);
-            }
-            ImGui::SetNextItemWidth(200);
-            if (ImGui::BeginCombo("widest shot", ui::framingLabel(draft.framing.widest))) {
-                for (const song::Framing f : song::allFramings()) {
-                    if (f >= draft.framing.tightest &&
-                        ImGui::Selectable(ui::framingLabel(f), f == draft.framing.widest) &&
-                        f != draft.framing.widest) {
-                        draft.framing.widest = f;
-                        changed = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            settle(changed, false);
-            break;
-        }
-        case ui::TreatmentDialKind::Cameras: {
-            int fewest = draft.cameras.fewest;
-            int most = draft.cameras.most;
-            const bool a = ImGui::SliderInt("fewest cameras", &fewest, 1, 8);
-            if (a) {
-                draft.cameras.fewest = fewest;
-                draft.cameras.most = most > 0 ? std::max(most, fewest) : most;
-            }
-            settle(a, true);
-            if (ImGui::IsItemHovered()) {
-                tooltip("%s", dial.tip);
-            }
-            ImGui::SetNextItemWidth(200);
-            const bool b = ImGui::SliderInt("most cameras", &most, 0, 8, most <= 0 ? "all there are" : "%d");
-            if (b) {
-                draft.cameras.most = most > 0 ? std::max(most, draft.cameras.fewest) : 0;
-            }
-            settle(b, true);
-            break;
-        }
-        case ui::TreatmentDialKind::Arc: {
-            bool changed = false;
-            if (ImGui::BeginCombo(dial.label, ui::arcLabel(draft.arc))) {
-                for (const song::Arc arc : song::allArcs()) {
-                    if (ImGui::Selectable(ui::arcLabel(arc), arc == draft.arc) && arc != draft.arc) {
-                        draft.arc = arc;
-                        changed = true;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            settle(changed, false);
-            break;
-        }
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("%s", dial.tip);
-        }
-        ImGui::PopID();
-    }
-    ImGui::EndDisabled();
-    ImGui::TreePop();
-}
-
-void SequencePanel::drawSceneSlots(app::Engine& engine) {
-    seq::Sequence& piece = engine.sequence();
-    if (!ImGui::CollapsingHeader("Scenes")) {
-        return;
-    }
-    ImGui::TextDisabled("A slot is a node a shot can cut to. Switching is visibility, so every\n"
-                        "slot stays loaded and a cut costs nothing.");
-    scene::Composition* composition = engine.composition();
-    for (std::size_t i = 0; i < piece.scenes.size(); ++i) {
-        ImGui::PushID(static_cast<int>(i));
-        seq::SceneSlot& slot = piece.scenes[i];
-        char id[96];
-        std::strncpy(id, slot.id.c_str(), sizeof(id) - 1);
-        id[sizeof(id) - 1] = '\0';
-        ImGui::SetNextItemWidth(120);
-        if (ImGui::InputText("id", id, sizeof(id))) {
-            slot.id = id;
-            touch();
-        }
-        ImGui::SameLine();
-        char node[96];
-        std::strncpy(node, slot.node.c_str(), sizeof(node) - 1);
-        node[sizeof(node) - 1] = '\0';
-        ImGui::SetNextItemWidth(160);
-        if (ImGui::InputText("node", node, sizeof(node))) {
-            slot.node = node;
-            touch();
-        }
-        ImGui::SameLine();
-        const bool exists = composition != nullptr && composition->findNode(slot.nodeName()) != nullptr;
-        if (exists) {
-            ImGui::TextDisabled("ok");
-        } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "no such node");
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
-            piece.scenes.erase(piece.scenes.begin() + static_cast<std::ptrdiff_t>(i));
-            touch();
-            ImGui::PopID();
-            break;
-        }
-        ImGui::PopID();
-    }
-    if (ImGui::Button("Add Slot")) {
-        piece.scenes.push_back(seq::SceneSlot{.id = fmt::format("scene{}", piece.scenes.size() + 1)});
-        touch();
-    }
-}
-
-// A camera behaviour's controls, and **only the ones the chosen behaviour reads**.
-//
-// The mandate is explicit about this and it is right: a chase does not have an orbit radius, and
-// showing one invites somebody to set it and wonder why nothing moved. So the shared controls are
-// drawn once and the rest is a switch.
-void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) {
-    seq::Sequence& piece = engine.sequence();
-    seq::CameraBehavior& b = shot.camera.behavior;
-
-    // Which behaviour. Separate from the preset buttons, because the preset is a stamp and this is
-    // the shot's own state -- changing it here keeps the offsets you have tuned.
-    {
-        int kind = static_cast<int>(b.kind);
-        const char* kinds[] = {"chase", "orbit", "pov"};
-        if (ImGui::Combo("behavior", &kind, kinds, IM_ARRAYSIZE(kinds))) {
-            b.kind = static_cast<seq::CameraBehaviorKind>(kind);
-            touch();
-        }
-    }
-
-    // The performer. The list is the piece's cast for the same reason `look at`'s is: a behaviour is
-    // resolved at bake against `Actor::positionAt`, so it can only follow something whose position
-    // is a function of time.
-    {
-        std::vector<const char*> names{"(none)"};
-        int current = 0;
-        for (std::size_t i = 0; i < piece.actors.size(); ++i) {
-            names.push_back(piece.actors[i].id.c_str());
-            if (piece.actors[i].id == b.actor) {
-                current = static_cast<int>(i) + 1;
-            }
-        }
-        if (ImGui::Combo("performer", &current, names.data(), static_cast<int>(names.size()))) {
-            b.actor = current == 0 ? std::string{}
-                                   : piece.actors[static_cast<std::size_t>(current - 1)].id;
-            touch();
-        }
-        if (b.actor.empty()) {
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.45f, 1.0f),
-                               "a %s camera needs a performer to be about",
-                               seq::cameraBehaviorName(b.kind));
-        }
-    }
-
-    switch (b.kind) {
-    case seq::CameraBehaviorKind::Chase:
-        // Spelled as the three words an operator would use, not as x/y/z: "four behind, two above"
-        // is the instruction, and the axis convention is an implementation detail of it.
-        if (ImGui::DragFloat("behind", &shot.camera.behavior.offset.z, 0.1f, -200.0f, 200.0f,
-                             "%.2f m")) {
-            touch();
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Negative is behind the performer, positive is in front of them.");
-        }
-        if (ImGui::DragFloat("above", &b.offset.y, 0.1f, -200.0f, 200.0f, "%.2f m")) {
-            touch();
-        }
-        if (ImGui::DragFloat("lateral", &b.offset.x, 0.1f, -200.0f, 200.0f, "%.2f m")) {
-            touch();
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Positive is the performer's right.");
-        }
-        if (ImGui::Checkbox("offset turns with the performer", &b.actorSpace)) {
-            touch();
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("On: \"behind\" stays behind through a turn.\n"
-                              "Off: the offset is world axes, so the camera holds a compass bearing\n"
-                              "while the performer turns under it.");
-        }
-        {
-            auto lag = static_cast<float>(b.lagSeconds);
-            if (ImGui::DragFloat("lag", &lag, 0.01f, 0.0f, 5.0f, "%.2f s")) {
-                b.lagSeconds = static_cast<double>(std::max(0.0f, lag));
-                touch();
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Stand where the performer WAS, this long ago.\n"
-                        "A time lag, not a spring, so scrubbing to a frame and playing to it give the same camera. It "
-                        "trails and catches up; it does not overshoot.");
-            }
-        }
-        break;
-    case seq::CameraBehaviorKind::Orbit:
-        if (ImGui::DragFloat("radius", &b.radius, 0.1f, 0.1f, 1000.0f, "%.2f m")) {
-            touch();
-        }
-        if (ImGui::DragFloat("height", &b.height, 0.1f, -200.0f, 200.0f, "%.2f m")) {
-            touch();
-        }
-        if (ImGui::DragFloat("from angle", &b.startDegrees, 1.0f, -1440.0f, 1440.0f, "%.0f deg")) {
-            touch();
-        }
-        if (ImGui::DragFloat("to angle", &b.endDegrees, 1.0f, -1440.0f, 1440.0f, "%.0f deg")) {
-            touch();
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("The arc travelled over the shot. A full circle is 360 degrees\n"
-                              "further than the start; the direction is the sign.\n"
-                              "Evaluated from shot time, so the same frame is the same pose.");
-        }
-        if (ImGui::Checkbox("ease the arc", &b.easeInOut)) {
-            touch();
-        }
-        break;
-    case seq::CameraBehaviorKind::Pov:
-        if (ImGui::DragFloat("eye height", &b.eyeOffset.y, 0.05f, -10.0f, 20.0f, "%.2f m")) {
-            touch();
-        }
-        if (ImGui::DragFloat("forward", &b.eyeOffset.z, 0.05f, -10.0f, 10.0f, "%.2f m")) {
-            touch();
-        }
-        if (ImGui::DragFloat("lateral ", &b.eyeOffset.x, 0.05f, -10.0f, 10.0f, "%.2f m")) {
-            touch();
-        }
-        break;
-    }
-
-    // ---- aim: shared, because where a camera looks is a separate decision from where it is -------
-    {
-        int aim = static_cast<int>(b.aim);
-        const char* aims[] = {"the performer", "where they are going", "a fixed point"};
-        if (ImGui::Combo("aim at", &aim, aims, IM_ARRAYSIZE(aims))) {
-            b.aim = static_cast<seq::CameraAim>(aim);
-            touch();
-        }
-        if (b.aim == seq::CameraAim::Custom) {
-            if (ImGui::DragFloat3("point", &b.aimPoint.x, 0.1f)) {
-                touch();
-            }
-        } else if (ImGui::DragFloat3("aim offset", &b.aimOffset.x, 0.05f)) {
-            touch();
-        }
-        auto ahead = static_cast<float>(b.lookAheadSeconds);
-        if (ImGui::DragFloat("look ahead", &ahead, 0.01f, 0.0f, 5.0f, "%.2f s")) {
-            b.lookAheadSeconds = static_cast<double>(std::max(0.0f, ahead));
-            touch();
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Aim at where the performer will be, this far ahead.\n"
-                              "Leads them into a turn instead of following them round it.");
-        }
-    }
-
-    if (ImGui::DragFloat("clearance", &b.clearance, 0.05f, 0.0f, 50.0f, "%.2f m")) {
-        touch();
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Keep the camera at least this far above the ground.\n"
-                "0 leaves it alone. Applied when the sequence is baked, so a chase that would cross a hill is lifted "
-                "over it. Ground only, not trunks or rocks.");
-    }
-    if (ImGui::DragInt("samples", &shot.camera.samples, 1.0f, 2, 256)) {
-        touch();
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("How many camera keys this shot bakes. A behaviour follows something that\n"
-                          "moves, so it wants more than a move does.");
-    }
-}
-
-void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
-    seq::Sequence& piece = engine.sequence();
-    ImGui::SeparatorText("Transitions");
-    const char* transitions[] = {"cut", "fade in", "fade out"};
-    int in = static_cast<int>(shot.in.kind);
-    ImGui::SetNextItemWidth(100);
-    if (ImGui::Combo("in", &in, transitions, IM_ARRAYSIZE(transitions))) {
-        shot.in.kind = static_cast<seq::TransitionKind>(in);
-        touch();
-    }
-    if (shot.in.kind != seq::TransitionKind::Cut) {
-        ImGui::SameLine();
-        auto seconds = static_cast<float>(shot.in.seconds);
-        ImGui::SetNextItemWidth(90);
-        if (ImGui::DragFloat("##inlen", &seconds, 0.02f, 0.0f, 10.0f, "%.2f s")) {
-            shot.in.seconds = static_cast<double>(seconds);
-            touch();
-        }
-    }
-    int out = static_cast<int>(shot.out.kind);
-    ImGui::SetNextItemWidth(100);
-    if (ImGui::Combo("out", &out, transitions, IM_ARRAYSIZE(transitions))) {
-        shot.out.kind = static_cast<seq::TransitionKind>(out);
-        touch();
-    }
-    if (shot.out.kind != seq::TransitionKind::Cut) {
-        ImGui::SameLine();
-        auto seconds = static_cast<float>(shot.out.seconds);
-        ImGui::SetNextItemWidth(90);
-        if (ImGui::DragFloat("##outlen", &seconds, 0.02f, 0.0f, 10.0f, "%.2f s")) {
-            shot.out.seconds = static_cast<double>(seconds);
-            touch();
-        }
-    }
-
-    ImGui::SeparatorText("Shot");
-    char name[96];
-    std::strncpy(name, shot.name.c_str(), sizeof(name) - 1);
-    name[sizeof(name) - 1] = '\0';
-    if (ImGui::InputText("name", name, sizeof(name))) {
-        shot.name = name;
-        touch();
-    }
-
-    auto start = static_cast<float>(shot.startSeconds);
-    auto length = static_cast<float>(shot.durationSeconds);
-    if (ImGui::DragFloat("start", &start, 0.05f, 0.0f, 100000.0f, "%.2f s")) {
-        shot.startSeconds = snap(engine, static_cast<double>(start));
-        touch();
-    }
-    if (ImGui::DragFloat("duration", &length, 0.05f, 0.25f, 100000.0f, "%.2f s")) {
-        shot.durationSeconds = std::max(0.25, static_cast<double>(length));
-        touch();
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("-> %s", clock(shot.endSeconds()).c_str());
-
-    // Scene slot.
-    {
-        std::vector<const char*> names{"(inherit)"};
-        int current = 0;
-        for (std::size_t i = 0; i < piece.scenes.size(); ++i) {
-            names.push_back(piece.scenes[i].id.c_str());
-            if (piece.scenes[i].id == shot.scene) {
-                current = static_cast<int>(i) + 1;
-            }
-        }
-        if (ImGui::Combo("scene", &current, names.data(), static_cast<int>(names.size()))) {
-            shot.scene = current == 0 ? std::string{} : piece.scenes[static_cast<std::size_t>(current - 1)].id;
-            touch();
-        }
-    }
-
-    // Camera.
-    ImGui::SeparatorText("Camera");
-    int kind = static_cast<int>(shot.camera.kind);
-    const char* kinds[] = {"inherit", "move", "keys", "behavior"};
-    if (ImGui::Combo("kind", &kind, kinds, IM_ARRAYSIZE(kinds))) {
-        shot.camera.kind = static_cast<seq::CameraKind>(kind);
-        touch();
-    }
-    if (shot.camera.kind == seq::CameraKind::Move) {
-        ImGui::TextDisabled("preset");
-        for (const seq::CameraPreset preset : seq::allCameraPresets()) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton(seq::cameraPresetName(preset))) {
-                app::FocalTarget subject;
-                subject.radius = std::max(shot.camera.move.subject.radius, 1.0f);
-                subject.position = shot.camera.move.subject.position;
-                subject.name = shot.camera.move.subject.name;
-                if (const seq::Actor* actor = piece.actorNamed(shot.camera.lookAtActor)) {
-                    subject.position = actor->positionAt(shot.startSeconds);
-                    subject.name = actor->id;
-                }
-                const std::string keepLookAt = shot.camera.lookAtActor;
-                shot.camera = seq::cameraFromPreset(preset, subject);
-                shot.camera.lookAtActor = keepLookAt;
-                // A behaviour needs a performer, and the shot usually already names one. Carrying
-                // it over is the difference between a preset that works on the click and one that
-                // lands refusing to validate until you notice a second empty field.
-                if (shot.camera.kind == seq::CameraKind::Behavior &&
-                    shot.camera.behavior.actor.empty()) {
-                    shot.camera.behavior.actor =
-                        !keepLookAt.empty() ? keepLookAt
-                                            : (piece.actors.empty() ? std::string{}
-                                                                    : piece.actors.front().id);
-                }
-                touch();
-            }
-        }
-        ImGui::Spacing();
-        if (ImGui::DragFloat3("subject", &shot.camera.move.subject.position.x, 0.1f)) {
-            touch();
-        }
-        if (ImGui::DragFloat("radius", &shot.camera.move.subject.radius, 0.1f, 0.1f, 10000.0f)) {
-            touch();
-        }
-        if (ImGui::DragFloat("focal mm", &shot.camera.move.composition.focalLength, 0.5f, 8.0f, 400.0f)) {
-            touch();
-        }
-        if (ImGui::DragFloat("from", &shot.camera.move.startDistance, 0.1f, 0.1f, 100000.0f)) {
-            touch();
-        }
-        if (ImGui::DragFloat("to", &shot.camera.move.endDistance, 0.1f, 0.1f, 100000.0f)) {
-            touch();
-        }
-        // How far the camera swings around the subject across the shot, in degrees.
-        //
-        // The azimuth *pair* is what the shot actually stores and what `cameraAt` reads; a start and
-        // an end angle in radians are not two numbers anybody wants to type. So the control is the
-        // difference, in degrees, and the start angle stays wherever the preset put it -- which
-        // keeps "where the camera stands" and "how far it travels" as separate decisions.
-        //
-        // Zero means a held viewpoint. Follow ships at zero for that reason; Wide, Close, Tracking
-        // and Reveal ship with their own drift because the movement is the shot.
-        {
-            float drift = glm::degrees(shot.camera.move.endAzimuth - shot.camera.move.startAzimuth);
-            if (ImGui::DragFloat("drift", &drift, 0.25f, -360.0f, 360.0f, "%.1f deg")) {
-                shot.camera.move.endAzimuth =
-                    shot.camera.move.startAzimuth + glm::radians(drift);
-                touch();
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip(
-                    "How far the camera swings around the subject over the shot.\n"
-                    "0 holds the viewpoint still; the aim can still follow a performer.\n"
-                    "The eye moves at a constant distance and height.");
-            }
-        }
-        if (ImGui::DragInt("samples", &shot.camera.samples, 1.0f, 2, 256)) {
-            touch();
-        }
-    } else if (shot.camera.kind == seq::CameraKind::Behavior) {
-        drawBehaviorInspector(engine, shot);
-    } else if (shot.camera.kind == seq::CameraKind::Keys) {
-        for (std::size_t i = 0; i < shot.camera.keys.size(); ++i) {
-            ImGui::PushID(static_cast<int>(i));
-            seq::CameraKey& key = shot.camera.keys[i];
-            auto t = static_cast<float>(key.timeSeconds);
-            ImGui::SetNextItemWidth(70);
-            if (ImGui::DragFloat("t", &t, 0.02f, 0.0f, static_cast<float>(shot.durationSeconds))) {
-                key.timeSeconds = static_cast<double>(t);
-                touch();
-            }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(180);
-            if (ImGui::DragFloat3("pos", &key.position.x, 0.1f)) {
-                touch();
-            }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(180);
-            if (ImGui::DragFloat3("aim", &key.target.x, 0.1f)) {
-                touch();
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("x")) {
-                shot.camera.keys.erase(shot.camera.keys.begin() + static_cast<std::ptrdiff_t>(i));
-                touch();
-                ImGui::PopID();
-                break;
-            }
-            ImGui::PopID();
-        }
-        if (ImGui::Button("Key from viewport")) {
-            // The one gesture that makes hand-authored camera work bearable: fly there, press this.
-            seq::CameraKey key;
-            key.timeSeconds = std::clamp(engine.timelineClock().seconds - shot.startSeconds, 0.0,
-                                         shot.durationSeconds);
-            key.position = engine.scene().camera.position;
-            key.target = engine.scene().camera.target;
-            shot.camera.keys.push_back(key);
-            std::stable_sort(shot.camera.keys.begin(), shot.camera.keys.end(),
-                             [](const seq::CameraKey& a, const seq::CameraKey& b) {
-                                 return a.timeSeconds < b.timeSeconds;
-                             });
-            touch();
-        }
-    }
-
-    if (shot.camera.kind != seq::CameraKind::Inherit) {
-        std::vector<const char*> actors{"(none)"};
-        int current = 0;
-        for (std::size_t i = 0; i < piece.actors.size(); ++i) {
-            actors.push_back(piece.actors[i].id.c_str());
-            if (piece.actors[i].id == shot.camera.lookAtActor) {
-                current = static_cast<int>(i) + 1;
-            }
-        }
-        if (ImGui::Combo("look at", &current, actors.data(), static_cast<int>(actors.size()))) {
-            shot.camera.lookAtActor =
-                current == 0 ? std::string{} : piece.actors[static_cast<std::size_t>(current - 1)].id;
-            touch();
-        }
-        if (!shot.camera.lookAtActor.empty()) {
-            if (ImGui::DragFloat("eye height", &shot.camera.lookAtHeight, 0.05f, 0.0f, 100.0f)) {
-                touch();
-            }
-            if (ImGui::SliderFloat("weight", &shot.camera.lookAtWeight, 0.0f, 1.0f)) {
-                touch();
-            }
-        }
-    }
-
-    if (ImGui::Button("Delete shot")) {
-        piece.shots.erase(piece.shots.begin() + selected_);
-        selection_ = Selection::None;
-        selected_ = -1;
-        touch();
-    }
-}
-
-void SequencePanel::drawActorInspector(app::Engine& engine, seq::Actor& actor) {
-    seq::Sequence& piece = engine.sequence();
-    ImGui::SeparatorText("Actor");
-    char node[96];
-    std::strncpy(node, actor.node.c_str(), sizeof(node) - 1);
-    node[sizeof(node) - 1] = '\0';
-    if (ImGui::InputText("node", node, sizeof(node))) {
-        actor.node = node;
-        touch();
-    }
-    scene::Composition* composition = engine.composition();
-    const scene::CompositionNode* driven =
-        composition != nullptr ? composition->findNode(actor.nodeName()) : nullptr;
-    if (driven == nullptr) {
-        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "no node called '%s' in this scene",
-                           actor.nodeName().c_str());
-    }
-
-    ImGui::TextDisabled("Position keys");
-    for (std::size_t i = 0; i < actor.keys.size(); ++i) {
-        ImGui::PushID(static_cast<int>(i));
-        seq::ActorKey& key = actor.keys[i];
-        auto t = static_cast<float>(key.timeSeconds);
-        ImGui::SetNextItemWidth(70);
-        if (ImGui::DragFloat("t", &t, 0.05f, 0.0f, 100000.0f)) {
-            key.timeSeconds = static_cast<double>(t);
-            touch();
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(200);
-        if (ImGui::DragFloat3("at", &key.position.x, 0.1f)) {
-            touch();
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
-            actor.keys.erase(actor.keys.begin() + static_cast<std::ptrdiff_t>(i));
-            touch();
-            ImGui::PopID();
-            break;
-        }
-        ImGui::PopID();
-    }
-    if (ImGui::Button("Key here")) {
-        seq::ActorKey key;
-        key.timeSeconds = engine.timelineClock().seconds;
-        key.position = driven != nullptr ? driven->transform.position : glm::vec3(0.0f);
-        actor.keys.push_back(key);
-        std::stable_sort(actor.keys.begin(), actor.keys.end(),
-                         [](const seq::ActorKey& a, const seq::ActorKey& b) {
-                             return a.timeSeconds < b.timeSeconds;
-                         });
-        touch();
-    }
-
-    ImGui::TextDisabled("Animation cues");
-    // The clip names the node's rig actually has, so a typo is impossible rather than merely
-    // warned about.
-    std::vector<std::string> states;
-    if (driven != nullptr) {
-        for (const scene::RigId id : driven->rigs) {
-            if (id < engine.scene().rigs.size()) {
-                for (const scene::AnimationState& state : engine.scene().rigs[id].player.states()) {
-                    if (std::find(states.begin(), states.end(), state.name) == states.end()) {
-                        states.push_back(state.name);
-                    }
-                }
-            }
-        }
-    }
-    for (std::size_t i = 0; i < actor.clips.size(); ++i) {
-        ImGui::PushID(static_cast<int>(i + 1000));
-        seq::ClipCue& cue = actor.clips[i];
-        auto t = static_cast<float>(cue.timeSeconds);
-        ImGui::SetNextItemWidth(70);
-        if (ImGui::DragFloat("t", &t, 0.05f, 0.0f, 100000.0f)) {
-            cue.timeSeconds = snap(engine, static_cast<double>(t));
-            touch();
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(120);
-        if (states.empty()) {
-            char clipName[64];
-            std::strncpy(clipName, cue.clip.c_str(), sizeof(clipName) - 1);
-            clipName[sizeof(clipName) - 1] = '\0';
-            if (ImGui::InputText("clip", clipName, sizeof(clipName))) {
-                cue.clip = clipName;
-                touch();
-            }
-        } else {
-            std::vector<const char*> names;
-            int current = 0;
-            for (std::size_t s = 0; s < states.size(); ++s) {
-                names.push_back(states[s].c_str());
-                if (states[s] == cue.clip) {
-                    current = static_cast<int>(s);
-                }
-            }
-            if (ImGui::Combo("clip", &current, names.data(), static_cast<int>(names.size()))) {
-                cue.clip = states[static_cast<std::size_t>(current)];
-                touch();
-            }
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(90);
-        if (ImGui::DragFloat("rate", &cue.speed, 0.01f, 0.05f, 4.0f)) {
-            touch();
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(90);
-        const char* const adjusts[] = {"Fit", "Height", "Final"};
-        auto adjust = static_cast<int>(cue.adjust);
-        if (ImGui::Combo("adjust", &adjust, adjusts, 3)) {
-            cue.adjust = static_cast<seq::PoseAdjust>(adjust);
-            touch();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Fit: the scene fits the clip to the ground and adds its own movement.\n"
-                              "Height: only the feet follow the height of the ground.\n"
-                              "Final: the clip plays exactly as it was made.");
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
-            actor.clips.erase(actor.clips.begin() + static_cast<std::ptrdiff_t>(i));
-            touch();
-            ImGui::PopID();
-            break;
-        }
-        ImGui::PopID();
-    }
-    if (ImGui::Button("Delete actor")) {
-        piece.actors.erase(piece.actors.begin() + selected_);
-        selection_ = Selection::None;
-        selected_ = -1;
-        touch();
-        return;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cue here")) {
-        seq::ClipCue cue;
-        cue.timeSeconds = snap(engine, engine.timelineClock().seconds);
-        cue.clip = states.empty() ? std::string("Idle") : states.front();
-        actor.clips.push_back(cue);
-        std::stable_sort(actor.clips.begin(), actor.clips.end(),
-                         [](const seq::ClipCue& a, const seq::ClipCue& b) {
-                             return a.timeSeconds < b.timeSeconds;
-                         });
-        touch();
-    }
-}
-
-void SequencePanel::drawOverlayInspector(app::Engine& engine, seq::OverlayCue& cue) {
-    seq::Sequence& piece = engine.sequence();
-    ImGui::SeparatorText(cue.kind == seq::OverlayKind::Shape ? "Graphic" : "Lyric");
-    std::strncpy(textBuffer_, cue.content.c_str(), sizeof(textBuffer_) - 1);
-    textBuffer_[sizeof(textBuffer_) - 1] = '\0';
-    if (ImGui::InputTextMultiline("##text", textBuffer_, sizeof(textBuffer_),
-                                  ImVec2(-1, ImGui::GetTextLineHeight() * 3.0f))) {
-        cue.content = textBuffer_;
-        touch();
-    }
-    auto start = static_cast<float>(cue.startSeconds);
-    auto end = static_cast<float>(cue.endSeconds);
-    if (ImGui::DragFloat("start", &start, 0.02f, 0.0f, 100000.0f, "%.2f s")) {
-        cue.startSeconds = snap(engine, static_cast<double>(start));
-        touch();
-    }
-    if (ImGui::DragFloat("end", &end, 0.02f, 0.0f, 100000.0f, "%.2f s")) {
-        cue.endSeconds = std::max(cue.startSeconds + 0.1, snap(engine, static_cast<double>(end)));
-        touch();
-    }
-    if (cue.kind == seq::OverlayKind::Text) {
-        std::vector<const char*> styles;
-        int current = 0;
-        const auto names = seq::overlayStyleNames();
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            styles.push_back(names[i].data());
-            if (names[i] == cue.style) {
-                current = static_cast<int>(i);
-            }
-        }
-        if (ImGui::Combo("style", &current, styles.data(), static_cast<int>(styles.size()))) {
-            cue.style = names[static_cast<std::size_t>(current)];
-            touch();
-        }
-    }
-    if (ImGui::DragFloat2("anchor", &cue.anchor.x, 0.005f, -1.0f, 2.0f)) {
-        touch();
-    }
-    if (ImGui::DragFloat("size", &cue.size, 0.01f, 0.05f, 10.0f)) {
-        touch();
-    }
-    if (ImGui::ColorEdit4("colour", &cue.color.r)) {
-        touch();
-    }
-    int preset = static_cast<int>(cue.preset);
-    const char* presets[] = {"none", "fade in", "fade out", "fade in/out", "scale pop", "slide up",
-                             "slide down"};
-    if (ImGui::Combo("preset", &preset, presets, IM_ARRAYSIZE(presets))) {
-        cue.preset = static_cast<seq::OverlayPreset>(preset);
-        touch();
-    }
-    if (ImGui::DragInt("order", &cue.order, 0.2f, -100, 100)) {
-        touch();
-    }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Lower draws first, under everything above it.");
-    }
-    if (ImGui::Button("Delete")) {
-        piece.overlays.erase(piece.overlays.begin() + selected_);
-        selection_ = Selection::None;
-        selected_ = -1;
-        touch();
-    }
-}
-
 // ---- plumbing ----------------------------------------------------------------------------------
 
 void SequencePanel::installIfDirty(app::Engine& engine) {
@@ -4954,48 +3532,27 @@ const std::vector<double>& SequencePanel::beats(const app::Engine& engine) {
 
 void SequencePanel::drawAudioClips(app::Engine& engine) {
     const std::vector<audio::AudioClip>& clips = engine.audioClips();
-    ImGui::TextDisabled("%zu clip(s)", clips.size());
+    kit::strong("Sound files");
     if (const audio::MixReport& mix = engine.audioMix(); mix.clipsMixed > 1) {
         ImGui::SameLine();
-        ImGui::TextDisabled("mixed to %.1f s at %u Hz in %.0f ms", mix.durationSeconds, mix.sampleRate,
-                            mix.millis);
+        kit::muted(fmt::format("{}, mixed to {:.1f} s at {} Hz in {:.0f} ms", clips.size(), mix.durationSeconds, mix.sampleRate, mix.millis));
     }
-
-    // Embedded Tempo diagnostics (ADR-394). The transport bar shows the tempo and a one-word
-    // origin; the format and field belong here, with the rest of what the imported audio turned
-    // out to be, rather than on a bar an artist reads at a glance.
+    // ADR-394: what the file itself says of its tempo.
     if (const audio::AudioTempo& embedded = engine.embeddedTempo(); embedded.available) {
-        ImGui::TextDisabled("BPM %.2f / Source: %s / Format: %s / Field: %s", embedded.bpm,
-                            std::string(audio::tempoProvenanceName(embedded.source)).c_str(),
-                            embedded.metadataFormat.c_str(), embedded.metadataKey.c_str());
+        kit::textRow("Tempo", fmt::format("{:.2f} bpm, from {} in the {} file", embedded.bpm, embedded.metadataKey, embedded.metadataFormat));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "Read from the file's own metadata at import, not estimated from the audio or guessed from the "
-                "filename.\n\nIt gives seconds per beat (%.4f s). Beat phase, downbeat, bars, time signature, swing "
-                "and tempo changes come from analysis.\n\n%s",
-                embedded.secondsPerBeat(),
-                embedded.integerSemantics
-                    ? "This format stores BPM as an integer; a fractional value written into it is kept as written."
-                    : "This format stores BPM as free text, so a fractional value is native to it.");
+            ui::tooltip("Written in the file (%.4f s a beat). Where the beats and bars are comes from analysis.", embedded.secondsPerBeat());
         }
-    } else if (!engine.audioClips().empty()) {
-        // Said, rather than left blank: "no tempo in the file" and "we did not look" are different
-        // facts, and only one of them is true.
-        ImGui::TextDisabled("No embedded tempo in the imported audio.");
+    } else if (!clips.empty()) {
+        kit::textRow("Tempo", "Not written in the file", kit::Tone::Muted);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The container carries no BPM field. WAV, AIFF, FLAC and MP3 are read for one; MP4/M4A "
-                              "and Ogg/Opus cannot be decoded.");
+            ui::tooltip("WAV, AIFF, FLAC and MP3 files can say it; MP4, M4A, Ogg and Opus files can't be read.");
         }
     }
-    ImGui::Separator();
-
-    ImGui::SetNextItemWidth(-90.0f);
-    ImGui::InputTextWithHint("##clippath", "path to an audio file", audioPath_, sizeof(audioPath_));
+    (void)kit::fieldRow("Add a file", -(kit::buttonSize("Add").x + kit::metrics().itemSpacingX));
+    ImGui::InputTextWithHint("##clippath", "Its path", audioPath_, sizeof(audioPath_));
     ImGui::SameLine();
-    ImGui::BeginDisabled(audioPath_[0] == '\0');
-    if (ImGui::Button("Add", ImVec2(-1.0f, 0.0f))) {
-        // At the playhead, which is where a person looking at the strip means. Appending at the end
-        // would be right for a first clip and wrong for every one after it.
+    if (kit::button("Add", {.tooltip = "Put it at the playhead"}, audioPath_[0] != '\0' ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "Give its path", {}})) {
         std::vector<audio::AudioClip> next = clips;
         next.push_back(audio::AudioClip{.file = audioPath_, .startSeconds = engine.positionSeconds()});
         if (auto r = engine.setAudioClips(std::move(next)); !r) {
@@ -5005,67 +3562,53 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
             audioPath_[0] = '\0';
         }
     }
-    ImGui::EndDisabled();
 
-    if (clips.empty()) {
-        ImGui::TextWrapped("A project can be made of several files: a song and a spoken outro, two "
-                           "cues with a gap. They are mixed into one piece; drag them on the strip to "
-                           "move or trim them. Stems to analyse without playing go under Stems, below.");
-        return;
-    }
-
-    // Edited through a copy and applied once, so one field change is one re-mix rather than one per
-    // keystroke of a drag.
+    // Edited through a copy and applied once, so one field change is one mix and not one for each step of a drag.
     std::vector<audio::AudioClip> next = clips;
     bool changed = false;
     for (std::size_t i = 0; i < next.size(); ++i) {
         audio::AudioClip& clip = next[i];
         ImGui::PushID(static_cast<int>(i));
+        const bool missing = engine.clipSource(clip.file) == nullptr;
+        const std::string name = clip.name.empty() ? clip.file.filename().string() : clip.name;
         const bool chosen = audioSelected_ == static_cast<int>(i);
-        const std::string label = (clip.name.empty() ? clip.file.filename().string() : clip.name) +
-                                  (engine.clipSource(clip.file) == nullptr ? "  (missing)" : "");
-        if (ImGui::Selectable(label.c_str(), chosen)) {
+        const std::array<kit::RowMark, 1> marks{{{"##remove", kit::icon::kTrash, "Remove this file from the piece"}}};
+        const int pressed = kit::listRow("##clip", {.name = name, .detail = missing ? "Missing" : !clip.enabled ? "Off" : "", .chosen = chosen, .first = i == 0,
+                                                    .detailTone = missing ? kit::Tone::Warning : kit::Tone::Muted}, marks);
+        if (pressed == kit::kRowPressed) {
             audioSelected_ = static_cast<int>(i);
+        } else if (pressed == 0) {
+            next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
+            audioSelected_ = -1;
+            changed = true;
+            ImGui::PopID();
+            break;
         }
         if (chosen) {
-            ImGui::Indent();
-            changed |= ImGui::Checkbox("Play", &clip.enabled);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(70.0f);
-            auto gain = clip.gain;
-            if (ImGui::DragFloat("gain", &gain, 0.01f, 0.0f, 4.0f, "%.2f")) {
-                clip.gain = gain;
-                changed = true;
-            }
-            auto seconds = [&](const char* name, double& value, double low, const char* tip) {
+            const auto seconds = [&](const char* label, double& value, const char* tip, bool under) {
+                if (!under) {
+                    ImGui::SameLine(0.0f, kit::metrics().itemSpacingX);
+                }
                 auto v = static_cast<float>(value);
-                ImGui::SetNextItemWidth(80.0f);
-                if (ImGui::DragFloat(name, &v, 0.02f, static_cast<float>(low), 1e5f, "%.2f s")) {
-                    value = std::max(low, static_cast<double>(v));
+                if (kit::number((std::string("##") + label).c_str(), &v, 0.0f, 1e5f, "%.2f s", 84.0f, 0.02f)) {
+                    value = std::max(0.0, static_cast<double>(v));
                     changed = true;
                 }
                 if (ImGui::IsItemHovered()) {
                     tooltip("%s", tip);
                 }
             };
-            seconds("start", clip.startSeconds, 0.0, "Where it sits on the timeline.");
-            ImGui::SameLine();
-            seconds("in", clip.inSeconds, 0.0, "How far into the file it starts.");
-            ImGui::SameLine();
-            seconds("length", clip.durationSeconds, 0.0, "0 plays to the end of the file.");
-            seconds("fade in", clip.fadeInSeconds, 0.0,
-                    "A cut between two takes clicks without one.");
-            ImGui::SameLine();
-            seconds("fade out", clip.fadeOutSeconds, 0.0, "Likewise at the other edge.");
-            if (ImGui::SmallButton("Remove")) {
-                next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
-                audioSelected_ = -1;
-                changed = true;
-                ImGui::Unindent();
-                ImGui::PopID();
-                break;
-            }
-            ImGui::Unindent();
+            changed |= kit::checkRow("Play", &clip.enabled);
+            (void)kit::fieldRow("Volume");
+            changed |= kit::number("##gain", &clip.gain, 0.0f, 4.0f, "%.2f", 84.0f, 0.01f);
+            (void)kit::fieldRow("Starts at");
+            seconds("start", clip.startSeconds, "Where it is on the timeline", true);
+            (void)kit::fieldRow("From, length");
+            seconds("in", clip.inSeconds, "How far into the file it starts", true);
+            seconds("length", clip.durationSeconds, "How much of it plays. 0 plays to the end of the file", false);
+            (void)kit::fieldRow("Fade in, out");
+            seconds("fade in", clip.fadeInSeconds, "A cut between two takes clicks without one", true);
+            seconds("fade out", clip.fadeOutSeconds, "The same at the other end", false);
         }
         ImGui::PopID();
     }
@@ -5077,39 +3620,33 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
 }
 
 void SequencePanel::drawStems(app::Engine& engine) {
-    ImGui::Spacing();
-    ImGui::SeparatorText("Stems (analysis only)");
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    kit::strong("Stems");
     if (ImGui::IsItemHovered()) {
-        tooltip("Files analysed beside the mix, such as a drum stem or a bass stem, and published as stem.<key>.* for "
-                "routes: level, rms, peak, onset, the five bands, brightness, width and the onset's register. Stems "
-                "are never played or mixed; the clips above are what you hear. Line them up with the offset.");
+        tooltip("Files that are read and never played, such as the drums or the bass alone. Routes follow them as stem.<key>.level, .onset and so on.");
     }
     const auto& stems = engine.stems();
-    ImGui::SetNextItemWidth(-200.0f);
-    ImGui::InputTextWithHint("##stempath", "path to a stem file", stemPath_, sizeof(stemPath_));
+    (void)kit::fieldRow("Add a stem", -(kit::buttonSize("Add stem").x + 110.0f + 2.0f * kit::metrics().itemSpacingX));
+    ImGui::InputTextWithHint("##stempath", "Its path", stemPath_, sizeof(stemPath_));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110.0f);
-    ImGui::InputTextWithHint("##stemlabel", "label (Drums)", stemLabel_, sizeof(stemLabel_));
+    ImGui::InputTextWithHint("##stemlabel", "Name", stemLabel_, sizeof(stemLabel_));
     ImGui::SameLine();
-    ImGui::BeginDisabled(stemPath_[0] == '\0');
-    if (ImGui::Button("Add stem", ImVec2(-1.0f, 0.0f))) {
+    if (kit::button("Add stem", {}, stemPath_[0] != '\0' ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "Give its path", {}})) {
         std::vector<audio::StemSource> next;
         for (const auto& s : stems) {
             next.push_back(s.source);
         }
         const std::filesystem::path file = stemPath_;
-        next.push_back({.key = "", .label = stemLabel_[0] != '\0' ? std::string(stemLabel_) : file.stem().string(),
-                        .file = file});
+        next.push_back({.key = "", .label = stemLabel_[0] != '\0' ? std::string(stemLabel_) : file.stem().string(), .file = file});
         engine.setStems(std::move(next));
         stemSelected_ = static_cast<int>(engine.stems().size()) - 1;
         stemPath_[0] = stemLabel_[0] = '\0';
     }
-    ImGui::EndDisabled();
     if (stems.empty()) {
-        ImGui::TextDisabled("No stems. Routes on stem.* read 0 until there are.");
         return;
     }
-    // Edited through a copy and applied once: a label or offset edit re-analyses nothing.
+    // Edited through a copy and applied once: a name or an offset reads nothing again.
     std::vector<audio::StemSource> next;
     for (const auto& s : stems) {
         next.push_back(s.source);
@@ -5126,100 +3663,69 @@ void SequencePanel::drawStems(app::Engine& engine) {
                 problem |= d.severity == audio::StemSeverity::Error;
             }
         }
-        const std::string row = stem.source.label + "   stem." + stem.source.key + ".*" +
-                                (problem ? "   (not analysed)" : warned ? "   (see warnings)" : "");
         const bool chosen = stemSelected_ == static_cast<int>(i);
-        if (problem || warned) {
-            ImGui::PushStyleColor(ImGuiCol_Text, problem ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f) : ImVec4(1.0f, 0.75f, 0.35f, 1.0f));
-        }
-        if (ImGui::Selectable(row.c_str(), chosen)) {
+        const std::string detail = "stem." + stem.source.key + (problem ? ", not read" : warned ? ", with a warning" : "");
+        const std::array<kit::RowMark, 1> marks{{{"##remove", kit::icon::kTrash, "Remove this stem"}}};
+        const int pressed = kit::listRow("##stem", {.name = stem.source.label, .detail = detail, .chosen = chosen, .first = i == 0,
+                                                    .tone = problem ? kit::Tone::Bad : warned ? kit::Tone::Warning : kit::Tone::Plain}, marks);
+        if (pressed == kit::kRowPressed) {
             stemSelected_ = chosen ? -1 : static_cast<int>(i);
             std::snprintf(stemEdit_, sizeof(stemEdit_), "%s", stem.source.label.c_str());
             std::snprintf(stemKeyEdit_, sizeof(stemKeyEdit_), "%s", stem.source.key.c_str());
-        }
-        if (problem || warned) {
-            ImGui::PopStyleColor();
+        } else if (pressed == 0) {
+            next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
+            stemSelected_ = -1;
+            changed = true;
+            ImGui::PopID();
+            break;
         }
         if (stemSelected_ == static_cast<int>(i)) {
-            ImGui::Indent();
             audio::StemSource& edit = next[i];
-            ImGui::TextDisabled("%s", stem.source.file.filename().string().c_str());
+            kit::textRow("File", stem.source.file.filename().string());
             if (stem.report.decoded) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%u Hz, %u ch, %.2f s%s%s", stem.report.sampleRate, stem.report.channels,
-                                    stem.report.durationSeconds, stem.report.format.empty() ? "" : ", ",
-                                    stem.report.format.c_str());
+                kit::textRow("Sound", fmt::format("{} Hz, {} channel{}, {:.2f} s{}{}", stem.report.sampleRate, stem.report.channels, stem.report.channels == 1 ? "" : "s",
+                                                  stem.report.durationSeconds, stem.report.format.empty() ? "" : ", ", stem.report.format));
             }
-            ImGui::SetNextItemWidth(140.0f);
-            ImGui::InputText("label", stemEdit_, sizeof(stemEdit_));
+            (void)kit::fieldRow("Name");
+            ImGui::InputText("##label", stemEdit_, sizeof(stemEdit_));
             if (ImGui::IsItemDeactivatedAfterEdit() && stemEdit_[0] != '\0') {
                 edit.label = stemEdit_;
                 changed = true;
             }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(110.0f);
-            ImGui::InputText("key", stemKeyEdit_, sizeof(stemKeyEdit_));
-            if (ImGui::IsItemHovered()) {
-                tooltip("The signal names: stem.<key>.level, stem.<key>.onset, ... Renaming the label keeps them; "
-                        "changing the key moves every route on this stem to the new names. Lower case, digits and _ "
-                        "only.");
-            }
+            (void)kit::fieldRow("Key");
+            ImGui::InputText("##key", stemKeyEdit_, sizeof(stemKeyEdit_));
             if (ImGui::IsItemDeactivatedAfterEdit() && std::string(stemKeyEdit_) != edit.key) {
                 edit.key = stemKeyEdit_;
                 changed = true;
             }
+            kit::rowTip("The name its signals have: stem.<key>.level, stem.<key>.onset. Another key moves every route on this stem along. Small letters, digits and _.");
             auto offset = static_cast<float>(edit.offsetSeconds);
-            ImGui::SetNextItemWidth(110.0f);
-            ImGui::DragFloat("offset", &offset, 0.001f, -3600.0f, 3600.0f, "%.3f s");
-            if (ImGui::IsItemHovered()) {
-                tooltip("Where the stem's first sample sits on the timeline. Positive: it starts later. Set it from "
-                        "the session the stems were bounced from; it is not detected.");
-            }
+            (void)kit::fieldRow("Starts at");
+            kit::number("##offset", &offset, -3600.0f, 3600.0f, "%.3f s", 96.0f, 0.001f);
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.offsetSeconds = static_cast<double>(offset);
                 changed = true;
             }
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.5f);
-            changed |= roleCombo("role", edit.role); // ADR-1630
-            if (ImGui::IsItemHovered()) {
-                tooltip("What the stem is. Every role publishes the same onsets, levels and register (stem.<key>.*); "
-                        "role.<role>.* follows the first stem of each role, so a scene can name the drums without "
-                        "knowing the key. Not detected from the key or the audio.");
-            }
-            ImGui::SameLine();
+            kit::rowTip("Where its first sound is on the timeline. Above zero: it starts later.");
+            (void)kit::fieldRow("Is the", 120.0f);
+            changed |= roleCombo("##role", edit.role); // ADR-1630
+            kit::rowTip("What it is. Routes on role.<name> follow the first stem of each.");
             float gain = edit.gainDb;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.5f);
-            ImGui::DragFloat("gain", &gain, 0.1f, analysis::kMinTrimDb, analysis::kMaxTrimDb, "%+.1f dB",
-                             ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered()) {
-                tooltip("Trim before analysis. Lifts a quiet stem over the gate and into the hit and beat detectors. "
-                        "Levels read against the stem's own loudness, so it does not make them bigger. A change "
-                        "analyses the stem again.");
-            }
+            (void)kit::fieldRow("Louder by");
+            kit::number("##gain", &gain, analysis::kMinTrimDb, analysis::kMaxTrimDb, "%+.1f dB", 96.0f, 0.1f);
             if (ImGui::IsItemDeactivatedAfterEdit()) {
                 edit.gainDb = gain;
                 changed = true;
             }
+            kit::rowTip("Before it is read, so a quiet stem is heard. A change reads the stem again.");
             for (const auto* list : {&stem.report.diagnostics, &stem.mix}) {
                 for (const auto& d : *list) {
-                    const ImVec4 colour = d.severity == audio::StemSeverity::Error     ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f)
-                                          : d.severity == audio::StemSeverity::Warning ? ImVec4(1.0f, 0.75f, 0.35f, 1.0f)
-                                                                                       : ImVec4(0.6f, 0.6f, 0.65f, 1.0f);
-                    ImGui::PushStyleColor(ImGuiCol_Text, colour);
-                    ImGui::TextWrapped("%s", d.message.c_str());
-                    ImGui::PopStyleColor();
+                    kit::cardNote(d.severity == audio::StemSeverity::Error     ? kit::Tone::Bad
+                                  : d.severity == audio::StemSeverity::Warning ? kit::Tone::Warning
+                                                                               : kit::Tone::Muted,
+                                  d.message);
                 }
             }
-            if (ImGui::SmallButton("Remove")) {
-                next.erase(next.begin() + static_cast<std::ptrdiff_t>(i));
-                stemSelected_ = -1;
-                changed = true;
-                ImGui::Unindent();
-                ImGui::PopID();
-                break;
-            }
-            ImGui::Unindent();
         }
         ImGui::PopID();
     }
@@ -5367,58 +3873,6 @@ void SequencePanel::refreshItems(app::Engine& engine) {
     }
 }
 
-void SequencePanel::drawTrackFilter(app::Engine& engine) {
-    // ADR-3000: find tracks. View state only: nothing here is saved in the project or is an edit.
-    if (engine.sequence().actors.empty() && filter_.empty()) {
-        return;
-    }
-    ImGui::PushID("track-filter");
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Find");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(220.0f);
-    if (std::exchange(filterReset_, false) && ImGui::GetActiveID() == ImGui::GetID("##find-tracks")) {
-        // Letting go of an edited field makes Dear ImGui write its text back on the next frame (its "deactivated
-        // after edit" state); that text is the one being cleared, so the write-back goes too.
-        ImGui::ClearActiveID();
-        ImGui::GetCurrentContext()->InputTextDeactivatedState.ID = 0;
-    }
-    char text[256] = {};
-    const std::size_t n = std::min(filter_.text.size(), sizeof(text) - 1);
-    std::copy_n(filter_.text.data(), n, text);
-    if (ImGui::InputText("##find-tracks", text, sizeof(text))) {
-        filter_.text = text;
-    }
-    const auto toggle = [](const char* label, bool& on) {
-        ImGui::SameLine();
-        if (on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        }
-        const bool pressed = ImGui::Button(label);
-        if (on) {
-            ImGui::PopStyleColor();
-        }
-        if (pressed) {
-            on = !on;
-        }
-    };
-    toggle("Active now", filter_.activeAtPlayhead);
-    toggle("Clips in view", filter_.clipsInRange);
-    toggle("Selected", filter_.selectedOnly);
-    if (!filter_.empty()) {
-        ImGui::SameLine();
-        if (ImGui::Button("Clear")) {
-            filter_ = {};
-            // ADR-3012: the track picked while searching stays in sight: its groups open and it scrolls into view.
-            (void)revealSelected(engine);
-        }
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%zu of %zu tracks", filterShown_, engine.sequence().actors.size());
-    }
-    ImGui::PopID();
-}
-
 // ---- ADR-3010/3012: the layout and its navigation ----------------------------------------------------------------------
 
 TrackDensity SequencePanel::density(const app::Engine& engine) const {
@@ -5558,54 +4012,6 @@ bool SequencePanel::actorLocked(const app::Engine& engine, int actorIndex) const
     const auto& actors = engine.sequence().actors;
     return actorIndex >= 0 && static_cast<std::size_t>(actorIndex) < actors.size() &&
            seq::actorLocked(engine.timelineGroups(), actors[static_cast<std::size_t>(actorIndex)].id);
-}
-
-void SequencePanel::drawLayoutControls(app::Engine& engine) {
-    // On the find row when it fits, else on a row of its own.
-    const auto next = [](float width) {
-        ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x < width) {
-            ImGui::NewLine();
-        }
-    };
-    next(150.0f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Height");
-    ImGui::SameLine();
-    const TrackDensity current = density(engine);
-    ImGui::SetNextItemWidth(100.0f);
-    if (ImGui::BeginCombo("##track-height", densityLabel(current))) {
-        for (const TrackDensity d : kTrackDensities) {
-            if (ImGui::Selectable(densityLabel(d), d == current)) {
-                setDensity(engine, d);
-            }
-        }
-        ImGui::EndCombo();
-    }
-    const bool flat = engine.timelineView().flat;
-    if (!engine.timelineGroups().groups.empty() || flat) {
-        next(60.0f);
-        if (flat) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        }
-        const bool pressed = ImGui::Button("Flat");
-        if (flat) {
-            ImGui::PopStyleColor();
-        }
-        if (pressed) {
-            setFlat(engine, !flat);
-        }
-        if (!flat) {
-            next(90.0f);
-            if (ImGui::Button("Expand all")) {
-                expandAll(engine);
-            }
-            next(90.0f);
-            if (ImGui::Button("Collapse all")) {
-                collapseAll(engine);
-            }
-        }
-    }
 }
 
 void SequencePanel::drawMoveToGroupMenu(app::Engine& engine, const std::vector<seq::GroupMember>& members) {
