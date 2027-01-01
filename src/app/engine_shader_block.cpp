@@ -266,7 +266,7 @@ void Engine::applySurfaceShaders() {
     comp->clearSurfaceShaders();
     surfaceShadersApplied_ = any;
     for (const auto& layer : layers) {
-        if (layer->stage == shaders::LayerStage::Surface && layer->enabled) {
+        if (layer->stage == shaders::LayerStage::Surface && layer->enabled && !layer->untried) {
             comp->setSurfaceShader(layer->node, layer->material, layer->id);
         }
     }

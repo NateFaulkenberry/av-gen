@@ -9,6 +9,7 @@
 #include "params/timeline.hpp"
 
 #include "core/color.hpp"
+#include "core/file_fence.hpp"
 
 #include "core/json_keys.hpp"
 #include "core/log.hpp"
@@ -17999,7 +18000,7 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 // malformed); a missing asset only costs its node.
                 std::error_code ec;
                 if (nodeKind == NodeKind::Scene && !assetPath.empty() &&
-                    std::filesystem::exists(registry.resolve(assetPath), ec)) {
+                    std::filesystem::exists(registry.resolve(assetPath), ec) && !fence::refused(registry.resolve(assetPath))) {
                     return fail("node '{}': {}", label, added.error().message);
                 }
                 log::warn("scene '{}': node '{}' skipped: {}", comp->name_, label, added.error().message);
@@ -18081,6 +18082,9 @@ Result<std::unique_ptr<Composition>> Composition::loadNested(const std::filesyst
                                                              assets::AssetRegistry& registry, int depth,
                                                              std::vector<std::filesystem::path> ancestors,
                                                              const nlohmann::json& nodeEdits) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         return fail("scene file not found: '{}'", path.string());

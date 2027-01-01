@@ -1,4 +1,5 @@
 #include "entity/entity.hpp"
+#include "core/file_fence.hpp"
 #include "core/grid_instant.hpp"
 #include "world/world_map.hpp"
 #include "core/phase2_probe.hpp" // TEMPORARY: ui-responsiveness phase 2
@@ -4124,6 +4125,9 @@ Result<EntityDesc> profileFromJson(const nlohmann::json& j) {
 }
 
 Result<EntityDesc> loadProfile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream file(path);
     if (!file) {
         return fail("cannot open entity profile '{}'", path.string());
@@ -4192,6 +4196,9 @@ Result<ProfileLibrary> profileLibraryFromJson(const nlohmann::json& j) {
 }
 
 Result<ProfileLibrary> loadProfileLibrary(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream file(path);
     if (!file) {
         return fail("cannot open entity profile library '{}'", path.string());

@@ -21,6 +21,7 @@
 #include "gpu/readback.hpp"
 #include "gpu/work_slicer.hpp"
 #include "rendering/debug_visualizer.hpp"
+#include "rendering/shader_probe.hpp"
 #include "scene/lit_foreseen.hpp"
 #include "params/modulation.hpp"
 #include "params/timeline.hpp"
@@ -572,6 +573,11 @@ Result<void> RenderJob::startSetup() {
     if (auto r = settings_.validate(); !r) {
         return r;
     }
+    // ADR-3500: a project from someone else, rendered without having been open here.
+    engine_->tryShaders([this](const shaders::ShaderLayer& layer) {
+        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(context_, shaders_, layer);
+        return r.passed ? std::string() : r.summary;
+    });
     output_ = settings_.outputPath.is_absolute() ? settings_.outputPath : (baseDir_ / settings_.outputPath);
     output_ = output_.lexically_normal();
     if (auto may = engine_->mayWriteInProject(output_); !may) {

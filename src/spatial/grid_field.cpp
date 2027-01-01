@@ -5,6 +5,7 @@
 
 #include "spatial/grid_field.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/noise.hpp"
 #include "spatial/detail.hpp"
 #include "spatial/field.hpp"
@@ -1240,6 +1241,9 @@ std::size_t gridTableFloats(const std::vector<GridField>& grids) {
 namespace avgen::spatial {
 
 Result<void> loadGridInitialFile(GridField& g, const std::filesystem::path& file) {
+    if (auto may = fence::admit(file); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     static_assert(std::endian::native == std::endian::little, "initialFile is little-endian float32");
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) {

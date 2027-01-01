@@ -221,6 +221,23 @@ TEST_CASE("A logo over the picture goes with an export, from the project and fro
     CHECK(inside == 2);
 }
 
+TEST_CASE("An exported copy says it came from someone else, and nothing in it is left out", "[export][adr3500]") {
+    Rig rig("arrived");
+    REQUIRE(exportCopy(rig.engine, rig.target()).has_value());
+    const fs::path file = rig.target() / "Tide for You.json";
+    const auto doc = nlohmann::json::parse(text(file));
+    REQUIRE(doc.contains("arrived"));
+    CHECK(doc["arrived"].value("from", "") == "elsewhere");
+    CHECK_FALSE(doc["arrived"].value("id", "").empty());
+    CHECK_FALSE(nlohmann::json::parse(text(rig.project / "Tide.json")).contains("arrived"));
+    CHECK_FALSE(rig.engine.arrivedFromElsewhere());
+    app::Engine opened(app::EngineMode::Offline);
+    REQUIRE(opened.loadProject(file).has_value());
+    CHECK(opened.arrivedFromElsewhere());
+    CHECK(opened.leftOut().empty());
+    CHECK(opened.unresolvedReferences().empty());
+}
+
 TEST_CASE("Nothing in an exported copy names a folder of this Mac", "[export]") {
     Rig rig("paths");
     const bool everything = GENERATE(false, true);

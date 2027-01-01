@@ -1,4 +1,5 @@
 #include "spatial/grid_frames.hpp"
+#include "core/file_fence.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -45,6 +46,9 @@ GridFrames::~GridFrames() {
 
 Result<std::shared_ptr<GridFrames>> GridFrames::open(const std::filesystem::path& file, std::size_t floatsPerFrame,
                                                      int frameCount, const std::string& grid) {
+    if (auto may = fence::admit(file); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     static_assert(std::endian::native == std::endian::little, "frames files are little-endian float32");
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec)) {

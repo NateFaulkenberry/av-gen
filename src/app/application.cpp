@@ -68,6 +68,7 @@
 
 #include "assets/image.hpp"
 #include "rendering/shader_layer.hpp"
+#include "rendering/shader_probe.hpp"
 #include "core/rng.hpp"
 #include "scene/procedural.hpp"
 #include "core/time.hpp"
@@ -5195,6 +5196,12 @@ Result<void> Application::validateRendererOptions() const {
 Result<void> Application::init(const AppOptions& options, const std::filesystem::path& executablePath) {
     initStart_ = std::chrono::steady_clock::now(); // ADR-1090: the profile's load time starts here
     executablePath_ = executablePath;              // ADR-1110: the Quality Lab is found beside this build
+    if (const std::filesystem::path prefs = platform::preferencesDirectory(); !prefs.empty()) { // ADR-3500
+        arrival::setRecordFile(prefs / "from-elsewhere.json");
+        if (!options.headless) {
+            arrival::startCounting();
+        }
+    }
     if (!options.headless) {
         recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json");
         if (auto r = recent_.load(); !r) {
@@ -10060,6 +10067,9 @@ int Application::runLive() {
         host_->updateShow();
         laps_.lap("show lock");
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
+        if (!currentShowState().active) { // ADR-3500: a show is never held up; they wait undrawn until it is over
+            tryNewShaders();
+        }
         // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
             core::PhaseProfiler::Scope scope(prof, kPhJob);
@@ -11178,6 +11188,16 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
               reason == api::ViewReason::None ? "" : fmt::format(" ({})", api::viewReasonName(reason)));
 }
 
+void Application::tryNewShaders() {
+    if (!engine_->hasUntriedShaders() || context_ == nullptr || shaders_ == nullptr) {
+        return;
+    }
+    engine_->tryShaders([this](const shaders::ShaderLayer& layer) {
+        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(*context_, *shaders_, layer);
+        return r.passed ? std::string() : r.summary;
+    });
+}
+
 void Application::enforceViewForShow() {
     if (renderer_ == nullptr ||
         (renderer_->viewMode() != rendering::ViewMode::Draft && renderer_->draft().hidden.empty())) {
@@ -11567,6 +11587,7 @@ int Application::runHeadless() {
             if (ai_) {
                 ai_->pump();
             }
+            tryNewShaders(); // ADR-3500
             // Debug drawing (ADR-031): build this frame's inspection geometry from the World window's
             // options; an empty set costs nothing.
             {

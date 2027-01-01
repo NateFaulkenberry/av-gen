@@ -20,6 +20,7 @@
 #include "assets/asset_notes.hpp"
 #include "assets/asset_probe.hpp"
 #include "comp/picture_layer.hpp"
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 #include "graph/graph.hpp"
 #include "params/serialization.hpp"
@@ -72,7 +73,7 @@ std::optional<fs::path> below(const fs::path& file, const fs::path& dir) {
 
 bool isFile(const fs::path& p) {
     std::error_code ec;
-    return fs::is_regular_file(p, ec);
+    return fs::is_regular_file(p, ec) && !fence::refused(p); // ADR-3500: one that was left out is not copied either
 }
 
 std::string readAll(const fs::path& p) {
@@ -111,7 +112,8 @@ std::vector<fs::path> modelFiles(const fs::path& model) {
                 }
             }
             const auto rel = fs::path(decoded).lexically_normal();
-            if (!rel.empty() && std::find(out.begin(), out.end(), rel) == out.end()) {
+            if (!rel.empty() && std::find(out.begin(), out.end(), rel) == out.end() &&
+                fence::admitFrom(model, model.parent_path() / rel)) {
                 out.push_back(rel);
             }
         }
@@ -974,7 +976,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
             for (const fs::path& gone : *list) {
                 if (!plan.modelsLack.contains(gone)) {
                     return refuse(fmt::format("{}: the project uses '{}', which {}.", notDone, gone.string(),
-                                              list == &plan.missing ? "is missing" : "may not be read"),
+                                              fence::refused(gone)     ? fence::kOutside
+                                              : list == &plan.missing ? "is missing"
+                                                                      : "may not be read"),
                                   gone);
                 }
             }
@@ -1292,6 +1296,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
     }
     followed.go = nullptr;
     setProjectPath(asGiven(file));
+    if (!options.forSharing) {
+        rememberArrival();
+    }
     projectBaseline_ = std::move(doc);
     projectBaselineValid_ = true;
     revisions_.savedAt = revisions_.project; // ADR-2154

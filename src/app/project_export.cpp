@@ -2,6 +2,7 @@
 
 #include "api/open_for_write.hpp"
 #include "app/engine.hpp"
+#include "app/project_arrival.hpp"
 #include "app/project_package.hpp"
 #include "assets/asset_catalog.hpp"
 #include "assets/asset_probe.hpp"
@@ -976,6 +977,14 @@ Result<Report> run(const Order& order, const Hooks& hooks) {
         const std::size_t now = engine.composition() != nullptr ? engine.composition()->nodes().size() : 0;
         if (now != nodes || engine.shaderLayers().layers().size() != shaders || engine.hasAudio() != audio) {
             return fail("The copy does not open as the project does, so it was not kept.");
+        }
+    }
+    // ADR-3500: whoever opens it is told apart from whoever made it. After the proof, which opens it as its maker's.
+    {
+        json doc = readJson(file);
+        doc[arrival::kKey] = arrival::newMark();
+        if (auto w = api::writeFileAtomic(file, doc.dump(2) + "\n"); !w) {
+            return std::unexpected(w.error());
         }
     }
     if (quit()) {

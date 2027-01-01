@@ -46,6 +46,7 @@
 #include <set>
 
 #include "assets/image.hpp"
+#include "core/file_fence.hpp"
 #include "core/hash.hpp"
 #include "core/log.hpp"
 #include "core/vortex.hpp"
@@ -1454,6 +1455,21 @@ nlohmann::json Engine::projectDocumentImpl(const std::filesystem::path& path, bo
     }
     assets["scene"] = std::move(sceneRef);
     doc["assets"] = std::move(assets);
+    if (arrival_) {
+        if (forCopy) { // the layers that are installed are allowed: one the person added must come back from the copy
+            std::set<std::string> installed;
+            for (const auto& layer : shaderLayers_.layers()) {
+                std::error_code ec;
+                if (const auto size = std::filesystem::file_size(layer->path, ec); !ec && !layer->untried) {
+                    if (auto hash = cachedSha256(layer->path, size)) {
+                        installed.insert(*hash);
+                    }
+                }
+            }
+            arrival_ = arrival::withShaders(arrival_, installed);
+        }
+        doc[arrival::kKey] = arrival::mark(*arrival_, forCopy);
+    }
     // ADR-2132: what the loaded document said that this build does not read, back where it was.
     for (const auto& [key, value] : projectExtras_.items()) {
         if (!doc.contains(key)) {
@@ -1480,7 +1496,7 @@ constexpr std::string_view kProjectKeys[] = {
     "staging",       "states",          "palette",       "director",      "worldMacros",    "composition",
     "sequence",      "render",          "pathtrace",     "transport",     "feeds",          "sonic",
     "live",          "control",         "outputs",       "worldEffects",  "atmosphericEffects", "editor",
-    "timelineGroups", "creativeDirection", "songAnalysis", "approved",      "performControls",
+    "timelineGroups", "creativeDirection", "songAnalysis", "approved",      "performControls", "arrived",
 };
 
 } // namespace
@@ -2086,12 +2102,129 @@ void Engine::finishSave() {
         }
     } else if (save->generation == projectGeneration_) {
         setProjectPath(save->project);
+        rememberArrival();
         projectBaseline_ = std::move(save->projectDocument);
         projectBaselineValid_ = true;
         revisions_.savedAt = save->revision; // edits made while it was written are still unsaved
     }
     save->ticket->error = save->error;
     save->ticket->finished = true;
+}
+
+// ---- ADR-3500: a project that came from someone else -------------------------------------------------------------
+
+void Engine::rememberArrival() {
+    if (!arrival_) {
+        return;
+    }
+    if (const auto home = fence::realName(projectPath_).parent_path(); home != arrival_->home) {
+        arrival_ = arrival::movedTo(*arrival_, projectPath_);
+    }
+    // What the person has put in since: the layers that are installed, and where the map sends. Hashed, and the saved
+    // files read back, on a thread: a save in a show costs the frame nothing.
+    std::vector<std::filesystem::path> layers;
+    for (const auto& layer : shaderLayers_.layers()) {
+        if (!layer->untried) {
+            layers.push_back(layer->path);
+        }
+    }
+    const control::ControlMap& map = controlHub_.map();
+    const std::string sending = map.feedbackEnabled && !map.feedbackHost.empty()
+                                    ? fmt::format("{}:{}", map.feedbackHost, map.feedbackPort)
+                                    : std::string();
+    remembering_ = {}; // the last one first: they write one file
+    remembering_ = std::async(std::launch::async, [arrival = arrival_, project = std::filesystem::path(projectPath_), layers, sending]() mutable {
+        const arrival::Ref held = std::move(arrival); // let go of when this is done, not when the next save comes
+        std::set<std::string> shaders = held->shaders;
+        for (const auto& file : layers) {
+            if (auto hash = sha256File(file)) {
+                shaders.insert(*hash);
+            }
+        }
+        arrival::remember(held, project, shaders, sending);
+    });
+}
+
+std::vector<Engine::LeftOut> Engine::leftOut() const {
+    std::vector<LeftOut> out;
+    if (!arrival_) {
+        return out;
+    }
+    for (const arrival::Outside& o : arrival_->outside) {
+        out.push_back({.kind = "file", .name = o.file.filename().string(), .detail = o.file.string()});
+    }
+    for (const auto& [file, why] : shaderProblems_) {
+        if (!fence::refused(file)) {
+            out.push_back({.kind = "shader", .name = std::filesystem::path(file).filename().string(), .detail = why});
+        }
+    }
+    if (!sendingHeld_.empty() && !controlHub_.map().feedbackEnabled) {
+        out.push_back({.kind = "sending", .name = sendingHeld_, .detail = {}});
+    }
+    return out;
+}
+
+bool Engine::hasUntriedShaders() const {
+    return arrival_ != nullptr && std::ranges::any_of(shaderLayers_.layers(), [&](const auto& layer) {
+               return layer->untried && !shaderProblems_.contains(normalKey(layer->path));
+           });
+}
+
+void Engine::tryShaders(const ShaderTrial& trial) {
+    if (!hasUntriedShaders()) {
+        return;
+    }
+    std::set<std::string> passed;
+    for (const auto& layer : shaderLayers_.layers()) {
+        const std::string key = normalKey(layer->path);
+        if (!layer->untried || shaderProblems_.contains(key)) {
+            continue;
+        }
+        if (const std::string why = trial(*layer); !why.empty()) {
+            log::warn("shader '{}' came with the project and is not drawn: {}", layer->name, why);
+            shaderProblems_[key] = why;
+            continue;
+        }
+        layer->untried = false;
+        if (const auto hash = sha256File(layer->path)) {
+            passed.insert(*hash);
+        }
+    }
+    arrival_ = arrival::withShaders(arrival_, passed); // a render's copy does not try it again
+    applySurfaceShaders();
+}
+
+Result<void> Engine::allowLeftOut(const std::string& kind, const std::filesystem::path& scratch) {
+    if (!arrival_) {
+        return {};
+    }
+    remembering_ = {};
+    if (kind == "sending") {
+        if (sendingHeld_.empty()) {
+            return {};
+        }
+        arrival_ = arrival::allow(*arrival_, false, {}, sendingHeld_);
+        sendingHeld_.clear();
+        control::ControlMap map = controlHub_.map();
+        map.feedbackEnabled = true;
+        controlHub_.setMap(std::move(map));
+        return {};
+    }
+    std::set<std::string> shaders;
+    if (kind == "shader") {
+        for (const auto& [file, why] : shaderProblems_) {
+            if (auto hash = fence::refused(file) ? fail("not this one") : sha256File(file)) {
+                shaders.insert(*hash);
+            }
+        }
+    }
+    const bool files = kind == "file" && !arrival_->outside.empty();
+    if (!files && shaders.empty()) {
+        return {};
+    }
+    arrival_ = arrival::allow(*arrival_, files, shaders, {});
+    // What was left out is in the document as it was written, so reading the session back in puts it in place.
+    return reloadCurrentProject(scratch);
 }
 
 void Engine::setProjectPath(const std::filesystem::path& path) {
@@ -2168,6 +2301,7 @@ Result<void> Engine::saveProject(const std::filesystem::path& path) {
         log::warn("save: {}", kept.error().message);
     }
     setProjectPath(path);
+    rememberArrival();
     // What is now on disk, in the shape the comparison uses. `doc` is the bytes that were just
     // written, so this cannot disagree with them (ADR-440).
     projectBaseline_ = std::move(doc);
@@ -2521,7 +2655,7 @@ std::vector<Engine::UnresolvedReference> Engine::unresolvedReferences() const {
     std::vector<UnresolvedReference> out;
     const auto listed = [&](const std::string& key, bool clips) {
         std::error_code ec;
-        if (std::filesystem::exists(key, ec)) {
+        if (std::filesystem::exists(key, ec) && !fence::refused(key)) {
             return false;
         }
         if (clips) {
@@ -2553,7 +2687,8 @@ std::vector<Engine::UnresolvedReference> Engine::unresolvedReferences() const {
                 const auto* picture = dynamic_cast<const comp::PictureLayer*>(l.get());
                 const auto it = picture == nullptr ? kept_.files.end() : kept_.files.find(normalKey(picture->file()));
                 std::error_code ec;
-                return it != kept_.files.end() && assetRefPath(it->second) == r.path && !std::filesystem::exists(picture->file(), ec);
+                return it != kept_.files.end() && assetRefPath(it->second) == r.path &&
+                       (!std::filesystem::exists(picture->file(), ec) || fence::refused(picture->file()));
             });
         } else if (r.kind == "shader") {
             inForce = true;
@@ -2620,6 +2755,10 @@ std::uint64_t Engine::projectLoadsOnThisThread() { return tlsProjectLoads; }
 
 Result<void> Engine::loadProject(const std::filesystem::path& path) try {
     const project_use::Hold reading(std::filesystem::absolute(path).parent_path()); // before the first file is read
+    struct Ahead { // it is about this opening and no later one
+        std::optional<std::pair<std::filesystem::path, arrival::Ref>>& ref;
+        ~Ahead() { ref.reset(); }
+    } ahead{arrivedAhead_};
     ++tlsProjectLoads;
     finishSave();
     // ADR-3351: a save that was cut off is put back before anything is read, and a write in flight is over.
@@ -2735,6 +2874,24 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     const auto dir = std::filesystem::absolute(path).parent_path();
     kept_ = KeptReferences{}; // ADR-2164: recorded below as each reference resolves or does not
     kept_.dir = dir;
+    // ADR-3500: before any file it names is read. The one the background open worked out is used when there is one.
+    remembering_ = {}; // the last project's, which would hold its fence up over this one
+    const std::string session = arrival_ ? arrival_->session : std::string();
+    if (arrivedAhead_ && arrivedAhead_->first == path) {
+        arrival_ = std::move(arrivedAhead_->second);
+    } else {
+        arrival_ = arrival::of(path, doc);
+    }
+    arrivedAhead_.reset();
+    shaderProblems_.clear();
+    if (!arrival_ || arrival_->session != session) { // the same one, read back from a copy, has the same held back
+        sendingHeld_.clear();
+    }
+    if (arrival_) {
+        if (std::string target = arrival::hold(doc, *arrival_).sending; !target.empty()) {
+            sendingHeld_ = std::move(target);
+        }
+    }
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170: a new document; nothing edited in it yet
     sceneFileAhead_ = false;
     resetProjectBasis(); // ADR-2132: none of the last document's basis survives into this one
@@ -2801,7 +2958,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         }
         auto path = resolveFrom(ref->path, dir);
         std::error_code ec;
-        if (std::filesystem::exists(path, ec)) {
+        if (std::filesystem::exists(path, ec) && !fence::refused(path)) {
             return path;
         }
         if (auto found = findRelinkCandidate(*ref, path, dir)) {
@@ -2819,7 +2976,10 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     };
     const auto missing = [](const std::filesystem::path& p) {
         std::error_code ec;
-        return p.empty() || !std::filesystem::exists(p, ec);
+        return p.empty() || !std::filesystem::exists(p, ec) || fence::refused(p);
+    };
+    const auto whyMissing = [](const std::filesystem::path& p) {
+        return std::string(fence::refused(p) ? fence::kOutside : "file not found");
     };
 
     // ADR-1084, ADR-1100: the live block. Absent means the defaults (balanced, every field unset), not the last
@@ -2887,7 +3047,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                 audio::AudioClip clip = clipFromJson(item);
                 clip.file = resolveAsset(item["file"], "audio clip").value_or(std::filesystem::path());
                 if (missing(clip.file)) {
-                    unresolved("audioClip", fmt::format("/assets/audioClips/{}/file", i), item["file"], "file not found");
+                    unresolved("audioClip", fmt::format("/assets/audioClips/{}/file", i), item["file"], whyMissing(clip.file));
                     kept_.files[normalKey(clip.file)] = item["file"];
                 }
                 clips.push_back(std::move(clip));
@@ -2910,10 +3070,10 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                 if (auto r = loadAudio(*audio); !r) {
                     warn("audio: " + r.error().message);
                     static_cast<void>(setAudioClips({})); // as above: silence, not the last piece
-                    failed = missing(*audio) ? std::string("file not found") : r.error().message;
+                    failed = missing(*audio) ? whyMissing(*audio) : r.error().message;
                 }
             } else if (audio && missing(*audio)) {
-                failed = "file not found"; // the same path the last project played, gone since
+                failed = whyMissing(*audio); // the same path the last project played, gone since
             }
             if (!failed.empty()) {
                 kept_.audio = (*assets)["audio"];
@@ -2934,7 +3094,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                     audio::StemSource stem = stemFromJson(item, warn);
                     stem.file = resolveAsset(item["file"], "stem").value_or(std::filesystem::path());
                     if (missing(stem.file)) {
-                        unresolved("stem", fmt::format("/assets/stems/{}/file", i), item["file"], "file not found");
+                        unresolved("stem", fmt::format("/assets/stems/{}/file", i), item["file"], whyMissing(stem.file));
                         kept_.files[normalKey(stem.file)] = item["file"];
                     }
                     stems.push_back(std::move(stem));
@@ -3040,7 +3200,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                     byPath ? resolveFrom(assetRefPath(sceneRef["path"]), dir) : std::filesystem::path();
                 unresolved("scene", byPath ? "/assets/scene/path" : "/assets/scene",
                            byPath ? sceneRef["path"] : nlohmann::json(),
-                           byPath && missing(given) ? std::string("file not found") : projectSceneError_);
+                           byPath && missing(given) ? whyMissing(given) : projectSceneError_);
             }
         }
         stage(4);
@@ -3054,12 +3214,12 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             if (*env != environmentPath_) {
                 if (auto r = loadEnvironment(*env); !r) {
                     warn("environment: " + r.error().message);
-                    failed = missing(*env) ? std::string("file not found") : r.error().message;
+                    failed = missing(*env) ? whyMissing(*env) : r.error().message;
                 } else {
                     environmentLoaded = true;
                 }
             } else if (missing(*env)) {
-                failed = "file not found";
+                failed = whyMissing(*env);
             } else {
                 environmentLoaded = true;
             }
@@ -3089,6 +3249,13 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                 if (const auto shaderPath = resolveAsset(entry, "shader")) {
                     entry["path"] = shaderPath->string();
                     shaderEntries.emplace_back(i, asRead, *shaderPath);
+                    // ADR-3500: checked before anything compiles it. One that fails is not installed and is kept as it
+                    // was written, like one whose file is gone.
+                    if (arrival_) {
+                        if (std::string why = arrival::shaderProblem(*shaderPath, *arrival_); !why.empty()) {
+                            shaderProblems_[normalKey(*shaderPath)] = std::move(why);
+                        }
+                    }
                 }
             }
         }
@@ -3244,7 +3411,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                 if (missing(*file)) {
                     warn(fmt::format("the picture of layer '{}' is missing: {}", layer.value("name", std::string{}), assetRefPath(layer["file"])));
                     kept_.files[normalKey(*file)] = layer["file"];
-                    unresolved("picture", fmt::format("/composition/layers/{}/file", i), layer["file"], "file not found");
+                    unresolved("picture", fmt::format("/composition/layers/{}/file", i), layer["file"], whyMissing(*file));
                 }
                 layer["file"] = file->generic_string();
             }
@@ -3297,6 +3464,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     if (auto r = params::loadProject(doc, params_, modulator_, &sources_, &presets_); !r) {
         return r;
     }
+    controlHub_.setSendsOnlyWhenOn(arrival_ != nullptr); // ADR-3500
     if (doc.contains("control")) {
         auto map = control::ControlMap::fromJson(doc["control"]);
         if (!map) {
@@ -3332,8 +3500,27 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
     controlSource().resetToRest(); // ADR-1612: a loaded project starts with its knobs at rest
     sources_.attach(bus_, params_);
     if (doc.contains("shaders")) {
+        if (!shaderProblems_.empty()) {
+            auto& list = doc["shaders"];
+            list.erase(std::remove_if(list.begin(), list.end(),
+                                      [&](const nlohmann::json& entry) {
+                                          return entry.is_object() && entry.contains("path") && entry["path"].is_string() &&
+                                                 shaderProblems_.contains(normalKey(entry["path"].get<std::string>()));
+                                      }),
+                       list.end());
+        }
+        const auto problemOf = [&](const std::filesystem::path& file) -> const std::string* {
+            const auto it = shaderProblems_.find(normalKey(file));
+            return it == shaderProblems_.end() ? nullptr : &it->second;
+        };
         if (auto r = shaderLayers_.fromJson(doc["shaders"]); !r) {
             return r;
+        }
+        if (arrival_) { // ADR-3500: the check reads the code; how long it takes is tried before it is drawn (tryShaders)
+            for (const auto& layer : shaderLayers_.layers()) {
+                const auto hash = sha256File(layer->path);
+                layer->untried = !hash || !arrival_->shaders.contains(*hash);
+            }
         }
         for (const auto& [index, asRead, file] : shaderEntries) {
             const bool installed = std::any_of(shaderLayers_.layers().begin(), shaderLayers_.layers().end(),
@@ -3342,7 +3529,7 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
                 kept_.shaders.emplace_back(index, asRead);
                 kept_.shaderFiles.push_back(normalKey(file));
                 unresolved("shader", fmt::format("/shaders/{}/path", index), asRead,
-                           missing(file) ? std::string("file not found") : std::string("the shader did not load"));
+                           missing(file) ? whyMissing(file) : problemOf(file) ? *problemOf(file) : std::string("the shader did not load"));
             }
         }
         // ADR-358. A shader layer's ISF inputs ARE parameters -- `ShaderLayerSet::registerInputs`
@@ -3773,6 +3960,11 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
 
 void Engine::newProject() {
     finishSave();
+    remembering_ = {};
+    arrival_.reset(); // ADR-3500: a new project is the person's own
+    controlHub_.setSendsOnlyWhenOn(false);
+    shaderProblems_.clear();
+    sendingHeld_.clear();
     ++projectGeneration_; // ADR-1390
     offlineWorker_->retire(); // ADR-3356
     sceneEdit_ = SceneDocumentEdit{}; // ADR-2170
@@ -4909,7 +5101,7 @@ std::optional<std::filesystem::path> preparedAsset(const nlohmann::json& j, cons
     }
     std::filesystem::path path = resolveFrom(ref->path, dir);
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
+    if (!std::filesystem::exists(path, ec) || fence::refused(path)) {
         return std::nullopt;
     }
     return path;
@@ -5141,6 +5333,10 @@ PreparedProject prepareProject(const std::filesystem::path& path, const std::ato
             return out;
         }
         const auto dir = std::filesystem::absolute(path).parent_path();
+        out.arrival = arrival::of(path, doc); // ADR-3500: up before anything the project names is read
+        if (out.arrival) {
+            static_cast<void>(arrival::hold(doc, *out.arrival));
+        }
         PrepareNotes note{.done = out.done};
         stage(1);
         // The audio on a thread of its own, beside the scene: they share nothing but the read-only document and
@@ -5169,6 +5365,7 @@ PreparedProject prepareProject(const std::filesystem::path& path, const std::ato
 }
 
 void Engine::adoptPrepared(PreparedProject&& prepared) {
+    arrivedAhead_.emplace(prepared.path, std::move(prepared.arrival)); // null too: it was asked, and is the person's own
     const std::size_t assets = prepared.registry ? registry_.adopt(*prepared.registry) : 0;
     const std::size_t files = clipSources_.adopt(std::move(prepared.clips));
     log::info("background open: '{}' prepared on a worker in {:.0f} ms ({}); {} asset(s) and {} audio file(s) adopted",

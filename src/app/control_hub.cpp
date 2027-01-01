@@ -514,7 +514,7 @@ void ControlHub::applyIo() {
         feedbackError_.clear();
         reply_.close();
         replyTarget_.clear();
-    } else if (!map_.feedbackHost.empty()) {
+    } else if (!map_.feedbackHost.empty() && (map_.feedbackEnabled || !sendsOnlyWhenOn_)) {
         const std::string target = map_.feedbackHost + ":" + std::to_string(map_.feedbackPort);
         if (!feedback_.isOpen() || feedbackTarget_ != target) {
             feedback_.close();

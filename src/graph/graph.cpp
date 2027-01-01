@@ -38,6 +38,7 @@
 #include "graph/graph.hpp"
 
 #include "api/open_for_write.hpp"
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 #include "graph/detail.hpp"
 
@@ -883,6 +884,9 @@ Result<void> Graph::saveFile(const std::filesystem::path& path) const {
 }
 
 Result<Graph> Graph::loadFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path);
     if (!in) {
         return fail("cannot read graph file '{}'", path.string());

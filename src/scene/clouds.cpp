@@ -1,4 +1,5 @@
 #include "scene/clouds.hpp"
+#include "core/file_fence.hpp"
 
 #include "params/parameter_set.hpp"
 
@@ -432,6 +433,9 @@ Result<Clouds> Clouds::fromJson(const json& j, const std::filesystem::path& base
     if (lj.is_string()) {
         c.source = lj.get<std::string>();
         const std::filesystem::path path = base / c.source;
+        if (auto may = fence::admit(path); !may) { // ADR-3500
+            return std::unexpected(may.error());
+        }
         std::ifstream in(path);
         if (!in) return fail("clouds: cannot open lobes file '{}'", path.string());
         json file;

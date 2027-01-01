@@ -1,0 +1,62 @@
+# ADR-3500: a project that came from someone else is held to what it came with
+
+Status: accepted
+
+## Context
+
+A project is JSON that names files, shader files and a place to send values to. Opening one did all of it: it read any file the
+person's account can read, compiled and drew its shaders unchecked (the check of ADR-3187 ran only on layers an assistant
+wrote), and opened the sender it named. That is right for a person's own project and wrong for one they were given.
+
+## Decision
+
+**It is told by evidence, never by suspicion.** Two things count (`app/project_arrival.hpp`):
+
+1. `arrived` in the document: Export for sharing writes it into its copy, and a held project keeps it through every save.
+2. macOS's download mark on the project file or its package, when it was made after this Mac first started a version that
+   looks for it. That moment is written once. So every project that was here before opens as it did.
+
+With neither, the project is the person's own and nothing changes: no fence is up, and asking costs one atomic load.
+
+**Files.** `core/file_fence.hpp`. On open, every text of every JSON document that came with the project is looked at, whatever
+its key, and the files they name outside are refused, with what links in the folder point at. Every reader of a file a project
+can name asks first, on any thread and however late. A model that came with the project may name only files that did. A refused
+file is a missing file to everything else (ADR-2164), so the reference is kept as it was written.
+
+Outside is outside the project's folder, or outside the topmost folder macOS marked with it. The list is made from the
+documents rather than being "everything else", so that the program's own files and what the person adds are never in it.
+
+**Shaders.** One that fails the check is not installed and is kept as written. One that passes is installed but not drawn
+until a short timed run (ADR-3187's) found nothing. In a show that run waits for the show to end.
+
+**Sending.** Off until the person turns it on. Until then the place is not opened, nor its name looked up.
+
+**Also:** a scene's `base` folder and a render's place outside the project are dropped.
+
+**What the person allows or adds is remembered on this Mac** (`from-elsewhere.json` in the preferences folder), for that
+project in that folder: files by name, shaders by content, sending by place. Never in the project, which could claim it.
+
+**Copies.** A take, a render and a preview open a copy this program wrote. It carries the opening's random session, known only
+to this Mac, and gets the same fence. A copy with any other session is a project from elsewhere.
+
+## Consequences
+
+- Not caught: a project that came by USB stick, a shared folder, `git` or `curl`, and was not made by Export for sharing.
+  macOS does not mark those. They open as the person's own.
+- A person who opens their own export, or downloads their own project, is asked like anybody else.
+- Somebody can take `arrived` out of a document by hand. It is a label for honest copies; the download mark is the other half.
+- A single file opened from Downloads can use what else is in Downloads, its folder.
+- The creative direction a project carries is read by the assistant. That is text, and is not handled here.
+- A reader of a new kind of project file must ask `fence::admit`.
+
+## Rejected
+
+- Holding every project to its folder: breaks projects that link files elsewhere on purpose.
+- Asking on every open: a question that always comes is answered without reading it.
+- Refusing everything outside instead of a list: the program's own files and the person's additions are outside too.
+- Rewriting refused paths in the document: the next save would lose what was written.
+
+## Revisit when
+
+- The Marketplace installs products: each is then held by its own record, not by a mark.
+- macOS changes the mark's form: `readMark` then reads nothing, and only `arrived` holds.
