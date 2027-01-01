@@ -950,12 +950,71 @@ bool numbers(const char* id, float* values, int count, float low, float high, co
     return ImGui::DragScalarN(id, ImGuiDataType_Float, values, count, speed, &low, &high, format, ImGuiSliderFlags_AlwaysClamp);
 }
 
-bool colour(const char* id, float* rgba, bool alpha) {
+bool colour(const char* id, float* rgba, bool alpha, float most) {
     const float room = ImGui::CalcItemWidth();
-    const ImGuiColorEditFlags shape = room < 110.0f ? ImGuiColorEditFlags_NoInputs : ImGuiColorEditFlags_DisplayHex;
-    ImGui::SetNextItemWidth(room);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float inner = style.ItemInnerSpacing.x;
+    const float square = ImGui::GetFrameHeight();
+    const int parts = alpha ? 4 : 3;
     const MonoScope mono;
-    return alpha ? ImGui::ColorEdit4(id, rgba, shape | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3(id, rgba, shape);
+    // Six digits cannot hold a colour brighter than white: they say its hue, and how many times as bright it is comes after.
+    const float times = most > 1.0f ? std::max(1.0f, std::max({rgba[0], rgba[1], rgba[2]})) : 1.0f;
+    const float digits = ImGui::CalcTextSize(alpha ? "#00000000" : "#000000").x + 2.0f * style.FramePadding.x;
+    const float timesWidth = ImGui::CalcTextSize("x0.00").x + 8.0f;
+    const bool showDigits = room >= digits + inner + square;
+    const bool showTimes = times > 1.0f && room >= digits + timesWidth + 2.0f * inner + square;
+    bool changed = false;
+    ImGui::BeginGroup();
+    ImGui::PushID(id);
+    if (showDigits) {
+        std::array<float, 4> hue{0.0f, 0.0f, 0.0f, alpha ? rgba[3] : 1.0f};
+        for (std::size_t i = 0; i < 3; ++i) {
+            hue[i] = rgba[i] / times;
+        }
+        const ImGuiColorEditFlags look = ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoPicker |
+                                         ImGuiColorEditFlags_NoOptions | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoDragDrop;
+        ImGui::SetNextItemWidth(room - square - inner - (showTimes ? timesWidth + inner : 0.0f));
+        if (alpha ? ImGui::ColorEdit4("##hex", hue.data(), look) : ImGui::ColorEdit3("##hex", hue.data(), look)) {
+            for (std::size_t i = 0; i < 3; ++i) {
+                rgba[i] = hue[i] * times;
+            }
+            if (alpha) {
+                rgba[3] = hue[3];
+            }
+            changed = true;
+        }
+        ImGui::SameLine(0.0f, inner);
+    }
+    if (showTimes) {
+        float now = times;
+        ImGui::SetNextItemWidth(timesWidth);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, style.FramePadding.y));
+        if (ImGui::DragFloat("##times", &now, 0.01f, 1.0f, most, "x%.3g", ImGuiSliderFlags_AlwaysClamp)) {
+            for (std::size_t i = 0; i < 3; ++i) {
+                rgba[i] *= now / times;
+            }
+            changed = true;
+        }
+        ImGui::PopStyleVar();
+        ImGui::SameLine(0.0f, inner);
+    }
+    const ImGuiColorEditFlags range = most > 1.0f ? ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR : ImGuiColorEditFlags_None;
+    std::array<float, 4> shown{rgba[0], rgba[1], rgba[2], alpha ? rgba[3] : 1.0f};
+    if (ImGui::ColorButton("##swatch", ImVec4(shown[0], shown[1], shown[2], shown[3]),
+                           range | (alpha ? ImGuiColorEditFlags_AlphaPreviewHalf : ImGuiColorEditFlags_NoAlpha), ImVec2(square, square))) {
+        ImGui::OpenPopup("picker");
+    }
+    if (ImGui::BeginPopup("picker")) {
+        ImGui::SetNextItemWidth(square * 12.0f);
+        if (ImGui::ColorPicker4("##picker", shown.data(), range | (alpha ? ImGuiColorEditFlags_AlphaBar : ImGuiColorEditFlags_NoAlpha))) {
+            std::copy_n(shown.begin(), parts, rgba);
+            changed = true;
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGui::EndGroup();
+    return changed;
 }
 
 namespace {

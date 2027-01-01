@@ -49,7 +49,8 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
         values[i] = param.baseComponent(i);
     }
     bool changed = false;
-    switch (param.kind()) {
+    const ParamKind kind = kit::isColourValue({}, param.path(), n) ? ParamKind::Color : param.kind();
+    switch (kind) {
     case ParamKind::Bool: {
         bool b = values[0] >= 0.5f;
         changed = kit::check(text, &b);
@@ -79,7 +80,7 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
         break;
     }
     case ParamKind::Color:
-        changed = kit::colour(text, values, n == 4);
+        changed = kit::colour(text, values, n == 4, param.hardMax(0));
         break;
     case ParamKind::Float:
         changed = kit::slider(text, values, param.softMin(0), param.softMax(0), "%.3f", 0, {param.hardMin(0), param.hardMax(0)});

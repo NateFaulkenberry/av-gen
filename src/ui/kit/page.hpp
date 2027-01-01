@@ -239,7 +239,7 @@ bool typed(const char* id, double* value, const char* format, ImGuiInputTextFlag
 // Two to four of them side by side, over the row.
 bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed);
 // A colour: its code and a square of it that opens the picker. `alpha`: four parts.
-bool colour(const char* id, float* rgba, bool alpha = true);
+bool colour(const char* id, float* rgba, bool alpha = true, float most = 1.0f);
 // One of a few named steps on a line, the names under it.
 bool stops(const char* id, int* value, std::span<const char* const> names);
 // A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.

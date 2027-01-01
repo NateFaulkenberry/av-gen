@@ -721,21 +721,26 @@ TEST_CASE("Go live: the facts come from the store", "[ui][perform][f2][adr2407]"
 
 // ==== F-5 ================================================================================================================
 
-TEST_CASE("The frame ring classifies over-budget frames and spikes by the legacy rule", "[ui][perform][f5][adr2407]") {
+TEST_CASE("The frame ring classifies late frames and spikes", "[ui][perform][f5][adr2407]") {
     ui::FrameRing ring;
     const double budget = 16.0;
     for (int i = 0; i < 20; ++i) {
         ring.push(10.0, 8.0, 2.0);
     }
-    ring.push(20.0, 8.0, 2.0); // over the budget
+    // Late is a frame the audience saw: one and a half times the budget or more, when the screen shows the frame before it
+    // again. This test counted every frame over the budget line until 1 Jan 2027, so a show that ran at a steady 60 had
+    // "late" frames at 16.9 ms of 16.7.
+    ring.push(24.0, 8.0, 2.0); // 1.5x the budget: late
+    ring.push(23.9, 8.0, 2.0); // over the budget, on time: a spike beside a median of 10
+    ring.push(16.9, 8.0, 2.0); // a little over the budget: 1.69x the median, a spike too
     ring.push(15.5, 8.0, 2.0); // 1.5x the median of 10, inside the budget: a spike
     ring.push(14.0, 8.0, 2.0); // 1.4x: not a spike
     const auto g = ring.graph(ui::FrameSeries::Frame, 30.0, budget);
-    CHECK(g.xs.size() == 23);
+    CHECK(g.xs.size() == 25);
     CHECK(g.median == Approx(10.0));
-    CHECK(g.missY == std::vector<double>{20.0});
-    CHECK(g.spikeY == std::vector<double>{15.5});
-    CHECK(g.peak == Approx(20.0));
+    CHECK(g.missY == std::vector<double>{24.0});
+    CHECK(g.spikeY == std::vector<double>{23.9, 16.9, 15.5});
+    CHECK(g.peak == Approx(24.0));
     CHECK(g.xs.back() == Approx(0.0)); // x is seconds before now
     CHECK(g.xs.front() < 0.0);
 

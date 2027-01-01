@@ -99,6 +99,7 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kCopy, "\xee\x82\xa2", 0xE0A2, "copy") \
     X(kForward, "\xee\x81\x8d", 0xE04D, "arrow-right") \
     X(kBack, "\xee\x81\x8c", 0xE04C, "arrow-left") \
+    X(kList, "\xee\x84\x8c", 0xE10C, "list") \
     X(kHelp, "\xee\x82\x82", 0xE082, "circle-help") \
     X(kGrip, "\xee\x83\xae", 0xE0EE, "grip-vertical") \
     X(kText, "\xee\x86\x98", 0xE198, "type") \

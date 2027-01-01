@@ -43,7 +43,7 @@ struct PaletteTokens {
     // A page (ADR-3453): a section's card on the panel, the thin line round it and between its rows, the empty part of a
     // slider or a meter, a pop-up and the card in it, the tab that is open and the words on it.
     Rgba bar; // the top bar
-    Rgba card, line, track, dialog, dialogCard, picked, onPicked;
+    Rgba card, line, barLine, track, dialog, dialogCard, picked, onPicked;
     Rgba scroll; // a scroll bar's handle
     Rgba danger; // the fill of a button that does what can't be undone
     Rgba accent, accentMuted, processing, warning, error, success;

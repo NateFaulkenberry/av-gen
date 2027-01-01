@@ -117,7 +117,7 @@ void drawFrameEcho(app::Engine& engine) {
         if (r.color) {
             float rgb[4] = {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2), 1.0f};
             (void)kit::fieldRow(label);
-            const bool changed = kit::colour("##c", rgb, false);
+            const bool changed = kit::colour("##c", rgb, false, p->hardMax(0));
             kit::rowTip(tip.empty() ? nullptr : tip.c_str());
             if (changed) {
                 for (std::size_t i = 0; i < 3; ++i) {
