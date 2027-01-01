@@ -31,3 +31,7 @@ does not start the transport either, unless a set-list switch asked to keep play
 - A script that opens a live project and expects the camera to move must pass `--play`.
 - A switch from a project outside the set list, made while the picture moves, keeps playing through the same rule as
   any other switch. If it stops to ask about unsaved changes, the next scene opens stopped.
+- With an input open, `Engine::positionSeconds()` counts what was captured and moves while the project is stopped.
+  Whatever a person reads as the playhead (Create, Director, a clip added at the playhead, the draft picture, what the
+  assistant is told) asks `Engine::playheadSeconds()`, the transport's own place. Signals, meters and live input keep
+  the captured time.

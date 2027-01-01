@@ -1746,7 +1746,11 @@ public:
     void setInteractiveSeekBudget(double ms) { interactiveSeekBudgetMs_ = ms; }
 
     [[nodiscard]] bool isPlaying() const;
+    // Where the sound is: in the song, or with an input open how much was captured, which goes on while the project is
+    // stopped. Nothing a person reads as the playhead may ask this; that is `playheadSeconds()`.
     [[nodiscard]] double positionSeconds() const;
+    // The playhead: the transport's own place in the project, still while it is stopped, whatever input is open.
+    [[nodiscard]] double playheadSeconds() const { return transport_.positionSeconds(); }
     // The project's length: the longest of the audio, the baked sequence and the timeline. Not the
     // audio file's length -- `audioDurationSeconds()` is that, for the places that mean the file.
     [[nodiscard]] double durationSeconds() const;

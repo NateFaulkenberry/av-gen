@@ -1909,7 +1909,7 @@ void registerProjectTools(ToolRegistry& registry) {
             j["timePolicy"] = app::timePolicyName(engine.timePolicy());
             j.update(api::assetRootReport(engine, ctx.paths())); // ADR-2208
             j["playing"] = engine.isPlaying();
-            j["positionSeconds"] = engine.positionSeconds();
+            j["positionSeconds"] = engine.playheadSeconds();
             j["beats"] = engine.timelineClock().beats;
             j["lights"] = engine.scene().lights.size();
             j["entities"] = engine.scene().entities.size();
@@ -6136,7 +6136,7 @@ void registerSequencerTools(ToolRegistry& registry) {
             const double seconds = args.at("seconds").get<double>();
             ctx.engine().seekSeconds(seconds);
             json out;
-            out["seconds"] = ctx.engine().positionSeconds();
+            out["seconds"] = ctx.engine().playheadSeconds();
             out["beats"] = ctx.engine().timelineClock().beats;
             return ToolResult::ok(std::move(out), fmt::format("playhead at {:.2f}s", seconds));
         });
