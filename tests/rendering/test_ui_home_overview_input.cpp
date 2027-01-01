@@ -25,6 +25,17 @@ TEST_CASE("Home: a press on a project's card opens that project", "[ui][studio][
     CHECK(fs::path(s.rig.store.session.project.file) == older);
 }
 
+TEST_CASE("Home: every card says when its project was last opened", "[ui][studio][home][adr3453]") {
+    Studio s({620.0f, 1500.0f}, WorkspaceId::Home);
+    const std::int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    (void)s.recent("Slow Tide", now - 26 * 3600);
+    (void)s.recent("Night Harbour", now - 2 * 3600 - 60);
+    s.page.frames(4);
+    CHECK(s.page.shows("2 hours ago"));
+    CHECK(s.page.shows("yesterday"));
+    CHECK(s.page.cut() == "");
+}
+
 TEST_CASE("Home: a project that is not there is found again, or taken off the page", "[ui][studio][home][real-input][adr3453]") {
     Studio s({1440.0f, 900.0f}, WorkspaceId::Home);
     (void)s.recent("Old Sketch", 1'700'000'000, false);

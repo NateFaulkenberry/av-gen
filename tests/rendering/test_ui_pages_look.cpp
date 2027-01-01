@@ -74,8 +74,12 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
                              Shot{"05-narrow", {620.0f, 1500.0f}}, Shot{"06-light", {1440.0f, 852.0f}, true, false, true},
                              Shot{"07-everything-open-laptop", {1440.0f, 1132.0f}, true, false, false, true},
                              Shot{"08-dividers-moved-laptop", {1440.0f, 852.0f}, true, false, false, false, -50.0f},
-                             Shot{"09-divider-held-large-screen", {2560.0f, 1392.0f}, true, false, false, false, 180.0f, true}}) {
-        CAPTURE(shot.file);
+                             Shot{"09-divider-held-large-screen", {2560.0f, 1392.0f}, true, false, false, false, 180.0f, true},
+                             Shot{"", {1280.0f, 752.0f}}, Shot{"", {1920.0f, 1032.0f}}, Shot{"", {900.0f, 700.0f}}, Shot{"", {480.0f, 900.0f}}}) {
+        CAPTURE(shot.file, shot.size.x);
+        if (kOut != nullptr && shot.file[0] == '\0') {
+            continue; // a size that has no drawing: only whether anything is cut
+        }
         app::Engine engine{app::EngineMode::Offline};
         api::LocalHost host{engine};
         auto session = api::Session::create(api::SessionOptions{}, host);
@@ -208,8 +212,13 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
     };
     for (const Shot& shot : {Shot{"01-large-screen", {2560.0f, 1440.0f}}, Shot{"02-laptop", {1440.0f, 900.0f}},
                              Shot{"03-new-project", {1440.0f, 900.0f}, true}, Shot{"04-with-problems", {1440.0f, 900.0f}, false, true},
-                             Shot{"05-narrow", {620.0f, 1620.0f}, false, true}, Shot{"06-light", {1440.0f, 900.0f}, false, false, true}}) {
-        CAPTURE(shot.file);
+                             Shot{"05-narrow", {620.0f, 1620.0f}, false, true}, Shot{"06-light", {1440.0f, 900.0f}, false, false, true},
+                             Shot{"", {1280.0f, 800.0f}, false, true}, Shot{"", {1920.0f, 1080.0f}, false, true}, Shot{"", {900.0f, 700.0f}, false, true},
+                             Shot{"", {480.0f, 900.0f}, false, true}}) {
+        CAPTURE(shot.file, shot.size.x);
+        if (kOut != nullptr && shot.file[0] == '\0') {
+            continue; // a size that has no drawing: only whether anything is cut
+        }
         testui::Studio s(shot.size, ui::shell::WorkspaceId::Overview);
         std::unique_ptr<ui::kit::ImageCache> images;
         if (kOut != nullptr) {
@@ -325,8 +334,12 @@ TEST_CASE("Home is whole at every size", "[ui][studio][home][pages-look][home-lo
                                    {"Long Exposure", "long-exposure", 24 * 60}}};
     for (const Shot& shot : {Shot{"01-large-screen", {2560.0f, 1440.0f}, 10}, Shot{"02-laptop", {1440.0f, 900.0f}, 6}, Shot{"03-first-start", {1440.0f, 900.0f}, 0},
                              Shot{"04-one-project", {1440.0f, 900.0f}, 1}, Shot{"05-many-projects-laptop", {1440.0f, 1180.0f}, 10},
-                             Shot{"06-narrow", {620.0f, 1560.0f}, 5}, Shot{"07-light", {1440.0f, 900.0f}, 6, true}}) {
-        CAPTURE(shot.file);
+                             Shot{"06-narrow", {620.0f, 1560.0f}, 5}, Shot{"07-light", {1440.0f, 900.0f}, 6, true}, Shot{"", {1280.0f, 800.0f}, 10},
+                             Shot{"", {1920.0f, 1080.0f}, 10}, Shot{"", {900.0f, 700.0f}, 6}, Shot{"", {480.0f, 900.0f}, 6}, Shot{"", {480.0f, 900.0f}, 0}}) {
+        CAPTURE(shot.file, shot.size.x);
+        if (kOut != nullptr && shot.file[0] == '\0') {
+            continue; // a size that has no drawing: only whether anything is cut
+        }
         testui::Studio s(shot.size, ui::shell::WorkspaceId::Home);
         std::unique_ptr<ui::kit::ImageCache> images;
         if (kOut != nullptr) {

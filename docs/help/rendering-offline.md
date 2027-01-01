@@ -14,7 +14,8 @@ features: subsystem.rendering
 
 **Render** is one page: what to render, where it goes and how it looks, then the queue, what has ended, and the finished
 files with their pictures. **Render** and **Add to queue** stay at the top, and so does the render that runs now: how far
-it is, what else waits, and a mark that stops it. From the command line, `--render <out>` does the same thing headless.
+it is, what else waits, and a mark that stops it. Drag the line between two columns to make one wider; double-click it to
+put the sizes back. From the command line, `--render <out>` does the same thing headless.
 
 An offline render **loads the saved project** and runs on its own; the live view keeps playing.
 

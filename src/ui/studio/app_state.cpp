@@ -132,6 +132,11 @@ std::string unresolvedLine(const AssetItem& u) {
 
 bool coveredByUnresolved(const std::string& warning, const std::vector<AssetItem>& unresolved) {
     return std::ranges::any_of(unresolved, [&](const AssetItem& u) {
+        if (u.kind == "stem") { // "stem 'Bass' (bass.wav): cannot be decoded: ...", with the file's name alone
+            const std::string file = "(" + std::filesystem::path(u.path).filename().string() + ")";
+            return (warning.starts_with("stem '") || warning.starts_with("Stem '")) && warning.find(file) != std::string::npos &&
+                   warning.find("cannot be decoded") != std::string::npos;
+        }
         const std::string prefix = warningPrefix(u.kind);
         return !prefix.empty() && !u.path.empty() && warning.starts_with(prefix) &&
                warning.find(u.path, prefix.size()) != std::string::npos;

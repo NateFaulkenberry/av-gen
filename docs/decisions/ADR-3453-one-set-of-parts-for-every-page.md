@@ -33,7 +33,10 @@ added to the tokens, where the contrast is checked for the dark and the light th
 
 ## Render, Overview and Home
 
-- **Render is one page, not three panels.** Its columns can't be dragged. What renders now, and what stops it, is in the
+- **Render is one page, not three panels.** The owner asked for its parts to be resized, so a divider between two columns can
+  be dragged (`ui/kit/sized_columns.*`); a part can't be pulled out or moved. The sizes are shares of the width, kept in the
+  layout file, so they hold when the window changes. No part gets narrower than what is in it needs, a double click puts
+  the sizes back, and where the parts stack there is no divider. What renders now, and what stops it, is in the
   page bar, so it is in reach wherever the page is scrolled. What is rendered (the project or a recorded take) is the first
   choice on the page.
 - **Overview shows real results.** They are the ones Render already lists. What is wrong is at the top of its column, and of
@@ -42,5 +45,7 @@ added to the tokens, where the contrast is checked for the dark and the light th
   from its newest result, on a thread of its own, and kept in Studio's settings folder (`project-pictures/`). Whether a
   project's file is there is asked on another thread every two seconds, and a project counts as there until the answer comes.
   Only the cards in sight load their pictures.
+- **Cards that fill up open by themselves.** Approved and Outside are folded while they are empty. The empty card and the
+  filled one have their own memory of being folded, or a card first seen empty would stay shut when something arrives.
 - **Left out:** a picture taken from the window when a project has no result. It would show whatever the camera happened to
   see, and would be made again at every close.

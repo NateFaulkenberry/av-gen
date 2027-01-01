@@ -111,10 +111,9 @@ float homeMoreWidth(bool describe) {
            (describe ? kit::buttonSize("Describe a world...", {.icon = kit::icon::kCreate}).x + gap : 0.0f);
 }
 
-void drawHomeCards(ProjectController& c, const AppState& state, const SurfaceHost& host, const HomeModel& m, bool large) {
+void drawHomeCards(ProjectController& c, const AppState& state, const SurfaceHost& host, const HomeModel& m, float room, bool large) {
     const float gap = 20.0f;
     const float least = large ? 400.0f : 300.0f;
-    const float room = ImGui::GetContentRegionAvail().x;
     const int across = std::max(1, static_cast<int>((room + gap) / (least + gap)));
     const float width = std::floor((room - gap * static_cast<float>(across - 1)) / static_cast<float>(across));
     const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -188,7 +187,7 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     const session::Gate opens = gateOf(state.open);
     const float width = ImGui::GetWindowWidth();
     const bool narrow = width < 900.0f;
-    const float padX = narrow ? kit::metrics().pageMargin : 32.0f;
+    const float padX = 32.0f;
     const float padY = 20.0f;
     constexpr const char* kNew = "New project...";
     constexpr const char* kOpen = "Open...";
@@ -273,9 +272,13 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
 
     ImGui::SetCursorPosX(0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padX, padY));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // the page's own colour
     ImGui::BeginChild("##home-projects", ImVec2(width, std::max(1.0f, ImGui::GetWindowHeight() - ImGui::GetCursorPosY())),
                       ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar();
+    // A scroll bar stands in the margin, so the cards end where the buttons above them do.
+    const float room = width - 2.0f * padX;
     const ImVec2 head = ImGui::GetCursorScreenPos();
     const float lineH = kit::metrics().fieldHeight;
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -286,11 +289,11 @@ void drawHome(ProjectController& c, const AppState& state, SurfaceState& ui, con
     ImGui::PopFont();
     kit::textAt(dl, after, head.y + lineH * 0.5f, many, p.textMuted);
     if (!narrow) {
-        ImGui::SetCursorScreenPos(ImVec2(std::round(head.x + ImGui::GetContentRegionAvail().x - homeMoreWidth(false)), head.y));
+        ImGui::SetCursorScreenPos(ImVec2(std::round(head.x + room - homeMoreWidth(false)), head.y));
         drawHomeMore(ui, host, makes, false);
     }
     ImGui::SetCursorScreenPos(ImVec2(head.x, head.y + lineH + 14.0f));
-    drawHomeCards(c, state, host, m, width > 2000.0f);
+    drawHomeCards(c, state, host, m, room, width > 2000.0f);
     if (narrow) {
         ImGui::SetCursorScreenPos(ImVec2(head.x, ImGui::GetItemRectMax().y + 20.0f));
         drawHomeMore(ui, host, makes, m.describe);

@@ -138,7 +138,9 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks, 
     const float lead = row.picture != nullptr ? kThumb.x + 12.0f : row.icon != nullptr ? kMark + 10.0f : 0.0f;
     const float x = at.x + lead;
     const float right = at.x + width - endW;
-    const float lineRight = buttonsW > 0.0f || row.picture != nullptr ? right : at.x + width; // marks sit on the first line
+    // Marks sit on the first line over a row's meter, and in the middle of a row that has none.
+    const bool central = buttonsW > 0.0f || row.picture != nullptr || row.wraps;
+    const float lineRight = central ? right : at.x + width;
 
     const bool second = !row.under.empty() || row.progress >= 0.0f;
     const float wrap = std::max(40.0f, lineRight - x);
@@ -223,7 +225,7 @@ int tallRow(const char* id, const TallRow& row, std::span<const RowMark> marks, 
 
     int out = -1;
     float ex = right + (marksW > 0.0f ? 4.0f + gapX : m.gapGroup);
-    const float marksY = row.picture != nullptr || buttonsW > 0.0f || !second ? midY : textTop + lineHigh() * 0.5f;
+    const float marksY = central || !second ? midY : textTop + lineHigh() * 0.5f;
     for (std::size_t i = 0; i < marks.size(); ++i) {
         const RowMark& k = marks[i];
         if (!k.gate.visible()) {
@@ -342,12 +344,18 @@ void wordmark(float width) {
     const auto colour = [&](float x, float y, float alpha) { return along(stops, (x * shape.width + y * 6.0f) / length, alpha); };
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float stroke = std::max(pixel, 0.18f * unit);
+    // Mixed with the page here and drawn solid: the pieces overlap at their ends, and two see-through ones leave dots.
+    const auto outline = [&](float x, float y) {
+        const ImVec4 full = ImGui::ColorConvertU32ToFloat4(colour(x, y, 1.0f));
+        const ImVec4 mixed = ImLerp(ground, full, 0.6f);
+        return ImGui::ColorConvertFloat4ToU32(ImVec4(mixed.x, mixed.y, mixed.z, full.w));
+    };
     for (const ImVec2 off : {ImVec2(0.8f, 1.2f), ImVec2(0.4f, 0.6f)}) {
         for (const Shape::Edge& e : shape.edges) {
             const ImVec2 a(at.x + (e.a.x + off.x) * unit, at.y + (e.a.y + off.y) * unit);
             const ImVec2 b(at.x + (e.b.x + off.x) * unit, at.y + (e.b.y + off.y) * unit);
             const float half = stroke * 0.5f;
-            dl->AddRectFilled(ImVec2(a.x - half, a.y - half), ImVec2(b.x + half, b.y + half), colour(e.a.x, e.a.y, 0.6f));
+            dl->AddRectFilled(ImVec2(a.x - half, a.y - half), ImVec2(b.x + half, b.y + half), outline(e.a.x, e.a.y));
         }
     }
     for (const ImVec2& c : shape.cells) {
