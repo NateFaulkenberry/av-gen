@@ -134,6 +134,10 @@ the travel through the world) follows the timeline, which moves only while the t
 starts the transport for a live scene and **Stop projection** stops it; a live scene keeps playing past the end of
 its timeline (its camera paths loop), and switching scenes while playing keeps playing.
 
+**Start projection** first shows the AV Gen logo on black, for about four seconds or until the scene is ready. Then the
+scene fades in, and the transport and a recording you asked for start with it. Perform shows how far it is. To have
+black instead of the logo, turn off **Show the AV Gen logo when projection starts** in Settings.
+
 ## Where the editor keeps its own files
 
 In SDL's preferences directory for AV Gen:

@@ -779,7 +779,7 @@ TEST_CASE("What is held before a recording that starts with the scene is in the 
     // ADR-3459: played under the projection's logo, well before the recording begins.
     Rig rig;
     Stage stage(rig.project.path);
-    stage.key(0xB0, 21, 100); // the knob
+    stage.key(0xB0, 1, 100); // the knob
     stage.step();
     stage.key(0xB0, 64, 127); // the sustain pedal
     stage.step();

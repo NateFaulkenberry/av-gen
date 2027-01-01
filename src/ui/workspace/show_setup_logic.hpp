@@ -52,7 +52,7 @@ inline constexpr const char* kShowRunningNote =
 struct GoLiveRow {
     bool enabled = false;
     std::string reason;   // why not, when disabled
-    std::string summary;  // what the show will have: set list size, cold and missing entries
+    std::string summary;  // what the show will have: set list size and missing entries
 };
 [[nodiscard]] GoLiveRow goLiveRow(const SetupFacts& facts);
 

@@ -7,7 +7,7 @@
 //   │ Outputs     output windows and the Syphon / NDI share.  Opening one starts a show            │
 //   │ Projection  Start projection, display, size, scaling                                         │
 //   │ Quality     live quality (profile, target, lowest rung), smoothing and anti-aliasing         │
-//   │ Set list    the performer's projects in play order: up, down, remove, add; cold or missing   │
+//   │ Set list    the performer's projects in play order: up, down, remove, add; missing           │
 //   │                                                                          [ Go live... ]      │
 //   └──────────────────────────────────────────────────────────────────────────────────────────────┘
 //

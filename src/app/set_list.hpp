@@ -11,11 +11,6 @@
 // a cue can arrive; `cueRefusal` says no to the two that are not the person (an assistant's tool call, an external
 // session), and the live policy already refuses `project.open` during a show, so there is no second door.
 //
-// A cue can hitch: a scene that was never opened on this machine compiles its shaders on first use (seconds, cold).
-// The list shows which entries are cold. "Warm" is a ledger of loads this machine has done, stamped with the project
-// file's and the executable's modification times (a rebuilt app or an edited project is cold again, which is
-// conservative on purpose).
-//
 // GPU-free and engine-free: decisions here, wiring in Application.
 
 #include <cstdint>
