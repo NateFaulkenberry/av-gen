@@ -49,6 +49,17 @@ to this Mac, and gets the same fence. A copy with any other session is a project
 - The creative direction a project carries is read by the assistant. That is text, and is not handled here.
 - A reader of a new kind of project file must ask `fence::admit`.
 
+## The download mark, as checked on 2027-01-01 (macOS 27)
+
+- Apple documents when the mark is made and its date (`LSQuarantine.h`), not the text of `com.apple.quarantine`.
+- Written through Apple's own call on a made-up file, each kind (web, other download, mail, message, other attachment)
+  gives flags `0081`, and the second field is the time in hexadecimal seconds since 1970. Downloads by two browsers on
+  this Mac have `0181`, `01c1` and `03c1`. All have bit 0x1.
+- A sandboxed app marks a document that it only opens or saves. That is reported as `0082`, without bit 0x1, which is why
+  the bit is asked for: such a file is still the person's own.
+- The mark is read as text because Apple's call gives nothing once bit 0x40 (checked and allowed) is set.
+- Not tried: a real project received by Safari, Mail, Messages or AirDrop.
+
 ## Rejected
 
 - Holding every project to its folder: breaks projects that link files elsewhere on purpose.
