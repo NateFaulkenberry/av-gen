@@ -1301,57 +1301,11 @@ LimitBanner limitBannerFor(const std::optional<claude::Pause>& pause, const std:
     return b;
 }
 
-bool rowCopyable(const ThreadRow& row) {
-    return row.kind != ThreadRowKind::Section;
-}
-
 std::string rowText(const ThreadRow& row) {
     if (row.kind == ThreadRowKind::Error) {
         return row.title.empty() ? row.text : row.title + ": " + row.text;
     }
     return row.text;
-}
-
-std::string conversationText(const std::vector<ThreadRow>& rows) {
-    std::string out;
-    for (const ThreadRow& row : rows) {
-        if (!out.empty()) {
-            out += "\n\n";
-        }
-        switch (row.kind) {
-        case ThreadRowKind::Section:
-            out += "--- Iteration " + std::to_string(row.n) + (row.title.empty() ? "" : " (" + row.title + ")") + " ---";
-            break;
-        case ThreadRowKind::Person: out += "You: " + row.text; break;
-        case ThreadRowKind::Waiting: out += "You (waiting): " + row.text; break;
-        case ThreadRowKind::Orchestrator: out += "Orchestrator: " + row.text; break;
-        case ThreadRowKind::Error: out += "Error: " + rowText(row); break;
-        case ThreadRowKind::Status: out += "[" + row.text + "]"; break;
-        case ThreadRowKind::Activity:
-            out += "  - " + row.title + (row.text.empty() ? "" : ": " + row.text) +
-                   (row.failed ? " (failed)" : row.undone ? " (rolled back)" : "");
-            break;
-        case ThreadRowKind::Working: out += "[" + row.text + "]"; break;
-        case ThreadRowKind::Decision: out += "[" + row.text + "]"; break;
-        case ThreadRowKind::Held: out += "[" + row.title + ": " + row.text + "]"; break;
-        case ThreadRowKind::Delegation: {
-            const DelegationCard& d = row.delegation;
-            out += agentAuthor(d.agent) + ": " + d.description + " (" + d.headline + "; " + d.stats + ")";
-            for (const DelegationStep& s : d.steps) {
-                out += "\n  - " + s.title + (s.target.empty() ? "" : ": " + s.target) +
-                       (s.failed ? " (failed)" : s.undone ? " (rolled back)" : "");
-            }
-            for (const std::string& f : d.produced) {
-                out += "\n  + " + f;
-            }
-            if (!d.closing.empty()) {
-                out += "\n  " + agentAuthor(d.agent) + ": " + d.closing;
-            }
-            break;
-        }
-        }
-    }
-    return out;
 }
 
 std::string blockPlainText(const TextBlock& block) {

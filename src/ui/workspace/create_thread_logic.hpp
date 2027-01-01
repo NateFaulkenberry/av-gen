@@ -146,12 +146,8 @@ private:
     std::uint64_t builds_ = 0;
 };
 
-// What "Copy chat" (and an error's copied text) uses: one row's text (a Person, Orchestrator or Waiting message, an error's title and
-// text, a status line), and the whole conversation as plain text with a speaker on each message and a heading per
-// iteration. Both are verbatim: nothing is rewritten for the clipboard.
-[[nodiscard]] bool rowCopyable(const ThreadRow& row);
+// One row as plain text, verbatim (an error: its title and text): what an error and a message are drawn and copied from.
 [[nodiscard]] std::string rowText(const ThreadRow& row);
-[[nodiscard]] std::string conversationText(const std::vector<ThreadRow>& rows);
 
 // The live events of one iteration, from its task's own steps, in the order they happened (the orchestrator's text as
 // its own message, one compact row per tool call, "Working" while it runs). `finalText` is the orchestrator's closing

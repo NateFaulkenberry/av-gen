@@ -418,15 +418,7 @@ TEST_CASE("The usage meter says what Claude Code reported, and nothing without t
     CHECK(usageMeterFrom(true, "acc-a", "Studio", u, now, false).text == "Weekly: OK");
 }
 
-TEST_CASE("A message's text and the whole conversation read as plain text",
-          "[ui][create][thread]") {
-    ThreadRow section;
-    section.kind = ThreadRowKind::Section;
-    section.n = 1;
-    section.title = "Done";
-    ThreadRow you;
-    you.kind = ThreadRowKind::Person;
-    you.text = "Thicken the fog";
+TEST_CASE("A message's text is copied as it was written, and an error's with its title", "[ui][create][thread]") {
     ThreadRow bot;
     bot.kind = ThreadRowKind::Orchestrator;
     bot.text = "I raised the density to 0.25.\n\n- fog density";
@@ -434,15 +426,8 @@ TEST_CASE("A message's text and the whole conversation read as plain text",
     err.kind = ThreadRowKind::Error;
     err.title = "set_param";
     err.text = "out of range";
-    CHECK_FALSE(rowCopyable(section));
-    CHECK(rowCopyable(you));
     CHECK(rowText(bot) == bot.text); // verbatim, markdown and all
     CHECK(rowText(err) == "set_param: out of range");
-    const std::string all = conversationText({section, you, bot, err});
-    CHECK(all.find("--- Iteration 1 (Done) ---") == 0);
-    CHECK(all.find("You: Thicken the fog") != std::string::npos);
-    CHECK(all.find("Orchestrator: I raised the density to 0.25.") != std::string::npos);
-    CHECK(all.find("Error: set_param: out of range") != std::string::npos);
 }
 
 TEST_CASE("A message's selectable text is stable per frame and carries no markers", "[ui][create][thread]") {

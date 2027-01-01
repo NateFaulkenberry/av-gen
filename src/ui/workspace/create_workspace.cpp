@@ -1484,11 +1484,10 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
     kit::chip("create-state", h.chip, withAlpha(role, 0.18f), role);
     ImGui::SameLine();
     const shell::GateContext ctx = gates ? gates() : shell::GateContext{};
-    // Right: Approve and Reject only while a decision waits; Copy chat; Details. Stop is the composer's button while
+    // Right: Approve and Reject only while a decision waits; Details. Stop is the composer's button while
     // an iteration runs (owner, 2026-12-07: the Send button becomes Stop, as in a chat app).
     const float pad = style.FramePadding.x * 2.0f;
-    float right = ImGui::CalcTextSize("Details").x + ImGui::CalcTextSize("Copy Chat").x + pad * 2.0f +
-                  style.ItemSpacing.x * 2.0f;
+    float right = ImGui::CalcTextSize("Details").x + pad + style.ItemSpacing.x;
     if (h.decision) {
         right += ImGui::CalcTextSize("Approve").x + ImGui::CalcTextSize("Reject").x + pad * 2.0f +
                  style.ItemSpacing.x * 2.0f;
@@ -1530,20 +1529,6 @@ void CreateWorkspace::drawHeader(const LimitBanner& banner) {
             status_ = "Rejected; nothing was changed";
         }
         ImGui::EndDisabled();
-    }
-    nextRight();
-    if (ImGui::Button("Copy Chat")) {
-        ThreadInputs in;
-        in.log = &model_.log();
-        in.waiting = &model_.waiting();
-        in.notices = &notices_;
-    in.notes = &model_.notes().all();
-        in.accountLabel = [this](const std::string& id) { return accountLabel(id); };
-        ImGui::SetClipboardText(conversationText(buildThread(in)).c_str());
-        status_ = "Copied the conversation";
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("Copy the whole conversation as plain text");
     }
     nextRight();
     {
