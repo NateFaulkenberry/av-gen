@@ -130,7 +130,8 @@ TEST_CASE("Overview: Save says why it cannot, and saves when it can", "[ui][stud
     REQUIRE(s.until([&] { return s.rig.controller->appState().dirty; }));
     CHECK(s.page.shows("unsaved changes"));
     s.page.click("###save");
-    REQUIRE(s.until([&] { return !s.rig.controller->appState().dirty; }));
+    // The word that it is saved comes after the save: what is counted below starts from there.
+    REQUIRE(s.until([&] { return !s.rig.controller->appState().dirty && s.rig.store.notifications.history.size() == before + 2; }));
     CHECK_FALSE(s.page.shows("unsaved changes"));
     s.page.frames(2);
     CHECK(s.page.find("###save")->disabled); // there, with nothing to do, and pressing it is no mistake
