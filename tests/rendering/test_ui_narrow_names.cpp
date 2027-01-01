@@ -61,6 +61,7 @@ TEST_CASE("Tabs that do not fit are in the menu, and the open one is whole", "[u
                 all += std::max(1.0f, fit.widths[i]);
             }
             CHECK(all <= 273.0f);
+            CHECK(all > 272.0f); // the bar is full: nothing but one gap before the menu
         }
     }
 }
@@ -112,6 +113,21 @@ TEST_CASE("A docked group in a side panel cuts no tab and covers none", "[ui][ta
         focus = name;
         page.frames(4);
         check(name);
+    }
+    // The last tab ends a gap before the menu's button, which ends a gap before the close mark.
+    focus = "Director";
+    page.frames(4);
+    {
+        const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dock);
+        const ImGuiStyle& s = ImGui::GetStyle();
+        const float side = ImGui::GetFontSize();
+        const ImGuiTabItem& last = node->TabBar->Tabs.back();
+        REQUIRE(last.ID == node->TabBar->SelectedTabId);
+        REQUIRE(node->HasWindowMenuButton);
+        REQUIRE(node->HasCloseButton);
+        const float closeMark = node->Pos.x + node->Size.x - s.WindowBorderSize - s.FramePadding.x - side;
+        const float menu = closeMark - s.ItemInnerSpacing.x - side;
+        CHECK(node->TabBar->BarRect.Min.x + last.Offset + last.Width == Approx(menu - s.ItemInnerSpacing.x).margin(1.01));
     }
     // Every panel is in the menu at the end, those with no tab to press too.
     focus = "World";
