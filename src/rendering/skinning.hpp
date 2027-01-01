@@ -117,6 +117,8 @@ public:
     void setCompiledMaterialsSuppressed(bool suppressed); // the `interpreted` arm
     // `cullBack` (ADR-3365): without the back faces, for the prepass of a rig whose colour leaves them out.
     [[nodiscard]] const wgpu::RenderPipeline& depthPipeline(bool cullBack) const { return cullBack ? depthCull_ : depthOnly_; }
+    // ADR-3446: the depth of every covering fragment of a blended mesh (no coverage dither)
+    [[nodiscard]] const wgpu::RenderPipeline& seeDepthPipeline() const { return depthSee_; }
     // ADR-1813: the prepass variant that also writes the surface normal for GTAO (RGBA16Float, fs_depth_normal).
     [[nodiscard]] const wgpu::RenderPipeline& depthNormalPipeline(bool cullBack) const {
         return cullBack ? depthNormalCull_ : depthNormal_;
@@ -137,7 +139,7 @@ private:
     // The descriptor of one skinned pipeline, handed to `use` (which creates or starts it).
     void describePipeline(const wgpu::ShaderModule& module, const char* label, bool isBlend, bool doubleSided,
                           bool depthOnly, const std::function<void(const wgpu::RenderPipelineDescriptor&)>& use,
-                          bool writeNormal = false, std::uint32_t litFeatures = 0x3FFu);
+                          bool writeNormal = false, std::uint32_t litFeatures = 0x3FFu, bool everyFragment = false);
     std::unique_ptr<CompiledMaterialVariants> compiled_; // ADR-1812: opaque cull, opaque two-sided, blend
     void ensureBuffer(std::uint32_t sliceBytes, std::uint32_t rigCount);
     void rebuildObjectGroup();
@@ -155,6 +157,7 @@ private:
     wgpu::RenderPipeline opaqueNoCull_;
     wgpu::RenderPipeline blend_;
     wgpu::RenderPipeline depthOnly_;
+    wgpu::RenderPipeline depthSee_;
     wgpu::Buffer objectUniforms_;
     std::uint64_t objectSize_ = 0;
     wgpu::Buffer entityFx_;

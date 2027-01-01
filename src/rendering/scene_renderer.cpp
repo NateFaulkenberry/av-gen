@@ -1541,6 +1541,9 @@ Result<void> SceneRenderer::createPipelines() {
     auto d = createDepthOnlyPipeline(*pbr);
     if (!d) return std::unexpected(d.error());
     depthOnlyPipeline_ = *d;
+    auto ds = createDepthOnlyPipeline(*pbr, false, false, true); // ADR-3446
+    if (!ds) return std::unexpected(ds.error());
+    seeDepthPipeline_ = *ds;
     auto dn = createDepthOnlyPipeline(*pbr, true); // ADR-1813
     if (!dn) return std::unexpected(dn.error());
     depthNormalPipeline_ = *dn;
@@ -2068,7 +2071,8 @@ Result<wgpu::RenderPipeline> SceneRenderer::createSkyboxPipeline(const wgpu::Sha
 // `cullBack` (ADR-3365): the prepass of a surface whose back faces the colour pass culls. A shadow view draws both faces
 // of everything: an open one-sided surface still stops the light that reaches its back.
 Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::ShaderModule& module,
-                                                                    bool withNormal, bool cullBack) {
+                                                                    bool withNormal, bool cullBack,
+                                                                    bool everyFragment) {
     VertexLayoutStorage vertex;
     wgpu::FragmentState fragment{};
     fragment.module = module;
@@ -2078,6 +2082,9 @@ Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::
     normalTarget.writeMask = wgpu::ColorWriteMask::All;
     fragment.targetCount = withNormal ? 1 : 0;
     fragment.targets = withNormal ? &normalTarget : nullptr;
+    const wgpu::ConstantEntry noDither{nullptr, "DEPTH_DITHER", 0.0}; // ADR-3446
+    fragment.constantCount = everyFragment ? 1 : 0;
+    fragment.constants = everyFragment ? &noDither : nullptr;
     wgpu::DepthStencilState depth{};
     depth.format = kDepthFormat;
     depth.depthWriteEnabled = wgpu::OptionalBool::True;
@@ -5900,6 +5907,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                    shadowMask_->encoded() || closeCasters_->encoded() || !scene.waters.empty() || shardsWantDepth ||
                                    std::any_of(environments_.begin(), environments_.end(), // ADR-1200: the seam
                                                [&](const EnvironmentRenderer* e) { return e->wants(scene); });
+    bool seeThroughDrawn = false; // ADR-3446: this frame's see-through layer was made, for the environments
     // ---- water surfaces (ADR-099) ----
     // One uniform slot per authored surface, uploaded once a frame. `flowTime` is the timeline
     // second, never a wall clock and never an accumulated delta: a river at t = 12.0 has to be in
@@ -6885,6 +6893,109 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         drawItems(rp, blended, true);
         });
         endScenePass();
+        // ---- ADR-3446: the see-through meshes again, alone, for the clouds ----
+        // They write no depth, so the clouds are marched and composited as if they were not there. Their nearest
+        // distance (depth-only, into a buffer of its own) and their own colour and coverage (the same draws as above,
+        // over nothing, against the opaque depth) let the composite put them back in front of the cloud behind them.
+        // Nothing at all without clouds or without a blended mesh in view. AVGEN_NO_CLOUD_SEETHROUGH=1: the arm.
+        if (!blended.empty() && needsDepthPrepass && clouds_->wants(scene) &&
+            clouds_->draftTreatment() != DraftTreatment::Hidden && std::getenv("AVGEN_NO_CLOUD_SEETHROUGH") == nullptr) {
+            const std::uint32_t w = hdr_.width();
+            const std::uint32_t h = hdr_.height();
+            const auto make = [&](AuxTarget& target, wgpu::TextureFormat format, const char* label) {
+                if (target.valid() && target.texture.GetWidth() == w && target.texture.GetHeight() == h) {
+                    return false;
+                }
+                wgpu::TextureDescriptor td{};
+                td.label = label;
+                td.size = {w, h, 1};
+                td.format = format;
+                td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+                target.texture = context_.device().CreateTexture(&td);
+                target.view = target.texture.CreateView();
+                return true;
+            };
+            make(seeColour_, kHdrFormat, "see-through-colour");
+            make(seeLinear_, kLinearDepthFormat, "see-through-linear-depth");
+            if (make(seeRawDepth_, kDepthFormat, "see-through-depth")) {
+                wgpu::BindGroupEntry entry{};
+                entry.binding = 0;
+                entry.textureView = seeRawDepth_.view;
+                wgpu::BindGroupDescriptor desc{};
+                desc.label = "see-through-linear-group";
+                desc.layout = linearDepthLayout_;
+                desc.entryCount = 1;
+                desc.entries = &entry;
+                seeLinearGroup_ = context_.device().CreateBindGroup(&desc);
+            }
+            wgpu::RenderPassDepthStencilAttachment nearest = depth;
+            nearest.view = seeRawDepth_.view;
+            nearest.depthLoadOp = wgpu::LoadOp::Clear;
+            nearest.depthClearValue = 1.0f;
+            nearest.depthStoreOp = wgpu::StoreOp::Store;
+            wgpu::RenderPassDescriptor only{};
+            only.label = "see-through-depth";
+            only.depthStencilAttachment = &nearest;
+            only.timestampWrites = timeline_->mark("clouds", gpu::FrameTimeline::PassKind::Render);
+            gpu::encodePass(timeline_.get(), encoder, only, w, h, [&](wgpu::RenderPassEncoder& rp, bool first) {
+                const DrawCounters counters = holdCounters(first);
+                rp.SetBindGroup(0, frameBindGroupAux_);
+                rp.SetBindGroup(3, iblBindGroup_);
+                bool skinnedBound = false;
+                for (const DrawItem& item : blended) {
+                    const GpuMesh& mesh = *item.geometry;
+                    if (item.skinned()) {
+                        bindSkinned(rp, item, mesh, skinning_->seeDepthPipeline(), skinnedBound);
+                    } else {
+                        rp.SetPipeline(seeDepthPipeline_);
+                        rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
+                    }
+                    rp.SetBindGroup(2, materialBindGroup(item.entity->material));
+                    rp.SetVertexBuffer(0, mesh.vertices);
+                    rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
+                    rp.DrawIndexed(mesh.indexCount);
+                    ++stats_.drawCalls;
+                }
+            });
+            wgpu::RenderPassColorAttachment toLinear{};
+            toLinear.view = seeLinear_.view;
+            toLinear.loadOp = wgpu::LoadOp::Clear;
+            toLinear.storeOp = wgpu::StoreOp::Store;
+            toLinear.clearValue = {1.0e7, 0.0, 0.0, 0.0};
+            wgpu::RenderPassDescriptor linear{};
+            linear.label = "see-through-linear";
+            linear.colorAttachmentCount = 1;
+            linear.colorAttachments = &toLinear;
+            linear.timestampWrites = timeline_->mark("clouds", gpu::FrameTimeline::PassKind::Render);
+            gpu::encodePass(timeline_.get(), encoder, linear, w, h, [&](wgpu::RenderPassEncoder& rp, bool) {
+                rp.SetPipeline(linearDepthPipeline_);
+                rp.SetBindGroup(0, frameBindGroupAux_);
+                rp.SetBindGroup(1, seeLinearGroup_);
+                rp.Draw(3);
+            });
+            // the lit draws: the aux targets are masked for a blended pipeline (ADR-035), so the frame's own are bound
+            std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> alone = attachments;
+            for (auto& attachment : alone) {
+                attachment.loadOp = wgpu::LoadOp::Load;
+            }
+            alone[0].view = seeColour_.view;
+            alone[0].loadOp = wgpu::LoadOp::Clear;
+            alone[0].clearValue = {0.0, 0.0, 0.0, 0.0};
+            wgpu::RenderPassDepthStencilAttachment against = depth;
+            against.depthLoadOp = wgpu::LoadOp::Load;
+            wgpu::RenderPassDescriptor colour = pass;
+            colour.label = "see-through-colour";
+            colour.colorAttachments = alone.data();
+            colour.depthStencilAttachment = &against;
+            colour.timestampWrites = timeline_->mark("clouds", gpu::FrameTimeline::PassKind::Render);
+            gpu::encodePass(timeline_.get(), encoder, colour, w, h, [&](wgpu::RenderPassEncoder& rp, bool first) {
+                const DrawCounters counters = holdCounters(first);
+                rp.SetBindGroup(0, frameBindGroup_);
+                rp.SetBindGroup(3, iblBindGroup_);
+                drawItems(rp, blended, true);
+            });
+            seeThroughDrawn = true;
+        }
     }
     stage(cpu.sceneEncodeMs);
 
@@ -6899,6 +7010,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         envFrame.frameUniforms = &frameUniforms_;
         envFrame.fields = fields_.get();
         envFrame.linearDepth = linearDepth_.view;
+        if (seeThroughDrawn) { // ADR-3446
+            envFrame.seeThrough = seeColour_.view;
+            envFrame.seeThroughDepth = seeLinear_.view;
+        }
         envFrame.hdr = hdr_.colorView();
         envFrame.emission = emission_.view;
         envFrame.depth = hdr_.depthView();
@@ -6912,6 +7027,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         envFrame.cameraPos = glm::vec3(frame.cameraPos);
         envFrame.cameraForward = glm::vec3(frame.cameraForward);
         envFrame.historyValid = havePrevViewProj_; // ADR-2100
+        envFrame.convergeHistory = historyConvergence_; // ADR-3441
+        envFrame.live = liveWindow_;
+        envFrame.show = workContext_.show;
         for (EnvironmentRenderer* env : environments_) {
             if (env->wants(scene)) {
                 env->encode(envFrame);
@@ -7973,6 +8091,7 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
     }
     portalSource_ = owner;
     owner->liveWindow_ = liveWindow_;
+    owner->historyConvergence_ = historyConvergence_; // ADR-3441
     owner->setWorkContext(workContext_);
     if (direct != nullptr) {
         auto r = owner->render(encoder, *scene.portal.world, time, *direct);

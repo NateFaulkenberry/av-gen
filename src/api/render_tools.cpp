@@ -1097,9 +1097,10 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()},
-                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its clouds and "
-                                                    "particles need (default true); false is a quick preview, "
-                                                    "recorded in the result as preRoll skipped")}},
+                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its particles and "
+                                                    "frame history need (default true); false is a quick preview "
+                                                    "without particles born earlier or motion blur into its first "
+                                                    "frame, recorded in the result as preRoll skipped")}},
                        {"path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -1308,8 +1309,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()},
                         {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
-                                                    "clouds and particles need (default true); false is a quick "
-                                                    "preview, recorded in the result as preRoll skipped")}},
+                                                    "particles and frame history need (default true); false is a "
+                                                    "quick preview without particles born earlier or motion blur "
+                                                    "into its first frame, recorded in the result as preRoll skipped")}},
                        {"output", "path"}),
         renderAnnotations(), submittedSchema(),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
