@@ -1590,6 +1590,113 @@ TEST_CASE("The viewer always shows Final or Preview, in one place", "[ui][verdic
     CHECK(r.viewer.panes().front().labelRect.y == quick.labelRect.y);
 }
 
+namespace {
+
+struct Mark {
+    ViewRect ink;      // the box of what it draws: a glyph's quad may have empty strips
+    ImVec2 middle{};   // the ink's centre of mass; two arrows that are each other turned round have it in their middle
+};
+
+// The glyph drawn in the swap button this frame: the one textured quad whose middle is on it.
+Mark swapMark(const ViewRect& button) {
+    Mark found;
+    const ImTextureData& atlas = *ImGui::GetIO().Fonts->TexData;
+    int count = 0;
+    for (const ImDrawList* dl : ImGui::GetDrawData()->CmdLists) {
+        const ImVector<ImDrawVert>& v = dl->VtxBuffer;
+        for (int i = 0; i + 3 < v.Size; ++i) { // a glyph is four corners, clockwise, each with its own place in the atlas
+            const ImVec2 lo = v[i].pos;
+            const ImVec2 hi = v[i + 2].pos;
+            const bool glyph = v[i + 1].pos.y == lo.y && v[i + 1].pos.x == hi.x && v[i + 3].pos.x == lo.x &&
+                               v[i + 3].pos.y == hi.y && v[i].uv.x < v[i + 2].uv.x && v[i].uv.y < v[i + 2].uv.y &&
+                               v[i + 1].uv.x == v[i + 2].uv.x && v[i + 3].uv.x == v[i].uv.x;
+            const float x = (lo.x + hi.x) * 0.5f;
+            const float y = (lo.y + hi.y) * 0.5f;
+            if (glyph && x > button.x && x < button.x + button.w && y > button.y && y < button.y + button.h) {
+                ++count;
+                const int x0 = static_cast<int>(std::lround(v[i].uv.x * static_cast<float>(atlas.Width)));
+                const int y0 = static_cast<int>(std::lround(v[i].uv.y * static_cast<float>(atlas.Height)));
+                const int w = static_cast<int>(std::lround(v[i + 2].uv.x * static_cast<float>(atlas.Width))) - x0;
+                const int h = static_cast<int>(std::lround(v[i + 2].uv.y * static_cast<float>(atlas.Height))) - y0;
+                const float px = (hi.x - lo.x) / static_cast<float>(w);
+                const float py = (hi.y - lo.y) / static_cast<float>(h);
+                int l = w, t = h, r = 0, b = 0;
+                double mass = 0.0, mx = 0.0, my = 0.0;
+                for (int row = 0; row < h; ++row) {
+                    for (int col = 0; col < w; ++col) {
+                        const unsigned char* p = const_cast<ImTextureData&>(atlas).Pixels + ((y0 + row) * atlas.Width + x0 + col) * atlas.BytesPerPixel;
+                        const double a = p[atlas.BytesPerPixel - 1] / 255.0;
+                        mass += a;
+                        mx += a * (col + 0.5);
+                        my += a * (row + 0.5);
+                        if (a > 0.1) {
+                            l = std::min(l, col);
+                            r = std::max(r, col + 1);
+                            t = std::min(t, row);
+                            b = std::max(b, row + 1);
+                        }
+                    }
+                }
+                REQUIRE(mass > 1.0);
+                found.ink = {lo.x + px * static_cast<float>(l), lo.y + py * static_cast<float>(t), px * static_cast<float>(r - l), py * static_cast<float>(b - t)};
+                found.middle = ImVec2(lo.x + px * static_cast<float>(mx / mass), lo.y + py * static_cast<float>(my / mass));
+            }
+        }
+    }
+    CHECK(count == 1);
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("The swap button's arrows sit in its middle, as far from A as from B, and a click swaps them",
+          "[ui][result-viewer][real-input]") {
+    ArrivalRig r;
+    applyTheme(app::AppearanceTheme::Dark);
+    r.viewer.state().a = "job-first";
+    r.viewer.state().b = "job-second";
+    r.viewer.state().picked = true;
+    r.viewer.state().mode = ViewMode::SideBySide;
+    const auto right = [](const ViewRect& q) { return q.x + q.w; };
+
+    for (const float scale : {1.0f, 2.0f}) {
+        for (const float width : {1280.0f, 700.0f, 420.0f, 300.0f, 230.0f}) { // one line, then the pair on its own, then narrow
+            INFO("scale " << scale << ", width " << width);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            ImGui::GetIO().DisplaySize = ImVec2(width, 800.0f);
+            r.h.frames(3);
+            const CompareRects c = r.viewer.compareRects();
+            REQUIRE(c.swap.w > 0.0f);
+            const auto [mark, middle] = swapMark(c.swap);
+            REQUIRE(mark.w > 0.0f);
+            CHECK(mark.x >= c.swap.x);
+            CHECK(mark.y >= c.swap.y);
+            CHECK(right(mark) <= right(c.swap));
+            CHECK(mark.y + mark.h <= c.swap.y + c.swap.h);
+            CHECK(std::abs(middle.x - (c.swap.x + c.swap.w * 0.5f)) <= 0.5f);
+            CHECK(std::abs(middle.y - (c.swap.y + c.swap.h * 0.5f)) <= 0.5f);
+            const float before = c.swap.x - right(c.a);
+            const float after = c.b.x - right(c.swap);
+            CHECK(std::abs(before - after) < 0.01f);
+            CHECK(before >= 6.0f);
+            CHECK(c.a.y == c.b.y);
+            CHECK(right(c.b) <= width);
+            CHECK((c.zoom.x >= right(c.b) || c.zoom.y >= c.b.y + c.b.h)); // beside the pair or under it
+        }
+    }
+
+    const ViewRect swap = r.viewer.compareRects().swap;
+    const ImVec2 middle(swap.x + swap.w * 0.5f, swap.y + swap.h * 0.5f);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b == "job-first");
+    r.viewer.state().b.clear(); // nothing to swap with
+    r.h.frames(2);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b.empty());
+}
+
 TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][notes][arrival][real-input]") {
     ArrivalRig r;
     r.box(0.2f, 0.2f, 0.6f, 0.6f);
