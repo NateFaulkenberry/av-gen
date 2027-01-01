@@ -38,7 +38,7 @@ constexpr std::uint64_t kMaxReasonBytes = 4096;
 // double, with the alignment padding the compiler puts before each double.
 static_assert(sizeof(analysis::StructureConfig) ==
                   sizeof(std::vector<int>) + 3 * 4 + 4 + 8 + 4 + 4 + 8 /*bool + padding*/ + 8 + sizeof(std::vector<double>),
-              "StructureConfig changed: key the new field in keyConfig and serialise nothing else");
+              "StructureConfig changed: key the new field in keyConfig and serialize nothing else");
 static_assert(std::is_same_v<decltype(analysis::StructureConfig::kernelBeats), std::vector<int>>);
 
 // A section is written field by field (it has padding, so it is never written whole). Its size is pinned to what its
@@ -192,7 +192,7 @@ SectionsResult detectSections(std::shared_ptr<const analysis::AnalysisTrack> tra
                               analysis::AnalysisCache& cache, const JobProgress& progress,
                               const analysis::StructureConfig& config) {
     if (track == nullptr || track->empty()) {
-        return answer("there is no analysed audio to find sections in");
+        return answer("there is no analyzed audio to find sections in");
     }
     const bool useCache = trackKey != Hash128{};
     const Hash128 key = useCache ? sectionsKey(trackKey, config) : Hash128{};

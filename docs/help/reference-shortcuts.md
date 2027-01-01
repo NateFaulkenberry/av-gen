@@ -20,7 +20,7 @@ shortcuts: studio.settings, file.new-project, file.open-project, file.save-proje
 ## Studio
 
 These are Studio's commands. Each is the same command its menu item runs, so a key shown in a menu is always a key
-that works, and a command that cannot run now (nothing to undo, no project open) is greyed in the menu with the
+that works, and a command that cannot run now (nothing to undo, no project open) is grayed in the menu with the
 reason, whichever way you reach it.
 
 | Keys | Does |
@@ -55,7 +55,7 @@ used to open them (`O`, `S`, `E`) are retired, because a single letter belongs t
 | `Return` | return to the start of the play range |
 | `End` | go to the end of it |
 | `L` | turn the loop on or off |
-| `PageUp`, `PageDown` | the previous or next live scene, while live input runs or a live scene is open (ADR-1063) |
+| `PageUp`, `PageDown` | the previous or next live scene, while live input runs or a live scene is open |
 
 They are suppressed whenever a text field or another widget wants the keyboard. The transport keys repeat when held,
 so holding `Left` walks the piece backwards frame by frame. `Left`/`Right` step a frame unless the world editor

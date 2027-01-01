@@ -1,7 +1,11 @@
 #include "ui/live_tempo_row.hpp"
 
 #include "app/control_hub.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/controls.hpp"
 
+#include <fmt/format.h>
 #include <imgui.h>
 
 namespace avgen::ui {
@@ -12,24 +16,26 @@ TransportBar::FieldRect lastItem() {
 }
 } // namespace
 
-void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects) {
+void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects, LiveTempoLook look) {
     const bool live = engine.liveTempo();
     const bool clock = engine.clockDrivesLiveTempo();
     LiveTempoRects drawn;
     ImGui::PushID("live-tempo");
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Tempo");
-    ImGui::SameLine();
+    const kit::ButtonLook button{.size = look == LiveTempoLook::Wide ? kit::ButtonSize::Page : kit::ButtonSize::Row};
+    const float buttons = kit::buttonSize("Tap", button).x + kit::buttonSize("Beat 1 now", button).x + 2.0f * ImGui::GetStyle().ItemSpacing.x;
+    (void)kit::fieldRow("Tempo", look == LiveTempoLook::Wide ? -buttons : 92.0f);
     ImGui::BeginDisabled(!live || clock);
     auto bpm = static_cast<float>(engine.tempo().bpm);
-    ImGui::SetNextItemWidth(92.0f);
-    if (ImGui::DragFloat("##bpm", &bpm, 0.1f, static_cast<float>(audio::kMinPlausibleBpm),
-                         static_cast<float>(audio::kMaxPlausibleBpm), "%.1f bpm")) {
-        engine.setTempoOverride(static_cast<double>(bpm));
+    {
+        const kit::MonoScope mono;
+        if (ImGui::DragFloat("##bpm", &bpm, 0.1f, static_cast<float>(audio::kMinPlausibleBpm),
+                             static_cast<float>(audio::kMaxPlausibleBpm), "%.1f bpm")) {
+            engine.setTempoOverride(static_cast<double>(bpm));
+        }
     }
     drawn.tempo = lastItem();
     ImGui::SameLine();
-    ImGui::Button("Tap");
+    kit::button("Tap", button);
     drawn.tap = lastItem();
     if (ImGui::IsItemActivated()) { // on the way down: the moment is the tap
         engine.tapTempo();
@@ -37,42 +43,44 @@ void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!live);
-    ImGui::Button("Beat 1 now");
+    kit::button("Beat 1 now", button);
     drawn.beatOne = lastItem();
     if (ImGui::IsItemActivated()) {
         engine.beatOneNow();
     }
     ImGui::EndDisabled();
-    if (live) {
-        ImGui::TextDisabled("%s", clock ? "from MIDI clock" : "from transport");
-    }
     ImGui::PopID();
     if (rects != nullptr) {
         *rects = drawn;
     }
 }
 
+const char* liveTempoFrom(const app::Engine& engine) {
+    return !engine.liveTempo() ? "From the song" : engine.clockDrivesLiveTempo() ? "From MIDI clock" : "Set here";
+}
+
 void drawTempoSource(app::Engine& engine, std::uint64_t clockMessages, TempoSourceRects* rects) {
     TempoSourceRects drawn;
     const auto messages = static_cast<unsigned long long>(clockMessages);
     if (engine.liveTempo()) { // ADR-3359: live there is nothing to choose; say what is driving
-        ImGui::Text("tempo source: %s", engine.clockDrivesLiveTempo() ? "MIDI clock" : "transport");
-        ImGui::SameLine();
-        ImGui::TextDisabled("%.1f BPM, %llu clock msgs", engine.resolvedTempo().second, messages);
+        kit::textRow("Comes from", fmt::format("{}, {:.1f} bpm", engine.clockDrivesLiveTempo() ? "MIDI clock" : "The transport", engine.resolvedTempo().second));
     } else {
         int tempo = engine.tempoSource() == app::TempoSource::MidiClock ? 1 : 0;
-        static const char* tempoNames[] = {"analysis", "MIDI clock"};
-        ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("tempo source", &tempo, tempoNames, 2)) {
+        static const char* const tempoNames[] = {"The song", "MIDI clock"};
+        (void)kit::fieldRow("Comes from");
+        if (kit::combo("##tempo-source", &tempo, tempoNames, 2)) {
             engine.setTempoSource(tempo == 1 ? app::TempoSource::MidiClock : app::TempoSource::Analysis);
         }
         drawn.source = lastItem();
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s, %llu clock msgs", engine.midiClockActive() ? "MIDI clock active" : "analyzer tempo",
-                            messages);
     }
+    kit::textRow("MIDI clock", messages == 0                ? std::string("Nothing came in")
+                               : engine.midiClockActive() ? std::to_string(messages) + " ticks, running"
+                                                            : std::to_string(messages) + " ticks",
+                 kit::Tone::Muted);
     ImGui::BeginDisabled(engine.liveTempo());
-    ImGui::Checkbox("MIDI Start and Stop control playback", &engine.control().map().midiTransport);
+    (void)kit::fieldRow("Start, Stop");
+    kit::check("Play and stop here##transport", &engine.control().map().midiTransport);
+    kit::rowTip("MIDI Start and Stop play and stop the project");
     drawn.transport = lastItem();
     ImGui::EndDisabled();
     if (rects != nullptr) {
@@ -97,8 +105,8 @@ void drawClockDevice(app::Engine& engine, const std::function<void(const std::st
             changed(id);
         }
     };
-    ImGui::SetNextItemWidth(260.0f);
-    const bool open = ImGui::BeginCombo("Clock from", shown.c_str());
+    (void)kit::fieldRow("Clock from");
+    const bool open = kit::beginCombo("##clock-from", shown);
     if (rect != nullptr) {
         *rect = lastItem();
     }

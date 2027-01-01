@@ -5,6 +5,7 @@
 #include "app/e2e/studio_e2e.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -63,13 +64,12 @@ StepResult needProject(Driver& d);    // Skip unless a project is open (the cate
 StepResult openMenuItem(Driver& d, const std::string& menu, const std::string& item); // menu bar, then the item
 std::optional<std::string> noErrorsLogged(Driver& d); // no [error] line since the test began
 std::optional<std::string> nothingOpen(Driver& d);    // no popup and no modal
+// Scroll down where `window`'s last row in sight is until `there` says so; a row below the edge is not drawn.
+StepResult scrollDownUntil(Driver& d, const char* window, const std::function<bool(Driver&)>& there, float notches = -2.0f);
 // Click the dock tab that shows a docked panel ("Assets"): the tab is drawn by the dock host, not by the panel.
 ImGuiDockNode* panelDockNode(const std::string& panelWindow, ImGuiWindow** panelOut, std::string* why);
-StepResult clickInnerTab(Driver& d, const char* name); // a tab inside a panel
+StepResult clickSwitch(Driver& d, const char* window, const char* name); // a page of a panel, on the switch at its top
 StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& panelWindow);
-// Drag the dock splitter on a docked panel's right edge sideways by `dx` points (negative narrows the panel), as a
-// person drags the gap between two panels.
-StepResult dragDockRightEdge(Driver& d, const std::string& panelWindow, float dx);
 // Drag the dock splitter on a docked panel's top edge by `dy` points (negative makes a bottom panel taller).
 StepResult dragDockTopEdge(Driver& d, const std::string& panelWindow, float dy);
 
@@ -82,7 +82,6 @@ void addOverlayTests(std::vector<TestDef>& out);
 void addInputTests(std::vector<TestDef>& out);
 void addLayoutTests(std::vector<TestDef>& out);
 void addProjectTests(std::vector<TestDef>& out);
-void addDirectionTests(std::vector<TestDef>& out); // ADR-3203
 void addApprovedTests(std::vector<TestDef>& out); // ADR-3371
 void addSceneTests(std::vector<TestDef>& out);
 void addAssetTests(std::vector<TestDef>& out);

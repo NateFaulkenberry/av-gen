@@ -5,7 +5,6 @@
 #include <fmt/format.h>
 
 #include <algorithm>
-#include <set>
 
 namespace avgen::ui::workspace {
 
@@ -26,18 +25,7 @@ std::string refusedLine(const std::vector<std::string>& refused) {
     if (refused.empty()) {
         return {};
     }
-    std::vector<std::string> unique;
-    std::set<std::string> seen;
-    for (const std::string& r : refused) {
-        if (seen.insert(r).second) {
-            unique.push_back(r);
-        }
-    }
-    std::string out = fmt::format("{} change{} held back: ", refused.size(), refused.size() == 1 ? "" : "s");
-    for (std::size_t i = 0; i < unique.size() && i < 5; ++i) {
-        out += (i == 0 ? "" : ", ") + unique[i];
-    }
-    return out;
+    return fmt::format("{} change{} held back", refused.size(), refused.size() == 1 ? "" : "s");
 }
 
 } // namespace
@@ -55,7 +43,7 @@ std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold) {
     }
     HeldCard c;
     c.showRunning = showOn(*hold);
-    c.stopUndoLabel = c.showRunning ? "Undo now (the audience may see a stall)" : "Undo now";
+    c.stopUndoLabel = c.showRunning ? "Stop and undo (the audience may see a stall)" : "Stop and undo";
     if (hold->reason == ai::TaskHold::Reason::Decision && hold->decision) {
         const ai::Decision& d = *hold->decision;
         c.kind = HeldKind::Decision;
@@ -85,7 +73,7 @@ std::optional<HeldCard> heldCardFor(const std::optional<ai::TaskHold>& hold) {
     c.title = "Held while the show runs";
     c.prompt = hold->showReasons.empty()
                    ? std::string("A show is running. The assistant makes no changes until it ends.")
-                   : fmt::format("{} is on, so the assistant makes no changes. It can still look. When the show ends it "
+                   : fmt::format("The show has {} on, so the assistant makes no changes. It can still look. When the show ends it "
                                  "stays held until you resume it.",
                                  showWords(hold->showReasons));
     c.detail = refusedLine(hold->refused);

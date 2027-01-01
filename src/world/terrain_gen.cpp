@@ -698,7 +698,7 @@ std::vector<TerrainStyle> terrainStyles() {
 
 Result<void> TerrainParams::validate() const {
     if (!(extent > 0.0f) || extent > 100000.0f) {
-        return fail("terrain '{}': extent must be in (0, 100000] metres", name);
+        return fail("terrain '{}': extent must be in (0, 100000] meters", name);
     }
     if (!std::isfinite(elevationMin) || !std::isfinite(elevationMax)) {
         return fail("terrain '{}': elevation must be finite", name);
@@ -708,7 +708,7 @@ Result<void> TerrainParams::validate() const {
                     elevationMin);
     }
     if (elevationMax - elevationMin > 20000.0f) {
-        return fail("terrain '{}': elevation range must be <= 20000 metres", name);
+        return fail("terrain '{}': elevation range must be <= 20000 meters", name);
     }
     const auto unit = [&](const char* label, float v) -> Result<void> {
         if (!(v >= 0.0f) || !(v <= 1.0f)) {

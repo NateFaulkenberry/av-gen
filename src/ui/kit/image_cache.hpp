@@ -55,6 +55,16 @@ struct Pixels {
 [[nodiscard]] Pixels fitWithin(const std::uint8_t* src, std::uint32_t sw, std::uint32_t sh, std::uint32_t maxW,
                                std::uint32_t maxH);
 
+// A file as a small picture: an image, or a video's frame a third of the way in (the first is often black, a fade or a
+// title). Reads the whole file: never on the UI thread.
+struct LoadedPicture {
+    Pixels pixels;
+    std::uint32_t sourceWidth = 0;
+    std::uint32_t sourceHeight = 0;
+    std::string error; // why there is none
+};
+[[nodiscard]] LoadedPicture loadPicture(const std::filesystem::path& file, std::uint32_t maxW, std::uint32_t maxH);
+
 class ImageCache {
 public:
     struct Options {

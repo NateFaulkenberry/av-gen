@@ -693,7 +693,7 @@ void registerDistributions(NodeRegistry& registry) {
     append(grid,
            {pv3("gridCount", glm::vec3(4.0f, 1.0f, 4.0f), true), pv3("gridSpacing", glm::vec3(2.0f), true)});
     addDistribution(registry, "distributions/grid", "Grid", scene::DistributionKind::Grid, std::move(grid),
-                    "A centred 3D grid of countX x countY x countZ instances.");
+                    "A centered 3D grid of countX x countY x countZ instances.");
 
     std::vector<ParamInfo> radial = commonDistributionParams();
     append(radial, {pf("radius", 6.0f, 0.0f, 30.0f, true), pf("startAngle", 0.0f, -6.2832f, 6.2832f, true),
@@ -1099,16 +1099,16 @@ void registerFields(NodeRegistry& registry) {
     addFieldNode(registry, "fields/vector", "Vector Field",
                  {"direction", "radialVector", "attractor", "repulsor", "vortex", "curlNoise", "spiral"}, 1,
                  {pf("spiralBias", 0.5f, -2.0f, 2.0f)}, "A vector field named after the node.");
-    addFieldNode(registry, "fields/color", "Colour Field",
+    addFieldNode(registry, "fields/color", "Color Field",
                  {"constantColor", "gradient", "radialGradient", "noiseColor", "positionColor"}, 1,
                  {pcol("colorA", glm::vec4(1.0f)), pcol("colorB", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f))},
-                 "A colour field named after the node.");
+                 "A color field named after the node.");
     addFieldNode(registry, "fields/wave", "Wave Field", {"wave", "waveVector"}, 0,
                  {pe("waveGeometry", 1, {"planar", "radial", "spherical", "cylindrical"}),
                   pe("waveShape", 0, {"sine", "pulse", "triangle"}), pf("amplitude", 1.0f, -5.0f, 5.0f),
                   pf("wavelength", 4.0f, 0.1f, 20.0f), pf("waveSpeed", 4.0f, -20.0f, 20.0f),
                   pf("waveWidth", 6.0f, 0.0f, 20.0f), pf("waveOrigin", 0.0f, -20.0f, 20.0f)},
-                 "A travelling wave field named after the node.");
+                 "A traveling wave field named after the node.");
 
     std::vector<ParamInfo> compoundParams{pe("kind", 0, {"compound"})};
     append(compoundParams, commonFieldParams());
@@ -1533,11 +1533,11 @@ void registerMaterials(NodeRegistry& registry) {
             return {};
         });
 
-    add(registry, "materials/fromColor", "Material From Colour", NodeCategory::Materials,
+    add(registry, "materials/fromColor", "Material From Color", NodeCategory::Materials,
         {pin("color", PinType::Color, glm::vec4(1.0f)), pin("emissive", PinType::Float, 0.0f)},
         {pin("material", PinType::Material)},
         {pf("roughness", 0.35f, 0.0f, 1.0f), pf("metallic", 0.0f, 0.0f, 1.0f)},
-        "Builds a material from a colour value (handy downstream of the math nodes).",
+        "Builds a material from a color value (handy downstream of the math nodes).",
         [](const Node& node, const std::vector<Value>& values, std::vector<Value>& outputs,
            EvalContext&) -> Result<void> {
             const NodeTypeInfo* info = NodeRegistry::instance().find(node.type);
@@ -2031,8 +2031,8 @@ void registerMath(NodeRegistry& registry) {
             return {};
         });
 
-    add(registry, "math/color", "Colour", NodeCategory::Math, {}, {pin("color", PinType::Color)},
-        {pcol("color", glm::vec4(1.0f))}, "A constant colour (linear rgba).",
+    add(registry, "math/color", "Color", NodeCategory::Math, {}, {pin("color", PinType::Color)},
+        {pcol("color", glm::vec4(1.0f))}, "A constant color (linear rgba).",
         [](const Node& node, const std::vector<Value>&, std::vector<Value>& outputs,
            EvalContext&) -> Result<void> {
             outputs[0] = Params(node).v4("color");

@@ -40,7 +40,7 @@ span.
 |---|---|
 | `step` | holds the key's value until the next key |
 | `linear` | straight |
-| `smooth` | clamped Catmull-Rom through the neighbouring keys |
+| `smooth` | clamped Catmull-Rom through the neighboring keys |
 | `easeIn` | cubic, slow at the start |
 | `easeOut` | cubic, slow at the end |
 | `easeInOut` | cubic, slow at both |
@@ -69,7 +69,7 @@ unbound targets in red, which is worth checking whenever automation appears to d
 
 ## Cues
 
-A **cue** is a labelled point in time that can also recall a preset, optionally morphing into it
+A **cue** is a labeled point in time that can also recall a preset, optionally morphing into it
 over a number of seconds. A cue with no preset is just a marker.
 
 > [!WARNING]

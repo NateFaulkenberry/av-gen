@@ -29,6 +29,10 @@ public:
     std::optional<std::string> tree(app::Engine& engine, const std::string& chosen,
                                     const std::function<std::string(const std::string& path)>& note = {});
 
+    // A field that holds a path and opens the tree under it. `nothing`: words for no value, and a row that chooses it; null:
+    // there must be one. True when it changed.
+    bool field(const char* id, app::Engine& engine, std::string& path, const char* nothing = nullptr);
+
 private:
     edit::ParamTree tree_;
     char search_[96] = "";

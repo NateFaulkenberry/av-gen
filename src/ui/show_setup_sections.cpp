@@ -1,26 +1,24 @@
-// ADR-1025: the live input sections -- the smallest useful surface for playing AV Gen with a MIDI keyboard and a synth
-// (brief 01-brief-live.md PART 13). They were the Live panel; Show setup hosts them since G-5.
-// Debug-level on purpose: pickers, two receiving lights, enable, the live
-// antialiasing setting (ADR-1024's, the same one Settings shows), sensitivity and smoothing, and the measured
-// latencies. Everything it changes is either this machine's (devices, smoothing, AA: the settings file) or the
-// project's existing `audio/inputGain` parameter.
+// Show setup's cards for what comes in: sound, MIDI, the tempo and OSC (ADR-1025, ADR-2426, ADR-3453). What goes out is in
+// show_setup_picture.cpp. What they change is this machine's (devices, smoothing: the settings file) or the project's
+// own input gain and sources.
 
-#include "control/midi_source_choice.hpp"
-#include "ui/kit/level_meter.hpp"
-#include "ui/live_tempo_row.hpp"
-#include "ui/control_panel.hpp"
-
+#include "app/control_hub.hpp"
 #include "audio/audio_input.hpp"
 #include "control/midi.hpp"
+#include "control/midi_source_choice.hpp"
 #include "params/parameter.hpp"
 #include "platform/window.hpp"
 #include "sonic/notes.hpp"
+#include "ui/control_panel.hpp"
 #include "ui/feeds_row.hpp"
-#include "ui/projection_button.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/level_meter.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/live_tempo_row.hpp"
 #include "ui/style.hpp"
-#include "ui/studio/perform_monitor.hpp"
 #include "ui/theme.hpp"
 
+#include <fmt/format.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -34,37 +32,12 @@ namespace avgen::ui {
 
 namespace {
 
-// The width that leaves a right-hand label room to be read in full: the label's own width plus ImGui's gap
-// between a frame and its label, and a few pixels so the last glyph is not against the edge. A fixed
-// negative width cut "Anti-aliasing" to "Anti-aliasin" at the default font.
-float widthBesideLabel(const char* label) {
-    return -(ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().ItemInnerSpacing.x + 4.0f);
-}
+using kit::Tone;
 
-// SameLine, but only when the next item -- a frame `itemWidth` wide with `label` to its right -- fits in what is
-// left of the line; otherwise it starts the next line, so a narrow panel wraps a row rather than clipping it.
-void sameLineIfFits(float itemWidth, const char* label) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float text = label != nullptr ? ImGui::CalcTextSize(label, nullptr, true).x : 0.0f;
-    const float labelWidth = text > 0.0f ? text + style.ItemInnerSpacing.x : 0.0f;
-    // The cursor is at the start of the next line now; that line's start plus what is available is the right edge.
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + itemWidth + labelWidth <= right) {
-        ImGui::SameLine();
-    }
-}
-
-void light(bool on, const char* label) {
-    const float h = ImGui::GetTextLineHeight();
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const ImU32 colour = on ? IM_COL32(90, 230, 120, 255) : IM_COL32(90, 90, 90, 255);
-    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + h * 0.5f, at.y + h * 0.55f), h * 0.35f, colour);
-    ImGui::Dummy(ImVec2(h, h));
-    ImGui::SameLine();
-    if (on) {
-        ImGui::TextUnformatted(label);
-    } else {
-        ImGui::TextDisabled("%s", label);
+// Over the last item, on or off, once the pointer has settled.
+void tip(const std::string& words) {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) {
+        tooltipUnformatted(words.c_str());
     }
 }
 
@@ -76,10 +49,26 @@ std::vector<app::ProjectionDisplay> connectedDisplays() {
     return out;
 }
 
+std::string kiloHertz(std::uint32_t rate) {
+    return rate % 1000 == 0 ? fmt::format("{} kHz", rate / 1000) : fmt::format("{:.1f} kHz", rate / 1000.0);
+}
+
+// What the sound input is doing, for its card's heading.
+kit::Heading soundState(const audio::AudioInput* input, bool receiving, const std::string& problem) {
+    if (input != nullptr && !input->connected()) {
+        return {.text = "Disconnected", .tone = Tone::Warning, .tooltip = input->deviceName()};
+    }
+    if (!problem.empty()) {
+        return {.text = "Not heard", .tone = Tone::Warning, .tooltip = problem};
+    }
+    if (input == nullptr) {
+        return {.text = "No input", .dot = 0};
+    }
+    return {.text = receiving ? "Receiving" : "No sound", .dot = receiving ? 1 : 0};
+}
+
 } // namespace
 
-// ADR-1521: the open input's channels, and which of them are analysed as sources (stem.<key>.*). A routing surface,
-// not a mixer: a meter, a label, mono or a linked pair, and the role (ADR-1630), per channel.
 const kit::Meter& ControlPanel::inputMeter(const app::Engine& engine) {
     if (const int frame = ImGui::GetFrameCount(); frame != inputMeterFrame_) {
         inputMeterFrame_ = frame;
@@ -92,216 +81,6 @@ const kit::Meter& ControlPanel::inputMeter(const app::Engine& engine) {
     return inputMeter_;
 }
 
-void ControlPanel::drawLiveInputs(app::Engine& engine) {
-    audio::AudioInput* input = engine.audioInput();
-    if (input == nullptr) {
-        return;
-    }
-    const std::uint32_t channels = input->channels();
-    std::vector<audio::InputSource> sources = engine.inputSources();
-    if (!input->connected()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().error);
-        ImGui::TextWrapped("Disconnected: %s. Waiting for it to come back. Its sources read 0, and nothing else is "
-                           "opened in its place.",
-                           input->deviceName().c_str());
-        ImGui::PopStyleColor();
-    }
-    if (channels <= 2 && sources.empty()) {
-        if (ImGui::Button("Analyse channels separately...")) {
-            sources.push_back({.key = "", .label = "Input 1", .channel = 0});
-            if (onLiveInputSources) {
-                onLiveInputSources(sources);
-            }
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Analyse an input channel on its own as stem.<key>.*, such as a drum bus or a bass DI, beside the "
-                    "main mix. Off: the input is one mix.");
-        }
-        return;
-    }
-    // The device's stream layout, where the HAL gives it (an interface's analog and ADAT banks).
-    for (const auto& d : liveAudioDevices_) {
-        if ((d.id == input->deviceId() || d.name == input->deviceName()) && d.streamChannels.size() > 1) {
-            std::string layout;
-            std::uint32_t first = 1;
-            for (const std::uint32_t n : d.streamChannels) {
-                layout += (layout.empty() ? "" : ", ") + std::to_string(first) + "-" + std::to_string(first + n - 1);
-                first += n;
-            }
-            ImGui::TextDisabled("%u channels in %zu streams: %s", channels, d.streamChannels.size(), layout.c_str());
-        }
-    }
-    // The main mix: every channel (as a stereo input always was), or one pair -- a mixer's main out beside its stems.
-    {
-        std::vector<std::string> options{"All channels"};
-        int current = 0;
-        const auto& main = engine.inputMainChannels();
-        for (std::uint32_t c = 0; c + 1 < channels; c += 2) {
-            options.push_back(std::to_string(c + 1) + "/" + std::to_string(c + 2));
-            if (main.size() == 2 && main[0] == c && main[1] == c + 1) {
-                current = static_cast<int>(options.size()) - 1;
-            }
-        }
-        std::vector<const char*> names;
-        for (const auto& o : options) {
-            names.push_back(o.c_str());
-        }
-        ImGui::SetNextItemWidth(widthBesideLabel("Main mix"));
-        if (ImGui::Combo("Main mix", &current, names.data(), static_cast<int>(names.size())) && onLiveInputMain) {
-            onLiveInputMain(current == 0 ? std::vector<std::uint32_t>{}
-                                         : std::vector<std::uint32_t>{static_cast<std::uint32_t>(2 * (current - 1)),
-                                                                      static_cast<std::uint32_t>(2 * (current - 1) + 1)});
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("What audio.*, the Sonic layer and the beat listen to. All channels averages every input; on a "
-                    "wide interface with one source plugged in, that reads quiet. Pick the pair your main mix arrives "
-                    "on.");
-        }
-    }
-    if (liveInputLabels_.size() != channels) {
-        liveInputLabels_.assign(channels, {});
-    }
-    bool changed = false;
-    const auto sourceOn = [&](std::uint32_t c) {
-        return std::find_if(sources.begin(), sources.end(), [&](const audio::InputSource& s) { return s.channel == c; });
-    };
-    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
-    const float rowHeight = ImGui::GetFrameHeightWithSpacing();
-    const float height = std::min(static_cast<float>(channels) + 1.5f, 10.5f) * rowHeight;
-    if (ImGui::BeginTable("##live-inputs", 6, flags, ImVec2(-1.0f, height))) {
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("In");
-        ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 56.0f);
-        ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Pair");
-        ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.2f); // ADR-1630
-        ImGui::TableSetupColumn("Gain", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3.6f);
-        ImGui::TableHeadersRow();
-        for (std::uint32_t c = 0; c < channels; ++c) {
-            ImGui::PushID(static_cast<int>(c));
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::Text("%u", c + 1);
-            ImGui::TableNextColumn();
-            const float peak = input->channelPeak(c);
-            const float meter = peak > 0.0f ? std::clamp((20.0f * std::log10(peak) + 60.0f) / 60.0f, 0.0f, 1.0f) : 0.0f;
-            if (channelMeters_.size() != channels) {
-                channelMeters_.assign(channels, {});
-            }
-            channelMeters_[c].step(meter, static_cast<double>(ImGui::GetIO().DeltaTime), kit::kMeterFallPerSecond);
-            ImGui::ProgressBar(static_cast<float>(channelMeters_[c].value),
-                               ImVec2(-1.0f, ImGui::GetTextLineHeight() * 0.7f), "");
-            ImGui::TableNextColumn();
-            const auto partner = std::find_if(sources.begin(), sources.end(), [&](const audio::InputSource& s) {
-                return s.pair && s.channel + 1 == c;
-            });
-            if (partner != sources.end()) {
-                ImGui::TextDisabled("with %u: %s", c, partner->label.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TableNextColumn();
-                ImGui::TableNextColumn();
-                ImGui::PopID();
-                continue;
-            }
-            auto it = sourceOn(c);
-            bool on = it != sources.end();
-            if (ImGui::Checkbox("##on", &on)) {
-                if (on) {
-                    sources.push_back({.key = "", .label = "Input " + std::to_string(c + 1), .channel = c});
-                } else {
-                    sources.erase(it);
-                }
-                changed = true;
-                ImGui::PopID();
-                break; // the list changed under the iterators: draw the rest next frame
-            }
-            if (on) {
-                ImGui::SameLine();
-                auto& buffer = liveInputLabels_[c];
-                if (!ImGui::IsItemActive() && std::string(buffer.data()) != it->label && !ImGui::IsAnyItemActive()) {
-                    std::snprintf(buffer.data(), buffer.size(), "%s", it->label.c_str());
-                }
-                ImGui::SetNextItemWidth(-1.0f);
-                ImGui::InputText("##label", buffer.data(), buffer.size());
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Signals: stem.%s.level, .onset, .rms, .bass ... The label is free; the key stays when it "
-                            "changes, so routes keep working.",
-                            it->key.c_str());
-                }
-                if (ImGui::IsItemDeactivatedAfterEdit() && buffer[0] != '\0') {
-                    it->label = buffer.data();
-                    changed = true;
-                }
-                ImGui::TableNextColumn();
-                ImGui::BeginDisabled(c + 1 >= channels);
-                if (ImGui::Checkbox("##pair", &it->pair)) {
-                    // The partner channel cannot also be a source of its own.
-                    std::erase_if(sources, [&](const audio::InputSource& s) { return s.channel == c + 1; });
-                    changed = true;
-                }
-                ImGui::EndDisabled();
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Analyse %u and %u together as one stereo source: their mono sum, and its width. For two "
-                            "independent channels, use two rows.",
-                            c + 1, c + 2);
-                }
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1.0f);
-                changed |= roleCombo("##role", it->role); // ADR-1630
-                if (ImGui::IsItemHovered()) {
-                    tooltip("What this input carries. Every role publishes the same onsets, levels and register "
-                            "(stem.%s.*); role.<role>.* follows the first active source of each role, so a scene can "
-                            "name the drums without knowing the key.",
-                            it->key.c_str());
-                }
-                // ADR-1582: the source's trim. Applied while dragging (no reset), saved when released.
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::DragFloat("##gain", &it->gainDb, 0.1f, analysis::kMinTrimDb, analysis::kMaxTrimDb, "%+.1f dB",
-                                     ImGuiSliderFlags_AlwaysClamp)) {
-                    engine.setInputSources(sources);
-                }
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Trim before this source's analysis, on top of Input gain. Lifts a quiet channel over the "
-                            "gate and into the onset, drum and beat detectors. Levels read against the source's own "
-                            "loudness, so it does not make the picture bigger. Ctrl-click to type; 0 is none.");
-                }
-                changed |= ImGui::IsItemDeactivatedAfterEdit();
-                if (changed) {
-                    ImGui::PopID();
-                    break;
-                }
-            } else {
-                ImGui::SameLine();
-                ImGui::TextDisabled("not analysed");
-                ImGui::TableNextColumn();
-                ImGui::TableNextColumn();
-                ImGui::TableNextColumn();
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
-    }
-    const auto st = input->stats();
-    std::size_t live = 0;
-    for (std::size_t i = 0; i < sources.size(); ++i) {
-        live += engine.inputSourceActive(i) ? 1 : 0;
-    }
-    ImGui::TextDisabled("%zu source(s), %zu with audio; dropped %llu, gaps %llu, overloads %llu", sources.size(), live,
-                        static_cast<unsigned long long>(st.droppedBlocks), static_cast<unsigned long long>(st.gaps),
-                        static_cast<unsigned long long>(st.overloads));
-    if (ImGui::IsItemHovered()) {
-        const auto* analysis = engine.channelAnalysis();
-        tooltip("Dropped: blocks the analysis fell too far behind to take (it resumes cleanly). Gaps: input the "
-                "device produced that never arrived. Overloads: the device's own IO deadline missed.\n"
-                "Callback %.1f us mean, %.1f us max. Analysis %.1f us per source per hop.",
-                st.callbackMeanMicros, st.callbackMaxMicros, analysis != nullptr ? analysis->hopMicros() : 0.0);
-    }
-    drawFeedsRow(engine); // ADR-1580/1581
-    if (changed && onLiveInputSources) {
-        onLiveInputSources(sources);
-    }
-}
 
 // ADR-2426 (F-8): the live devices rescanned every few seconds (audio off the frame, MIDI and displays on it).
 void ControlPanel::refreshLiveDevices() {
@@ -312,526 +91,390 @@ void ControlPanel::refreshLiveDevices() {
     }
     if (now - liveLastScan_ > 3.0) {
         if (!liveAudioScan_.valid()) {
-            liveAudioScan_ = std::async(std::launch::async, [] { return audio::listCaptureDevices(); });
+            liveAudioScan_ = std::async(std::launch::async, listAudioInputs);
         }
-        liveDisplays_ = connectedDisplays();
+        liveDisplays_ = listDisplays ? listDisplays() : connectedDisplays();
         liveLastScan_ = now;
     }
 }
 
-// ADR-2426 (F-8): the sections Show setup hosts in place. The scene stepper, the response sliders and the cost lines
-// moved to Perform (G-5).
-
-void ControlPanel::drawProjectionButton() {
-    const bool active = projection.active;
-    if (projectionButton(active, ImVec2(0.0f, 0.0f))) {
-        if (active && onStopProjection) {
-            onStopProjection();
-        } else if (!active && onStartProjection) {
-            onStartProjection();
+// ADR-1521: the main mix's channels -- every one (as a stereo input always was), or one pair: a mixer's main out beside
+// its stems.
+void ControlPanel::drawMainMix(app::Engine& engine, std::uint32_t channels) {
+    const auto& main = engine.inputMainChannels();
+    const auto pairName = [](std::uint32_t c) { return fmt::format("Inputs {} and {}", c + 1, c + 2); };
+    const bool paired = main.size() == 2 && main[1] == main[0] + 1;
+    kit::fieldRow("Main mix");
+    ImGui::BeginDisabled(channels == 0);
+    if (kit::beginCombo("##main-mix", paired ? pairName(main[0]) : std::string("All channels"))) {
+        if (ImGui::Selectable("All channels", !paired) && onLiveInputMain) {
+            onLiveInputMain({});
         }
+        for (std::uint32_t c = 0; c + 1 < channels; c += 2) {
+            if (ImGui::Selectable(pairName(c).c_str(), paired && main[0] == c) && onLiveInputMain) {
+                onLiveInputMain({c, c + 1});
+            }
+        }
+        ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Opens a clean window with just the picture of this project, with no panels, for a projector or a "
-                "second screen. Esc in the projection window, closing it, or Stop ends it. To project a live "
-                "scene, pick it under Scene first.");
+    ImGui::EndDisabled();
+    tip("What the picture and the beat listen to. All channels is the average of every input, which reads quiet on a wide "
+        "interface with one thing plugged in. Pick the pair your main mix arrives on.");
+}
+
+// ADR-1521: the open input's channels, and which of them are analysed on their own. A meter, a name, one channel or a
+// stereo pair, the role (ADR-1630) and a trim, per channel.
+void ControlPanel::drawLiveInputs(app::Engine& engine) {
+    audio::AudioInput* input = engine.audioInput();
+    if (input == nullptr) {
+        return;
+    }
+    const std::uint32_t channels = input->channels();
+    std::vector<audio::InputSource> sources = engine.inputSources();
+    if (liveInputLabels_.size() != channels) {
+        liveInputLabels_.assign(channels, {});
+    }
+    if (channelMeters_.size() != channels) {
+        channelMeters_.assign(channels, {});
+    }
+    for (std::uint32_t c = 0; c < channels; ++c) { // also while the list is closed: it opens on what is heard
+        const float peak = input->channelPeak(c);
+        const float level = peak > 0.0f ? std::clamp((20.0f * std::log10(peak) + 60.0f) / 60.0f, 0.0f, 1.0f) : 0.0f;
+        channelMeters_[c].step(static_cast<double>(level), static_cast<double>(ImGui::GetIO().DeltaTime), kit::kMeterFallPerSecond);
+    }
+    std::uint32_t used = 0;
+    for (const auto& s : sources) {
+        used += s.pair ? 2 : 1;
+    }
+    if (!kit::cardPart("channels", "Separate channels",
+                       {.text = used == 0 ? std::string("None used") : fmt::format("{} of {} used", used, channels)})) {
+        return;
+    }
+    bool changed = false;
+    const float font = ImGui::GetFontSize();
+    const float rowHeight = ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
+    const float height = std::min(static_cast<float>(channels) + 1.0f, 9.5f) * rowHeight;
+    if (ImGui::BeginTable("##live-inputs", 6, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY,
+                          ImVec2(-1.0f, height))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("In");
+        ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Stereo");
+        ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthFixed, font * 5.4f);
+        ImGui::TableSetupColumn("Gain", ImGuiTableColumnFlags_WidthFixed, font * 5.0f);
+        kit::headersRow();
+        for (std::uint32_t c = 0; c < channels && !changed; ++c) { // a change moves the list: the rest is drawn next frame
+            ImGui::PushID(static_cast<int>(c));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%u", c + 1);
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-1.0f);
+            kit::meter(static_cast<float>(channelMeters_[c].value));
+            ImGui::TableNextColumn();
+            changed = drawLiveInput(engine, sources, c, channels);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (changed && onLiveInputSources) {
+        onLiveInputSources(sources);
     }
 }
 
-void ControlPanel::drawLiveProjection(app::Engine& engine) {
-    [[maybe_unused]] app::AppSettings* machine = settings.settings;
-    [[maybe_unused]] const bool on = engine.liveSonic();
-    [[maybe_unused]] const auto st = engine.liveSonicStatus();
-    // ---- projection (ADR-1026): where it opens and how. Its button is drawProjectionButton ----
-    {
-        if (machine != nullptr) {
-            auto& pj = machine->projection;
-            bool changed = false;
-            const app::ProjectionDisplayChoice choice = app::chooseProjectionDisplay(liveDisplays_, pj.display);
-            // The display: Automatic, every connected display, and the remembered one if it is missing.
-            std::vector<std::string> labels;
-            const app::ProjectionDisplayChoice automatic = app::chooseProjectionDisplay(liveDisplays_, {});
-            labels.push_back(automatic.name.empty() ? std::string("Automatic")
-                                                    : "Automatic (" + automatic.name + ")");
-            int current = 0;
-            for (std::size_t i = 0; i < liveDisplays_.size(); ++i) {
-                const auto& d = liveDisplays_[i];
-                labels.push_back(d.name + "  " + std::to_string(d.width) + "x" + std::to_string(d.height) +
-                                 (d.primary ? "  (this screen)" : ""));
-                if (!pj.display.empty() && d.name == pj.display) {
-                    current = static_cast<int>(i) + 1;
-                }
-            }
-            const bool missing = !pj.display.empty() && current == 0;
-            if (missing) {
-                labels.push_back(pj.display + "  (not connected)");
-                current = static_cast<int>(labels.size()) - 1;
-            }
-            std::vector<const char*> names;
-            for (const auto& l : labels) {
-                names.push_back(l.c_str());
-            }
-            ImGui::SetNextItemWidth(widthBesideLabel("Display"));
-            if (ImGui::Combo("Display", &current, names.data(), static_cast<int>(names.size()))) {
-                if (current == 0) {
-                    pj.display.clear();
-                    pj.fullscreen.reset(); // automatic: fullscreen exactly when it is not this screen
-                    changed = true;
-                } else if (current <= static_cast<int>(liveDisplays_.size())) {
-                    const auto& d = liveDisplays_[static_cast<std::size_t>(current - 1)];
-                    pj.display = d.name;
-                    pj.fullscreen = !d.primary; // a projector fills; this screen gets a window
-                    changed = true;
-                }
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Where the projection opens. Automatic is the first display that is not this screen, or this "
-                        "screen when there is only one. Remembered on this Mac, by name.");
-            }
-            bool fullscreen = app::projectionFullscreen(pj, choice);
-            if (ImGui::Checkbox("Fullscreen", &fullscreen)) {
-                pj.fullscreen = fullscreen;
-                changed = true;
-            }
-            ImGui::SameLine();
-            {
-                static const char* sizes[] = {"Auto size", "1920 x 1080", "1280 x 720", "960 x 540"};
-                static const std::uint32_t widths[] = {0, 1920, 1280, 960};
-                static const std::uint32_t heights[] = {0, 1080, 720, 540};
-                int size = 0;
-                for (int i = 1; i < 4; ++i) {
-                    if (pj.windowWidth == widths[i] && pj.windowHeight == heights[i]) {
-                        size = i;
-                    }
-                }
-                ImGui::BeginDisabled(fullscreen);
-                ImGui::SetNextItemWidth(120);
-                if (ImGui::Combo("##projection-size", &size, sizes, 4)) {
-                    pj.windowWidth = widths[size];
-                    pj.windowHeight = heights[size];
-                    changed = true;
-                }
-                ImGui::EndDisabled();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                    tooltip("The window's size when not fullscreen, in points. Automatic: the display's size on another display, "
-                            "half of it on this screen. Fullscreen always fills the display.");
-                }
-            }
-            ImGui::SameLine();
-            {
-                static const char* scalings[] = {"Fit", "Fill", "Stretch"};
-                int scaling = static_cast<int>(pj.scaling);
-                ImGui::SetNextItemWidth(-1);
-                if (ImGui::Combo("##projection-scaling", &scaling, scalings, 3)) {
-                    pj.scaling = static_cast<app::ProjectionScaling>(scaling);
-                    changed = true;
-                }
-                if (ImGui::IsItemHovered()) {
-                    tooltip("When the screen's shape differs from the picture's. Fit: the whole picture, with black "
-                            "bars. Fill: the screen full, the picture's edges cut. Stretch: distorted to fill. For a "
-                            "picture that fills a 16:9 projector exactly, put the canvas in Output Frame mode.");
-                }
-            }
-            if (missing) {
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s is not connected: projecting on %s",
-                                   pj.display.c_str(), choice.name.empty() ? "the default display" : choice.name.c_str());
-            }
-            if (changed && onProjectionSettingsChanged) {
-                onProjectionSettingsChanged();
-            }
-        }
-        if (!projection.status.empty()) {
-            ImGui::TextWrapped("%s", projection.status.c_str());
-        }
+// One channel's name, stereo, role and gain. True when `sources` changed.
+bool ControlPanel::drawLiveInput(app::Engine& engine, std::vector<audio::InputSource>& sources, std::uint32_t c,
+                                 std::uint32_t channels) {
+    const auto partner = std::find_if(sources.begin(), sources.end(),
+                                      [&](const audio::InputSource& s) { return s.pair && s.channel + 1 == c; });
+    if (partner != sources.end()) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("With %u, %s", c, partner->label.c_str());
+        return false;
     }
-}
-
-void ControlPanel::drawLiveQuality(app::Engine& engine) {
-    [[maybe_unused]] app::AppSettings* machine = settings.settings;
-    [[maybe_unused]] const bool on = engine.liveSonic();
-    [[maybe_unused]] const auto st = engine.liveSonicStatus();
-    // ---- live quality (ADR-1087): what the frame is doing to hold the target, and the two choices ----
-    if (liveQuality.available) {
-        const auto& q = liveQuality;
-        if (!liveCompact) {
-            ImGui::TextDisabled("LIVE QUALITY");
-        }
-        if (machine != nullptr) {
-            // The choice and its order are Perform's monitor's too (ui/studio/perform_monitor.hpp).
-            static const char* levels[studio::kRungChoices] = {studio::rungChoiceLabel(0), studio::rungChoiceLabel(1),
-                                                               studio::rungChoiceLabel(2), studio::rungChoiceLabel(3),
-                                                               studio::rungChoiceLabel(4), studio::rungChoiceLabel(5)};
-            int current = static_cast<int>(studio::rungChoiceIndex(machine->liveQualityPinned));
-            ImGui::BeginDisabled(q.qualityFromCommandLine);
-            ImGui::SetNextItemWidth(120);
-            if (ImGui::Combo("Quality", &current, levels, 6)) {
-                machine->liveQualityPinned = studio::rungFromChoice(static_cast<std::size_t>(current));
-                if (onLiveQualityChanged) {
-                    onLiveQualityChanged();
-                }
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                tooltip(q.qualityFromCommandLine
-                            ? "Set on the command line for this run (--live-quality or --adaptive-scale)."
-                            : "Auto lowers the picture's quality step by step when the GPU cannot hold the target, and "
-                              "raises it again once frames have fit comfortably for a while. Ultra to Emergency hold "
-                              "that level whatever it costs. Never affects a render.");
-            }
-            sameLineIfFits(90.0f, "Target");
-            char target[32];
-            std::snprintf(target, sizeof(target), "%d fps", machine->liveTargetFps);
-            ImGui::BeginDisabled(q.targetFromCommandLine);
-            ImGui::SetNextItemWidth(90);
-            if (ImGui::BeginCombo("Target", target)) {
-                for (const int fps : app::kLiveTargetChoices) {
-                    char label[16];
-                    std::snprintf(label, sizeof(label), "%d fps", fps);
-                    if (ImGui::Selectable(label, fps == machine->liveTargetFps)) {
-                        machine->liveTargetFps = fps;
-                        if (onLiveQualityChanged) {
-                            onLiveQualityChanged();
-                        }
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                tooltip(q.targetFromCommandLine
-                            ? "Set on the command line for this run (--live-target)."
-                            : "The frame rate the live picture is held to. The GPU budget is that frame time minus "
-                              "12%% headroom. It is your choice, not the display's refresh rate: 60 on a 120 Hz screen "
-                              "is fine.");
-            }
-            // ADR-1107: next to Target, because it is about how the target is held.
-            sameLineIfFits(ImGui::GetFrameHeight(), "Cap at target");
-            if (ImGui::Checkbox("Cap at target", &machine->liveFrameCap) && settings.onChanged) {
-                settings.onChanged();
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Present frames at the target rate, on a whole number of the display's refreshes (60 on a 120 "
-                        "Hz screen: every second refresh), rather than as fast as the GPU allows. A steady 60 looks "
-                        "smoother than frames alternating 9 and 25 ms. Off: as fast as possible. Never affects a "
-                        "render.\n\nWith the cap on, Auto goes by missed frames rather than GPU time, because the GPU "
-                        "slows its clock into the idle part of each frame and its time reads close to the budget at "
-                        "any level. Frames missing their deadline lower the level; a few seconds with none tries the "
-                        "level above, and keeps it only if it holds.");
-            }
-        }
-        ImGui::Text("Now: %s%s  scale %.2f  %ux%u into %ux%u", q.level.c_str(), q.automatic ? " (auto)" : "",
-                    static_cast<double>(q.renderScale), q.internalWidth, q.internalHeight, q.outputWidth,
-                    q.outputHeight);
-        if (ImGui::IsItemHovered()) {
-            tooltipUnformatted(("This project gives up " + q.strategy +
-                     (q.strategyStated ? std::string(" (live.qualityStrategy in the project file).")
-                                       : std::string(" (the default; a project can say otherwise with live.qualityStrategy)."))
-                     + " Quality changes this session: " + std::to_string(q.transitions) + ".").c_str());
-        }
-        // ADR-1362: capped, the GPU time is clock-scaled (it fills the idle part of the frame), so it is shown but not
-        // flagged; the frames that missed their deadline are what Auto acts on, and what is flagged.
-        const bool gpuOver = !q.paced && q.gpuMs > q.budgetMs;
-        if (q.gpuMs >= 0.0) {
-            ImGui::TextColored(gpuOver ? ImVec4(1.0f, 0.6f, 0.3f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Text),
-                               "GPU %.1f ms of %.1f ms budget", q.gpuMs, q.budgetMs);
+    const auto it =
+        std::find_if(sources.begin(), sources.end(), [&](const audio::InputSource& s) { return s.channel == c; });
+    bool on = it != sources.end();
+    if (kit::check("##on", &on)) {
+        if (on) {
+            sources.push_back({.key = "", .label = "Input " + std::to_string(c + 1), .channel = c});
         } else {
-            ImGui::Text("GPU -- of %.1f ms budget", q.budgetMs);
+            sources.erase(it);
         }
-        if (q.paced && ImGui::IsItemHovered()) {
-            tooltip("Capped at the target, the GPU clocks down into the idle part of each frame, so this reads close "
-                    "to the budget whether or not the level has room. Auto goes by missed frames instead.");
-        }
-        if (q.paced) {
-            ImGui::SameLine();
-            ImGui::TextColored(q.recentMisses > 0 ? ImVec4(1.0f, 0.6f, 0.3f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Text),
-                               "  missed %d", q.recentMisses);
-            if (ImGui::IsItemHovered()) {
-                tooltip("Frames in the last few seconds at this level that took a display refresh longer than the "
-                        "target allows.");
-            }
-        }
-        ImGui::SameLine();
-        ImGui::Text("  CPU %.1f ms", q.cpuMs >= 0.0 ? q.cpuMs : 0.0);
-        // ADR-1600: the drop reason.
-        if (!q.lastDrop.empty()) {
-            ImGui::TextWrapped("Last drop: %s", q.lastDrop.c_str());
-            if (ImGui::IsItemHovered()) {
-                tooltipUnformatted(("Why Auto last lowered the level (" + std::to_string(q.drops) +
-                         " drop(s) this session): the frames that missed their deadline in the window that decided it, "
-                         "and the GPU pass whose median grew the most at the level it left. \"No pass grew\" means the "
-                         "misses were not the GPU's content.").c_str());
-            }
-        }
-        // ---- ADR-1099..1103: the project's choices, and every lever as the frame uses it ----
-        {
-            static const char* profiles[] = {"Quality", "Balanced", "Performance"};
-            int profile = q.profile == "BALANCED" ? 1 : q.profile == "PERFORMANCE" ? 2 : 0;
-            ImGui::SetNextItemWidth(120);
-            if (ImGui::Combo("Profile", &profile, profiles, 3) && onSetLiveProfile) {
-                onSetLiveProfile(profile);
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("The ceiling the live levels work under, saved with the project. Quality: the picture as set.\n"
-                        "Balanced: small and far things stop casting shadows, far particles stop, and fog is at most "
-                        "half resolution.\nPerformance: also 85%% resolution, quarter-resolution fog, two shadow "
-                        "cascades, half the motion-blur and depth-of-field taps, fewer particles and coarser detail "
-                        "sooner.\nHeroes are never reduced.");
-            }
-            sameLineIfFits(110.0f, "Lowest");
-            static const char* minimums[] = {"Ultra", "High", "Medium", "Low", "Emergency"};
-            int minimum = 4;
-            for (int k = 0; k < 5; ++k) {
-                if (q.minimumLevel == minimums[k]) {
-                    minimum = k;
-                }
-            }
-            ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("Lowest", &minimum, minimums, 5) && onSetLiveMinimum) {
-                onSetLiveMinimum(minimum);
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("The lowest level Auto may go to, saved with the project. If the frame is still over budget "
-                        "there, the panel says LIVE TARGET UNSUSTAINABLE instead of going lower.");
-            }
-            if (onSaveLiveProfile) {
-                sameLineIfFits(ImGui::CalcTextSize("Save live profile").x + ImGui::GetStyle().FramePadding.x * 2.0f,
-                               nullptr);
-                if (ImGui::Button("Save live profile")) {
-                    onSaveLiveProfile();
-                }
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Writes this target, profile, lowest level and strategy into the project's live settings, "
-                            "so the project opens with them. The scene itself is not changed.");
-                }
-            }
-            if (q.unsustainable && q.paced) {
-                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f),
-                                   "LIVE TARGET UNSUSTAINABLE: at the lowest level (%s) and still missing frames.",
-                                   q.minimumLevel.c_str());
-            } else if (q.unsustainable) {
-                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f),
-                                   "LIVE TARGET UNSUSTAINABLE: at the lowest level (%s) and still %.1f ms over %.1f ms.",
-                                   q.minimumLevel.c_str(), q.gpuMs, q.budgetMs);
-            }
-            if (!q.priority.empty()) {
-                ImGui::TextDisabled("Gives up, in order: %s", q.priority.c_str());
-            }
-            if (!q.overrides.empty()) {
-                ImGui::TextDisabled("Optimize limits in this project: %s", q.overrides.c_str());
-            }
-            if (ImGui::TreeNode("Levers now")) {
-                const auto& s = q.quality;
-                ImGui::Text("Resolution %.0f%%", static_cast<double>(s.renderScale) * 100.0);
-                ImGui::Text("Fog %.0f%% resolution, %.0f%% steps", static_cast<double>(s.volumeResolutionScale) * 100.0,
-                            static_cast<double>(s.volumeStepScale) * 100.0);
-                ImGui::Text("Shadows %u cascades, %u px maps, %s; small casters under %.0f px skipped", s.cascadeCount,
-                            s.shadowResolution, s.softShadows ? "soft" : "plain", static_cast<double>(s.shadowCasterMinPixels));
-                // ADR-1165
-                ImGui::Text("Raymarched SDF shadows at %s of the map", s.sdfShadowScale <= 1   ? "the resolution"
-                                                                       : s.sdfShadowScale == 2 ? "half"
-                                                                                               : "a quarter");
-                ImGui::Text("Motion blur %s, depth of field %s, effect taps %.0f%%", s.motionBlur ? "on" : "off",
-                            s.depthOfField ? "on" : "off", static_cast<double>(s.postEffectQuality) * 100.0);
-                ImGui::Text("Detail: LOD bias %.2f, draw distance %.0f%%", static_cast<double>(s.lodBias),
-                            static_cast<double>(s.drawDistanceScale) * 100.0);
-                ImGui::Text("Particles %.0f%%, far emitters %s", static_cast<double>(s.particleSpawnScale) * 100.0,
-                            s.particleCullDistance > 0.0f ? (std::to_string(static_cast<int>(s.particleCullDistance)) + " m").c_str()
-                                                          : "kept");
-                if (q.reverts > 0) {
-                    ImGui::TextDisabled("%llu raise(s) undone because the frames after them did not hold",
-                                        static_cast<unsigned long long>(q.reverts));
-                }
-                ImGui::TreePop();
-            }
-        }
-        // The CPU is diagnosed, never acted on (§8): no level of quality makes the main thread faster.
-        if (q.cpuOverFrame) {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f),
-                               "The CPU alone (%.1f ms) is longer than a %.0f fps frame: lowering quality cannot reach it.",
-                               q.cpuMs, q.targetFps);
-        } else if (q.atBottomOver) {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), q.paced ? "At the lowest quality and still missing frames."
-                                                                        : "At the lowest quality and still over the budget.");
-        }
-        ImGui::Separator();
+        return true;
     }
+    tip("Hears this channel on its own, such as a drum bus or a bass, beside the main mix.");
+    ImGui::SameLine();
+    if (!on) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Not used");
+        return false;
+    }
+    bool changed = false;
+    auto& buffer = liveInputLabels_[c];
+    if (std::string(buffer.data()) != it->label && !ImGui::IsAnyItemActive()) {
+        std::snprintf(buffer.data(), buffer.size(), "%s", it->label.c_str());
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputText("##label", buffer.data(), buffer.size());
+    if (ImGui::IsItemDeactivatedAfterEdit() && buffer[0] != '\0') {
+        it->label = buffer.data();
+        changed = true;
+    }
+    tip("Its signals start with stem." + it->key + ". They keep that name when you rename it here, so what follows them goes "
+        "on working.");
+    ImGui::TableNextColumn();
+    ImGui::BeginDisabled(c + 1 >= channels);
+    const bool paired = kit::check("##pair", &it->pair);
+    ImGui::EndDisabled();
+    tip(fmt::format("Hears {} and {} together as one stereo sound.", c + 1, c + 2));
+    if (paired) { // the partner channel cannot also be a source of its own
+        std::erase_if(sources, [&](const audio::InputSource& s) { return s.channel == c + 1; });
+        return true;
+    }
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-1.0f);
+    changed |= roleCombo("##role", it->role);
+    tip("What this channel carries, so a scene can follow the drums without knowing which input they are on. The first "
+        "channel of each role counts.");
+    // ADR-1582: applied while dragging (no reset), saved when released.
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-1.0f);
+    {
+        kit::MonoScope mono;
+        if (ImGui::DragFloat("##gain", &it->gainDb, 0.1f, analysis::kMinTrimDb, analysis::kMaxTrimDb, "%+.1f dB",
+                             ImGuiSliderFlags_AlwaysClamp)) {
+            engine.setInputSources(sources);
+        }
+    }
+    changed |= ImGui::IsItemDeactivatedAfterEdit();
+    tip("Lifts a quiet channel so its hits are heard, on top of the input gain. It does not make the picture bigger: a channel "
+        "is read against its own loudness.");
+    return changed;
 }
 
-void ControlPanel::drawLiveAudio(app::Engine& engine) {
-    [[maybe_unused]] app::AppSettings* machine = settings.settings;
-    [[maybe_unused]] const bool on = engine.liveSonic();
-    [[maybe_unused]] const auto st = engine.liveSonicStatus();
-    // ---- audio ----
-    {
-        std::vector<const char*> names;
-        names.push_back("(none)");
-        int current = 0;
-        const std::string openName = engine.audioInput() != nullptr ? engine.audioInput()->deviceName() : std::string();
+void ControlPanel::drawLiveAudio(app::Engine& engine, bool locked) {
+    const auto st = engine.liveSonicStatus();
+    audio::AudioInput* input = engine.audioInput();
+    if (kit::beginCard({.id = "Sound in", .title = "Sound in",
+                        .state = soundState(input, st.audioReceiving, liveAudioProblem), .locked = locked})) {
+        const std::string openName = input != nullptr ? input->deviceName() : std::string();
         // Each device with its channel count, so an interface with more than two inputs says so before it is opened.
-        std::vector<std::string> labels;
-        labels.reserve(liveAudioDevices_.size());
+        const auto label = [](const audio::AudioDeviceInfo& d) {
+            return d.channels() > 0 ? fmt::format("{} ({} in)", d.name, d.channels()) : d.name;
+        };
+        std::string shown = openName.empty() ? std::string("None") : openName;
         for (const auto& d : liveAudioDevices_) {
-            labels.push_back(d.channels() > 0 ? d.name + "  (" + std::to_string(d.channels()) + " in)" : d.name);
-        }
-        for (std::size_t i = 0; i < liveAudioDevices_.size(); ++i) {
-            names.push_back(labels[i].c_str());
-            if (!openName.empty() && liveAudioDevices_[i].name == openName) {
-                current = static_cast<int>(i) + 1;
+            if (!openName.empty() && d.name == openName) {
+                shown = label(d);
             }
         }
-        // An open input the list does not hold (disconnected, or the benchmark's synthetic one) is still what is open.
-        if (!openName.empty() && current == 0) {
-            names.push_back(openName.c_str());
-            current = static_cast<int>(names.size()) - 1;
-        }
-        ImGui::TextUnformatted("Audio input");
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##live-audio", &current, names.data(), static_cast<int>(names.size())) && onLiveAudioInput) {
-            // By id (Core Audio's UID: two devices with similar names stay two), the name where there is none.
-            if (current == 0) {
+        kit::fieldRow("Input");
+        if (kit::beginCombo("##live-audio", shown)) {
+            if (ImGui::Selectable("None", openName.empty()) && onLiveAudioInput) {
                 onLiveAudioInput(std::string());
-            } else if (static_cast<std::size_t>(current - 1) < liveAudioDevices_.size()) {
-                const auto& chosen = liveAudioDevices_[static_cast<std::size_t>(current - 1)];
-                onLiveAudioInput(chosen.id.empty() ? chosen.name : chosen.id);
             }
+            for (std::size_t i = 0; i < liveAudioDevices_.size(); ++i) {
+                const auto& d = liveAudioDevices_[i];
+                ImGui::PushID(static_cast<int>(i));
+                // By id (Core Audio's: two devices with similar names stay two), the name where there is none.
+                if (ImGui::Selectable(label(d).c_str(), d.name == openName) && onLiveAudioInput) {
+                    onLiveAudioInput(d.id.empty() ? d.name : d.id);
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
         }
-        if (!liveAudioProblem.empty()) { // ADR-3444
-            ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-            ImGui::TextWrapped("%s", liveAudioProblem.c_str());
-            ImGui::PopStyleColor();
+        if (input != nullptr && !input->connected()) {
+            kit::cardNote(Tone::Warning, openName + " is disconnected. It is used again when it comes back.");
+        } else if (!liveAudioProblem.empty()) { // ADR-3444
+            kit::cardNote(Tone::Warning, liveAudioProblem);
         }
-        light(st.audioReceiving, st.audioReceiving ? "Audio receiving" : "Audio: no signal");
-        ImGui::SameLine();
-        const kit::Meter& shown = inputMeter(engine);
-        char text[32];
-        std::snprintf(text, sizeof text, "%.0f dBFS", shown.number);
-        kit::levelBar(kit::dbBar(shown.value), text, "-120 dBFS");
-        if (engine.audioInput() != nullptr) {
-            ImGui::TextDisabled("%s, %u Hz", openName.c_str(), engine.audioInput()->sampleRate());
-            drawLiveInputs(engine);
-        } else if (engine.runner() != nullptr) {
-            ImGui::TextDisabled("no input device: listening to the playing audio file");
-        } else {
-            ImGui::TextDisabled("choose the input your synth is connected to");
-        }
+        const kit::Meter& heard = inputMeter(engine);
+        kit::fieldRow("Level");
+        kit::meter(kit::dbBar(heard.value), fmt::format("{:.0f} dBFS", heard.number));
         if (auto* gain = engine.params().find("audio/inputGain")) {
-            // The input gain, shown in dB: the Sonic Character reads levels on fixed dB ranges, so a quiet interface
-            // channel reads as a quiet sound to it until it is brought up here. The response levels
-            // read against the music's own loudness (ADR-1510) and need it only to clear the gate.
-            const float linear = std::max(gain->baseComponent(0), 1e-4f);
-            float db = 20.0f * std::log10(linear);
-            ImGui::SetNextItemWidth(widthBesideLabel("Input gain"));
-            if (ImGui::SliderFloat("Input gain", &db, -24.0f, 18.0f, "%+.1f dB")) {
+            float db = 20.0f * std::log10(std::max(gain->baseComponent(0), 1e-4f));
+            kit::fieldRow("Input gain");
+            if (kit::slider("##input-gain", &db, -24.0f, 18.0f, "%+.1f dB")) {
                 engine.setAuthoredBaseWithoutUndo(*gain, 0, std::clamp(std::pow(10.0f, db / 20.0f), 0.0f, 8.0f));
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("The input gain before analysis (audio/inputGain). Aim for the level meter to peak around -12 "
-                        "dBFS when you play hard: the Sonic Character reads fixed levels. The Response levels follow "
-                        "the music's own loudness, so they only need it above -60 dBFS.");
-            }
+            tip("Aim for the level to peak around -12 dBFS when you play hard.");
         }
-        ImGui::Spacing();
-        drawLiveTempo(engine); // ADR-3359
-    }
-}
-
-void ControlPanel::drawLiveMidi(app::Engine& engine) {
-    [[maybe_unused]] app::AppSettings* machine = settings.settings;
-    [[maybe_unused]] const bool on = engine.liveSonic();
-    [[maybe_unused]] const auto st = engine.liveSonicStatus();
-    // ---- MIDI ----
-    {
-        auto& hub = engine.control();
-        if (const double now = ImGui::GetTime(); now - midiLastScan_ > 3.0) {
-            liveMidiDevices_ = listMidiDevices();
-            midiLastScan_ = now;
-        }
-        const std::string filter =
-            hub.chosenMidiFilter(engine.liveInputOn(), machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
-        std::vector<std::string> devices;
-        for (const auto& d : liveMidiDevices_) {
-            devices.push_back(d.name);
-        }
-        const control::MidiInputBox box = control::midiInputBox(filter, devices);
-        std::vector<const char*> names;
-        for (const auto& item : box.items) {
-            names.push_back(item.label.c_str());
-        }
-        int current = box.current;
-        ImGui::TextUnformatted("MIDI input");
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##live-midi", &current, names.data(), static_cast<int>(names.size()))) {
-            const std::string chosen = box.items[static_cast<std::size_t>(current)].filter;
-            hub.setShowMidi(std::nullopt); // ADR-3444: a pick made during a show is the person's own
-            hub.map().midiEnabled = true;
-            hub.map().midiFilter = chosen;
-            hub.applyIo();
-            if (onLiveMidiInput) {
-                onLiveMidiInput(chosen);
-            }
-        }
-        if (box.chosenAbsent && !hub.midiFilterIsStrict(filter)) {
-            ImGui::TextWrapped("%s", control::midiAbsentNotice(filter).c_str());
-        }
-        const auto heard = hub.heard(filter); // ADR-3419: the hub hears with live input on or off
-        light(heard.receiving, heard.receiving ? "MIDI receiving" : "MIDI: nothing received");
-        ImGui::SameLine();
-        if (heard.lastKey >= 0) {
-            const std::string held = on ? "   held " + std::to_string(st.held) : std::string();
-            ImGui::TextDisabled("last %s vel %.2f ch %d%s   notes %llu",
-                                sonic::pitchName(static_cast<float>(heard.lastKey)).c_str(),
-                                static_cast<double>(heard.lastVelocity), heard.lastChannel + 1, held.c_str(),
-                                static_cast<unsigned long long>(heard.notes));
-        } else {
-            ImGui::TextDisabled("no notes yet");
-        }
-        if (!on && engine.hasSong()) { // ADR-3444
-            ImGui::TextWrapped("The scene is reacting to the song.");
-        }
-        const auto hubStatus = hub.status();
-        if (!hubStatus.midiOpen) {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "MIDI closed%s%s",
-                               hubStatus.midiError.empty() ? "" : ": ", hubStatus.midiError.c_str());
-        } else if (liveMidiDevices_.empty()) {
-            ImGui::TextDisabled("no MIDI device found: plug the keyboard in (it connects on arrival)");
-        } else {
-            ImGui::TextDisabled("%zu source(s) connected", hubStatus.midiSources.size());
-        }
-    }
-}
-
-void ControlPanel::drawLiveFeel(app::Engine& engine) {
-    [[maybe_unused]] app::AppSettings* machine = settings.settings;
-    [[maybe_unused]] const bool on = engine.liveSonic();
-    [[maybe_unused]] const auto st = engine.liveSonicStatus();
-    // ---- feel and picture ----
-    {
+        drawMainMix(engine, input != nullptr ? input->channels() : 0);
         float smoothing = engine.liveSonicSmoothing();
-        ImGui::SetNextItemWidth(widthBesideLabel("Smoothing"));
-        if (ImGui::SliderFloat("Smoothing", &smoothing, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic) &&
-            onLiveSmoothing) {
+        kit::fieldRow("Smoothing");
+        if (kit::slider("##smoothing", &smoothing, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic) && onLiveSmoothing) {
             onLiveSmoothing(smoothing);
         }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Scales how fast the Sonic Character follows the sound: below 1 snappier, above 1 calmer. "
-                    "1 is the project's own tuning.");
+        tip("How fast the picture follows the sound: below 1 is snappier, above 1 is calmer. 1 is the project's own.");
+        const bool live = engine.liveSonic() && input != nullptr;
+        const bool song = engine.hasSong() || engine.runner() != nullptr;
+        kit::textRow("Reacting to", live ? "Your live input" : song ? "The song" : "Nothing yet",
+                     live || song ? Tone::Plain : Tone::Muted);
+        drawLiveSignal(engine);
+        drawLiveInputs(engine);
+        if (feedsOffered(engine) && kit::cardPart("feeds", "What follows which sound")) { // ADR-1580/1581
+            drawFeedRows(engine);
         }
-        if (machine != nullptr) {
-            const char* modes[] = {"Off", "FXAA"};
-            int mode = machine->liveAntialias ? 1 : 0;
-            ImGui::SetNextItemWidth(widthBesideLabel("Anti-aliasing"));
-            if (ImGui::Combo("Anti-aliasing", &mode, modes, 2)) {
-                machine->liveAntialias = mode == 1;
-                if (settings.onChanged) {
-                    settings.onChanged();
-                }
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("The live viewport's edge antialiasing, the same setting as Settings > "
-                        "Rendering. Settings also has \"Lowest scale\", which keeps thin geometry intact.");
+    }
+    kit::endCard();
+}
+
+void ControlPanel::drawLiveSignal(app::Engine& engine) {
+    audio::AudioInput* input = engine.audioInput();
+    if (input == nullptr) {
+        kit::textRow("Signal", "None", Tone::Muted);
+        return;
+    }
+    const auto s = input->stats();
+    const std::uint64_t lost = s.droppedBlocks + s.gaps + s.overloads;
+    kit::textRow("Signal", kiloHertz(input->sampleRate()) + (lost == 0   ? std::string(", no dropouts")
+                                                             : lost == 1 ? std::string(", 1 dropout")
+                                                                         : fmt::format(", {} dropouts", lost)));
+    const auto* analysis = engine.channelAnalysis();
+    std::string layout;
+    for (const auto& d : liveAudioDevices_) { // an interface's banks, where the device says
+        if ((d.id == input->deviceId() || d.name == input->deviceName()) && d.streamChannels.size() > 1) {
+            std::uint32_t first = 1;
+            for (const std::uint32_t n : d.streamChannels) {
+                layout += fmt::format("{}{}-{}", layout.empty() ? "" : ", ", first, first + n - 1);
+                first += n;
             }
         }
     }
+    tip(fmt::format("Skipped because AV Gen fell behind: {}\nLost before it arrived: {}\nThe device ran late: {}\n"
+                    "Time taken per block: {:.0f} us, at most {:.0f} us{}{}",
+                    s.droppedBlocks, s.gaps, s.overloads, s.callbackMeanMicros, s.callbackMaxMicros,
+                    analysis != nullptr ? fmt::format("\nTime per separate channel: {:.0f} us", analysis->hopMicros())
+                                        : std::string(),
+                    layout.empty() ? std::string() : "\nInput banks: " + layout));
+}
+
+void ControlPanel::drawLiveMidi(app::Engine& engine, bool locked) {
+    const app::AppSettings* machine = settings.settings;
+    const bool on = engine.liveSonic();
+    auto& hub = engine.control();
+    if (const double now = ImGui::GetTime(); now - midiLastScan_ > 3.0) {
+        liveMidiDevices_ = listMidiDevices();
+        midiLastScan_ = now;
+    }
+    const std::string filter =
+        hub.chosenMidiFilter(engine.liveInputOn(), machine != nullptr ? &machine->live.midiInput : nullptr); // ADR-3419
+    std::vector<std::string> devices;
+    for (const auto& d : liveMidiDevices_) {
+        devices.push_back(d.name);
+    }
+    const control::MidiInputBox box = control::midiInputBox(filter, devices);
+    const auto heard = hub.heard(filter); // ADR-3419: the hub hears with live input on or off
+    const auto status = hub.status();
+    const std::string away =
+        box.chosenAbsent && !hub.midiFilterIsStrict(filter) ? control::midiAbsentNotice(filter) : std::string();
+
+    kit::Heading state;
+    if (!status.midiOpen) {
+        state = {.text = "Closed", .tone = Tone::Warning, .tooltip = status.midiError};
+    } else if (heard.receiving) { // from another device too, while the chosen one is away
+        state = {.text = "Receiving", .dot = 1, .tooltip = away};
+    } else if (box.chosenAbsent) {
+        state = {.text = "Not connected", .tone = Tone::Warning, .tooltip = away};
+    } else {
+        state = {.text = liveMidiDevices_.empty() ? "No device found" : "Nothing received", .dot = 0};
+    }
+    if (kit::beginCard({.id = "MIDI in", .title = "MIDI in", .state = state, .locked = locked})) {
+        kit::fieldRow("Input");
+        const auto now = static_cast<std::size_t>(std::max(box.current, 0));
+        if (kit::beginCombo("##live-midi", now < box.items.size() ? box.items[now].label : std::string())) {
+            for (std::size_t i = 0; i < box.items.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(box.items[i].label.c_str(), static_cast<int>(i) == box.current)) {
+                    const std::string chosen = box.items[i].filter;
+                    hub.setShowMidi(std::nullopt); // ADR-3444: a pick made during a show is the person's own
+                    hub.map().midiEnabled = true;
+                    hub.map().midiFilter = chosen;
+                    hub.applyIo();
+                    if (onLiveMidiInput) {
+                        onLiveMidiInput(chosen);
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (!status.midiOpen) {
+            kit::cardNote(Tone::Warning, status.midiError.empty() ? std::string("MIDI is closed.")
+                                                                  : "MIDI is closed: " + status.midiError);
+        } else if (!away.empty()) {
+            kit::cardNote(Tone::Warning, away);
+        }
+        const std::size_t n = status.midiOpen ? status.midiSources.size() : 0;
+        kit::textRow("Connected", n == 0   ? std::string("None")
+                                  : n == 1 ? std::string("1 device")
+                                           : fmt::format("{} devices", n),
+                     n == 0 ? Tone::Muted : Tone::Plain);
+        if (heard.lastKey >= 0) {
+            kit::textRow("Last note",
+                         fmt::format("{}, velocity {:.0f}, channel {}", sonic::pitchName(static_cast<float>(heard.lastKey)),
+                                     static_cast<double>(heard.lastVelocity) * 127.0, heard.lastChannel + 1));
+            kit::textRow("Notes", on ? fmt::format("{} received, {} held", heard.notes, engine.liveSonicStatus().held)
+                                     : fmt::format("{} received", heard.notes));
+        } else {
+            kit::textRow("Last note", "None", Tone::Muted);
+            kit::textRow("Notes", "None", Tone::Muted);
+        }
+        if (!on && engine.hasSong()) { // ADR-3444: notes arrive, and the picture goes by the song
+            kit::textRow("Reacting to", "The song");
+        }
+    }
+    kit::endCard();
+}
+
+void ControlPanel::drawLiveTempoCard(app::Engine& engine, bool locked) {
+    if (kit::beginCard({.id = "Tempo", .title = "Tempo", .state = {.text = liveTempoFrom(engine)}, .locked = locked})) {
+        drawLiveTempo(engine, nullptr, LiveTempoLook::Card); // ADR-3359
+    }
+    kit::endCard();
+}
+
+// ADR-2426 (F-8): the OSC receiver, for Show setup (the Control tab has the whole map).
+void ControlPanel::drawLiveOsc(app::Engine& engine, bool locked) {
+    auto& hub = engine.control();
+    auto& map = hub.map();
+    const auto status = hub.status();
+    kit::Heading state{.text = "Off"};
+    if (status.oscOpen) {
+        state = {.text = fmt::format("Listening on port {}", status.oscPort), .dot = 1};
+    } else if (!status.oscError.empty()) {
+        state = {.text = "Not listening", .tone = Tone::Warning, .tooltip = status.oscError};
+    } else if (!hub.liveOsc()) {
+        state.text = "Off for this run";
+    }
+    if (kit::beginCard({.id = "OSC", .title = "OSC", .state = state, .startsOpen = false, .locked = locked})) {
+        kit::fieldRow("Receive");
+        bool ioChanged = kit::check("##osc-on", &map.oscEnabled);
+        int port = map.oscPort;
+        kit::fieldRow("Port", 96.0f);
+        {
+            kit::MonoScope mono;
+            if (kit::typed("##osc-port", &port, ImGuiInputTextFlags_EnterReturnsTrue)) {
+                map.oscPort = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
+                ioChanged = true;
+            }
+        }
+        if (status.oscOpen) {
+            kit::textRow("Open to", status.oscExposed ? "Every computer on the network" : "This computer",
+                         status.oscExposed ? Tone::Warning : Tone::Plain);
+            kit::textRow("Messages", fmt::format("{} received", status.osc.messages));
+        } else if (!status.oscError.empty()) {
+            kit::cardNote(Tone::Warning, status.oscError);
+        }
+        if (ioChanged) {
+            hub.applyIo();
+        }
+    }
+    kit::endCard();
 }
 
 } // namespace avgen::ui

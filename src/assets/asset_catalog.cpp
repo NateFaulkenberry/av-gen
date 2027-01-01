@@ -298,8 +298,9 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
             }
             if (!entry.is_regular_file(ec)) continue;
             const std::string filename = entry.path().filename().string();
-            if (filename == "manifest.json" || filename.starts_with(".") || filename.ends_with(".recovery.json"))
-                continue; // the lock file; staging copies; autosave's recovery copies
+            if (filename == "manifest.json" || filename.starts_with(".") || filename.ends_with(".recovery.json") ||
+                filename.ends_with("avgen-render.json"))
+                continue; // the lock file; staging copies; autosave's recovery copies; the record beside a render
             if (typeFor(lower(entry.path().extension().string())).empty()) continue;
             const auto path = fs::weakly_canonical(entry.path(), ec);
             if (ec || seen.contains(path.string())) continue;

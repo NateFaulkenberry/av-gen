@@ -71,5 +71,8 @@ struct HeadingResult {
     PropertyRowResult gate; // what the switch's own buttons and menu asked
 };
 HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env);
+[[nodiscard]] float headingHeight(bool strong); // without the gap under it
+[[nodiscard]] float headingPitch(bool strong, bool open); // with it
+
 
 } // namespace avgen::ui::kit

@@ -38,7 +38,7 @@ constexpr RpcMethod kMethods[] = {
     {"notifications/initialized", "notification", "none", "no reply",
      "Accepted and ignored, for clients that send it after `initialize`."},
     {"tools/list", "request", "none", "`{tools: [...]}`",
-     "The catalogue: each tool as `schemas/tool-catalogue.json` lists it, plus `availability` "
+     "The catalog: each tool as `schemas/tool-catalogue.json` lists it, plus `availability` "
      "`{available, permitted, unavailableReason?, deniedReason?}` for this session at this moment."},
     {"tools/call", "request",
      "`{name, arguments?, transaction?, dryRun?, irreversible?}`",
@@ -1087,7 +1087,7 @@ std::string protocolMarkdown() {
            "`details.restartNeeded` when macOS stopped the application's GPU work and it has to be restarted. Neither is "
            "worth sending again unchanged.\n\n";
     out += "## The machine's GPU lock\n\n";
-    out += "GPU work on one machine is serialised by a lock directory that `tools/gpu-lock.sh` and the server share. "
+    out += "GPU work on one machine is serialized by a lock directory that `tools/gpu-lock.sh` and the server share. "
            "The server takes it for each job, after loading the snapshot and before touching the device, and "
            "releases it when the job ends; an idle server holds nothing. The protocol, which a client wrapping its "
            "own GPU work in the script already follows:\n\n"

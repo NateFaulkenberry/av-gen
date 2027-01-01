@@ -738,7 +738,7 @@ ToolResult startRead(const json& args, ai::ToolContext& ctx) {
         return ToolResult::failure(ToolErrorCode::FailedPrecondition,
                                    footage::readerFolder().empty() ? "the reader of filmed takes is not set up on this Mac"
                                                                    : fmt::format("the reader of filmed takes is not complete: {}", fmt::join(check.problems, "; ")),
-                                   "tell the person: it is set up in Settings > Filmed takes. They read its licences and agree to them there; you cannot do it for them");
+                                   "tell the person: it is set up in Settings > Filmed takes. They read its licenses and agree to them there; you cannot do it for them");
     }
     const double estimate = total * footage::expectedRate(footage::readerCache());
     ToolResult started = startCpuJob(*place->session, "footage.read", "footage", args, [p = *place, clips, total, reader = check.reader](CpuJobContext& job) {

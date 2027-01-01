@@ -58,6 +58,10 @@
 #include <utility>
 #include <vector>
 
+namespace avgen::platform {
+struct DisplayInfo;
+}
+
 namespace avgen::ui {
 
 struct FrameStats {
@@ -170,6 +174,8 @@ public:
     // projection reopens with them).
     struct ProjectionView {
         bool active = false;      // the button says Stop
+        bool slow = false;        // its window takes frames too slowly to show every one (ADR-1089)
+        std::string display;      // the display it is on; empty: the default one
         std::string status;       // where it is projecting, or why it stopped
     } projection;
     std::function<void()> onStartProjection;
@@ -249,25 +255,26 @@ public:
     app::OutputManager* outputs = nullptr;
     std::function<void()> onOutputsChanged; // re-open windows after add/remove/edit
     std::string shareStatus;                // describe() + live stats from the host
-    // ADR-2426 (F-8): the Live panel's sections one by one, drawn in place by Show setup. `drawLive` is these in order.
-    // Show setup draws the sections in a readable column: normal-size buttons and no repeated heading. Advanced's Live
-    // panel leaves it false and is unchanged.
-    bool liveCompact = false;
+    bool shareOpen = false;
+    bool shareFailed = false; // `shareStatus` says what went wrong
+    // ADR-2426 (F-8): Show setup's cards. `locked`: shown, and nothing in them can be changed (a show is running).
     void refreshLiveDevices();
-    void drawLiveProjection(app::Engine& engine);
-    void drawProjectionButton();
-    void drawLiveQuality(app::Engine& engine);
-    void drawLiveAudio(app::Engine& engine);
+    void drawLiveAudio(app::Engine& engine, bool locked = false);
+    void drawLiveMidi(app::Engine& engine, bool locked = false);
+    void drawLiveTempoCard(app::Engine& engine, bool locked = false);
+    void drawLiveOsc(app::Engine& engine, bool locked = false); // the OSC receiver: on, port, what it is listening on
+    void drawLiveProjection(bool locked = false);               // where it opens and how; the page's bar starts it
+    void drawOutputs(bool locked = false);                      // more output windows
+    void drawShare(bool locked = false);                        // Syphon or NDI
+    void drawLiveQuality(bool locked = false);
     void drawSonic(app::Engine& engine); // ADR-1020: the Sonic Garden diagnostic view
     // The bars' meters, as last drawn (ADR-3445).
     [[nodiscard]] const std::vector<kit::Meter>& channelMeters() const { return channelMeters_; }
     [[nodiscard]] const std::map<std::string, kit::Meter, std::less<>>& sonicMeters() const { return sonicMeters_; }
-    void drawLiveMidi(app::Engine& engine);
     // ADR-3419: the MIDI devices the input box lists; a test puts a stand-in here.
     std::function<std::vector<control::MidiDeviceInfo>()> listMidiDevices = [] { return control::listMidiInputs(); };
-    void drawLiveFeel(app::Engine& engine);
-    void drawLiveOsc(app::Engine& engine);       // the OSC receiver: on, port, what it is listening on
-    void drawOutputs(app::Engine& engine) { drawOutputsTab(engine); } // output windows and the Syphon / NDI share
+    std::function<std::vector<app::ProjectionDisplay>()> listDisplays; // the connected ones when not set
+    std::function<std::vector<audio::AudioDeviceInfo>()> listAudioInputs = [] { return audio::listCaptureDevices(); };
     std::function<void(const std::string&, const std::string&)> onShare; // kind ("syphon"/"ndi"/"off"), name
     // The frame to show in the canvas, as the ImGui texture id for the render target the host just
     // drew into (a WGPUTextureView, in this backend). Zero before the first frame exists.
@@ -281,20 +288,18 @@ public:
     // §13: a rolling window of recent frames, so the dashboard shows a distribution rather than
     // whatever this frame happened to be. A single sample of a frame time says very little on this
     // machine -- the same scene reads 10.9 ms and 13.7 ms in consecutive runs.
-    static constexpr std::size_t kPerfHistory = 180;
     // ADR-1100: the Live Performance graph's own history, by time (up to 30 s at any frame rate).
     FrameRing perfRing_; // ui/frame_graph.hpp: the history and its classification, shared with Perform's monitor
     int perfGraphSeries_ = 0; // 0 frame, 1 gpu, 2 cpu
     float perfGraphSeconds_ = 10.0f;
-    bool optimizeOpen_ = false;
     std::vector<OptimizeCandidateView> optimizeRows_;
     std::vector<char> optimizeTicks_;
     void drawLivePerformance(const FrameStats& stats);
+    void drawTimeSpent(const FrameStats& stats);
+    void drawChosenDiagnostic();
+    void drawOptimize();
     void drawOptimizeReview();
-    std::array<float, kPerfHistory> frameMsHistory_{};
-    std::array<float, kPerfHistory> gpuMsHistory_{};
-    std::size_t perfCursor_ = 0;
-    std::uint64_t perfSamples_ = 0;
+    bool optimizeWanted_ = false; // open the review, once
 
     // ADR-2294: the Advanced workspace's body -- the canvas and every legacy panel, unchanged -- docked into the
     // shell's `dockspace` for it. The menu bar and the status bar are the shell's.
@@ -485,6 +490,7 @@ private:
     // surfaces cannot come to offer different arms -- which is how an inert checkbox appears.
     void drawForensicArms();
     void drawModulation(app::Engine& engine);
+    void drawAllRoutes(app::Engine& engine, float width);
     void drawRoutesTab(app::Engine& engine);
 public:
     // Advanced > Modulation > Routes shows only the routes aimed at `path` (a route badge, Go to, Create's Reactivity
@@ -504,7 +510,6 @@ public:
 private:
     void drawTimelineTab(app::Engine& engine);
     void drawControlTab(app::Engine& engine);
-    void drawOutputsTab(app::Engine& engine);
     void drawWorldWindow(app::Engine& engine);
     void drawWorldBuilderWindow(app::Engine& engine);
     void drawEditWindow(app::Engine& engine);
@@ -522,7 +527,8 @@ private:
     float previewToolbarWidth_ = 0.0f;
     // Takes the engine because the viewport-ownership control lives here: it has to ask the
     // composition which camera is live and be able to hand the viewport back.
-    void drawPreviewFrameControls(app::Engine& engine);
+    void drawPreviewControls(app::Engine& engine, const char*& wanted);
+    void drawPreviewMenus(app::Engine& engine, const char* wanted);
     void drawPreviewGuides(const PreviewFrame& frame);
     // The output resolution editor (presets + custom), shared by the toolbar and the Render panel
     // so the two cannot come to offer different sizes. Returns true when it changed the settings.
@@ -595,19 +601,24 @@ private:
     TwoClickRemove routeRemove_;
     RouteEditRecorder routeEdits_;
     std::vector<float> routeRowHeights_; // ADR-1802: each route row's height when last drawn (0 = not yet)
+    std::uint64_t routeMarked_ = 0; // the route the World panel opened this list at
+    int modulationPage_ = 0;
     int newSourceKind_ = 0;
     char newSourceName_[64] = "wobble";
     char presetName_[64] = "preset";
     char nodeName_[64] = "node";
     int newNodeKind_ = 1;
-    int keyTarget_ = 0;
+    std::string keyTarget_; // a parameter path
+    ParamPicker keyPicker_;
     int keyInterp_ = 1;
     int keyBase_ = 0;
     int cuePreset_ = 0;
     float cueMorph_ = 0.5f;
     char cueName_[64] = "cue";
     char learnSignal_[64] = "fader1";
-    int learnTarget_ = 0;
+    std::string learnTarget_; // a parameter path; empty: only a signal
+    ParamPicker learnPicker_;
+    ParamPicker bindingPicker_;
     bool learnAsEvent_ = false;
     // ADR-1025: the Live panel's device lists, rescanned every few seconds.
     std::vector<audio::AudioDeviceInfo> liveAudioDevices_;
@@ -617,6 +628,14 @@ private:
     // ADR-1521: the Inputs table's label being typed, per device channel.
     std::vector<std::array<char, 48>> liveInputLabels_;
     void drawLiveInputs(app::Engine& engine);
+    bool drawLiveInput(app::Engine& engine, std::vector<audio::InputSource>& sources, std::uint32_t c, std::uint32_t channels);
+    void drawMainMix(app::Engine& engine, std::uint32_t channels);
+    void drawLiveSignal(app::Engine& engine);
+    bool drawOutput(app::Output& out, const std::vector<platform::DisplayInfo>& displays, std::string& removeName);
+    void drawQualityChoices(app::AppSettings& machine);
+    void drawQualityNow();
+    void drawQualityLimits(app::AppSettings* machine);
+    std::string outputProblem_; // why Add did not add one
     // ADR-3445: what the meters show. Stepped once a frame by whoever draws first.
     std::vector<kit::Meter> channelMeters_;
     std::map<std::string, kit::Meter, std::less<>> sonicMeters_;

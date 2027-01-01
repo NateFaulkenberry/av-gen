@@ -135,7 +135,7 @@ void EditHistoryTransactionSink::commit(const std::string& label) {
         capture_.begin(*engine_);
         if (auto ok = engine_->applyProjectBlocks({{"timelineGroups", *organised}}); !ok) {
             capture_.cancel();
-            log::warn("ai: the timeline's organising could not be put back: {}", ok.error().message);
+            log::warn("ai: the timeline's organizing could not be put back: {}", ok.error().message);
             return;
         }
         ui::EditCommand organise = capture_.finish(*engine_, std::string(seq::kOrganisedLabel));

@@ -99,7 +99,7 @@ constexpr EffectField kFields[] = {
     // ---- Cloud. The mass, which §22 puts ahead of everything except the silhouette.
     floatField("density", "Thickness", 0.0f, 8.0f, 0.0f, 0.4f, GET(e.tornado.density),
                SETF(e.tornado.density)).fmt("%.4f /m").main().sec("Cloud")
-        .tooltip("How much of what is behind the column it hides, per metre travelled. This is\n"
+        .tooltip("How much of what is behind the column it hides, per meter traveled. This is\n"
                  "EXTINCTION, not brightness -- Glow below is the light. It is also the control\n"
                  "that decides whether the tornado reads as a dark shape against a bright sky."),
     floatField("coreDensity", "Core fill", 0.0f, 4.0f, 0.0f, 1.5f, GET(e.tornado.field.coreDensity),
@@ -148,7 +148,7 @@ constexpr EffectField kFields[] = {
                SETF(e.tornado.field.touchdown)).main().sec("Ground")
         .tooltip("How far down the condensation funnel has reached. At 1 it touches the ground; \n"
                  "below that it hangs, and only the debris skirt marks the circulation at the\n"
-                 "surface. That is not a stylisation -- debris swirls are visible BEFORE the\n"
+                 "surface. That is not a stylization -- debris swirls are visible BEFORE the\n"
                  "funnel condenses to the ground, and this is the control that animates it."),
     floatField("skirtDensity", "Debris", 0.0f, 6.0f, 0.0f, 2.5f, GET(e.tornado.field.skirtDensity),
                SETF(e.tornado.field.skirtDensity)).main()
@@ -220,7 +220,7 @@ constexpr EffectField kFields[] = {
     floatField("rotationBottom", "Spin (low)", -8.0f, 8.0f, 0.0f, 3.0f,
                GET(e.tornado.field.rotationBottom), SETF(e.tornado.field.rotationBottom)).main()
         .tooltip("A multiplier on the swirl near the ground. The core spins faster where it is\n"
-                 "narrower, and a uniform angular velocity is the single most recognisable tell\n"
+                 "narrower, and a uniform angular velocity is the single most recognizable tell\n"
                  "of a turntable rather than a storm."),
     floatField("rotationTop", "Spin (high)", -8.0f, 8.0f, 0.0f, 3.0f,
                GET(e.tornado.field.rotationTop), SETF(e.tornado.field.rotationTop)).main()
@@ -267,16 +267,16 @@ constexpr EffectField kFields[] = {
                  "makes wisps break AWAY from the column instead of the whole thing fading evenly."),
 
     // ---- Appearance.
-    colorField("colorThin", "Thin colour", GET(e.tornado.colorThin), SETC(e.tornado.colorThin))
+    colorField("colorThin", "Thin color", GET(e.tornado.colorThin), SETC(e.tornado.colorThin))
         .main().sec("Appearance")
         .tooltip("What a thin sliver of the medium looks like -- the edges and the wisps."),
-    colorField("colorThick", "Thick colour", GET(e.tornado.colorThick), SETC(e.tornado.colorThick))
+    colorField("colorThick", "Thick color", GET(e.tornado.colorThick), SETC(e.tornado.colorThick))
         .main()
         .tooltip("What the densest part looks like. Thin lighter than thick is ordinary smoke;\n"
                  "thick lighter than thin is a luminous, cosmic storm."),
     floatField("emission", "Glow", 0.0f, 20.0f, 0.0f, 1.0f, GET(e.tornado.emission),
                SETF(e.tornado.emission)).fmt("%.3f /m").main()
-        .tooltip("Light the column makes for itself, per metre. 0 is ordinary smoke that is only\n"
+        .tooltip("Light the column makes for itself, per meter. 0 is ordinary smoke that is only\n"
                  "LIT, which is the default and is what a tornado is. Raise it for the cosmic\n"
                  "direction, where the storm glows on a black sky."),
     floatField("scattering", "Scene light", 0.0f, 4.0f, 0.0f, 2.0f, GET(e.tornado.scattering),
@@ -291,7 +291,7 @@ constexpr EffectField kFields[] = {
     floatField("wobbleAmount", "Wobble", 0.0f, 2000.0f, 0.0f, 120.0f,
                GET(e.tornado.field.wobbleAmount), SETF(e.tornado.field.wobbleAmount))
         .fmt("%.1f m").main().sec("Motion")
-        .tooltip("How far the column snakes off its own axis, in metres, at the top. Two\n"
+        .tooltip("How far the column snakes off its own axis, in meters, at the top. Two\n"
                  "incommensurate frequencies over the height, so it snakes rather than bows.\n"
                  "Scaled toward zero at the ground: a tornado is pinned at the surface, and a\n"
                  "base that wanders is a base that leaves the frame while the shot is held."),
@@ -304,23 +304,23 @@ constexpr EffectField kFields[] = {
     floatField("baseX", "Base X", -1e5f, 1e5f, -2000.0f, 2000.0f, GET(e.tornado.field.base.x),
                SETF(e.tornado.field.base.x)).json("base/0").fmt("%.1f m").sec("Placement")
         .tooltip("Where the column meets the ground, east-west. See Base Z for why this is a\n"
-                 "contact point rather than a centre."),
+                 "contact point rather than a center."),
     floatField("baseY", "Base Y", -1e5f, 1e5f, -500.0f, 500.0f, GET(e.tornado.field.base.y),
                SETF(e.tornado.field.base.y)).json("base/1").fmt("%.1f m")
         .tooltip("The ground height the column stands on. Raising it lifts the whole storm and its\n"
                  "skirt together -- it does NOT make the funnel hang, which is Touchdown."),
     floatField("baseZ", "Base Z", -1e5f, 1e5f, -2000.0f, 2000.0f, GET(e.tornado.field.base.z),
                SETF(e.tornado.field.base.z)).json("base/2").fmt("%.1f m")
-        .tooltip("Where the column MEETS THE GROUND -- not its centre. A tornado is defined by its\n"
+        .tooltip("Where the column MEETS THE GROUND -- not its center. A tornado is defined by its\n"
                  "contact point: the debris is there and the taper is measured from there. A\n"
-                 "cosmic vortex's centre is the mouth of a funnel that descends, which is the\n"
+                 "cosmic vortex's center is the mouth of a funnel that descends, which is the\n"
                  "opposite convention, and confusing the two puts the column underground."),
     floatField("leanX", "Lean X", -1e4f, 1e4f, -500.0f, 500.0f, GET(e.tornado.field.lean.x),
                SETF(e.tornado.field.lean.x)).json("lean/0").fmt("%.1f m").sec("Asymmetry")
         .tooltip("How far the top of the column leans east-west. See Lean Z."),
     floatField("leanZ", "Lean Z", -1e4f, 1e4f, -500.0f, 500.0f, GET(e.tornado.field.lean.y),
                SETF(e.tornado.field.lean.y)).json("lean/1").fmt("%.1f m")
-        .tooltip("Metres of lateral offset at the TOP, quadratic in height, so the column stands\n"
+        .tooltip("Meters of lateral offset at the TOP, quadratic in height, so the column stands\n"
                  "vertical where it meets the ground and tilts aloft. This is also what a wind\n"
                  "subscription drives: a storm column answers weather by bending, not by sliding."),
     floatField("footSoft", "Foot softness", 0.001f, 0.5f, 0.005f, 0.2f,
@@ -337,7 +337,7 @@ constexpr EffectField kFields[] = {
     floatField("coreRadiusMetres", "Vortex core", 0.0f, 4000.0f, 0.0f, 200.0f,
                GET(e.tornado.field.coreRadiusMetres), SETF(e.tornado.field.coreRadiusMetres))
         .fmt("%.1f m")
-        .tooltip("The radius of maximum wind, in metres. 0 means TRACK THE FUNNEL and take the\n"
+        .tooltip("The radius of maximum wind, in meters. 0 means TRACK THE FUNNEL and take the\n"
                  "ground radius, which is the default because a fixed core against an animated\n"
                  "radius is a tornado whose visible funnel and whose fastest air stop agreeing."),
     floatField("inflow", "Inflow", -4.0f, 4.0f, 0.0f, 1.0f, GET(e.tornado.field.inflow),

@@ -286,7 +286,7 @@ TEST_CASE("Claude accounts: sign-in can be cancelled or fail, and says so", "[ap
         accounts.cancelSignIn(*a);
         REQUIRE(accounts.waitIdle(10s));
         CHECK(accounts.status(*a).state == AccountState::SignedOut);
-        CHECK(accounts.message().find("cancelled") != std::string::npos);
+        CHECK(accounts.message().find("canceled") != std::string::npos);
     }
     SECTION("fail") {
         Rig rig("fail", {"FAKE_CLAUDE_LOGIN=fail"});

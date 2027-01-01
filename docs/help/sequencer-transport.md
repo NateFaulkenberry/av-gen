@@ -47,11 +47,11 @@ because that is where the next Play will begin.
 **You do not need audio.** A project with no sound plays, pauses, seeks and loops like any other. Its
 length is the longest thing in it: the audio, the sequence, or the timeline.
 
-**You can have more than one audio file.** **Sequence → Audio...** places several: a song and a
+**You can have more than one audio file.** **Audio...**, on the **Sequence** panel, places several: a song and a
 spoken outro, two cues with a gap, a stem set. They are mixed into one piece, and each one is a box
 on the strip with its own waveform inside it, so you can see where the takes change. Clicking the
-lane always moves the playhead and never grabs anything; move and trim a clip with the `start`, `in`
-and `length` fields in **Audio...**.
+lane always moves the playhead and never grabs anything; move and trim a clip with **Starts at** and
+**From, length** in **Audio...**.
 
 ## Time display
 
@@ -109,7 +109,7 @@ are not affected by this at all.
 | `End` | go to the end |
 | `L` | loop on or off |
 
-Markers are the sequence's own -- the sections the **Sections** button labelled, and any cue you
+Markers are the sequence's own -- the sections the **Sections** button labeled, and any cue you
 added. The beat markers drawn on the strip are skipped: there are thousands of them, and "the next
 marker" means the next *place*.
 

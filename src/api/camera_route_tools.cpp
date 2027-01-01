@@ -169,14 +169,14 @@ ai::ToolAnnotations editAnn() {
 void registerCameraRouteTools(ai::ToolRegistry& registry) {
     add(registry, "camera.check_route", "Check the camera's route is clear",
         "Fly the camera along its keyed move (the keys on camera/position, however they were made) between `from` and "
-        "`to` and report where it comes within `radius` metres of a model, a scatter instance or the ground, where the "
+        "`to` and report where it comes within `radius` meters of a model, a scatter instance or the ground, where the "
         "eye is lower than `groundClearance` above the ground, and where something overhead leaves less than "
         "`headroomClearance`. A model is tested part by part, by its own surface: a tree's trunk, limbs and crown are "
         "separate and the space under a limb is free. The ground is the terrain and any wide, mostly flat model part "
         "(an imported ground mesh): the eye is measured above it, and it is never an obstacle for lying under the path. "
         "Nothing needs excluding for being large. Problems come as times: one per thing touched, in time order, with its "
         "kind (obstacle, ground, overhead), what it is and its part, the closest the eye got (negative is inside; for "
-        "ground and overhead, the room in metres) and where. `minClearance` is the least room to anything, `minGround` "
+        "ground and overhead, the room in meters) and where. `minClearance` is the least room to anything, `minGround` "
         "the lowest the eye was above the ground and `minHeadroom` the least room under anything above it, so a route "
         "with no problems still says how tight it was. A swaying tree is tested where it rests, grown by how far it can "
         "travel at that height; a skinned character is one box in its pose at the check. The same scene and route always "
@@ -184,9 +184,9 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
         schema::object(
             {{"from", schema::number("Start second (default 0)", 0)},
              {"to", schema::number("End second (default: the end of the camera's keys)", 0)},
-             {"radius", schema::number("Clearance wanted around the eye, metres (default 0.3)", 0, 50)},
-             {"groundClearance", schema::number("Eye height above the ground that counts as a problem, metres (default: radius)", 0, 50)},
-             {"headroomClearance", schema::number("Room under something overhead that counts as a problem, metres (default 0.5)", 0, 50)},
+             {"radius", schema::number("Clearance wanted around the eye, meters (default 0.3)", 0, 50)},
+             {"groundClearance", schema::number("Eye height above the ground that counts as a problem, meters (default: radius)", 0, 50)},
+             {"headroomClearance", schema::number("Room under something overhead that counts as a problem, meters (default 0.5)", 0, 50)},
              {"ignore", schema::array(schema::string("A node or scatter layer name from scene.get_summary"),
                                       "Names that are not tested (mist cards, a trigger volume)")},
              {"maxProblems", schema::integer("The most problems to list (default 10)", 1, 50)}}),
@@ -307,7 +307,7 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
         "Build the camera's move from control points and write it as ordinary keys on camera/position and camera/target, "
         "so every other tool and render sees a keyed camera. The path is a smooth curve through the points. Each point "
         "has a `position`; optionally a `time` (when the camera arrives), a `hold` (seconds standing still there) and a "
-        "`lookAt`. Points without a time are reached at the cruise `speed` (metres per second), evenly along the path "
+        "`lookAt`. Points without a time are reached at the cruise `speed` (meters per second), evenly along the path "
         "(`constantSpeed`, the default) or one control span per equal share of time (constantSpeed false). `ease` ramps "
         "the speed at the path's ends and at holds. The camera looks where it travels: the aim is `lookAheadMetres` "
         "further along the path (default 8), until a point's `lookAt` turns it to that spot. This replaces any keys the "
@@ -322,7 +322,7 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
                                            {"position"}),
                             "Control points, in order", 2, 200)},
              {"startTime", schema::number("Seconds at which the first point is reached (default 0)", 0)},
-             {"speed", schema::number("Cruise speed, metres per second (default 5)", 0.01, 500)},
+             {"speed", schema::number("Cruise speed, meters per second (default 5)", 0.01, 500)},
              {"constantSpeed", schema::boolean("Even speed along the path (default true)")},
              {"ease", schema::string("Speed ramps at the ends and at holds (default none)", {"none", "in", "out", "inout"})},
              {"easeSeconds", schema::number("Length of a ramp (default 2)", 0, 60)},
@@ -360,7 +360,7 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
                 path::PathPoint p;
                 const auto pos = j.contains("position") ? readVec(j.at("position")) : std::nullopt;
                 if (!pos) {
-                    return invalid("a position needs three numbers", "give [x, y, z] in metres", fmt::format("points[{}].position", i));
+                    return invalid("a position needs three numbers", "give [x, y, z] in meters", fmt::format("points[{}].position", i));
                 }
                 p.position = *pos;
                 if (j.contains("time")) {
@@ -372,7 +372,7 @@ void registerCameraRouteTools(ai::ToolRegistry& registry) {
                 if (j.contains("lookAt")) {
                     const auto at = readVec(j.at("lookAt"));
                     if (!at) {
-                        return invalid("a lookAt needs three numbers", "give [x, y, z] in metres", fmt::format("points[{}].lookAt", i));
+                        return invalid("a lookAt needs three numbers", "give [x, y, z] in meters", fmt::format("points[{}].lookAt", i));
                     }
                     p.lookAt = *at;
                 }

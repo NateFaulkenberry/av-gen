@@ -6,6 +6,7 @@
 // In this binary because it needs the interface fonts, which only avgen_platform compiles in. It builds a headless
 // ImGui context and the real atlas; no window and no GPU.
 
+#include "rendering/imgui_errors.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 
@@ -29,6 +30,7 @@ std::uint32_t decodeUtf8(std::string_view s) {
 
 TEST_CASE("Every icon in the table resolves to the Lucide source in every interface face", "[ui][fonts][icons]") {
     ImGuiContext* ctx = ImGui::CreateContext();
+    testui::failOnImGuiErrors();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(1280, 720);
     REQUIRE(kit::loadFonts());

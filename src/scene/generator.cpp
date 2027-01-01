@@ -76,10 +76,10 @@ Result<void> GeneratorSpec::validate() const {
             return fail("generator 'tiles': align and hole.align must be 1..64");
         }
         if (!(skirt >= 0.0f) || skirt > 100.0f) {
-            return fail("generator 'tiles': skirt must be 0..100 metres");
+            return fail("generator 'tiles': skirt must be 0..100 meters");
         }
         if (!(morphWidth >= 0.0f) || !std::isfinite(morphWidth) || !(morphPitch >= 0.0f) || !std::isfinite(morphPitch)) {
-            return fail("generator 'tiles': morph.width and morph.pitch must be >= 0 metres");
+            return fail("generator 'tiles': morph.width and morph.pitch must be >= 0 meters");
         }
         if (morphWidth > 0.0f) { // ADR-1995
             if (morphRatio != 2 && morphRatio != 4 && morphRatio != 8) {

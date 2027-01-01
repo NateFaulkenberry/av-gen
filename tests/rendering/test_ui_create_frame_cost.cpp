@@ -5,6 +5,7 @@
 // `[.create-bench]` prints ms per frame at several lengths (hidden: it is a measurement, not a check). The check counts
 // what was made again, not time: frames in which nothing changed make nothing again.
 
+#include "rendering/imgui_errors.hpp"
 #include "app/workspace_journal.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/studio/store.hpp"
@@ -150,6 +151,7 @@ struct Window {
     bool first = true;
 
     explicit Window(const LongProject& p) {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 1000.0f);
         io.IniFilename = nullptr;

@@ -40,10 +40,10 @@ std::span<const ParticleWeatherRow> particleWeatherRows() {
          "How often each particle stops and hangs before moving again. 0 means it never stops."},
         {"pauseFraction", "dart pause", 0.0f, 1.0f, "%.2f", "The share of that cycle spent nearly still."},
         {"scatterStrength", "light catch", 0.0f, 6.0f, "%.2f",
-         "How strongly particles catch the key light when you look towards it. This is what makes "
+         "How strongly particles catch the key light when you look toward it. This is what makes "
          "dust suddenly visible in a sunbeam. 0 is off."},
         {"scatterAnisotropy", "light focus", -0.9f, 0.9f, "%.2f",
-         "Towards 1 the catch is confined to looking almost straight into the light; 0 spreads it "
+         "Toward 1 the catch is confined to looking almost straight into the light; 0 spreads it "
          "over the whole sky; below 0 it brightens looking away from the light instead."},
     };
     return std::span<const ParticleWeatherRow>(kRows, std::size(kRows));

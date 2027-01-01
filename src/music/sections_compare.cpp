@@ -245,7 +245,7 @@ Result<SectionsComparison> compareSections(const SongInput& song, const std::str
     // Stems entering and leaving.
     for (const StemInput& stem : song.stems) {
         if (!stem.track) {
-            out.unavailable.push_back({"stems." + stem.key, "This stem could not be analysed."});
+            out.unavailable.push_back({"stems." + stem.key, "This stem could not be analyzed."});
             continue;
         }
         const auto spans = activitySpans(stem, cfg.activity);

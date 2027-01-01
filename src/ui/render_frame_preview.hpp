@@ -1,7 +1,7 @@
 #pragma once
 
 // The frames a render is actually writing (ADR-320), as the interface draws them: the host fills one of these from
-// `RenderJob::takePreview` and the Render panel and the Render workspace both draw it.
+// `RenderJob::takePreview` and the Render page draws it.
 //
 // Not a second render of the same moment: these are the pixels `RenderJob` hashed and handed to the encoder,
 // downscaled and uploaded by the host into one fixed 512x512 texture that is created once and written into in place --
@@ -29,14 +29,8 @@ struct RenderFramePreview {
     [[nodiscard]] bool hasFrame() const { return texture != 0 && width > 0 && height > 0; }
 };
 
-// The picture, its caption (which frame, its hash) and the lines that say what it is not. Draws what the toggle shows
-// once it is on; the checkbox itself belongs to the surface.
+// The picture, its caption (which frame it is) and the lines that say what it is not. Draws what the switch shows once it
+// is on; the switch itself belongs to the page.
 void drawRenderFramePreview(const RenderFramePreview& view);
-
-// The checkbox's tooltip.
-inline constexpr const char* kRenderFramePreviewHelp =
-    "The frames this render is writing to the file: the encoder's own pixels, read where they are hashed, not a second "
-    "render of the same moment.\nPoint-sampled down to at most 480 px, so fine detail aliases here and not in the "
-    "file. Only the newest frame is kept.";
 
 } // namespace avgen::ui

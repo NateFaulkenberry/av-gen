@@ -156,6 +156,22 @@ TEST_CASE("App state: degraded comes from the asset report, with the reason for 
     CHECK(s.banners.empty());
 }
 
+TEST_CASE("App state: a stem that is not there is listed once", "[studio][app_state]") {
+    OpenRecord open;
+    open.file = "/p/Tide Garden/Tide Garden.json";
+    const std::string bass = "stem 'Bass' (bass.wav): cannot be decoded: audio file not found: /p/Tide Garden/stems/bass.wav";
+    const std::string drums = "stem 'Drums' (drums.wav): cannot be decoded: audio file not found: /p/Tide Garden/stems/drums.wav";
+    const std::string silent = "stem 'Bass' (bass.wav): every sample is silent; its signals will stay at 0";
+    open.warnings = {bass, drums, silent};
+    StudioFacts facts;
+    facts.lastOpen = open;
+    json info = infoWithReport("ok", json::array({broken("stem", "stems/bass.wav", "missing")}));
+    info["project"]["file"] = open.file;
+    const AppState s = deriveAppState(info, facts);
+    // The file the report names, the one it does not, and a different thing said of the first.
+    CHECK(s.issues == std::vector<std::string>{"stem: stems/bass.wav (not found)", drums, silent});
+}
+
 TEST_CASE("App state: each asset root state has its own wording", "[studio][app_state]") {
     AppState s = deriveAppState(infoWithReport("ok"), {});
     CHECK_FALSE(s.degraded);

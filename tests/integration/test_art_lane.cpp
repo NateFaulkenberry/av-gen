@@ -851,7 +851,7 @@ TEST_CASE("Finding blender-mcp: its venv, its source checkout and its interprete
     fs::remove_all(root);
 }
 
-TEST_CASE("Settings > Claude > Agents: the Blender paths round-trip; a relative path is dropped", "[ai][art][adr2419]") {
+TEST_CASE("Settings > Art programs: the Blender paths round-trip; a relative path is dropped", "[ai][art][adr2419]") {
     app::claude::ClaudeSettings s;
     s.agents.blender = "/Applications/Blender.app";
     s.agents.blenderMcp = "/opt/blender-mcp/.venv/bin/blender-mcp";
@@ -1816,7 +1816,7 @@ TEST_CASE("blender.run returns a script's result whatever its JSON type, and ref
     CHECK(dict.result.at("output").at("result") == json{{"a", 1}});
     const api::CallResult bad = run("resultbad x\n");
     REQUIRE_FALSE(bad.success);
-    CHECK(bad.toWire().dump().find("JSON-serialisable") != std::string::npos);
+    CHECK(bad.toWire().dump().find("JSON-serializable") != std::string::npos);
     lane.stop();
 }
 

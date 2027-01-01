@@ -111,11 +111,6 @@ enum class ClientKind : std::uint8_t { Studio, StudioAgent, Cli, JsonRpc, Mcp, T
 // The performance-mode setter ADR-2176 proposes. No such tool is registered yet; a session refuses it by name for
 // every kind `maySetPerformanceMode` refuses, so the rule holds from the day the tool lands.
 inline constexpr std::string_view kPerformanceModeSetter = "session.set_performance_mode";
-// ADR-3203: the person's own writing of the project's creative direction (typing, Keep). Registered like any tool, but a
-// session refuses it for every client kind but the person's own, and attach never offers it: an agent drafts with
-// `project.set_creative_direction` and cannot mark text as the person's by any argument.
-inline constexpr std::string_view kPersonCreativeDirectionTool = "project.write_creative_direction";
-[[nodiscard]] constexpr bool mayWriteCreativeDirectionAsPerson(ClientKind kind) { return kind == ClientKind::Studio; }
 
 struct ClientInfo {
     ClientKind kind = ClientKind::Test;
@@ -416,7 +411,7 @@ public:
     // every external client's), for a relative path, and for a path that is not an existing folder. Not a tool: no
     // client can ask for it over the wire. A folder already inside a write root is accepted and changes nothing.
     [[nodiscard]] Result<void> grantWriteRoot(const std::filesystem::path& folder);
-    // What the person lets Studio's agents read (Settings > Claude > Readable folders) and the places that stay closed,
+    // What the person lets Studio's agents read (Settings > Folders and files) and the places that stay closed,
     // as Studio's ControlPlane works them out at the moment of asking: the same answer each Claude launch is given.
     // project.list lists the projects found in the folders, marked not writable; every path a tool reads is judged with it
     // (PathPolicy, ADR-3192: the tools that look at one file or copy it in reach the folders, every other read tool does

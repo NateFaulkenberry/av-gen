@@ -1,7 +1,7 @@
 {
   "format": "avgen-look",
   "name": "Bioluminescent",
-  "description": "Dark environment, localised emissive sources, coloured atmosphere.",
+  "description": "Dark environment, localized emissive sources, colored atmosphere.",
   "prefixes": [
     "camera/exposure/",
     "camera/lens/",

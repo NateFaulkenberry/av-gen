@@ -15,7 +15,7 @@ std::string MotionQualitySummary::humanReadable() const {
     out += fmt::format("  duplicates            {} ({:.2f}%) at radius {:.4f}{}\n", duplicates,
                        100.0f * duplicateFraction, duplicateRadius,
                        radiusDerived ? " (derived from THIS matcher)" : " (pinned by the caller)");
-    out += fmt::format("  nearest neighbour     mean {:.4f}, max {:.4f} (normalised units)\n",
+    out += fmt::format("  nearest neighbor     mean {:.4f}, max {:.4f} (normalized units)\n",
                        meanNearestNeighbour, maxNearestNeighbour);
     out += fmt::format("  dead dimensions       {} of {}\n", deadDimensions, dimension);
     out += fmt::format("  matcher resolution    {:.3f} m/s of speed changes its answer\n",

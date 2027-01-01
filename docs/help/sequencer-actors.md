@@ -14,7 +14,7 @@ features: panel.sequence
 
 An **actor** is a node in the scene that the sequence drives.
 
-**Add Actor** asks which node. A node that carries a rig is marked `(rig)`; a node already taken by
+**Actor** asks which node. One that carries a rig is marked **with movements**; a node already taken by
 another actor is disabled. Picking one creates an actor with a single position key at the node's
 current transform, and — if it has a rig — one animation cue for the rig's first state.
 
@@ -34,21 +34,22 @@ Actors bake into `nodes/<node>/position`, `nodes/<node>/rotation`, `nodes/<node>
 
 ## Animation cues
 
-Labelled **Animation cues** in the inspector. A cue says: from this moment, this node is playing
+The **Movements** card of the inspector. A cue says: from this moment, this node is playing
 this clip.
 
 | Field | Meaning |
 |---|---|
-| `t` | when the cue takes effect, and the clip's phase origin |
-| `clip` | the animation-state name on the node's rig; empty leaves the rig alone from here |
-| `rate` | clip seconds per timeline second |
+| **Time** | when the cue takes effect, and the clip's phase origin |
+| **Movement** | the animation-state name on the node's rig; empty leaves the rig alone from here |
+| **Speed** | clip seconds per timeline second |
+| **On the ground** | how much the scene fits the clip to the ground: **Fit**, **Height** or **Final** |
 | blend | how long to cross into it; the rig's own transition time by default |
 
-If the node has a rig, the clip field is a combo of that rig's actual state names. If it does not,
+If the node has a rig, **Movement** is a list of that rig's actual state names. If it does not,
 it is a free text field.
 
 > [!NOTE]
 > Animation cues are the one thing the sequencer does **not** bake into keyframes. A keyframe track
 > can say where something is; it cannot say which clip it is in and since when. Cues are applied
-> every frame instead, after any behaviour the entity has of its own — so a sequence that says what
-> a character is doing wins over a behaviour that guessed — and before the rigs are posed.
+> every frame instead, after any behavior the entity has of its own — so a sequence that says what
+> a character is doing wins over a behavior that guessed — and before the rigs are posed.

@@ -22,7 +22,7 @@ std::string saveStateText(const studio::SessionSlice& s, bool scratch) {
     if (!s.projectOpen()) {
         return scratch ? "Scratch: not saved" : "No project";
     }
-    return std::string(s.dirty() ? "Unsaved" : "Saved") + " \xc2\xb7 rev " + std::to_string(s.revisions.project);
+    return s.dirty() ? "Unsaved changes" : "Saved";
 }
 
 std::string showChipText(const studio::ShowSlice& show) {

@@ -222,3 +222,8 @@ frame draws what the person needs to settle it, in the thread, and the engine's 
 - **Capture.** A batch `--ai-script` run now stops at a Held task and leaves it to the session, as it does for a Director
   proposal, so `--capture-ui` can photograph the card.
 - Tests: `tests/unit/test_create_decisions.cpp`, `[ui][decisions]`.
+
+## Amendment (2026-12-31): Copy Chat is gone
+
+The header's **Copy Chat** button and `conversationText` are removed at the owner's request. Single messages and errors are
+still selected and copied in place.

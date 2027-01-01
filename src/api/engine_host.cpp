@@ -688,7 +688,7 @@ bool EngineHost::stepJobs() {
         }
         p.table->update(p.id(), [](JobRecord& r) {
             r.state = JobState::Cancelled;
-            r.phase = "cancelled before it started";
+            r.phase = "canceled before it started";
         });
         if (p.job) {
             p.job->cancel();
@@ -744,7 +744,7 @@ bool EngineHost::stepJobs() {
         // and asks again does not gather threads.
         if (!p.job && !p.preparing.valid() && !retiring_.empty()) {
             if (p.startPhase.empty()) {
-                p.startPhase = "waiting for a cancelled render to stop";
+                p.startPhase = "waiting for a canceled render to stop";
                 p.table->update(p.id(), [&](JobRecord& r) { r.phase = p.startPhase; });
             }
             return true;
@@ -865,7 +865,7 @@ bool EngineHost::stepJobs() {
                                         fmt::format("timed out after {:.0f} s waiting for the machine's GPU lock '{}', "
                                                     "held by {}",
                                                     waited, p.lockPath, p.lockHolderSeen),
-                                        "retry when the GPU is free (tools/gpu-lock.sh serialises GPU work)",
+                                        "retry when the GPU is free (tools/gpu-lock.sh serializes GPU work)",
                                         json{{"field", "gpuLock"}, {"path", p.lockPath}}));
                     cancelJobTicket();
                     drop();

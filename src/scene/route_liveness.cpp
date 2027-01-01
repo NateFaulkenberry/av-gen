@@ -359,7 +359,7 @@ params::liveness::SignalFacts SceneLivenessFacts::signal(std::string_view name) 
 
     const auto startsWith = [name](std::string_view prefix) { return name.substr(0, prefix.size()) == prefix; };
     if (in_.judgeSilence && !in_.hasAudio && (startsWith("audio.") || startsWith("music."))) {
-        facts.silentBecause = fmt::format("the project has no analysed audio, so '{}' never moves", name);
+        facts.silentBecause = fmt::format("the project has no analyzed audio, so '{}' never moves", name);
     } else if (in_.judgeSilence && !in_.hasAudio && !in_.hasTempo && startsWith("beat.")) {
         facts.silentBecause = fmt::format("the project has no audio and no tempo, so '{}' never moves", name);
     }
@@ -584,7 +584,7 @@ std::optional<Finding> SceneLivenessFacts::deadTarget(std::string_view path, int
             }
             if (!emits) {
                 return make("layer-emits-nothing", Verdict::Dead,
-                            fmt::format("scatter layer '{}' emits nothing (no emissive colour, no program that writes "
+                            fmt::format("scatter layer '{}' emits nothing (no emissive color, no program that writes "
                                         "emission), so its {} multiplies zero",
                                         seg[3], seg[4]));
             }
@@ -1083,7 +1083,7 @@ nlohmann::json routeAuditToJson(const RouteAudit& audit, const LivenessInputs& i
     doc["hasAudio"] = inputs.hasAudio;
     doc["verdicts"] = {
         {"live", "binds, and no rule can show it failing to reach the picture (connected; whether it visibly "
-                 "moves anything is the behavioural tier's question)"},
+                 "moves anything is the behavioral tier's question)"},
         {"dead", "a rule shows it cannot reach the picture"},
         {"hazard", "it reaches the picture in a way that is almost certainly not what was meant"}};
     json rules = json::array();

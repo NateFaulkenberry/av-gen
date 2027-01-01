@@ -4,6 +4,7 @@
 // Why this exists: hovering "Glowmere Density - Medium" in File > Examples > Offline showed ImGui's "2 visible items with
 // conflicting ID!" and a red box round the row. A conflict is the hovered id submitted twice in one frame; here the
 // whole Examples list was submitted twice, because the File commands were not in section order.
+#include "rendering/imgui_errors.hpp"
 #include "ui/control_panel.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/shell/command_table.hpp"
@@ -29,6 +30,7 @@ namespace {
 struct MenuRig {
     MenuRig() {
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 800.0f);
         io.IniFilename = nullptr;

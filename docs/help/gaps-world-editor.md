@@ -27,14 +27,14 @@ week they ship, which is the one thing this Help system is not allowed to do.
 - Grouping
 - Undo and redo
 - Asset placement and the brush
-- The inspector's editing behaviour
+- The inspector's editing behavior
 
 ## What is safe to say today
 
 - There are **no keyboard shortcuts** in the world editor. See
   [Keyboard shortcuts](help://reference/keyboard-shortcuts).
 - Undo, redo, cut, copy, paste, duplicate, delete and select all **are** wired up, application-wide:
-  the Edit menu, the keyboard and the Edit panel's buttons all go through one history (ADR-101), and
+  the Edit menu, the keyboard and the Edit panel's buttons all go through one history, and
   the panel's history list is clickable. The wording of each item and what it does in each panel is
   part of what this page does not describe yet.
 - Objects can be **hidden** (undoable, saved) and **locked** out of the pointer (not undoable, saved)

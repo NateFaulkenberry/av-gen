@@ -873,6 +873,8 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            // Claude Code runs a message that begins with "/" as a command of its own unless the line has this mark.
+            logLine(json{{"event", "line"}, {"text", m.text}, {"clientComposed", message.value("client_composed", false)}});
             const std::lock_guard lock(mailMutex);
             sayState(true);
             lifecycle(m.uuid, "queued");

@@ -33,7 +33,8 @@ TEST_CASE("The form builds render.start's arguments and sends only what was set"
     for (const char* unset : {"width", "height", "fps", "tier", "camera", "renderer", "pathtrace", "preRoll"}) {
         CHECK_FALSE(song.args->contains(unset));
     }
-    CHECK(song.label == "0:00-3:51 PNG, Raster");
+    CHECK(song.label == "Whole song, PNG frames, Raster");
+    CHECK(song.doing == "Rendering the whole song");
 
     form.wholeSong = false;
     form.start = 2.0;
@@ -162,13 +163,15 @@ TEST_CASE("Only this session's unfinished renders hold the queue", "[ui][render]
 TEST_CASE("Job rows: held and waiting are states, Cancel only for the operator's own", "[ui][render][jobs]") {
     const JobRow running = describeJob(entry(us::JobOrigin::Operator, "render.start", api::JobState::Running, "rendering", 0.34));
     CHECK(running.tone == JobTone::Running);
-    CHECK(running.status == "rendering 34%");
+    CHECK(running.status.empty());
+    CHECK(running.title == "Render");
     CHECK(running.canCancel);
     CHECK(running.showProgress);
 
     const JobRow held = describeJob(entry(us::JobOrigin::Assistant, "render.start", api::JobState::Queued, "held: show active"));
     CHECK(held.tone == JobTone::Held);
-    CHECK(held.status == "held: show active");
+    CHECK(held.status == "Held: show active");
+    CHECK(held.title == "Assistant: render");
     CHECK_FALSE(held.canCancel);
     CHECK(held.cancelHint == "Stop it in Create");
 
@@ -180,7 +183,7 @@ TEST_CASE("Job rows: held and waiting are states, Cancel only for the operator's
     failed.job.errorMessage = "no GPU";
     const JobRow f = describeJob(failed);
     CHECK(f.tone == JobTone::Failed);
-    CHECK(f.status == "failed: no GPU");
+    CHECK(f.status == "Failed: no GPU");
     CHECK_FALSE(f.canCancel);
 
     us::JobEntry cancelling = entry(us::JobOrigin::Operator, "render.start", api::JobState::Running, "rendering", 0.1);
@@ -335,7 +338,8 @@ TEST_CASE("A take is rendered by name, whole, through the film's camera", "[ui][
     for (const char* unset : {"range", "history", "camera", "preRoll", "offsetMs"}) {
         CHECK_FALSE(built.args->contains(unset));
     }
-    CHECK(built.label == "night one video, Raster");
+    CHECK(built.label == "night one, video, Raster");
+    CHECK(built.doing == "Rendering night one");
     form.takeOffsetMs = 20.0;
     CHECK((*buildStartRequest(form, 0.0, "T").args)["offsetMs"] == 20.0);
 }
@@ -365,4 +369,68 @@ TEST_CASE("Renders that wait in the queue go with a renamed project", "[render][
     q.projectMoved({"/p/Show.avgen", "/q/Late.avgen"});
     CHECK(q.take()->form.path == "/q/Late.avgen/renders/a.mp4");
     CHECK(q.take()->form.path == "/p/Show.avgen-old/a.mp4");
+}
+
+TEST_CASE("A render is called what the person asked for, while it waits, runs and after it ended", "[ui][render][jobs]") {
+    RenderForm part;
+    part.wholeSong = false;
+    part.start = 64.0;
+    part.end = 96.0;
+    part.output = RenderOutputKind::Exr;
+    part.renderer = RendererChoice::Hybrid;
+    const BuiltRequest built = buildStartRequest(part, 300.0, "T");
+    CHECK(built.label == "1:04 to 1:36, EXR frames, Hybrid");
+    CHECK(built.doing == "Rendering 1:04 to 1:36");
+
+    us::JobEntry mine = entry(us::JobOrigin::Operator, "render.start", api::JobState::Running, "rendering", 0.34);
+    mine.job.id = "j1";
+    mine.job.framesDone = 4529;
+    mine.job.framesTotal = 13320;
+    us::JobEntry theirs = entry(us::JobOrigin::Assistant, "render.capture", api::JobState::Queued);
+    theirs.job.id = "j1"; // the other table counts its own
+    const std::vector<JobRow> rows = jobRows({mine, theirs}, 40, {{"j1", built.label}});
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].title == built.label);
+    CHECK(rows[0].detail == "4,529 of 13,320 frames");
+    CHECK(rows[1].title == "Assistant: picture");
+    CHECK(rows[1].status == "Waiting");
+
+    mine.job.state = api::JobState::Succeeded;
+    const JobRow done = describeJob(mine, built.label);
+    CHECK(done.status == "Done, 13,320 frames");
+    CHECK(done.ended);
+    CHECK(queueLabel(1, 3) == "1 rendering, 3 waiting");
+    CHECK(queueLabel(0, 2) == "2 waiting");
+    CHECK(queueLabel(0, 0) == "Empty");
+}
+
+TEST_CASE("A finished file says what it is", "[ui][render][outputs]") {
+    ResultCard c;
+    CHECK(fileKindLabel(c) == "Still");
+    c.title = "opening-still";
+    c.image = "/p/renders/opening-still.png";
+    CHECK(fileName(c) == "opening-still.png");
+    c.image = "/p/thumbs/2f.png"; // a small copy of it
+    CHECK(fileName(c) == "opening-still");
+    c.image.clear();
+    c.title = "film";
+    c.kind = ResultKind::Clip;
+    c.video = "/p/renders/film.mp4";
+    c.frames = 13320;
+    CHECK(fileKindLabel(c) == "Video, 13,320 frames");
+    CHECK(fileName(c) == "film.mp4");
+    c.video.clear();
+    CHECK(fileKindLabel(c) == "13,320 frames"); // EXR: none of them can be shown
+    c.sequence = true;
+    c.image = "/p/renders/chorus/frame_000000.png";
+    c.frames = 480;
+    CHECK(fileKindLabel(c) == "480 PNG frames");
+    c.title = "chorus";
+    CHECK(fileName(c) == "chorus");
+    CHECK(madeLabel(c).empty());
+    c.at = "2026-12-30T12:14:00Z";
+    CHECK(madeLabel(c).starts_with("Dec 30, ")); // the hour is this machine's
+    CHECK(codecLabel("h264") == "H.264");
+    CHECK(countLabel(999) == "999");
+    CHECK(countLabel(1000000) == "1,000,000");
 }

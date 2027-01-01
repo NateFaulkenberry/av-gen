@@ -115,7 +115,7 @@ TEST_CASE("a pack without a licence does not build", "[motionpack][licence]") {
     const auto noLicence = buildMotionPack("pack", sk, clips, missing, optionsWithFeet());
     REQUIRE_FALSE(noLicence.has_value());
     INFO(noLicence.error().message);
-    CHECK(noLicence.error().message.find("licence") != std::string::npos);
+    CHECK(noLicence.error().message.find("license") != std::string::npos);
     // The message tells a human what to do rather than only what went wrong.
     CHECK(noLicence.error().message.find("REQUIRES_REVIEW") != std::string::npos);
 

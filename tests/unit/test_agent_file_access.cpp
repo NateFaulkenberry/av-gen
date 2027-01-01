@@ -421,7 +421,7 @@ TEST_CASE("The art agent's read guard: inside the project only, symlinks and .. 
 #endif
 }
 
-TEST_CASE("Settings > Claude > Readable folders: only the AV Gen folder by default, kept as written, odd entries dropped",
+TEST_CASE("Settings > Folders and files: only the AV Gen folder by default, kept as written, odd entries dropped",
           "[app][claude][file-access][adr3085]") {
     namespace cl = app::claude;
     const cl::ClaudeSettings fresh;
@@ -470,9 +470,9 @@ TEST_CASE("A saved list of readable folders that names the Desktop is loaded and
 
 TEST_CASE("The orchestrator says which setting to change for a file it may not read", "[ai][file-access]") {
     const std::string role = ai::claudeRoleText();
-    CHECK(role.find("under Readable folders in Settings") != std::string::npos);
+    CHECK(role.find("in Settings > Folders and files") != std::string::npos);
     CHECK(role.find("Documents/AV Gen") != std::string::npos);
-    CHECK(role.find("Add folder...") != std::string::npos);
+    CHECK(role.find("Add a folder...") != std::string::npos);
 }
 
 TEST_CASE("The orchestrator is told the readable folders; no folders, no paragraph", "[ai][file-access][adr3085]") {

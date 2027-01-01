@@ -31,7 +31,7 @@ const char* taskStateName(TaskState state) {
     case TaskState::Rejected: return "Rejected";
     case TaskState::Completed: return "Done";
     case TaskState::Failed: return "Failed";
-    case TaskState::Cancelled: return "Cancelled";
+    case TaskState::Cancelled: return "Canceled";
     case TaskState::Paused: return "Paused";
     case TaskState::Held: return "Held";
     }

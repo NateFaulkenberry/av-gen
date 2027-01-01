@@ -97,35 +97,16 @@ bool CreativeDirection::empty() const {
     return std::all_of(entries_.begin(), entries_.end(), [](const Entry& e) { return e.text.empty(); });
 }
 
-Result<void> CreativeDirection::setByPerson(DirectionField field, std::string text) {
-    if (auto problem = directionTextProblem(text); !problem.empty()) {
-        return fail("{}: {}", directionLabel(field), problem);
-    }
-    if (blank(text)) {
-        text.clear();
-    }
-    at(field) = Entry{std::move(text), false};
-    return {};
-}
-
-bool CreativeDirection::keep(DirectionField field) {
-    Entry& e = at(field);
-    if (e.text.empty() || !e.draft) {
-        return false;
-    }
-    e.draft = false;
-    return true;
-}
-
-DirectionDraftOutcome CreativeDirection::applyDrafts(const std::vector<std::pair<DirectionField, std::string>>& drafts) {
+DirectionDraftOutcome CreativeDirection::applyDrafts(const std::vector<std::pair<DirectionField, std::string>>& drafts,
+                                                     bool atRequest) {
     DirectionDraftOutcome out;
     // The whole request is read before anything is written, so one refusal never leaves a half-written field.
     CreativeDirection next = *this;
     for (const auto& [field, given] : drafts) {
-        if (status(field) == DirectionStatus::Yours) {
+        const bool yours = status(field) == DirectionStatus::Yours;
+        if (yours && !atRequest) {
             out.refused.push_back({field, std::string(directionLabel(field)) +
-                                              " holds the person's own text; an agent may not change it. Say what you "
-                                              "would change in your reply instead."});
+                                              " holds the person's own text, which changes only when they ask for it."});
             continue;
         }
         if (auto problem = directionTextProblem(given); !problem.empty()) {
@@ -135,6 +116,9 @@ DirectionDraftOutcome CreativeDirection::applyDrafts(const std::vector<std::pair
         std::string text = blank(given) ? std::string{} : given;
         next.at(field) = Entry{text, !text.empty()};
         out.applied.push_back(field);
+        if (yours && entry(field).text != next.entry(field).text) {
+            out.replacedYours.push_back(field);
+        }
     }
     *this = std::move(next);
     return out;

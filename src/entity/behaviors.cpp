@@ -213,7 +213,7 @@ public:
         if (same == nullptr) {
             // The lists are matched by position and kind before this is called; reaching here is
             // a checkpoint restored into a different entity set, which the input key forbids.
-            log::error("checkpoint: behaviour '{}' restored from a '{}'", kind(), from.kind());
+            log::error("checkpoint: behavior '{}' restored from a '{}'", kind(), from.kind());
             return;
         }
         static_cast<Derived&>(*this) = *same;
@@ -701,9 +701,9 @@ public:
         // Every knob in words (the UI reach rule): these are what an artist watching an animal
         // graze reaches for, and a slider reading "pauseMax" says nothing about the picture.
         speed_ = &params.add(
-            floatDesc(prefix + "speed", speedDefault_, 0.0f, 40.0f, "walking speed (metres a second)"));
+            floatDesc(prefix + "speed", speedDefault_, 0.0f, 40.0f, "walking speed (meters a second)"));
         runSpeed_ = &params.add(
-            floatDesc(prefix + "runSpeed", runSpeedDefault_, 0.0f, 60.0f, "running speed (metres a second)"));
+            floatDesc(prefix + "runSpeed", runSpeedDefault_, 0.0f, 60.0f, "running speed (meters a second)"));
         turn_ = &params.add(
             floatDesc(prefix + "turnRate", turnDefault_, 1.0f, 1440.0f, "turn rate (degrees a second)"));
         arrive_ = &params.add(

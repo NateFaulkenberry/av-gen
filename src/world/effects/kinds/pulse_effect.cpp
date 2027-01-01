@@ -36,7 +36,7 @@ namespace {
 
 using E = EffectInstance;
 
-constexpr const char* const kModeNames[] = {"Whole", "Travelling"};
+constexpr const char* const kModeNames[] = {"Whole", "Traveling"};
 constexpr const char* const kWaveNames[] = {"Sine", "Triangle", "Square", "Saw", "Heartbeat"};
 static_assert(std::size(kWaveNames) == kFxWaveformCount, "the Waveform row and FxWaveform must agree");
 constexpr const char* const kAxisNames[] = {"Up", "Forward", "Right"};
@@ -51,11 +51,11 @@ constexpr float kBandWidth = 0.15f;
 constexpr EffectField kFields[] = {
     storedChoice("mode", "Mode", 0, kModeNames).main()
         .tooltip("Whole: the entity's light swells and falls as one.\n"
-                 "Travelling: a bright band moves along the entity."),
+                 "Traveling: a bright band moves along the entity."),
     storedChoice("waveform", "Waveform", 0, kWaveNames).main()
-        .tooltip("The shape of one cycle. In Travelling mode, the shape of the band."),
+        .tooltip("The shape of one cycle. In Traveling mode, the shape of the band."),
     storedFloat("rate", "Rate", kRate, -20.0f, 20.0f, 0.0f, 4.0f).fmt("%.2f Hz").main()
-        .tooltip("Cycles per second. Negative runs a travelling band the other way. For a\n"
+        .tooltip("Cycles per second. Negative runs a traveling band the other way. For a\n"
                  "pulse locked to the music, set 0 and route beat.phase to Phase."),
     storedFloat("peak", "Brightness", kPeak, 0.0f, 50.0f, 0.0f, 10.0f).main().floorAt(0.0f)
         .tooltip("How bright the entity's light is at the crest, as a multiple of what it\n"
@@ -68,7 +68,7 @@ constexpr EffectField kFields[] = {
     storedFloat("sharpness", "Sharpness", kSharpness, 0.25f, 8.0f, 0.25f, 4.0f).floorAt(0.05f)
         .tooltip("Whole mode: raises the waveform to this power. Above 1 the crests get\n"
                  "shorter and the rests longer; below 1 the reverse."),
-    storedChoice("axis", "Axis", 0, kAxisNames).sec("Travelling band")
+    storedChoice("axis", "Axis", 0, kAxisNames).sec("Traveling band")
         .tooltip("Which of the entity's own axes the band travels along."),
     storedFloat("bandWidth", "Band width", kBandWidth, 0.01f, 1.0f, 0.02f, 0.5f).fmt("%.2f")
         .tooltip("Half the band's width, as a fraction of the entity's length along the axis."),
@@ -206,7 +206,7 @@ EffectSchema buildSchema() {
     s.enumName = "Pulse";
     s.displayName = "Pulse";
     s.description = "The entity's light swells and falls on a waveform -- as a whole, or as a bright band "
-                    "travelling along it. Multiplies the entity's own emission and any Glow on it.";
+                    "traveling along it. Multiplies the entity's own emission and any Glow on it.";
     s.performance = PerformanceClass::VeryLow;
     s.primaryCost = CostFragment;
     s.addLabel = "Pulse";

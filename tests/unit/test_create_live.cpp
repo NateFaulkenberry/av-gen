@@ -178,9 +178,6 @@ TEST_CASE("A stopped iteration says what it had applied and that it was rolled b
         }
     }
     CHECK(found);
-    // The clipboard forms carry the same words.
-    const std::string chat = conversationText(liveRows(it, ""));
-    CHECK(chat.find("Set parameter: sky.zenith (rolled back)") != std::string::npos);
 }
 
 TEST_CASE("A cap that ended the iteration is said in the thread, since no closing message follows", "[ui][create][live]") {
@@ -219,7 +216,6 @@ TEST_CASE("The Send text is the draft with its trailing blanks cut; Stop is enab
     ThreadRow r;
     r.kind = ThreadRowKind::Orchestrator;
     r.text = "I changed the **sky**.\n- one";
-    CHECK(rowCopyable(r));
     CHECK(rowText(r) == r.text);
 }
 

@@ -179,7 +179,7 @@ CompensationLog::Outcome CompensationLog::rollback(const std::function<bool(cons
             }
         } release{claims, key, transaction_, e.owned};
         if (e.role == FileRole::RenderOutput) {
-            out.kept.push_back(key + ": a render output; rollbacks never delete artefacts");
+            out.kept.push_back(key + ": a render output; rollbacks never delete artifacts");
             continue;
         }
         if (e.kind == FileEvent::Kind::Overwritten) {
