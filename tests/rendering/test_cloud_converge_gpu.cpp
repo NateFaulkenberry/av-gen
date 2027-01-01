@@ -126,6 +126,13 @@ std::vector<std::uint8_t> bytes(const gpu::Image8& img) {
     return out;
 }
 
+// AVGEN_TEST_PICTURES=<folder> keeps what was compared
+void keep(const std::string& name, const std::vector<std::uint8_t>& rgba) {
+    if (const char* dir = std::getenv("AVGEN_TEST_PICTURES")) {
+        static_cast<void>(assets::writePng(fs::path(dir) / (name + ".png"), kW, kH, rgba));
+    }
+}
+
 struct Rig {
     std::unique_ptr<gpu::Context> ctx = makeContext();
     gpu::ShaderLibrary shaders{*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)}};
@@ -191,6 +198,9 @@ TEST_CASE("clouds with no history are converged: a render's first frame and the 
         const Rounds one(1);
         raw = bytes(draw(*rig.renderer(), sea, 0));
     }
+    keep("converge-one-march", raw);
+    keep("converge-first", first);
+    keep("converge-played", playedSea);
     const double rawError = error(raw, playedSea);
     const double firstError = error(first, playedSea);
     const double cutError = error(firstOfShot, playedShot);
@@ -241,7 +251,7 @@ TEST_CASE("a window converges a new scene, never lengthens a show's frame, and h
     }
     INFO("levels from the played picture: one march " << rawError << ", parked " << parkedError << ", first "
                                                      << error(first, playedSea));
-    CHECK(parkedError < 0.4 * rawError);
+    CHECK(parkedError < 0.1 * rawError);
     CHECK(rig.ctx->errorCount() == 0);
 }
 

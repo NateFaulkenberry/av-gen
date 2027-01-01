@@ -28,7 +28,23 @@ window was as bad in the end: every draw blended the same jitter until only that
 
 ## Measured
 
-MEASURED
+A lit synthetic cloud sea at 960x540 on the development Mac (shared, one run per count), the first frame after a cut.
+"Levels" is the mean difference per colour byte from a picture that had been playing for 90 frames.
+
+| rounds | levels | frame, ms |
+|---|---|---|
+| 1 | 1.046 | 15 |
+| 2 | 0.515 | 30 |
+| 4 | 0.271 | 39 |
+| 8 | 0.153 | 103 |
+| 12 | 0.116 | 166 |
+| 16 | 0.104 | 205 |
+| 24 | 0.103 | 300 |
+| 32 | 0.114 | 395 |
+| 64 | 0.162 | 817 |
+
+12 was taken: 16 and more buy nothing that can be seen. In the GPU test's 256x144 sea one march is 2.6 levels from the
+played picture, and a window holding a frozen clock stays at 0.12.
 
 ## Consequences
 
