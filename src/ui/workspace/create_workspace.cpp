@@ -1671,7 +1671,7 @@ void CreateWorkspace::drawThreadRegion() {
         if (quietChild("thread", ImVec2(0.0f, threadH), ImGuiChildFlags_None)) {
             kit::emptyState(kit::icon::kCreate, "Describe the world you want",
                             "It looks at the project, makes the change and answers here. Its pictures appear on the right.");
-            const float w = std::min(ImGui::GetContentRegionAvail().x - 32.0f, 440.0f);
+            const float w = std::min(ImGui::GetContentRegionAvail().x - 32.0f, kit::kEmptyStateWidth);
             const float left = std::max(0.0f, (ImGui::GetContentRegionAvail().x - w) * 0.5f);
             const float h = 38.0f;
             ImGui::Dummy(ImVec2(0.0f, 8.0f));

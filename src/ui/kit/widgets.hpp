@@ -58,6 +58,7 @@ bool keyButton(const char* id, KeyMark mark, const char* tooltip, const session:
 // The gate's tooltip on the last item, when it is not Enabled.
 void gateTooltip(const session::Gate& gate);
 
+inline constexpr float kEmptyStateWidth = 500.0f; // at most; in the middle of its room
 // The labelled empty state a region shows until it has content: a title, a sentence on what will be here and what to
 // do next. Centred in the available region.
 void emptyState(const char* icon, std::string_view title, std::string_view body);

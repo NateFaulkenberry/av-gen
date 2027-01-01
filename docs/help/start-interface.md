@@ -88,13 +88,13 @@ One line across the foot of the window. Everything on it is a fact the engine re
 | `Jobs N · ...` | renders in progress or waiting, from you, the assistant and the Render workspace; held and paused are states, not failures |
 | `Agent: ...` | what an agent is doing |
 | the playhead | in the transport bar's format |
-| the bell | notifications, with the unread count |
-| `N fps` | click for the frame time, CPU and GPU time, the canvas size (`W x H`, in pixels), draws and triangles, and the adapter |
+| the information mark | click for the frames per second, the frame time, CPU and GPU time, the canvas size (`W x H`, in pixels), draws and triangles, and the adapter |
+| the bell, at the far right | notifications, with the unread count |
 
 When the window is narrow, the least important fields drop first.
 
 > [!TIP]
-> The canvas size (in the fps popover) is worth a second look. The editor renders the world at the canvas's size times
+> The canvas size (in the performance pop-up) is worth a second look. The editor renders the world at the canvas's size times
 > the display's backing scale, so a window you think of as "1440x900" typically renders a canvas of
 > about 2880x1166 — around 2.6 times the pixels of a 1440x900 benchmark. This is the single most
 > common reason a scene feels slower in the editor than its published numbers suggest. See

@@ -86,6 +86,7 @@ void endSheet(const SurfaceHost& host, bool close) { kit::endDialog(host.modals,
 // A sheet's width, in points: the tokens' padding plus a form that fits a long folder path.
 constexpr float kSheetWidth = 600.0f;
 constexpr float kQuestionWidth = 480.0f;
+constexpr float kFailureWidth = 760.0f; // five answers side by side
 
 float textWidth(std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; }
 
@@ -723,7 +724,7 @@ void drawAsk(ProjectController& c, SurfaceState& ui, const SurfaceHost& host) {
 
 void drawFailure(ProjectController& c, const AppState& state, const SurfaceHost& host) {
     const std::optional<FlowFailure>& f = c.failure();
-    if (!beginSheet(host, "Problem##studio-failure", f.has_value(), kSheetWidth, f ? std::string_view(f->title) : std::string_view())) {
+    if (!beginSheet(host, "Problem##studio-failure", f.has_value(), f && f->kind == FailureKind::OpenFailed && !f->path.empty() ? kFailureWidth : kSheetWidth, f ? std::string_view(f->title) : std::string_view())) {
         return;
     }
     if (!f) {

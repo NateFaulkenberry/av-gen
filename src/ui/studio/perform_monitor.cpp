@@ -140,10 +140,10 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
         v.rungReadOnly = in.rung.fromCommandLine;
         const bool over = in.rung.paced ? in.rung.recentMisses > 0 : gpu > gpuBudget;
         if (in.rung.automatic && in.rung.atBottom && over) {
-            v.rungNote = "At the lowest level and still over the budget";
+            v.rungNote = "At the lowest level, still over";
             v.rungTone = Tone::Warn;
         } else if (in.rung.unsustainable) {
-            v.rungNote = "The lowest allowed level cannot hold the target";
+            v.rungNote = "At the lowest level allowed, still over";
             v.rungTone = Tone::Warn;
         } else if (!in.rung.lastDrop.empty()) {
             v.rungNote = "Last drop: " + in.rung.lastDrop;

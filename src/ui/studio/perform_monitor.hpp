@@ -125,7 +125,7 @@ struct MonitorView {
     Tone rungTone = Tone::Normal;
     std::size_t rungChoice = 0;       // 0 Auto .. 5 Emergency, for the Auto|pin control
     bool rungReadOnly = false;        // the command line set it
-    std::string rungNote;             // "At the lowest level and still over", "Last drop: ..." (may be empty)
+    std::string rungNote;             // "At the lowest level, still over", "Last drop: ..." (may be empty)
     std::uint64_t dropped = 0;        // this show
     MonitorNumber drops;              // "0", "dropped this show"
     MonitorNumber even;               // "72%", "even, longest 83 ms": the last ten seconds

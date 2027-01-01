@@ -35,6 +35,8 @@ constexpr float kGap = 10.0f;    // between two boxes of a row
 constexpr float kNumbers = 61.0f;
 constexpr float kRung = 28.0f;
 constexpr float kDevices = 39.0f;
+constexpr float kDeviceLine = 24.0f;
+constexpr float kDevicesRoom = 860.0f;
 
 constexpr const char* kBodyWindow = "Perform###perform.body";
 constexpr const char* kGoLiveSheet = "Go live###perform.golive";
@@ -101,6 +103,9 @@ void numberBox(ImVec2 a, float width, const studio::MonitorNumber& n, const std:
     std::string under = n.more.empty() ? n.under : n.under + ", ";
     if (const std::size_t at = under.find(" a frame"); at != std::string::npos && widthOf(under) + widthOf(n.more) > right - x) {
         under.erase(at, 8); // the second part says what is wrong: it is never the one that is cut
+    }
+    if (!n.more.empty() && n.moreTone == studio::Tone::Warn && widthOf(under) + widthOf(n.more) > right - x) {
+        under.clear(); // the figure above says the rest
     }
     const float after = wordsAt(x, midY, under, palette().textMuted, right - x);
     if (!n.more.empty()) {
@@ -616,7 +621,11 @@ void PerformWorkspace::drawMonitor(float height) {
     const kit::Metrics& m = kit::metrics();
     const float width = ImGui::GetContentRegionAvail().x;
     const ImVec2 corner = ImGui::GetCursorScreenPos();
-    const float under = kNumbers + kPad + kRung + kPad + kDevices;
+    const float inner = width - 2.0f * m.cardPad;
+    // One line, or two of two where the texts would be cut.
+    const bool twoLines = inner < kDevicesRoom;
+    const float devices = twoLines ? kDevices + kDeviceLine : kDevices;
+    const float under = kNumbers + kPad + kRung + kPad + devices;
     // On the heading's own line, so nothing moves when it comes and goes.
     playingShown_ = host.playingLine ? host.playingLine() : std::string();
     if (kit::beginCard({.id = "Monitor", .title = "Monitor",
@@ -653,24 +662,31 @@ void PerformWorkspace::drawMonitor(float height) {
     }
     const float unevenWidth = widthOf(v.unevenText);
     const float end = corner.x + width;
-    const bool both = end - unevenWidth - 24.0f > x;
+    // How even the pictures are is said by the figure above too, so a note that needs the room has it. What the last drop was
+    // waits for the pointer where it has none.
+    const float noteWidth = v.rungNote.empty() ? 0.0f : widthOf(v.rungNote) + 16.0f;
+    const bool over = v.rungTone == studio::Tone::Warn;
+    const bool both = end - unevenWidth - 24.0f > x + (over ? noteWidth : 0.0f);
+    const float noteEnd = both ? end - unevenWidth - 24.0f : end;
     if (both) {
         (void)wordsAt(end - unevenWidth, midY, v.unevenText, p.textMuted, unevenWidth + 1.0f);
     }
-    if (!v.rungNote.empty()) {
-        (void)wordsAt(x + 16.0f, midY, v.rungNote, v.rungTone == studio::Tone::Warn ? p.warning : p.textMuted,
-                      (both ? end - unevenWidth - 24.0f : end) - x - 16.0f);
+    if (!v.rungNote.empty() && (over || x + noteWidth <= noteEnd)) {
+        (void)wordsAt(x + 16.0f, midY, v.rungNote, over ? p.warning : p.textMuted, noteEnd - x - 16.0f);
+    } else if (!v.rungNote.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + 104.0f, at.y + kRung))) {
+        ui::tooltipUnformatted(v.rungNote.c_str());
     }
 
     at.y += kRung + kPad;
-    box(at, ImVec2(end, at.y + kDevices));
-    const float lineY = at.y + kDevices * 0.5f;
+    box(at, ImVec2(end, at.y + devices));
     // Fixed parts, widest for the input with its name and level, so a reading never moves its neighbour.
-    const float inner = width - 2.0f * m.cardPad;
-    const std::array<float, 5> edges{0.0f, 0.27f, 0.51f, 0.84f, 1.0f};
+    const std::array<float, 4> starts = twoLines ? std::array<float, 4>{0.0f, 0.5f, 0.0f, 0.5f} : std::array<float, 4>{0.0f, 0.27f, 0.51f, 0.84f};
+    const std::array<float, 4> ends = twoLines ? std::array<float, 4>{0.5f, 1.0f, 0.5f, 1.0f} : std::array<float, 4>{0.27f, 0.51f, 0.84f, 1.0f};
+    const auto lineOf = [&](std::size_t i) { return at.y + kDevices * 0.5f + (twoLines && i > 1 ? kDeviceLine : 0.0f); };
     const auto device = [&](std::size_t i, const studio::MonitorLine& l) {
-        const float from = at.x + m.cardPad + inner * edges[i];
-        const float share = inner * (edges[i + 1] - edges[i]);
+        const float from = at.x + m.cardPad + inner * starts[i];
+        const float share = inner * (ends[i] - starts[i]);
+        const float lineY = lineOf(i);
         const ImU32 dot = l.tone == studio::Tone::Good ? p.success : l.tone == studio::Tone::Warn ? p.warning : p.textDisabled;
         ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(from + 4.0f, lineY), 4.0f, dot, 20);
         (void)wordsAt(from + 16.0f, lineY, l.text, l.tone == studio::Tone::Warn ? p.warning : l.tone == studio::Tone::Off ? p.textMuted : p.text, share - 28.0f);
@@ -678,9 +694,9 @@ void PerformWorkspace::drawMonitor(float height) {
     device(0, v.midi);
     device(1, v.osc);
     device(2, v.audio);
-    const float last = at.x + m.cardPad + inner * edges[3];
-    (void)wordsAt(last, lineY, v.latency, p.textMuted, inner * (1.0f - edges[3]));
-    if (!v.analysis.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(last, at.y), ImVec2(end, at.y + kDevices))) {
+    const float last = at.x + m.cardPad + inner * starts[3];
+    (void)wordsAt(last, lineOf(3), v.latency, p.textMuted, inner * (1.0f - starts[3]));
+    if (!v.analysis.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(last, lineOf(3) - 12.0f), ImVec2(end, lineOf(3) + 12.0f))) {
         ui::tooltipUnformatted(v.analysis.c_str());
     }
 }
@@ -757,13 +773,16 @@ void PerformWorkspace::askLiveRoom(ImVec2 window) {
     const studio::MonitorView& v = view_;
     const ImGuiStyle& style = ImGui::GetStyle();
     const float gap = style.ItemSpacing.y;
-    const float line = ImGui::GetTextLineHeight() + gap;
-    const float control = ImGui::GetFrameHeight() + gap;
+    // That shape's own lines and controls, in points: the size of the page's text is not the show's.
+    constexpr float kShapeText = 13.0f;
+    constexpr float kShapeControl = 24.0f;
+    const float line = kShapeText + gap;
+    const float control = kShapeControl + gap;
     const float rule = 1.0f + gap;
     constexpr float kShapeGraph = 190.0f;
     const float total = window.x - 2.0f * style.WindowPadding.x;
     const float width = std::floor(total - std::clamp(total * 0.34f, 300.0f, 460.0f) - 12.0f);
-    const float bar = std::max(ImGui::GetTextLineHeight() + 8.0f, ImGui::GetFrameHeight()) + gap + rule + 2.0f * style.WindowPadding.y;
+    const float bar = kShapeControl + gap + rule + 2.0f * style.WindowPadding.y;
     const int lines = 8 + (v.rungNote.empty() ? 0 : 1) + (v.unevenText.empty() ? 0 : 1) + (v.analysis.empty() ? 0 : 1);
     const float monitor = static_cast<float>(lines) * line + (v.rungReadOnly ? line : control) + 2.0f * gap + rule;
     const float height = window.y - bar - monitor - kShapeGraph - 2.0f * (line + gap);

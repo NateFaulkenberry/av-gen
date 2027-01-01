@@ -168,6 +168,9 @@ const std::array<Page, static_cast<std::size_t>(SettingsPanel::Section::Count)> 
                                                                                            {"Privacy", kit::icon::kPrivacy}}};
 
 constexpr float kListWidth = 212.0f;
+// The column of the names, and that on a narrow page.
+constexpr float kNames = 172.0f;
+constexpr float kNarrowNames = 152.0f;
 constexpr float kNarrow = 700.0f;
 
 std::string lower(std::string_view text) {
@@ -286,7 +289,7 @@ void SettingsPanel::changed() {
 
 void SettingsPanel::rowAs(const Entry& e, const char* name, bool marked) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float column = narrow_ ? 120.0f : 172.0f;
+    const float column = narrow_ ? kNarrowNames : kNames;
     if (marked) { // the words that were looked for
         const std::string low = lower(name);
         for (const std::string& w : askedWords(find_.data())) {
@@ -533,7 +536,7 @@ void SettingsPanel::saveAutomatically() {
 
 void SettingsPanel::saveEvery() {
     const kit::MonoScope mono;
-    ImGui::SetNextItemWidth(84.0f);
+    ImGui::SetNextItemWidth(96.0f);
     if (ImGui::DragInt("##autosave-minutes", &settings->studio.autosaveMinutes, 0.1f, 1, 60, "%d min", ImGuiSliderFlags_AlwaysClamp)) {
         settings->studio.autosaveMinutes = std::clamp(settings->studio.autosaveMinutes, 1, 60);
         changed();
@@ -856,7 +859,7 @@ void SettingsPanel::drawArtPrograms() {
         if (!a.available && (a.installed || a.app == "blender")) {
             kit::cardNote(kit::Tone::Warning, "The art agent has no " + a.title + " tools: " + a.reason);
         } else if (a.available && a.app != "blender" && a.app != "designer" && a.app != "painter") {
-            (void)kit::formRow(a.title, -1.0f, narrow_ ? 120.0f : 172.0f);
+            (void)kit::formRow(a.title, -1.0f, narrow_ ? kNarrowNames : kNames);
             say("Found", palette().textMuted);
         }
     }

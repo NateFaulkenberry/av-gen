@@ -520,7 +520,7 @@ void HelpPanel::drawShortcutTable() {
     }
     kit::strong("Keyboard");
     if (ImGui::BeginTable("help-shortcuts", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 112.0f);
+        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 120.0f);
         ImGui::TableSetupColumn("does");
         for (const help::HelpShortcut& shortcut : shortcuts) {
             ImGui::TableNextRow();

@@ -210,6 +210,50 @@ TEST_CASE("Page parts: letters are as large as in the approved drawings", "[ui][
     CHECK(body > 8.9f); // it was 7.8
 }
 
+TEST_CASE("Page parts: a list to choose from is wide enough for each of its choices", "[ui][kit][page]") {
+    Page page;
+    const char* const items[] = {"Off", "Frames", "Beats", "Markers"};
+    std::vector<std::string> shown;
+    page.body = [&] {
+        shown.clear();
+        for (const char* words : items) {
+            ImGui::SetNextItemWidth(kit::comboWidth(items));
+            if (kit::beginCombo(words, words)) {
+                ImGui::EndCombo();
+            }
+            shown.push_back(kit::ellipsize(words, kit::comboWidth(items) - ImGui::GetStyle().FramePadding.x - 24.0f,
+                                           [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }));
+        }
+    };
+    page.frames(2);
+    CHECK(shown == std::vector<std::string>(std::begin(items), std::end(items)));
+}
+
+TEST_CASE("Page parts: a row of buttons that wraps starts where the row did", "[ui][kit][page]") {
+    Page page(ImVec2(360.0f, 400.0f));
+    ImVec2 first;
+    ImVec2 second;
+    ImVec2 under;
+    ImVec2 field;
+    page.body = [&] {
+        (void)kit::fieldRow("Name");
+        field = ImGui::GetCursorScreenPos();
+        ImGui::Button("One choice, rather wide");
+        kit::flow(200.0f);
+        ImGui::Button("Under it", ImVec2(200.0f, 0.0f));
+        under = ImGui::GetItemRectMin();
+        ImGui::Button("The first of a row", ImVec2(200.0f, 0.0f));
+        first = ImGui::GetItemRectMin();
+        kit::flow(200.0f);
+        ImGui::Button("The second", ImVec2(200.0f, 0.0f));
+        second = ImGui::GetItemRectMin();
+    };
+    page.frames(2);
+    CHECK(under.x == field.x); // what goes with a field stays under it
+    CHECK(second.y > first.y);
+    CHECK(second.x == first.x); // it was pushed in to the fields' column
+}
+
 TEST_CASE("Page parts: an icon's strokes are in the middle of its button", "[ui][kit][page]") {
     // Icons whose drawing has its middle in the middle of the square it was made in.
     const char* const glyphs[] = {kit::icon::kClose, kit::icon::kPerform, kit::icon::kInfo, kit::icon::kGpu, kit::icon::kStop, kit::icon::kDot};

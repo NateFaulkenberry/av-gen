@@ -4,6 +4,7 @@
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
 #include "core/time.hpp"
+#include "ui/theme.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
@@ -56,6 +57,7 @@ struct Page {
         io.DisplaySize = ImVec2(1280.0f, 720.0f);
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        ui::applyTheme(app::AppearanceTheme::Dark);
         REQUIRE(ui::kit::loadFonts());
         perform.emplace(*client, store, controller, port);
     }
@@ -171,8 +173,8 @@ TEST_CASE("Perform stops the projection on a plain click", "[ui][perform][projec
     CHECK(rooms[1].y == rooms[0].y);
 
     // ADR-3343: the room under a monitor of one shape, whatever this page looks like: the projected picture keeps its size.
-    for (const auto& [window, room] : {std::pair{ImVec2(1440.0f, 900.0f), ImVec2(952.0f, 450.0f)}, std::pair{ImVec2(1920.0f, 1080.0f), ImVec2(1432.0f, 630.0f)},
-                                       std::pair{ImVec2(1280.0f, 720.0f), ImVec2(822.0f, 270.0f)}}) {
+    for (const auto& [window, room] : {std::pair{ImVec2(1440.0f, 900.0f), ImVec2(952.0f, 442.0f)}, std::pair{ImVec2(1920.0f, 1080.0f), ImVec2(1432.0f, 622.0f)},
+                                       std::pair{ImVec2(1280.0f, 720.0f), ImVec2(822.0f, 262.0f)}}) {
         ImGui::GetIO().DisplaySize = window;
         page.frame();
         CHECK(rooms.back().x == room.x);

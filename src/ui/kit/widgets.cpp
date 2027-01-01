@@ -211,7 +211,7 @@ bool keyButton(const char* id, KeyMark mark, const char* tooltip, const session:
 void emptyState(const char* glyph, std::string_view title, std::string_view body) {
     const Palette& p = palette();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float wrap = std::min(avail.x - 32.0f, 440.0f);
+    const float wrap = std::min(avail.x - 32.0f, kEmptyStateWidth);
     const ImVec2 titleSize = ImGui::CalcTextSize(title.data(), title.data() + title.size());
     const ImVec2 bodySize = ImGui::CalcTextSize(body.data(), body.data() + body.size(), false, wrap);
     const float total = titleSize.y * 2.0f + bodySize.y + 24.0f;

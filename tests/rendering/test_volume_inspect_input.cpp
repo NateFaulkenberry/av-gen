@@ -130,7 +130,7 @@ public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1600.0f, 1000.0f);
+        io.DisplaySize = ImVec2(1600.0f, 1200.0f);
         io.IniFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;

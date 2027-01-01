@@ -635,7 +635,7 @@ void ControlPanel::drawSourcesTab(app::Engine& engine) {
         return kit::readableLabel(kind, kind);
     };
     if (kit::beginCard({.id = "new-source", .folds = false})) {
-        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SetNextItemWidth(kit::comboWidth(kindWords));
         kit::combo("##kind", &newSourceKind_, kindWords, static_cast<int>(std::size(kindWords)));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - kit::buttonSize("Add source").x - 8.0f, 80.0f, 240.0f));
@@ -1215,10 +1215,10 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
             ioChanged |= kit::checkRow("Send", &map.feedbackEnabled, "Sends each value back to the control that moves it");
             (void)kit::fieldRow("To");
             const float room = ImGui::CalcItemWidth();
-            ImGui::SetNextItemWidth(room - 74.0f);
+            ImGui::SetNextItemWidth(room - 80.0f);
             ioChanged |= typed("##host", map.feedbackHost);
             ImGui::SameLine(0.0f, 8.0f);
-            ImGui::SetNextItemWidth(66.0f);
+            ImGui::SetNextItemWidth(72.0f);
             ioChanged |= port("##host-port", map.feedbackPort);
             if (!status.feedbackError.empty()) {
                 kit::cardNote(kit::Tone::Warning, status.feedbackError);

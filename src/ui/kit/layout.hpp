@@ -73,7 +73,7 @@ bool formRow(std::string_view text, float controlWidth = -1.0f, float column = -
 // when the row is side by side; `controlWidth` as in formRow.
 void formNext(float controlWidth = -1.0f);
 // Puts the next item, `width` wide, on the current line when it fits before the region's right edge, else on the next
-// line (indented to the last form row's control column). Call after an item, in place of SameLine.
+// line (under the last form row's controls when it follows one of them). Call after an item, in place of SameLine.
 void flow(float width);
 // Puts the next item, `width` wide, against the region's right edge (`reserve` points short of it) on the current line
 // when the line has room, else at the start of the next line.

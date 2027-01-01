@@ -121,10 +121,11 @@ void TimelineTab::drawAdd(Clock::time_point now) {
         ImGui::InputTextWithHint(id, usual.c_str(), text, size);
     };
     // Each group stays together: it goes to the next line when it does not fit.
-    line.next(110.0f + 90.0f + wide("Marker") + 2.0f * line.space);
+    const float kindWide = kit::comboWidth({"Section", "Cue"});
+    line.next(110.0f + kindWide + wide("Marker") + 2.0f * line.space);
     name("##marker", edit::defaultMarkerName(view_, markerKind_ == 1), markerName_, sizeof(markerName_), 110.0f);
-    line.next(90.0f);
-    ImGui::SetNextItemWidth(90.0f);
+    line.next(kindWide);
+    ImGui::SetNextItemWidth(kindWide);
     kit::combo("##kind", &markerKind_, "Section\0Cue\0");
     line.next(wide("Marker"));
     if (kit::button("Marker", {.icon = kit::icon::kAdd, .tooltip = "Add a marker at the playhead"}, av.gate(tool::sequence_add_marker))) {
@@ -233,8 +234,8 @@ void TimelineTab::drawShots(Clock::time_point now) {
     }
     ImGui::TableSetupColumn("No.", ImGuiTableColumnFlags_WidthFixed, 26.0f);
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthFixed, 82.0f);
-    ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+    ImGui::TableSetupColumn("Start", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+    ImGui::TableSetupColumn("Length", ImGuiTableColumnFlags_WidthFixed, 92.0f);
     ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 1.0f);
     ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, 2.0f * kit::metrics().fieldHeight + 4.0f);
     kit::headersRow();

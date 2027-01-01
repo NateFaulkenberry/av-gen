@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,12 @@ enum class Tone : std::uint8_t { Plain, Muted, Good, Warning, Bad };
 void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, float size = 0.0f);
 // Text in the current font from `x`, its capitals centred on `midY`.
 void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
+// The same in the small size: what stands in a clip, on a ruler and beside a pin. And how wide that is.
+void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
+[[nodiscard]] float captionWidth(std::string_view text);
+
+// The thin upright line between two things on a bar, from `x` to a point after it, its middle on `midY`.
+void barLine(ImDrawList* dl, float x, float midY);
 
 // Words on a line of fields and buttons, as tall as they are. An item, so a tooltip can hang on it. `colour` 0: muted.
 void words(std::string_view text, ImU32 colour = 0);
@@ -200,6 +207,9 @@ bool check(const char* label, bool* on);
 // One of several, in the same look.
 bool radio(const char* label, bool on);
 // ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
+// How wide a list to choose from is, so that none of `items` is cut in it.
+[[nodiscard]] float comboWidth(std::span<const char* const> items);
+[[nodiscard]] inline float comboWidth(std::initializer_list<const char*> items) { return comboWidth(std::span(items.begin(), items.size())); }
 bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags = 0);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
 // `numberWidth` 0: a field's usual one.

@@ -134,7 +134,7 @@ public:
         ImGui::LoadIniSettingsFromMemory(layout.c_str(), layout.size());
         first_ = layout.empty();
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(width, 1000.0f);
+        io.DisplaySize = ImVec2(width, 1200.0f);
         io.IniFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -496,7 +496,14 @@ TEST_CASE("Inspector: a narrow panel keeps every control inside it and none on a
         Rig rig;
         Screen screen(rig, width);
         REQUIRE(ready(rig, screen));
-        REQUIRE(screen.clickItem(kInspector, "Post-processing"));
+        INFO("at " << width << ", " << shownNow());
+        std::string heading = "Post-processing"; // the name of a heading may be cut short too
+        for (const e2e::Item& it : inspectorItems()) {
+            if (it.shown().starts_with("Post-")) {
+                heading = it.shown();
+            }
+        }
+        REQUIRE(screen.clickItem(kInspector, heading));
         REQUIRE(screen.clickItem(kInspector, "Bloom"));
         INFO("at " << width << ", " << shownNow());
         REQUIRE(screen.until([&] { // its rows: their names may be cut short

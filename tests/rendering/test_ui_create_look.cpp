@@ -333,6 +333,7 @@ TEST_CASE("Create: pictures of the whole page", "[.create-look]") {
         p.settle(20);
     });
     shot("07-expanded", false, laptop, [](Page& p) { p.s.create.expandDelegations(true); });
+    shot("10-small-screen", false, ImVec2(1280.0f, 700.0f), [](Page&) {});
     shot("09-narrow", false, ImVec2(1000.0f, 700.0f), [](Page& p) { p.s.create.openDetails(); });
     for (const bool light : {false, true}) {
         Studio s;

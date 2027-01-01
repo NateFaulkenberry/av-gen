@@ -373,7 +373,7 @@ TEST_CASE("Inspect, as pictures", "[.inspect-look]") {
     };
     for (const Shot& shot : {Shot{"inspect-assets", Bottom::Assets, {1440.0f, 860.0f}}, Shot{"inspect-stems", Bottom::Stems, {1440.0f, 860.0f}},
                              Shot{"inspect-problems", Bottom::Problems, {1440.0f, 860.0f}}, Shot{"inspect-history", Bottom::History, {1440.0f, 860.0f}},
-                             Shot{"inspect-small", Bottom::Assets, {1280.0f, 720.0f}}}) {
+                             Shot{"inspect-small", Bottom::Assets, {1280.0f, 760.0f}}}) {
         INFO(shot.file);
         Rig rig;
         REQUIRE(rig.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/city/night-shift.json").has_value());

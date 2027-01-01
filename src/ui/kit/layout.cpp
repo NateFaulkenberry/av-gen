@@ -170,7 +170,7 @@ void flow(float width) {
         ImGui::SameLine();
         return;
     }
-    if (g_lastRow.window == w->ID) {
+    if (g_lastRow.window == w->ID && ImGui::GetItemRectMin().x >= w->Pos.x - w->Scroll.x + g_lastRow.left + (g_lastRow.stacked ? 0.0f : g_lastRow.controlX) - 1.0f) {
         ImGui::SetCursorPosX(g_lastRow.left + (g_lastRow.stacked ? 0.0f : g_lastRow.controlX));
     }
 }

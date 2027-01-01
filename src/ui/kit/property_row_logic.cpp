@@ -278,9 +278,9 @@ RowColumns rowColumns(float width) {
     RowColumns c;
     c.actionsX = std::max(0.0f, width - 2.0f * m.valueAction);
     c.controlEnd = c.actionsX - m.grid;
-    // At a usual panel's width the names get what a 120 pt control leaves, up to 164: two long names that start alike are
+    // At a usual panel's width the names get what a 120 pt control leaves, up to 176: two long names that start alike are
     // told apart. A wide panel shares the room instead.
-    c.controlX = std::round(std::max(width * 0.42f, std::min(164.0f, c.controlEnd - 120.0f)));
+    c.controlX = std::round(std::max(width * 0.42f, std::min(176.0f, c.controlEnd - 120.0f)));
     c.labelEnd = c.controlX - m.itemSpacingX;
     if (c.controlEnd - c.controlX < 96.0f) {
         c.stacked = true;

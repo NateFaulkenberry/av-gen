@@ -412,7 +412,7 @@ void WorldPanel::drawLayerSelector() {
     int current = static_cast<int>(layer());
     const char* items[] = {layerLabel(AuthoringLayer::Beginner), layerLabel(AuthoringLayer::Intermediate),
                            layerLabel(AuthoringLayer::Advanced)};
-    ImGui::SetNextItemWidth(118.0f);
+    ImGui::SetNextItemWidth(kit::comboWidth(items));
     if (kit::combo("##layer", &current, items, 3)) {
         setLayer(layerFromIndex(current));
     }

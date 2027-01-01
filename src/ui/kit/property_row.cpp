@@ -12,6 +12,7 @@
 #include <imgui_internal.h> // ClearActiveID: Esc ends the drag the widget still holds
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 
@@ -87,10 +88,29 @@ bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float 
         values[0] = std::round(values[0]);
         break;
     }
-    case Widget::Drag:
+    case Widget::Drag: {
+        // Three numbers share a narrow row: one that would be cut is in the small size, as are its neighbours.
+        const float n = static_cast<float>(values.size());
+        const float field = (width - (n - 1.0f) * ImGui::GetStyle().ItemInnerSpacing.x) / n;
+        float widest = 0.0f;
+        for (const float v : values) {
+            std::array<char, 64> text{};
+            ImFormatString(text.data(), text.size(), fmtStr, static_cast<double>(v));
+            widest = std::max(widest, ImGui::CalcTextSize(text.data()).x);
+        }
+        const bool small = values.size() > 1 && widest + 6.0f > field;
+        if (small) {
+            ImGui::PushFont(nullptr, metrics().fontCaption);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, (metrics().valueRowHeight - ImGui::GetFontSize()) * 0.5f));
+        }
         changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), static_cast<int>(values.size()), 0.01f,
                                      nullptr, nullptr, fmtStr);
+        if (small) {
+            ImGui::PopStyleVar();
+            ImGui::PopFont();
+        }
         break;
+    }
     }
     ImGui::PopItemWidth();
     if (changed) {

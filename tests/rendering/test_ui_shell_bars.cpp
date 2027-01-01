@@ -16,7 +16,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -150,6 +152,40 @@ struct Bars {
         }
         return out;
     }
+    // Every corner of what is drawn on a bar between two places along it.
+    std::vector<ImVec2> drawn(const char* name, float from, float to) {
+        std::vector<ImVec2> out;
+        for (const ImDrawVert& v : bar(name)->DrawList->VtxBuffer) {
+            if (v.pos.x >= from && v.pos.x <= to) {
+                out.push_back(v.pos);
+            }
+        }
+        return out;
+    }
+    // Where the thin upright lines of a bar are: each a box one point wide and as tall as `kTall`.
+    static constexpr float kTall = 12.0f;
+    std::vector<float> uprights(const char* name) {
+        std::vector<float> out;
+        const ImDrawList* dl = bar(name)->DrawList;
+        for (int i = 0; i + 5 < dl->IdxBuffer.Size; i += 3) {
+            ImRect box(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+            for (int k = 0; k < 6; ++k) {
+                box.Add(dl->VtxBuffer[dl->IdxBuffer[i + k]].pos);
+            }
+            if (box.GetWidth() == 1.0f && box.GetHeight() == kTall) {
+                CHECK(box.GetCenter().y == midOf(name));
+                CHECK(box.Min.x == std::floor(box.Min.x)); // on a whole point, so it is sharp at 1x and at 2x
+                out.push_back(box.Min.x);
+            }
+        }
+        return out;
+    }
+    void tellOne() {
+        studio::Notification n;
+        n.title = "Render finished";
+        n.toast = false;
+        (void)store.notify(std::move(n), host.now);
+    }
     ImGuiID idIn(const char* name, const char* label, const char* under = nullptr) {
         ImGuiWindow* w = bar(name);
         return under == nullptr ? w->GetID(label) : ImHashStr(label, 0, w->GetID(under));
@@ -193,12 +229,13 @@ TEST_CASE("The top bar: every page and button can be clicked, in a large window 
     }
 }
 
-TEST_CASE("The footer: the bell and the performance mark open their windows and never move", "[ui][shell][bars][real-input]") {
+TEST_CASE("The footer: the bell is at the far right, the performance mark before it, and each opens its window at itself", "[ui][shell][bars][real-input]") {
     Bars s(ImVec2(1280.0f, 700.0f));
     const auto items = s.along(kFoot);
     const auto info = items.at(s.idIn(kFoot, "###studio-fps"));
     const auto bell = items.at(s.idIn(kFoot, "###studio-bell"));
-    CHECK(bell.x1 < info.x0);
+    CHECK(info.x1 < bell.x0);
+    CHECK(bell.x1 == 1280.0f - 8.0f); // the margin the footer has on its right
     const float y = s.midOf(kFoot);
     // Three digits, two or one: nothing in the footer shows the number, so nothing changes width.
     for (const float fps : {120.0f, 24.0f, 7.0f}) {
@@ -208,19 +245,21 @@ TEST_CASE("The footer: the bell and the performance mark open their windows and 
         CHECK(now.at(s.idIn(kFoot, "###studio-fps")).x0 == info.x0);
         CHECK(now.at(s.idIn(kFoot, "###studio-bell")).x0 == bell.x0);
     }
-    s.click(ImVec2(info.mid(), y));
-    CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+    // Its pop-up stands on the mark, wherever on it the click was.
+    s.click(ImVec2(info.x0 + 2.0f, y));
+    REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+    s.frames(3);
+    const ImGuiWindow* popover = ImGui::GetCurrentContext()->OpenPopupStack[0].Window;
+    REQUIRE(popover != nullptr);
+    CHECK(popover->Pos.x + popover->Size.x == info.x1);
+    CHECK(popover->Pos.y + popover->Size.y <= s.bar(kFoot)->Pos.y);
+    CHECK(popover->Pos.x >= 0.0f);
     s.click(ImVec2(300.0f, 300.0f));
     CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
-    // A count beside the bell takes room to its left; the mark after it stays.
-    studio::Notification n;
-    n.title = "Render finished";
-    n.toast = false;
-    (void)s.store.notify(std::move(n), s.host.now);
+    // The count takes room to its left. The bell keeps the corner.
+    s.tellOne();
     s.frames(2);
-    const auto counted = s.along(kFoot);
-    CHECK(counted.at(s.idIn(kFoot, "###studio-fps")).x0 == info.x0);
-    const auto wide = counted.at(s.idIn(kFoot, "###studio-bell"));
+    const auto wide = s.along(kFoot).at(s.idIn(kFoot, "###studio-bell"));
     CHECK(wide.x0 < bell.x0);
     CHECK(wide.x1 == bell.x1);
     s.click(ImVec2(wide.mid(), y));
@@ -228,6 +267,78 @@ TEST_CASE("The footer: the bell and the performance mark open their windows and 
     const ImGuiWindow* centre = ImGui::FindWindowByName("Notifications###studio-notifications");
     REQUIRE(centre != nullptr);
     CHECK(centre->WasActive);
+    CHECK(centre->Pos.x + centre->Size.x == wide.x1);
+}
+
+TEST_CASE("The footer: a growing count moves no button off the edge or onto the words, and the line stays between them", "[ui][shell][bars][real-input]") {
+    for (const float width : {1280.0f, 760.0f, 480.0f}) {
+        Bars s(ImVec2(width, 700.0f));
+        s.facts.message = "Saved the project, with as many words as the footer has room for";
+        int told = 0;
+        float infoWide = 0.0f;
+        for (const int count : {0, 1, 12, 130}) {
+            INFO("window " << width << ", count " << count);
+            for (; told < count; ++told) {
+                s.tellOne();
+            }
+            s.frames(3);
+            const auto now = s.along(kFoot);
+            const auto info = now.at(s.idIn(kFoot, "###studio-fps"));
+            const auto bell = now.at(s.idIn(kFoot, "###studio-bell"));
+            s.move(ImVec2(width * 0.5f, 300.0f)); // off them: only what is always there is drawn
+            s.frames(2);
+            CHECK(bell.x1 == width - 8.0f);
+            CHECK(info.x1 < bell.x0);
+            CHECK(s.drawn(kFoot, info.x0 - 2.0f, info.x0 + 5.0f).empty()); // the words end before it
+            CHECK((infoWide == 0.0f || infoWide == info.x1 - info.x0));
+            infoWide = info.x1 - info.x0;
+            const std::vector<float> lines = s.uprights(kFoot);
+            REQUIRE_FALSE(lines.empty());
+            // In the middle, and no part of either. The pointer is on a button from one point before it, so `bell.x0` is that.
+            CHECK(lines.back() - info.x1 == bell.x0 + 1.0f - (lines.back() + 1.0f));
+        }
+    }
+}
+
+TEST_CASE("The footer: a line stands between any two things on the left, and nowhere else", "[ui][shell][bars]") {
+    for (const float width : {1600.0f, 900.0f, 520.0f}) {
+        Bars s(ImVec2(width, 700.0f));
+        for (unsigned set = 0; set < 32; ++set) {
+            s.host.exporting = (set & 1u) != 0 ? "Exporting Tide Garden" : "";
+            s.facts.playingLine = (set & 2u) != 0 ? "Playing a take" : "";
+            s.facts.pausedForSpeed = (set & 4u) != 0;
+            s.facts.message = (set & 8u) != 0 ? "Saved a copy" : "";
+            s.facts.saving = (set & 16u) != 0;
+            s.frames(3);
+            INFO("window " << width << ", set " << set);
+            std::vector<float> lines = s.uprights(kFoot);
+            REQUIRE_FALSE(lines.empty());
+            lines.pop_back(); // the one between the two buttons
+            // The groups of letters: what is further apart than a space between words, or has a line between.
+            const int items = 2 + static_cast<int>((set & 1u) != 0) + static_cast<int>((set & 2u) != 0) + static_cast<int>((set & 4u) != 0) +
+                              static_cast<int>((set & 8u) != 0);
+            if (width == 1600.0f) {
+                CHECK(lines.size() == static_cast<std::size_t>(items - 1));
+            } else {
+                CHECK(lines.size() < static_cast<std::size_t>(items));
+            }
+            for (const float x : lines) {
+                float before = 0.0f;
+                float after = FLT_MAX;
+                for (const ImVec2 v : s.drawn(kFoot, 1.0f, width - 90.0f)) {
+                    if (v.x < x) {
+                        before = std::max(before, v.x);
+                    } else if (v.x > x + 1.0f) {
+                        after = std::min(after, v.x);
+                    }
+                }
+                CHECK(x - before >= 10.0f); // words on both sides, as far off on the one as on the other
+                CHECK(x - before <= 14.0f);
+                CHECK(after - x - 1.0f >= 10.0f);
+                CHECK(after - x - 1.0f <= 14.0f);
+            }
+        }
+    }
 }
 
 namespace {
@@ -358,10 +469,24 @@ TEST_CASE("The top bar and the footer: pictures", "[.shell-bars-look]") {
             const std::string name = width > 1000.0f ? "1-wide" : "2-small";
             s.frames(4);
             s.look.save(out / (name + tail));
+            if (width < 1000.0f) { // for a close look at the footer: two digits and everything on the left, then neither
+                for (int i = 0; i < 11; ++i) {
+                    s.tellOne();
+                }
+                s.host.exporting = "Exporting Tide Garden";
+                s.facts.playingLine = "Playing a take";
+                s.frames(4);
+                s.look.save(out / ("8-footer-full" + tail));
+                s.store.clearNotifications();
+                s.host.exporting.clear();
+                s.facts.playingLine.clear();
+                s.frames(4);
+                s.look.save(out / ("9-footer-quiet" + tail));
+            }
             if (width > 1000.0f) {
                 s.facts.fps = 22.0f;
                 const ImGuiWindow* foot = s.bar(kFoot);
-                s.click(ImVec2(width - 18.0f, foot->Pos.y + foot->Size.y * 0.5f));
+                s.click(ImVec2(s.along(kFoot).at(s.idIn(kFoot, "###studio-fps")).mid(), foot->Pos.y + foot->Size.y * 0.5f));
                 s.frames(20);
                 s.look.save(out / ("3-performance" + tail));
             }

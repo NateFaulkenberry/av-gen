@@ -197,7 +197,7 @@ TEST_CASE("Controls are as tall as a page's, and lower in a working surface", "[
     };
     p.frames(2);
     CHECK(plain == kit::metrics().fieldHeight);
-    CHECK(low == 19.0f);
+    CHECK(low == 20.0f); // 16 points of text and two over and under it
     CHECK(after == plain);
 }
 

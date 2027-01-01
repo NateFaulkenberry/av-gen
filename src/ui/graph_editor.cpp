@@ -219,14 +219,14 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
         for (std::size_t i = 0; i < inputs; ++i) {
             const ImVec2 p(a.x, a.y + (kHeaderHeight + kRowHeight * (static_cast<float>(i) + 0.5f)) * zoom_);
             draw->AddCircleFilled(p, kPinRadius, pinColour(info->inputs[i].type));
-            kit::textAt(draw, p.x + 11.0f, p.y, info->inputs[i].name, pal.textMuted);
+            kit::captionAt(draw, p.x + 11.0f, p.y, info->inputs[i].name, pal.textMuted);
             rect.inputs.emplace_back(p.x, p.y);
         }
         for (std::size_t i = 0; i < outputs; ++i) {
             const ImVec2 p(b.x, a.y + (kHeaderHeight + kRowHeight * (static_cast<float>(i) + 0.5f)) * zoom_);
             draw->AddCircleFilled(p, kPinRadius, pinColour(info->outputs[i].type));
-            const ImVec2 textSize = ImGui::CalcTextSize(info->outputs[i].name.c_str());
-            kit::textAt(draw, p.x - 11.0f - textSize.x, p.y, info->outputs[i].name, pal.textMuted);
+            const float wide = kit::captionWidth(info->outputs[i].name);
+            kit::captionAt(draw, p.x - 11.0f - wide, p.y, info->outputs[i].name, pal.textMuted);
             rect.outputs.emplace_back(p.x, p.y);
         }
         rects_.push_back(std::move(rect));

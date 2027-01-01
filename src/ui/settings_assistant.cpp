@@ -296,7 +296,7 @@ void SettingsPanel::accountRow(const cl::AccountRecord& a, bool first) {
         ImGui::SetCursorScreenPos(ImVec2(at.x + kName, top - half));
         say(a.label, 0, wide);
         if (!who.empty()) {
-            ImGui::PushFont(kit::uiFont(), m.fontCaption + 1.0f);
+            ImGui::PushFont(kit::uiFont(), m.fontCaption);
             ImGui::SetCursorScreenPos(ImVec2(at.x + kName, midY + half - ImGui::GetFrameHeight() * 0.5f));
             say(who, p.textMuted, wide);
             ImGui::PopFont();

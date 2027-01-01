@@ -85,7 +85,8 @@ void TransportStrip::draw(const TransportHooks& host) {
     ImGui::SameLine(0.0f, 10.0f);
 
     // Loop, rate and volume sit at the right; the scrub bar takes what is left.
-    const float rightWidth = 14.0f + h + 6.0f + 64.0f + 10.0f + 20.0f + 86.0f;
+    const float rateWide = kit::comboWidth({"0.25x"});
+    const float rightWidth = 14.0f + h + 6.0f + rateWide + 10.0f + 20.0f + 86.0f;
     const float barWidth = std::max(60.0f, ImGui::GetContentRegionAvail().x - rightWidth);
     {
         const ImVec2 lo = ImGui::GetCursorScreenPos();
@@ -121,7 +122,7 @@ void TransportStrip::draw(const TransportHooks& host) {
         host.setLoop(!facts.loop);
     }
     ImGui::SameLine(0.0f, 6.0f);
-    ImGui::SetNextItemWidth(64.0f);
+    ImGui::SetNextItemWidth(rateWide);
     if (kit::beginCombo("##rate", edit::rateLabel(facts.rate).c_str())) {
         for (const double rate : edit::kRates) {
             if (ImGui::Selectable(edit::rateLabel(rate).c_str(), std::abs(rate - facts.rate) < 1e-6) && host.setRate) {

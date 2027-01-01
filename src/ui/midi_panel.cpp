@@ -286,7 +286,7 @@ void MidiPanel::draw(app::Engine& engine) {
                        std::max(120.0f, ImGui::GetContentRegionAvail().x - after - (same ? help : 0.0f)));
         ImGui::SameLine(0.0f, 8.0f);
         const char* scopes[] = {"Kept anywhere", "As shipped", "Rig", "Project", "Scene"}; // MidiScope order, after "Kept anywhere"
-        ImGui::SetNextItemWidth(140.0f);
+        ImGui::SetNextItemWidth(kit::comboWidth(scopes));
         kit::combo("##midi-scope", &scopeFilter_, scopes, 5);
         ImGui::SameLine(0.0f, 8.0f);
         kit::check("Show switched off", &showInactive_);
@@ -636,6 +636,8 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
     if (sideBySide) {
         ImGui::BeginChild("##midi-table-side", ImVec2(ImGui::GetContentRegionAvail().x * 0.6f, 0.0f));
     }
+    // Where there is little room the kind goes, which the control says too, and what it moves and its range share the rest.
+    const bool tight = ImGui::GetContentRegionAvail().x < 900.0f;
     if (rows.empty()) {
         ImGui::BeginChild("##midi-none", ImVec2(0.0f, -editorHeight - foot));
         kit::muted(map.midi.empty() && map.midiUser.empty() && map.midiRig.empty() ? "Nothing is assigned yet" : "Nothing like it");
@@ -645,10 +647,10 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
         ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Device");
         ImGui::TableSetupColumn("Channel");
-        ImGui::TableSetupColumn("Type");
+        ImGui::TableSetupColumn("Type", tight ? ImGuiTableColumnFlags_Disabled : ImGuiTableColumnFlags_None);
         ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_DefaultSort);
         ImGui::TableSetupColumn("Moves", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Range", ImGuiTableColumnFlags_NoSort);
+        ImGui::TableSetupColumn("Range", ImGuiTableColumnFlags_NoSort | (tight ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_None));
         ImGui::TableSetupColumn("Kept in");
         ImGui::TableSetupColumn("State");
         ImGui::TableSetupColumn("Now", ImGuiTableColumnFlags_NoSort);
@@ -787,7 +789,9 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                 ImGui::TableNextColumn();
                 kit::fitText(row.destination, inactive ? p.textDisabled : p.text);
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(b.invalid() ? "" : behaviourLabel(b).c_str());
+                if (!b.invalid()) {
+                    kit::fitText(behaviourLabel(b), inactive ? p.textDisabled : p.text);
+                }
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(keptIn(b.scope));
                 if (inactive) {
@@ -799,7 +803,7 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                 ImGui::TableNextColumn();
                 activityDot(now, status != nullptr ? status->lastSeconds : -1.0);
                 ImGui::SameLine(0.0f, 4.0f);
-                ImGui::SetNextItemWidth(64.0f);
+                ImGui::SetNextItemWidth(tight ? 40.0f : 64.0f);
                 kit::meter(status != nullptr ? std::max(status->lastInput, 0.0f) : 0.0f);
                 ImGui::TableNextColumn();
                 if (kit::iconButton("Change", kit::icon::kEdit, "Change it")) {
@@ -1141,7 +1145,7 @@ void MidiPanel::drawEditor(app::Engine& engine) {
         ImGui::AlignTextToFramePadding();
         kit::muted("Keep in");
         ImGui::SameLine(0.0f, 8.0f);
-        ImGui::SetNextItemWidth(100.0f);
+        ImGui::SetNextItemWidth(kit::comboWidth(scopes));
         if (kit::combo("##Scope", &scope, scopes, 3) && scope != was) {
             const std::string id = shown->id;
             if (scope == 2) {
@@ -1234,14 +1238,14 @@ void MidiPanel::drawMonitor(app::Engine& engine) {
         int channel = monitorChannel_ + 1;
         const char* channels[] = {"Every channel", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
                                   "15", "16"};
-        ImGui::SetNextItemWidth(130.0f);
+        ImGui::SetNextItemWidth(kit::comboWidth({"Every channel"}));
         if (kit::combo("##mon-channel", &channel, channels, 17)) {
             monitorChannel_ = channel - 1;
         }
     }
     ImGui::SameLine();
     const char* kinds[] = {"Every kind", "Notes", "Controls", "Bend and pressure", "NRPN and RPN", "Programs and the rest"};
-    ImGui::SetNextItemWidth(160.0f);
+    ImGui::SetNextItemWidth(kit::comboWidth(kinds));
     kit::combo("##mon-kind", &monitorKind_, kinds, 6);
     ImGui::SameLine();
     bool coalesce = monitor.coalesce();

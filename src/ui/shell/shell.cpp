@@ -70,7 +70,8 @@ const char* severityIcon(studio::Severity s) {
     return kit::icon::kInfo;
 }
 
-constexpr float kBetween = 16.0f;       // between two things the footer says
+constexpr float kBetween = 23.0f;       // between two things the footer says: a thin line in the middle of it
+constexpr float kFootGap = 11.0f;       // the same between two of its buttons, whose marks stand 6 points inside them
 constexpr float kUsageBarWidth = 64.0f; // the project bar's usage meter (C0.3)
 
 ImU32 toneColour(AccountTone t) {
@@ -767,16 +768,17 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         left.push_back({frame.message, p.textMuted, 0, 7});
     }
 
-    // Right: the bell with its count, and the performance details. Part of the footer's line until the pointer is on them.
+    // Right: the performance details, and the bell with its count in the corner. Part of the footer's line until the pointer is on them.
     const std::size_t unread = store.notifications.unread();
-    const std::string bell = (unread > 0 ? std::to_string(unread) : std::string()) + "###studio-bell";
+    const std::string bell = (unread > 99 ? std::string("99+") : unread > 0 ? std::to_string(unread) : std::string()) + "###studio-bell";
     const kit::ButtonLook bellLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Foot, .icon = kit::icon::kBell,
                                    .tooltip = "Notifications", .on = notificationsOpen_};
     const kit::ButtonLook infoLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Foot, .icon = kit::icon::kInfo,
                                    .tooltip = "Performance", .on = ImGui::IsPopupOpen("##fps-popover"),
                                    .ink = frame.fps >= 30.0f ? 0 : p.warning};
     const float infoWidth = kit::buttonSize("###studio-fps", infoLook).x;
-    const float rightWidth = kit::buttonSize(bell.c_str(), bellLook).x + 4.0f + infoWidth + 8.0f;
+    const float bellWidth = kit::buttonSize(bell.c_str(), bellLook).x;
+    const float rightWidth = infoWidth + kFootGap + bellWidth + 8.0f;
     const float available = ImGui::GetContentRegionAvail().x - rightWidth;
 
     std::vector<kit::StatusItemSize> sizes;
@@ -791,12 +793,14 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         sizes.push_back({it.priority, w + (it.fill != 0 ? 12.0f : 0.0f), !it.text.empty()});
     }
     const std::vector<bool> shown = kit::fitStatusItems(sizes, available, kBetween);
+    const float footMid = ImGui::GetWindowPos().y + m.statusBarHeight * 0.5f;
     bool first = true;
     for (std::size_t i = 0; i < left.size(); ++i) {
         if (!shown[i]) {
             continue;
         }
         if (!first) {
+            kit::barLine(ImGui::GetWindowDrawList(), std::floor(ImGui::GetItemRectMax().x + kBetween * 0.5f), footMid);
             ImGui::SameLine(0.0f, kBetween);
         }
         first = false;
@@ -830,16 +834,20 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
 
     const float footTop = ImGui::GetWindowPos().y + std::round((m.statusBarHeight - m.footButton) * 0.5f);
     const float footRight = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - 8.0f;
-    ImGui::SetCursorScreenPos(ImVec2(footRight - infoWidth - 4.0f - kit::buttonSize(bell.c_str(), bellLook).x, footTop));
+    const ImVec2 info(footRight - bellWidth - kFootGap - infoWidth, footTop);
+    ImGui::SetCursorScreenPos(info);
+    if (kit::button("###studio-fps", infoLook)) {
+        ImGui::OpenPopup("##fps-popover");
+    }
+    kit::barLine(ImGui::GetWindowDrawList(), footRight - bellWidth - std::ceil(kFootGap * 0.5f), footMid);
+    ImGui::SetCursorScreenPos(ImVec2(footRight - bellWidth, footTop));
     // A stable id under a changing label ("###"): the count changes while the button is pressed, and a press and release on
     // two different ids is no click (ADR-2695).
     if (kit::button(bell.c_str(), bellLook)) {
         toggleNotifications();
     }
-    ImGui::SetCursorScreenPos(ImVec2(footRight - infoWidth, footTop));
-    if (kit::button("###studio-fps", infoLook)) {
-        ImGui::OpenPopup("##fps-popover");
-    }
+    // On its own mark, whose end it keeps to.
+    ImGui::SetNextWindowPos(ImVec2(info.x + infoWidth, ImGui::GetWindowPos().y - 4.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 12.0f));
     const bool details = ImGui::BeginPopup("##fps-popover");
     ImGui::PopStyleVar();
@@ -963,7 +971,8 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
         const std::string title = std::string(w.label) + "###studio-empty-" + std::string(w.key);
         if (ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoCollapse)) {
             kit::emptyState(workspaceIcon(w.id), w.emptyTitle, w.emptyBody);
-            ImGui::SetCursorPosX(std::max(0.0f, (ImGui::GetWindowWidth() - 440.0f) * 0.5f));
+            const float room = ImGui::GetContentRegionAvail().x;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (room - std::min(room - 32.0f, kit::kEmptyStateWidth)) * 0.5f));
             ImGui::PushStyleColor(ImGuiCol_Text, palette().textDisabled);
             ImGui::TextUnformatted("The Advanced workspace (Cmd+5) has every panel.");
             ImGui::PopStyleColor();

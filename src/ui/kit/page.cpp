@@ -113,6 +113,24 @@ void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 co
     }
 }
 
+void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour) {
+    ImGui::PushFont(nullptr, metrics().fontCaption);
+    textAt(dl, x, midY, text, colour);
+    ImGui::PopFont();
+}
+
+void barLine(ImDrawList* dl, float x, float midY) {
+    constexpr float kTall = 12.0f;
+    dl->AddRectFilled(ImVec2(x, midY - kTall * 0.5f), ImVec2(x + 1.0f, midY + kTall * 0.5f), palette().border);
+}
+
+float captionWidth(std::string_view text) {
+    ImGui::PushFont(nullptr, metrics().fontCaption);
+    const float wide = ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
+    ImGui::PopFont();
+    return wide;
+}
+
 void words(std::string_view text, ImU32 colour) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float h = metrics().fieldHeight;
@@ -847,13 +865,23 @@ bool check(const char* label, bool* on) {
 
 bool radio(const char* label, bool on) { return mark(label, on, true); }
 
+constexpr float kComboMark = 24.0f; // the arrow's room at the end
+
+float comboWidth(std::span<const char* const> items) {
+    float wide = 0.0f;
+    for (const char* words : items) {
+        wide = std::max(wide, textWidth(words));
+    }
+    return std::ceil(wide + ImGui::GetStyle().FramePadding.x + kComboMark) + 1.0f;
+}
+
 bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::CalcItemWidth();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 mark = ink(palette().textMuted);
     const float h = ImGui::GetFrameHeight();
-    const std::string shown = ellipsize(preview, std::max(1.0f, width - ImGui::GetStyle().FramePadding.x - 24.0f), textWidth);
+    const std::string shown = ellipsize(preview, std::max(1.0f, width - ImGui::GetStyle().FramePadding.x - kComboMark), textWidth);
     [[maybe_unused]] ImGuiContext& g = *GImGui;
     [[maybe_unused]] const ImGuiID item = ImGui::GetID(id);
     const bool open = ImGui::BeginCombo(id, shown.c_str(), flags | ImGuiComboFlags_NoArrowButton);
