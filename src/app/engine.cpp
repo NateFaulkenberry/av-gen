@@ -2714,6 +2714,10 @@ void Engine::refreshStemMixDiagnostics() {
     for (const StemState& stem : stems_) {
         for (const audio::StemDiagnostic& d : stem.mix) {
             if (d.severity != audio::StemSeverity::Info) {
+                if (std::ranges::find(projectWarnings_, d.message) == projectWarnings_.end() &&
+                    std::ranges::find(stemSet_.set, d.message, &audio::StemDiagnostic::message) == stemSet_.set.end()) {
+                    log::warn("{}", d.message); // Overview says it in plain words; the numbers are here
+                }
                 noteBindingProblem(d.message);
             } else {
                 log::info("{}", d.message);

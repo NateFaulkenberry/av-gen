@@ -5,7 +5,7 @@
 #include "app/e2e/tests_common.hpp"
 
 #include "app/application.hpp"
-#include "ui/kit/widgets.hpp"
+#include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
 
 #include <fmt/format.h>
@@ -33,7 +33,7 @@ nlohmann::json held(Driver& d, const std::string& key) {
     return state.at("creativeDirection").at(key);
 }
 
-std::string chipWord(const std::string& key) { return ui::kit::chipDrawn(("direction-status-" + key).c_str()).text; }
+std::string shownWord(const std::string& key) { return ui::studio::directionWord(key); }
 
 // The person leaves a box by clicking the page beside its caption (blank space), as one clicks away from a field.
 StepResult leaveBox(Driver& d, const std::string& key) {
@@ -49,8 +49,8 @@ StepResult leaveBox(Driver& d, const std::string& key) {
 }
 
 std::optional<std::string> isWord(const std::string& key, const std::string& word) {
-    if (chipWord(key) != word) {
-        return fmt::format("{} shows \"{}\", expected \"{}\"", key, chipWord(key), word);
+    if (shownWord(key) != word) {
+        return fmt::format("{} shows \"{}\", expected \"{}\"", key, shownWord(key), word);
     }
     return std::nullopt;
 }
@@ -166,7 +166,7 @@ void addDirectionTests(std::vector<TestDef>& out) {
                       d.setNum("undo0", static_cast<double>(d.undoDepth()));
                       return err.empty() ? StepResult::done() : StepResult::fail("the assistant's draft was refused: " + err);
                   })
-            .waitFor("the draft shows", [](Driver&) { return chipWord("look") == "Draft"; }, "Look to show Draft", 8.0)
+            .waitFor("the draft shows", [](Driver&) { return shownWord("look") == "Draft"; }, "Look to show Draft", 8.0)
             .check("the box holds the draft and Keep is enabled",
                    [](Driver& d) -> std::optional<std::string> {
                        const Item* keep = d.find(keepQuery("look"));
@@ -340,7 +340,7 @@ void addDirectionTests(std::vector<TestDef>& out) {
                            if (b == nullptr || keep == nullptr) {
                                return std::string("a control for ") + key + " is not drawn";
                            }
-                           if (b->rect.x0 < 0.0f || keep->rect.x1 > d.windowWidth() || b->rect.x1 > keep->rect.x0) {
+                           if (b->rect.x0 < 0.0f || b->rect.x1 > d.windowWidth() || keep->rect.x1 > d.windowWidth() || keep->rect.y1 > b->rect.y0 + 1.0f) {
                                return fmt::format("{}: the box or Keep is cut off or overlaps (box {:.0f}-{:.0f}, Keep {:.0f}-{:.0f}, window {:.0f})",
                                                   key, b->rect.x0, b->rect.x1, keep->rect.x0, keep->rect.x1, d.windowWidth());
                            }

@@ -19,9 +19,9 @@ TEST_CASE("Overview's Needs attention shows a warning the open and the project s
     state.issues = {route, "audio: song.wav (missing)"};
     const json projectState = {{"warnings", json::array({route, "a warning only the project state has"})}};
     const OverviewModel m = buildOverview(state, projectState, "/home/someone", false);
-    CHECK(std::ranges::count(m.attention, route) == 1);
+    CHECK(std::ranges::count(m.attention, route, &AttentionRow::text) == 1);
     CHECK(m.attention.size() == 3);
-    CHECK(m.attention.back() == "a warning only the project state has");
+    CHECK(m.attention.back().text == "a warning only the project state has");
 }
 
 TEST_CASE("Overview's Needs attention words a file that cannot be read apart from one that is missing, once each",
@@ -36,9 +36,13 @@ TEST_CASE("Overview's Needs attention words a file that cannot be read apart fro
                                                           "scene: an unrelated scene warning"})}};
     const OverviewModel m = buildOverview(state, projectState, "/home/someone", false);
     REQUIRE(m.attention.size() == 3);
-    CHECK(m.attention[0] == "scene: worlds/cave.glb (can't be read: bad glTF)");
-    CHECK(m.attention[1] == "audio: song.wav (not found)");
-    CHECK(m.attention[2] == "scene: an unrelated scene warning");
+    CHECK(m.attention[0].text == "scene: worlds/cave.glb (can't be read: bad glTF)");
+    CHECK(m.attention[1].text == "audio: song.wav (not found)");
+    CHECK(m.attention[2].text == "scene: an unrelated scene warning");
+    CHECK(m.attention[0].title == "The scene file can't be read");
+    CHECK(m.attention[0].under == "worlds/cave.glb: bad glTF");
+    CHECK(m.attention[1].title == "The music is missing");
+    CHECK(m.attention[1].under == "song.wav");
 }
 
 TEST_CASE("Overview lists only files outside the project, once each, each with Import", "[studio][overview][self-contained]") {
@@ -82,8 +86,75 @@ TEST_CASE("Overview puts a Fix on the line a repair answers, and on no other", "
                                      {"warning", ""}, {"target", "assets"}, {"detail", "Creates the folder."}}});
     const OverviewModel m = buildOverview(state, json{{"fixes", fixes}}, "/home/someone", false);
     REQUIRE(m.attention.size() == 3);
-    REQUIRE(m.attentionFix.size() == 3);
-    CHECK(m.attentionFix[0].id == "stem_offset:late");
-    CHECK(m.attentionFix[1].id.empty()); // a stem that matches nothing is only ever a warning
-    CHECK(m.attentionFix[2].id == "assets_folder");
+    CHECK(m.attention[0].fix.id == "stem_offset:late");
+    CHECK(m.attention[1].fix.id.empty()); // a stem that matches nothing is only ever a warning
+    CHECK(m.attention[2].fix.id == "assets_folder");
+    CHECK(m.attention[2].fix.label == "Make it");
+    CHECK(m.attention[2].title == "The assets folder is missing");
+}
+
+TEST_CASE("Overview says in plain words what the project holds, and that a new one holds nothing", "[studio][overview]") {
+    AppState state;
+    state.phase = AppPhase::Project;
+    state.name = "Night Harbour";
+    state.file = "/home/someone/Documents/AV Gen/Night Harbour/Night Harbour.json";
+    state.dirty = true;
+    state.hasComposition = true;
+    const json full{{"nodeCount", 48}, {"hasAudio", true}, {"modulationRoutes", 1}, {"lights", 5}, {"timelineTracks", 6}};
+    const OverviewModel m = buildOverview(state, full, "/home/someone", false);
+    REQUIRE(m.facts.size() == 5);
+    CHECK(m.facts[0].value == "48 objects");
+    CHECK(m.facts[1].value == "Yes");
+    CHECK(m.facts[2].value == "1 follows the music");
+    CHECK(m.facts[3].value == "5");
+    CHECK(m.facts[4].value == "6 tracks");
+    CHECK_FALSE(m.fresh);
+    CHECK(m.state == "unsaved changes");
+    REQUIRE(m.next.size() == 4);
+    CHECK(m.next[0].label == "Describe a change...");
+
+    const OverviewModel empty = buildOverview(state, json{{"nodeCount", 0}, {"hasAudio", false}, {"modulationRoutes", 6}, {"lights", 1}}, "/home/someone", false);
+    REQUIRE(empty.facts.size() == 5);
+    CHECK(empty.facts[0].value == "Empty");
+    CHECK(empty.facts[4].value == "None");
+    CHECK(empty.facts[4].none);
+    CHECK(empty.fresh);
+    CHECK(empty.next[0].label == "Describe your world...");
+    CHECK(buildOverview(state, nullptr, "/home/someone", false).facts.empty()); // not read yet
+    CHECK(buildOverview(state, full, "/home/someone", true).next[0].id == "save"); // no assistants
+}
+
+TEST_CASE("Overview says the engine's warnings in plain words, and keeps the engine's own for agents", "[studio][overview]") {
+    struct Case {
+        const char* line;
+        const char* title;
+        const char* under;
+    };
+    AppState state;
+    state.phase = AppPhase::Project;
+    for (const Case& c : {
+             Case{"stem 'Lamp' (lamp.wav): it does not match the mix within +-10 s of its offset (correlation 0.00): another song's stem, or "
+                  "an offset further out; check its offset",
+                  "Stem 'Lamp' (lamp.wav)", "This stem doesn't line up with the song. It may belong to another song, or start at another time."},
+             Case{"stem 'Lamp' (lamp.wav): it covers 0.000..10.000 s and the mix 0..20.000 s; outside its own span it publishes nothing (its "
+                  "signals read 0)",
+                  "Stem 'Lamp' (lamp.wav)", "This stem doesn't play for the whole song. Where it has no sound, nothing follows it."},
+             Case{"stem 'Lamp': the key 'a b' is not valid or is used twice; it is 'lamp' (routes on stem.lamp.* follow the key)", "Stem 'Lamp'",
+                  "Its short name was taken or can't be used, so it has a new one. Reactions that used the old name may follow another stem."},
+             Case{"the stems added together do not fit the mix (match 0.02) anywhere within 10 s of their offsets: they may belong to another song",
+                  "The stems", "They don't line up with the song. They may belong to another song or version, or start at another time."},
+             Case{"feeds.beat: no beat was found in stem 'lamp'; the beat clock follows the mix", "The beat follows the whole song",
+                  "No beat was found in the stem it was set to."},
+             Case{"route 29 (beat.source -> Lamp glow) does nothing: node 'lamp' names no emissiveField, so its light-wave depth multiplies nothing "
+                  "[no-field]",
+                  "A reaction does nothing", "beat.source -> Lamp glow"},
+             Case{"route 3: cannot open", "Route 3", "cannot open"}}) {
+        CAPTURE(c.line);
+        state.issues = {c.line};
+        const OverviewModel m = buildOverview(state, json::object(), "/home/someone", false);
+        REQUIRE(m.attention.size() == 1);
+        CHECK(m.attention[0].title == c.title);
+        CHECK(m.attention[0].under == c.under);
+        CHECK(m.attention[0].text == c.line); // what a repair is matched by, whole
+    }
 }

@@ -1,5 +1,6 @@
 #include "ui/workspace/render_logic.hpp"
 
+#include "ui/workspace/create_thread_logic.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
 #include <fmt/format.h>
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 
 namespace avgen::ui::workspace {
@@ -33,6 +35,31 @@ const char* tierChoiceName(RenderTierChoice t) {
     case RenderTierChoice::Offline: return "offline";
     }
     return "";
+}
+
+const char* outputKindLabel(RenderOutputKind k) {
+    switch (k) {
+    case RenderOutputKind::Png: return "PNG frames";
+    case RenderOutputKind::Exr: return "EXR frames";
+    case RenderOutputKind::Video: return "Video";
+    }
+    return "PNG frames";
+}
+
+std::string countLabel(std::uint64_t n) {
+    std::string out = std::to_string(n);
+    for (int at = static_cast<int>(out.size()) - 3; at > 0; at -= 3) {
+        out.insert(static_cast<std::size_t>(at), ",");
+    }
+    return out;
+}
+
+std::string codecLabel(const std::string& codec) {
+    static const std::map<std::string, std::string> kNames{
+        {"h264", "H.264"}, {"hevc", "HEVC (H.265)"}, {"prores4444", "ProRes 4444"}, {"prores422", "ProRes 422"},
+        {"libx264", "H.264 (x264)"}, {"libx265", "HEVC (x265)"}, {"prores_ks", "ProRes (FFmpeg)"}, {"libvpx-vp9", "VP9"}};
+    const auto it = kNames.find(codec);
+    return it != kNames.end() ? it->second : codec;
 }
 
 std::string pathForForm(const std::string& chosen, const std::string& folder) {
@@ -196,10 +223,14 @@ BuiltRequest buildStartRequest(const RenderForm& form, double songSeconds, const
             args["pathtrace"] = std::move(trace);
         }
     }
-    std::string kind = form.output == RenderOutputKind::Png ? "PNG" : form.output == RenderOutputKind::Exr ? "EXR" : "video";
-    out.label = form.take.empty()
-                    ? fmt::format("{}-{} {}, {}", clockLabel(start), clockLabel(end), kind, rendererName)
-                    : fmt::format("{} {}, {}", form.take, kind, rendererName);
+    std::string kind = outputKindLabel(form.output);
+    if (form.output == RenderOutputKind::Video) {
+        kind = "video";
+    }
+    const std::string part = clockLabel(start) + " to " + clockLabel(end);
+    const std::string what = !form.take.empty() ? form.take : form.wholeSong ? std::string("Whole song") : part;
+    out.label = fmt::format("{}, {}, {}", what, kind, rendererName);
+    out.doing = "Rendering " + (form.take.empty() && form.wholeSong ? std::string("the whole song") : what);
     out.args = std::move(args);
     return out;
 }
@@ -268,31 +299,47 @@ std::size_t ownUnfinishedRenders(const std::vector<session::JobEntry>& jobs) {
 
 // ---- jobs ----
 
-JobRow describeJob(const session::JobEntry& entry) {
+namespace {
+
+// The engine's words for a state start a line here.
+std::string started(std::string text) {
+    if (!text.empty()) {
+        text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+    }
+    return text;
+}
+
+} // namespace
+
+JobRow describeJob(const session::JobEntry& entry, const std::string& name) {
     const session::JobView& j = entry.job;
     JobRow row;
     row.id = j.id;
-    const std::string who = entry.source.empty() ? std::string(session::jobOriginName(entry.origin)) : entry.source;
-    const std::string what = j.tool == "render.capture" ? "capture" : j.tool == "render.start" ? "render"
-                             : j.tool.empty()                                                 ? j.kind
-                                                                                              : j.tool;
-    row.title = who + ": " + what;
+    const std::string what = j.tool == "render.capture" ? "picture" : j.tool == "render.start" ? "render" : j.kind.empty() ? j.tool : j.kind;
+    if (!name.empty()) {
+        row.title = name;
+    } else if (entry.origin == session::JobOrigin::Operator) {
+        row.title = started(what);
+    } else {
+        row.title = (entry.source.empty() ? std::string(session::jobOriginName(entry.origin)) : entry.source) + ": " + what;
+    }
     row.progress = std::clamp(j.progress, 0.0, 1.0);
-    if (j.framesTotal > 0) {
-        row.detail = fmt::format("{} / {} frames", j.framesDone, j.framesTotal);
+    row.ended = j.finished();
+    if (j.framesTotal > 0 && !row.ended) {
+        row.detail = fmt::format("{} of {} frames", countLabel(j.framesDone), countLabel(j.framesTotal));
     }
     switch (j.state) {
     case api::JobState::Succeeded:
         row.tone = JobTone::Done;
-        row.status = "done";
+        row.status = j.framesTotal > 1 ? fmt::format("Done, {} frames", countLabel(j.framesTotal)) : "Done";
         break;
     case api::JobState::Failed:
         row.tone = JobTone::Failed;
-        row.status = "failed" + (j.errorMessage.empty() ? std::string() : ": " + j.errorMessage);
+        row.status = "Failed" + (j.errorMessage.empty() ? std::string() : ": " + j.errorMessage);
         break;
     case api::JobState::Cancelled:
         row.tone = JobTone::Cancelled;
-        row.status = "cancelled";
+        row.status = "Stopped";
         break;
     case api::JobState::Queued:
     case api::JobState::Preparing:
@@ -300,15 +347,14 @@ JobRow describeJob(const session::JobEntry& entry) {
         if (j.heldOrWaiting()) {
             // A state, never a failure: the show, the GPU lock or the writer holds it.
             row.tone = j.phase.starts_with("held") || j.phase.starts_with("paused") ? JobTone::Held : JobTone::Waiting;
-            row.status = j.phase;
+            row.status = started(j.phase);
         } else if (j.state == api::JobState::Queued) {
             row.tone = JobTone::Waiting;
-            row.status = "queued";
+            row.status = "Waiting";
         } else {
             row.tone = JobTone::Running;
             row.showProgress = true;
-            row.status = fmt::format("{} {}%", j.phase.empty() ? std::string("running") : j.phase,
-                                     static_cast<int>(std::lround(row.progress * 100.0)));
+            row.status = j.phase == "rendering" || j.phase == "running" ? std::string() : started(j.phase);
         }
         break;
     }
@@ -317,7 +363,7 @@ JobRow describeJob(const session::JobEntry& entry) {
         if (entry.origin == session::JobOrigin::Operator) {
             row.canCancel = !j.cancelRequested;
             if (j.cancelRequested) {
-                row.status += " (cancelling)";
+                row.status = "Stopping";
             }
         } else {
             row.cancelHint = "Stop it in Create";
@@ -326,23 +372,34 @@ JobRow describeJob(const session::JobEntry& entry) {
     return row;
 }
 
-std::vector<JobRow> jobRows(const std::vector<session::JobEntry>& jobs, std::size_t limit) {
+std::vector<JobRow> jobRows(const std::vector<session::JobEntry>& jobs, std::size_t limit, const std::map<std::string, std::string>& names) {
     std::vector<JobRow> out;
+    const auto add = [&](const session::JobEntry& e) {
+        const auto name = e.origin == session::JobOrigin::Operator ? names.find(e.job.id) : names.end();
+        out.push_back(describeJob(e, name != names.end() ? name->second : std::string()));
+    };
     // Unfinished jobs first (oldest first within them: the order they will run), then the ended ones, newest first.
     for (const session::JobEntry& e : jobs) {
         if (!e.job.finished()) {
-            out.push_back(describeJob(e));
+            add(e);
         }
     }
     for (auto it = jobs.rbegin(); it != jobs.rend(); ++it) {
         if (it->job.finished()) {
-            out.push_back(describeJob(*it));
+            add(*it);
         }
     }
     if (out.size() > limit) {
         out.resize(limit);
     }
     return out;
+}
+
+std::string queueLabel(std::size_t rendering, std::size_t waiting) {
+    if (rendering == 0) {
+        return waiting == 0 ? std::string("Empty") : fmt::format("{} waiting", waiting);
+    }
+    return fmt::format("{} rendering", rendering) + (waiting == 0 ? std::string() : fmt::format(", {} waiting", waiting));
 }
 
 // ---- outputs ----
@@ -375,6 +432,69 @@ std::string revealFile(const ResultCard& card) {
         return card.video;
     }
     return card.image;
+}
+
+std::string fileKindLabel(const ResultCard& card) {
+    if (card.kind == ResultKind::Still) {
+        return "Still";
+    }
+    const std::string frames = countLabel(card.frames);
+    if (!card.sequence && !card.video.empty()) {
+        return card.frames > 1 ? fmt::format("Video, {} frames", frames) : std::string("Video");
+    }
+    // Only a sequence of PNG pictures has one that can be shown.
+    return fmt::format("{} {}frame{}", frames, card.image.empty() ? "" : "PNG ", card.frames == 1 ? "" : "s");
+}
+
+std::string fileName(const ResultCard& card) {
+    const std::filesystem::path file = card.sequence ? std::filesystem::path() : std::filesystem::path(revealFile(card));
+    return file.stem() == card.title ? file.filename().string() : card.title; // frames have their folder's name
+}
+
+std::string madeLabel(const ResultCard& card) {
+    const auto at = parseIsoTime(card.at);
+    if (!at) {
+        return {};
+    }
+    const std::time_t t = std::chrono::system_clock::to_time_t(*at);
+    std::tm local{};
+    localtime_r(&t, &local);
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%d %b, %H:%M", &local);
+    return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
+}
+
+studio::OverviewResults latestResults(const std::vector<ResultCard>& cards, std::chrono::system_clock::time_point now) {
+    const auto local = [](std::chrono::system_clock::time_point at) {
+        const std::time_t t = std::chrono::system_clock::to_time_t(at);
+        std::tm out{};
+        localtime_r(&t, &out);
+        return out;
+    };
+    const auto sameDay = [](const std::tm& a, const std::tm& b) { return a.tm_year == b.tm_year && a.tm_yday == b.tm_yday; };
+    studio::OverviewResults out;
+    for (const ResultCard& card : cards) {
+        if (!card.present || card.reference || card.art) {
+            continue;
+        }
+        ++out.count;
+        if (out.latest.size() >= studio::kLatestResults) {
+            continue;
+        }
+        std::string when = madeLabel(card);
+        if (const auto at = parseIsoTime(card.at)) {
+            const std::tm made = local(*at);
+            const char* day = sameDay(made, local(now)) ? "today" : sameDay(made, local(now - std::chrono::hours(24))) ? "yesterday" : nullptr;
+            if (day != nullptr) {
+                when = fmt::format("{} {:02}:{:02}", day, made.tm_hour, made.tm_min);
+            }
+        }
+        std::string what = card.kind == ResultKind::Still ? "Still" : !card.sequence && !card.video.empty() ? "Video" : fileKindLabel(card);
+        out.latest.push_back({.job = card.job, .name = card.title, .what = what + (when.empty() ? std::string() : ", " + when),
+                              .tooltip = revealFile(card), .picture = card.image.empty() ? card.video : card.image,
+                              .version = card.imageHash.empty() ? card.at : card.imageHash});
+    }
+    return out;
 }
 
 bool canReview(const ResultCard& card) {

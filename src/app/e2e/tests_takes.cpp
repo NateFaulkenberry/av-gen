@@ -497,7 +497,7 @@ void addTakeTests(std::vector<TestDef>& out) {
     {
         T t("takes.render-chosen", "takes", "Render... on a take opens Render with that take chosen");
         t.screen("Show setup, Render").component("Render...").tag("real-input").expect(
-            "the Render page opens with the take named in its Take row; clearing it goes back to the project. Nothing "
+            "the Render page opens with the take chosen; choosing the project goes back to the project. Nothing "
             "is rendered");
         makeTake(t, 3.0);
         openShowSetup(t);
@@ -508,12 +508,14 @@ void addTakeTests(std::vector<TestDef>& out) {
                 if (d.renderTake() != d.vars["take"]) {
                     return "the Render page has take \"" + d.renderTake() + "\", not " + d.vars["take"];
                 }
-                return d.present(byPartOfId("###render.settings", "###render.take.clear"))
+                return d.present(byId("###render.body", "##takeoffset"))
                            ? std::nullopt
-                           : std::optional<std::string>("no Take row in sight");
+                           : std::optional<std::string>("no Sound offset of a take in sight");
             })
             .capture("takes-render")
-            .click("Render the project instead", byPartOfId("###render.settings", "###render.take.clear"))
+            .click("Render", byId("###render.body", "##what"))
+            .frames("open", 5)
+            .click("The project", exactly("##Combo_", "The project"))
             .frames("settle", 10)
             .check("no take chosen", [](Driver& d) -> std::optional<std::string> {
                 return d.renderTake().empty() ? std::nullopt : std::optional<std::string>("the take is still chosen");

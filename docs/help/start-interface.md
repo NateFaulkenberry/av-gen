@@ -26,13 +26,36 @@ the foot: the **status bar**. Between them, the current workspace.
 | Render | `Cmd+4` | output settings, one jobs list and the project's outputs |
 | Advanced | `Cmd+5` | every engineering panel, unchanged |
 
-Each workspace keeps its own layout, so switching is instant and changes nothing in the project. With no project
-open Studio shows Home. In this build every workspace but Advanced shows what will be there and points to Advanced,
-which has every panel; the others fill in as they are built. **Perform** (`Cmd+Shift+L`) is performance mode and is
-not in this build yet.
+Each workspace keeps its own layout, so switching is instant and changes nothing in the project. **Perform**
+(`Cmd+Shift+L`) is for a live show.
 
 **Go to Anything** (`Cmd+K`) finds a command, a workspace, a recent project or a Help topic. Start with `>` for
 commands only or `?` for Help only. A command that cannot run now is listed greyed, with the reason.
+
+## Home
+
+With no project open Studio shows Home: your projects, up to fifty, newest first. Press one to open it. Each has a small
+picture of its newest result. Studio makes that picture while the project is open, so a project you have not opened for a
+long time may have none yet.
+
+A project that is not where it was stays on Home as **Not found in ...**. **Find it...** points to where it is now.
+**Remove** takes it off Home and deletes nothing of the project.
+
+**New project...** and **Open...** are at the top, with **Describe a world...**, which makes a project and starts with your
+words. **Work without a project** opens Advanced with the built-in scene.
+
+## Overview
+
+| Section | What it holds |
+|---|---|
+| Latest results | the newest pictures and videos of the project; press one to see it in Create |
+| Creative direction | five boxes the agents read. Text an agent wrote is a **Draft** until you press **Keep** or change it |
+| What's in it | the scene, the music, the reactions, the lights and the timeline, and **Import into the project...** |
+| Needs attention | what is missing or does nothing, with a button where AV Gen can put it right, and **Check this project** |
+| Outside this project | files the project uses from other folders. **Import** copies one into the project |
+| Approved | what you told the agents to leave as it is |
+
+**Save** and **Describe a change...** are at the top of the page.
 
 ## The Advanced workspace's dockspace
 
@@ -61,7 +84,6 @@ by default on the right and bottom; the rest you open when you need them.
 | World | right | the world's list, one thing's values, states, direction, macros and debug draw |
 | Composition | right | the 2D layers over the frame: text, shapes, timing and keys |
 | Sequence | bottom | the piece in time: shots, scene cuts, character cues, lyrics and markers |
-| Render | right | offline render settings, progress and the queue |
 | Control | bottom | transport, audio response and performance |
 | Analysis | bottom | bands, spectrum, onsets and the waveform |
 | Modulation | bottom | routes, sources, presets, shaders, scene, timeline, control and outputs |

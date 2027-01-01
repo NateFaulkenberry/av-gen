@@ -336,30 +336,35 @@ Over::~Over() { (void)end(); }
 
 namespace {
 
-float actionsWidth(std::span<const PageAction> actions, ButtonSize size, float gapX) {
+float actionsWidth(std::span<const PageAction> actions, ButtonSize size, float gapX, bool tight = false) {
     float w = 0.0f;
     for (const PageAction& a : actions) {
         if (a.gate.visible()) {
-            w += buttonSize(a.label, {.kind = a.kind, .size = size, .icon = a.icon, .width = a.width}).x + (w > 0.0f ? gapX : 0.0f);
+            w += buttonSize(a.label, {.kind = a.kind, .size = size, .icon = a.icon, .wordless = tight && a.wordless, .width = a.width}).x + (w > 0.0f ? gapX : 0.0f);
         }
     }
     return w;
 }
 
 // The buttons of a bar, against `right` on the line whose middle is `midY`.
-int actionsAt(float right, float midY, std::span<const PageAction> actions, ButtonSize size, float gapX) {
-    float x = right - actionsWidth(actions, size, gapX);
+int actionsAt(float right, float midY, std::span<const PageAction> actions, ButtonSize size, float gapX, bool tight = false) {
+    float x = right - actionsWidth(actions, size, gapX, tight);
     int pressed = -1;
     for (std::size_t i = 0; i < actions.size(); ++i) {
         const PageAction& a = actions[i];
         if (!a.gate.visible()) {
             continue;
         }
-        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip, .on = a.on, .width = a.width};
+        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip,
+                              .wordless = tight && a.wordless, .on = a.on, .width = a.width};
         const ImVec2 box = buttonSize(a.label, look);
         ImGui::SetCursorScreenPos(ImVec2(x, midY - box.y * 0.5f));
         if (button(a.label, look, a.gate)) {
             pressed = static_cast<int>(i);
+        }
+        if (a.refused != nullptr && !a.gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+            ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            *a.refused = true;
         }
         x += box.x + gapX;
     }
@@ -376,9 +381,63 @@ Edges windowEdges() {
     return {w->InnerRect.Min.x, w->InnerRect.Max.x};
 }
 
-} // namespace
+constexpr float kRunGap = 10.0f;
+constexpr float kRunMeter = 60.0f; // the least a running thing's meter takes
 
-int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions, ImU32 dot) {
+// What runs, in the page bar from `x` to `right`. True when its stop mark was pressed.
+bool runAt(float x, float right, float midY, const PageRun& run) {
+    const Metrics& m = metrics();
+    const Palette& p = palette();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const std::string percent = std::to_string(static_cast<int>(std::lround(std::clamp(run.fraction, 0.0f, 1.0f) * 100.0f))) + "%";
+    float percentW = 0.0f;
+    {
+        MonoScope mono;
+        percentW = textWidth("100%");
+    }
+    right = std::min(right, x + 620.0f);
+    const float fixed = (run.icon != nullptr ? kMark + kRunGap : 0.0f) + kRunGap + percentW + (run.stop != nullptr ? kRunGap + m.valueAction : 0.0f);
+    const float words = textWidth(run.text);
+    const float restW = run.rest.empty() ? 0.0f : textWidth(run.rest) + kRunGap;
+    const bool rest = restW > 0.0f && fixed + words + restW + 2.0f * kRunMeter <= right - x; // the meter comes before it
+    const float free = right - x - fixed - (rest ? restW : 0.0f);
+    const float bar = std::clamp(free - words, kRunMeter, 260.0f);
+    const std::string shown = ellipsize(run.text, std::max(1.0f, free - bar), textWidth);
+    const float from = x;
+    if (run.icon != nullptr) {
+        markAt(dl, ImVec2(x + kMark * 0.5f, midY), run.icon, p.textMuted, 15.0f);
+        x += kMark + kRunGap;
+    }
+    textAt(dl, x, midY, shown, p.text);
+    x += textWidth(shown) + kRunGap;
+    dl->AddRectFilled(ImVec2(x, midY - 4.0f), ImVec2(x + bar, midY + 4.0f), p.track, m.radiusMark);
+    if (const float filled = std::clamp(run.fraction, 0.0f, 1.0f) * bar; filled >= 0.5f) {
+        dl->AddRectFilled(ImVec2(x, midY - 4.0f), ImVec2(x + filled, midY + 4.0f), p.accentMuted, m.radiusMark);
+    }
+    x += bar + kRunGap;
+    {
+        MonoScope mono;
+        textAt(dl, x, midY, percent, p.text);
+    }
+    x += percentW;
+    if (rest) {
+        textAt(dl, x + kRunGap, midY, run.rest, p.textMuted);
+        x += restW;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(from, midY - m.pageButton * 0.5f));
+    ImGui::Dummy(ImVec2(x - from, m.pageButton));
+    if ((shown.size() != run.text.size() || (restW > 0.0f && !rest)) && ImGui::IsItemHovered()) {
+        ui::tooltip("%.*s%s%.*s", static_cast<int>(run.text.size()), run.text.data(), run.rest.empty() ? "" : "\n",
+                    static_cast<int>(run.rest.size()), run.rest.data());
+    }
+    if (run.stop == nullptr) {
+        return false;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(x + kRunGap, midY - m.valueAction * 0.5f));
+    return iconButton(run.stop->id, run.stop->glyph, run.stop->tooltip, run.stop->gate, run.stop->ink != 0 ? run.stop->ink : p.textMuted);
+}
+
+int barOf(const char* id, std::string_view title, std::string_view summary, const PageRun* run, std::span<const PageAction> actions, ImU32 dot) {
     const Metrics& m = metrics();
     const Palette& p = palette();
     const Edges e = windowEdges();
@@ -386,11 +445,14 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
     const float left = e.left + m.pageMargin + (dot != 0 ? kDot + 9.0f : 0.0f);
     const float right = e.right - m.pageMargin;
     const float gapX = 10.0f;
-    const float want = actionsWidth(actions, ButtonSize::Page, gapX);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::PushID(id);
     ImGui::PushFont(strongFont(), dot != 0 ? m.fontUi + 1.0f : m.fontTitle);
     const float titleW = textWidth(title);
+    ImGui::PushFont(uiFont(), m.fontUi); // the buttons' own
+    const bool tight = left + titleW + 16.0f + (run != nullptr ? 300.0f : 160.0f) > right - actionsWidth(actions, ButtonSize::Page, gapX);
+    const float want = actionsWidth(actions, ButtonSize::Page, gapX, tight);
+    ImGui::PopFont();
     // No room for the title and the buttons on one line: the buttons go under it.
     const bool stacked = want > 0.0f && left + std::min(titleW, 120.0f) + 16.0f > right - want;
     const float room = std::max(1.0f, (stacked ? right : right - want - (want > 0.0f ? 16.0f : 0.0f)) - left);
@@ -407,6 +469,7 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
     if (shown.size() != title.size() && ImGui::IsItemHovered()) {
         ui::tooltip("%.*s", static_cast<int>(title.size()), title.data());
     }
+    const bool stopped = run != nullptr && runAt(titleEnd + 20.0f, left + room, midY, *run);
     const float summaryRoom = left + room - (titleEnd + 16.0f);
     if (!summary.empty() && summaryRoom > 60.0f) {
         const std::string said = ellipsize(summary, summaryRoom, textWidth);
@@ -422,11 +485,11 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
     int pressed = -1;
     for (std::size_t from = 0; from < actions.size();) { // as many to a line as there is room for
         std::size_t n = actions.size() - from;
-        while (stacked && n > 1 && actionsWidth(actions.subspan(from, n), ButtonSize::Page, gapX) > right - left) {
+        while (stacked && n > 1 && actionsWidth(actions.subspan(from, n), ButtonSize::Page, gapX, tight) > right - left) {
             --n;
         }
         const std::span<const PageAction> line = actions.subspan(from, n);
-        if (const int hit = actionsAt(right, midY, line, ButtonSize::Page, gapX); hit >= 0) {
+        if (const int hit = actionsAt(right, midY, line, ButtonSize::Page, gapX, tight); hit >= 0) {
             pressed = static_cast<int>(from) + hit;
         }
         from += n;
@@ -436,7 +499,17 @@ int pageBar(const char* id, std::string_view title, std::string_view summary, st
     dl->AddLine(ImVec2(e.left, bottom), ImVec2(e.right, bottom), p.line);
     ImGui::PopID();
     nextAt(bottom + 1.0f);
-    return pressed;
+    return stopped ? kRunStopped : pressed;
+}
+
+} // namespace
+
+int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions, ImU32 dot) {
+    return barOf(id, title, summary, nullptr, actions, dot);
+}
+
+int pageBar(const char* id, std::string_view title, const PageRun& run, std::span<const PageAction> actions) {
+    return barOf(id, title, {}, &run, actions, 0);
 }
 
 int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions) {

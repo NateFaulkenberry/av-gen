@@ -954,7 +954,7 @@ void ControlPanel::drawPreviewControls(app::Engine& engine, const char*& wanted)
         } else {
             say(previewRender_.describe(out->width, out->height), previewRender_.nativeOutput ? p.success : p.warning,
                 "What the picture on screen was drawn at.\n\nThe framing is the render's. A render can be smoother and shows more in the distance; "
-                "\"Viewport matches the render\" in Render shows that here too.");
+                "\"Same as the render\" in Render shows that here too.");
         }
         if (!previewRender_.aspectMatches) {
             apart();

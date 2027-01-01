@@ -48,6 +48,7 @@ inline constexpr double kMaxSupersample = 2.0;
 [[nodiscard]] std::string drawDistanceName(const std::string& limits);
 // The words the `render.backend` setting takes: "auto", "native", "ffmpeg".
 [[nodiscard]] std::vector<std::string> videoBackendChoices();
+[[nodiscard]] std::string videoBackendName(const std::string& backend);
 inline constexpr int kMaxEncoderThreads = 16; // RenderSettings::encoderThreads' range is 0..16
 [[nodiscard]] int clampEncoderThreads(double value);
 

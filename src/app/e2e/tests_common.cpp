@@ -158,25 +158,6 @@ StepResult dragDockTopEdge(Driver& d, const std::string& panelWindow, float dy) 
     return d.drag(x, y, x, y + dy, 12);
 }
 
-StepResult dragDockRightEdge(Driver& d, const std::string& panelWindow, float dx) {
-    if (d.phase() == 0) {
-        ImGuiContext* g = ImGui::GetCurrentContext();
-        std::string why;
-        ImGuiDockNode* node = panelDockNode(panelWindow, nullptr, &why);
-        if (node == nullptr) {
-            return StepResult::fail(fmt::format("{} is not a docked panel: {}", panelWindow, why));
-        }
-        // The splitter is the gap between this node and its right-hand neighbour, in the middle of its height.
-        const float gap = std::max(g->Style.DockingSeparatorSize, 1.0f);
-        d.setNum("_dragX", node->Pos.x + node->Size.x + gap * 0.5f);
-        d.setNum("_dragY", node->Pos.y + node->Size.y * 0.5f);
-        d.setNum("_dragW0", node->Size.x);
-    }
-    const float x = static_cast<float>(d.num("_dragX"));
-    const float y = static_cast<float>(d.num("_dragY"));
-    return d.drag(x, y, x + dx, y, 12);
-}
-
 // ---- inventory: every labelled control on each screen, written out (the coverage list's source) ----
 
 namespace {

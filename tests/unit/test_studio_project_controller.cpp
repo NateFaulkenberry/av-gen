@@ -169,7 +169,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
     REQUIRE(rig.until([&] { return rig.controller->projectState().is_object(); }));
     const OverviewModel m = buildOverview(rig.controller->appState(), rig.controller->projectState(), rig.root, false);
     CHECK(m.title == "Tide Garden");
-    CHECK(m.saveState == "Saved");
+    CHECK(m.state.empty()); // saved
     CHECK_FALSE(m.facts.empty());
 
     SECTION("the same name again is refused before anything is replaced") {
@@ -204,10 +204,11 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         const AppState s = rig.controller->appState();
         CHECK(s.phase == AppPhase::Home);
         CHECK_FALSE(s.closedFromElsewhere.has_value()); // the person closed it
-        // Home: Continue is the project just closed.
+        // Home: the first card is the project just closed.
         const HomeModel home = rig.controller->home();
-        REQUIRE(home.continueCard.has_value());
-        CHECK(home.continueCard->file == file);
+        REQUIRE_FALSE(home.recent.empty());
+        CHECK(home.recent[0].file == file);
+        CHECK_FALSE(home.recent[0].missing);
     }
     SECTION("a project another session closes is a notice naming who") {
         rig.otherActor = "the assistant";
@@ -326,7 +327,6 @@ TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][
     const HomeModel home = rig.controller->home();
     REQUIRE(home.recent.size() == 1);
     CHECK(home.recent[0].missing);
-    CHECK_FALSE(home.continueCard.has_value());
     // Locate and Remove.
     const fs::path found = rig.root / "found" / "gone.json";
     REQUIRE(rig.controller->locate(gone, found));

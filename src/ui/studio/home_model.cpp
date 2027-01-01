@@ -38,11 +38,16 @@ std::string lastOpenedText(std::optional<std::int64_t> when, std::int64_t now) {
     if (localtime_r(&t, &tm) == nullptr) {
         return {};
     }
-    char buffer[16];
-    if (std::strftime(buffer, sizeof buffer, "%Y-%m-%d", &tm) == 0) {
+    const std::time_t today = static_cast<std::time_t>(now);
+    std::tm here{};
+    if (localtime_r(&today, &here) == nullptr) {
         return {};
     }
-    return buffer;
+    char month[8];
+    if (std::strftime(month, sizeof month, "%b", &tm) == 0) {
+        return {};
+    }
+    return std::to_string(tm.tm_mday) + " " + month + (tm.tm_year == here.tm_year ? std::string() : " " + std::to_string(tm.tm_year + 1900));
 }
 
 std::string displayLocation(const fs::path& folder, const fs::path& home) {
@@ -84,23 +89,10 @@ HomeModel buildHome(const std::vector<app::RecentEntry>& recent, const HomeOptio
         c.missing = presence(e) == app::RecentPresence::Missing;
         if (c.missing) {
             c.missingText = "Not found: the drive or folder may have moved";
-        } else if (!m.continueCard) {
-            m.continueCard = ContinueCard{c.file, c.name, c.lastOpened};
         }
         m.recent.push_back(std::move(c));
     }
-    m.firstRun = recent.empty();
-    if (m.firstRun) {
-        m.firstRunText = "A project is one item in Finder that holds your world, its music, its assets and its results. "
-                         "You choose where each one lives when you create it.";
-    }
-
-    // Start here.
-    if (!options.manualOnly) {
-        m.startHere.push_back({"describe", "Describe a world",
-                               "Start a new project and say what you want; the assistant builds it with you."});
-    }
-    m.startHere.push_back({"basics", "Learn the basics", "What a project is, the workspaces, and how to perform."});
+    m.describe = !options.manualOnly;
     return m;
 }
 
