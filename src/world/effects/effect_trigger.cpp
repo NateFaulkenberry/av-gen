@@ -8,6 +8,7 @@
 #include "seq/sequence.hpp"
 #include "signals/musical_events.hpp"
 #include "world/effects/distortion_frame.hpp"
+#include "world/effects/flash_limit.hpp"
 #include "world/effects/history_bank.hpp"
 
 #include <nlohmann/json.hpp>
@@ -47,6 +48,9 @@ float lookbackSeconds(const EffectInstance& e) {
     }
     if (const DistortionProducer* p = distortionProducer(e.kind); p != nullptr && p->historySeconds != nullptr) {
         seconds = std::max(seconds, p->historySeconds(e));
+    }
+    if (e.kind == EffectKind::Lightning) {
+        seconds = std::max(seconds, static_cast<float>(lightningLookbackSeconds(e)));
     }
     return std::clamp(seconds, HistoryBank::kMinSeconds, HistoryBank::kMaxSeconds);
 }
@@ -309,6 +313,9 @@ std::size_t TriggerClock::lastTriggers(const Trigger& trig, std::string_view own
         }
         // The index is floored from the second itself, so the answer at t depends on nothing else.
         double k = std::floor((t - trig.phase) / trig.period);
+        if (trig.phase + k * trig.period > t) {
+            k -= 1.0; // rounding: an event is never later than the moment asked about
+        }
         while (k >= 0.0 && n < out.size()) {
             n = put(out, n, trig.phase + k * trig.period);
             k -= 1.0;
@@ -581,6 +588,9 @@ std::size_t effectEventTimes(const EffectInstance& e, const EffectContext& ctx, 
         return 1;
     }
     double k = std::floor((ctx.seconds - first) / e.timing.repeatSeconds);
+    if (first + k * e.timing.repeatSeconds > ctx.seconds) {
+        k -= 1.0; // rounding, as for a repeat trigger
+    }
     std::size_t n = 0;
     while (k >= 0.0 && n < out.size()) {
         n = put(out, n, first + k * e.timing.repeatSeconds);

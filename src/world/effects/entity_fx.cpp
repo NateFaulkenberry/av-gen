@@ -1,6 +1,7 @@
 #include "world/effects/entity_fx.hpp"
 
 #include "world/effects/effect_registry.hpp"
+#include "world/effects/flash_limit.hpp"
 
 #include "core/noise.hpp"
 
@@ -679,9 +680,10 @@ std::size_t entityLaneRecords(const EffectInstance& e, const EffectContext& ctx)
     return liveContribution(e, ctx, view, c) == Liveness::Live ? 1u : 0u;
 }
 
-void buildEntityFxFrame(std::span<const EffectInstance> effects, const EffectContext& ctx, EntityFxFrame& out,
+void buildEntityFxFrame(std::span<const EffectInstance> effects, const EffectContext& given, EntityFxFrame& out,
                         std::span<const std::uint32_t> order, std::span<EffectStatus> status,
                         std::span<std::string> reasons) {
+    const EffectContext ctx = withFlashSchedule(effects, given);
     out.clear();
     Scratch& s = scratch();
     s.pending.clear();

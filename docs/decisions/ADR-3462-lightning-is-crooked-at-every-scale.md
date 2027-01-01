@@ -35,9 +35,18 @@ nearly as bright as the channel. Measured on the generator at the default settin
   line: no seam, fold or bead. The core and a glow of three sizes are drawn with it, in the same two strips as before.
 - **Ends.** A strike from the sky comes out of nothing at its top, with a lens of light in the cloud there, and has a
   small bright bloom where it lands. With a Target there is no cloud end.
-- **Time.** A stroke holds full strength for 1/24 s, so a film of 24 frames a second or more always shows its peak, then
-  falls fast and then slowly. The leader is a faint thread with a bright tip. Restrikes hardly light the branches. The
-  channel cools to the glow's colour and breaks into beads.
+- **Time.** A stroke holds full strength for 1/24 s, so a film of 24 frames a second or more always shows its peak,
+  then falls fast and then slowly. The leader is a faint thread with a bright tip. The restrike hardly lights the
+  branches. The channel cools to the glow's colour and breaks into beads.
+- **Two flashes.** A strike lights its channel at most twice: the return stroke and one restrike (Restrikes was 0 to
+  4, and is 0 or 1). And all the lightning of a scene flashes at most twice in any second, whatever fires it. Every
+  stroke of every Lightning goes into one list, and each gets a strength from the times of the strokes before it: 1
+  for a flash, and a share of 0.09 for any other, which scales the bolt, its light, its shadows and the sky together.
+  A stroke within 1/60 s of a flash is part of it, and the next flash is at least 0.1 s later. Each strike of a
+  trigger fades by its own age, so a new one no longer blanks those still glowing. Taking a stroke when fewer than two
+  were taken in the last second would need the whole history, so time is cut into blocks of 4 s, and the last second
+  of each uses a stricter rule that needs none. It is a pure function of the events, the same played, scrubbed, live
+  and offline.
 - **Clouds.** With clouds in the frame the lines of light are drawn after the cloud composite, dimmed by the cloud's
   coverage where its distance is nearer than the light.
 
@@ -46,6 +55,8 @@ Every parameter keeps its name. There is no switch back to the old look.
 
 ## Consequences
 
+- A project that asked for two or more restrikes gets one. In a dense storm most strikes are faint.
+- The limit is for Lightning. An Arc's flicker and a Discharge's flash are not in it.
 - The same seed gives a different strike than before, and existing scenes change.
 - A blended mesh (water, glass) in front of a strike under clouds no longer covers it: the strike is drawn after it.
 - The cloud gives one distance per pixel, so a strike inside a cloud fades at that distance and not gradually.

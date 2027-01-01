@@ -120,7 +120,7 @@ targets snap to terrain through `src/scene/ground_query.*`.
 | `glowWidth` | |
 | `coreIntensity` | |
 | `glowColor` | |
-| `restrikes` | 0–4 |
+| `restrikes` | 0 or 1: a strike flashes at most twice |
 | `strokeDuration` | |
 | `afterglow` | |
 | `flashIntensity` | |
@@ -136,8 +136,9 @@ targets snap to terrain through `src/scene/ground_query.*`.
   bars, or a timeline marker.
 - Continuous: `audio.rms → randomRate`, and `audio.treble → jaggedness`.
 
-**2.8 Animation model.** The phases are idle, leader, return stroke, restrikes, afterglow, then
-complete. Each is a function of `age = t − t0`, and the strike index is `i = count(triggers ≤ t)`.
+**2.8 Animation model.** The phases are idle, leader, return stroke, one restrike, afterglow, then
+complete. All the lightning of a scene flashes at most twice in any second (ADR-3462, `flash_limit.hpp`): a
+stroke past that is drawn faint, with a faint light. Each is a function of `age = t − t0`, and the strike index is `i = count(triggers ≤ t)`.
 There is no state. The random schedule places a strike in grid cell `k` when
 `hash(seed, k) < rate·cell`, with its time offset hashed too. That is pure.
 

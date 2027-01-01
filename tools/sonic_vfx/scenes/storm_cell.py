@@ -251,7 +251,7 @@ def build():
                          "coreColor": hexrgb(BOLT), "coreIntensity": 90.0, "coreWidth": 1.6,
                          "glowColor": hexrgb("#8fa8ff"), "glowIntensity": 2.0, "glowWidth": 22.0,
                          "flashIntensity": 4.0e6, "flashRange": 900.0, "flashFog": 0.9, "leader": 0.05,
-                         "restrikes": 2.0, "strokeDuration": 0.3, "afterglow": 0.3, "seed": 7.0,
+                         "restrikes": 1.0, "strokeDuration": 0.16, "afterglow": 0.3, "seed": 7.0,
                          "source": {"kind": "world", "position": [TORNADO[0] - 220.0, 0.0, TORNADO[2] + 120.0]}})
 
     # ---- camera: low in the field; the horizon on the lower third, the funnel on the right third

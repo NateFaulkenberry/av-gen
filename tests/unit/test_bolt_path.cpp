@@ -802,9 +802,9 @@ float flashOf(const Frame& f) { return f.fx.lights.count > 0 ? f.fx.lights.light
 
 } // namespace
 
-// Flash safety, and a film's: as they come, the looks give at most three pulses in any second, and a frame
+// Flash safety, and a film's: as they come, the looks give at most two pulses in any second, and a frame
 // of every strike's first stroke is at full strength whatever moment of it the film's frames fall on.
-TEST_CASE("a strike pulses at most three times in a second, and a film never misses its peak", "[bolt][adr3462]") {
+TEST_CASE("a strike pulses at most twice in a second, and a film never misses its peak", "[bolt][adr3462]") {
     for (const char* style : {static_cast<const char*>(nullptr), "Storm Strike", "Beat Lightning", "Divine Smite", "Red Sprite"}) {
         const world::EffectInstance e = storm(style);
         std::vector<double> pulses;
@@ -830,8 +830,8 @@ TEST_CASE("a strike pulses at most three times in a second, and a film never mis
         REQUIRE(peak > 0.0f);
         INFO((style != nullptr ? style : "as made") << ": " << pulses.size() << " pulses in 8 s");
         CHECK(pulses.size() >= 2);
-        for (std::size_t i = 3; i < pulses.size(); ++i) {
-            CHECK(pulses[i] - pulses[i - 3] > 1.0);
+        for (std::size_t i = 2; i < pulses.size(); ++i) {
+            CHECK(pulses[i] - pulses[i - 2] > 1.0);
         }
         for (const double fps : {24.0, 30.0, 60.0}) {
             for (int phase = 0; phase < 8; ++phase) {

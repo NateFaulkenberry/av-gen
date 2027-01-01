@@ -7,8 +7,9 @@
 //      arc-length reveal of the whole branching bolt, bright at its tips, so branches appear as it passes;
 //   2. the RETURN STROKE: the whole channel at full brightness for a twenty-fourth of a second, then
 //      most of it gone within ~45 ms and the rest within ~150;
-//   3. RESTRIKES: `restrikes` more strokes over `strokeDuration`, each dimmer, down the MAIN channel
-//      only (the branches barely relight, as in a real flash), with dark gaps between;
+//   3. the RESTRIKE: one more stroke `strokeDuration` later, dimmer, down the MAIN channel only (the
+//      branches barely relight, as in a real flash), after a dark gap. Never more: a strike lights up at
+//      most twice, and the scene's lightning at most twice in any second (flash_limit.hpp);
 //   4. the AFTERGLOW: a faint channel in the glow's colour, breaking into beads over `afterglow` seconds.
 // A LIGHTMOD flash (a pool point light a third of the way up the channel) follows the same curve, so
 // the valley flickers with the strokes.
@@ -32,14 +33,18 @@
 // **Not here:** snapping a target to the terrain.
 
 #include "world/effects/effect_lights.hpp"
+#include "world/effects/flash_limit.hpp"
 #include "world/effects/kinds/bolt_rows.hpp"
 #include "world/effects/kinds/stored_rows.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace avgen::world {
 namespace {
@@ -92,12 +97,14 @@ constexpr EffectField kFields[] = {
     // ---- the strike's timing ----
     storedFloat("leader", "Leader", 0.07f, 0.0f, 2.0f, 0.0f, 0.3f).fmt("%.2f s").sec("Strike").floorAt(0.0f)
         .tooltip("How long the dim leader takes to grow down before the stroke."),
-    storedFloat("restrikes", "Restrikes", 2.0f, 0.0f, 4.0f, 0.0f, 4.0f).fmt("%.0f").clampTo(0.0f, 4.0f)
-        .tooltip("Strokes after the first, each down the main channel again after a dark gap."),
-    storedFloat("strokeDuration", "Flicker span", 0.32f, 0.02f, 3.0f, 0.05f, 1.0f).fmt("%.2f s").floorAt(0.02f)
-        .tooltip("Seconds from the first stroke to the last restrike."),
+    storedFloat("restrikes", "Restrikes", 1.0f, 0.0f, 1.0f, 0.0f, 1.0f).fmt("%.0f").clampTo(0.0f, 1.0f)
+        .tooltip("1: the channel flashes a second time after a dark gap. 0: one flash. Never more than two\n"
+                 "a strike, nor two in any second over all the lightning in the scene: a strike past that\n"
+                 "is drawn faint, with a faint light."),
+    storedFloat("strokeDuration", "Flicker span", 0.16f, 0.02f, 3.0f, 0.1f, 1.0f).fmt("%.2f s").floorAt(0.02f)
+        .tooltip("Seconds from the first flash to the second. Under a tenth the two run together as one."),
     storedFloat("afterglow", "Afterglow", 0.35f, 0.0f, 5.0f, 0.0f, 1.5f).fmt("%.2f s").floorAt(0.0f)
-        .tooltip("How long the channel's faint glow lingers after the last stroke."),
+        .tooltip("How long the channel's faint glow lingers after the last flash."),
     storedFloat("seed", "Seed", 1.0f, 0.0f, 100000.0f, 0.0f, 100.0f).fmt("%.0f").floorAt(0.0f)
         .tooltip("A different seed is a different storm; the same seed is the same strikes, always."),
 };
@@ -107,7 +114,7 @@ constexpr kinds::StoredRows kRows{"lightning", kFields};
 // One stroke: full for a twenty-fourth of a second, so a film of 24 frames a second or more always has a
 // frame of it at full strength, then most of it gone at once and the rest slower (the current that goes on
 // flowing down a channel after its stroke).
-constexpr float kStrokeHold = 1.0f / 24.0f;
+constexpr float kStrokeHold = static_cast<float>(kFlashHoldSeconds);
 constexpr float kStrokeTau = 0.045f;
 constexpr float kStrokeSlowTau = 0.15f;
 constexpr float kStrokeSlowShare = 0.2f;
@@ -120,7 +127,31 @@ float strokeAt(float a) {
     return (1.0f - kStrokeSlowShare) * std::exp(-d / kStrokeTau) + kStrokeSlowShare * std::exp(-d / kStrokeSlowTau);
 }
 
-constexpr std::size_t kMaxStrikes = 2; // a new strike may land while the last one's afterglow lingers
+// The strikes an instance draws at once: the brightest of those in the air.
+constexpr std::size_t kMaxStrikes = 3;
+
+// ---- the strokes of a strike ------------------------------------------------------------------------
+
+struct Strokes {
+    float leader = 0.0f;
+    int restrikes = 0;       // 0 or 1: a strike lights its channel at most twice, whatever a setting asks
+    float gap = 0.0f;        // from the first stroke to the second
+    float afterglow = 0.0f;
+    [[nodiscard]] float seconds() const { return leader + gap * static_cast<float>(restrikes) + afterglow; }
+    // When stroke `k` of the strike fired at `t0` lands. Its strength is looked up by exactly this number.
+    [[nodiscard]] double at(double t0, int k) const {
+        return t0 + static_cast<double>(leader) + static_cast<double>(gap) * static_cast<double>(k);
+    }
+};
+
+Strokes strokesOf(const E& e) {
+    Strokes s;
+    s.leader = std::max(kRows.f(e, "leader"), 0.0f);
+    s.restrikes = std::clamp(static_cast<int>(kRows.f(e, "restrikes") + 0.5f), 0, kMaxFlashesPerWindow - 1);
+    s.gap = s.restrikes > 0 ? std::max(kRows.f(e, "strokeDuration"), 0.02f) : 0.0f;
+    s.afterglow = std::max(kRows.f(e, "afterglow"), 0.0f);
+    return s;
+}
 
 // ---- one strike, as a function of its age ----------------------------------------------------------
 
@@ -130,81 +161,152 @@ struct Strike {
     float branchGain = 1.0f; // how lit the branches are relative to the main channel
     float cold = 0.0f;       // 0 while it strikes, to 1 at the end of its afterglow
     float reveal = 1e30f;    // the leader's reach, as a fraction of the bolt's full arc length
+    float envelope = 1.0f;   // the effect's own fades
     bool live = false;
 };
 
-Strike strikeAt(const E& e, double t0, double seconds) {
+Strike strikeAt(const E& e, const EffectContext& ctx, double t0) {
     Strike s;
     s.t0 = t0;
-    const float age = static_cast<float>(seconds - t0);
+    const float age = static_cast<float>(ctx.seconds - t0);
     if (age < 0.0f) {
         return s;
     }
-    const float leader = std::max(kRows.f(e, "leader"), 0.0f);
-    const int restrikes = std::clamp(static_cast<int>(kRows.f(e, "restrikes") + 0.5f), 0, 4);
-    const float span = std::max(kRows.f(e, "strokeDuration"), 0.02f);
-    const float afterglow = std::max(kRows.f(e, "afterglow"), 0.0f);
-    if (age < leader) {
-        const float x = age / leader;
+    const Strokes strokes = strokesOf(e);
+    // How strong the scene's flash limit lets each stroke be (flash_limit.hpp).
+    const auto strength = [&](int k) { return ctx.flashes != nullptr ? ctx.flashes->strengthAt(strokes.at(t0, k)) : 1.0f; };
+    const float first = strength(0);
+    if (age < strokes.leader) {
+        const float x = age / strokes.leader;
         s.reveal = x * x * (3.0f - 2.0f * x) * 0.999f + 0.001f;
-        s.brightness = 0.12f + 0.1f * x;
+        s.brightness = (0.12f + 0.1f * x) * first;
         s.branchGain = 1.0f;
-        s.live = true;
+        s.live = s.brightness >= 2e-3f;
         return s;
     }
-    const float a = age - leader;
-    const float gap = restrikes > 0 ? span / static_cast<float>(restrikes) : 0.0f;
-    const float last = gap * static_cast<float>(restrikes);
-    const float first = strokeAt(a);
-    float total = first;
-    for (int k = 1; k <= restrikes; ++k) {
-        const float tk = gap * static_cast<float>(k);
-        if (a < tk) {
-            break;
-        }
-        // Each restrike a little weaker than the last, by a per-strike amount.
-        const float amp = 0.8f * std::pow(0.82f, static_cast<float>(k - 1)) *
-                          (0.75f + 0.25f * boltHash(0x51u, boltEventIndex(t0), static_cast<std::uint32_t>(k), 0u, 1u));
-        total += amp * strokeAt(a - tk);
+    const float a = age - strokes.leader;
+    const float last = strokes.gap * static_cast<float>(strokes.restrikes);
+    const float stroke = first * strokeAt(a);
+    float restroke = 0.0f;
+    float strongest = first;
+    if (strokes.restrikes > 0 && a >= strokes.gap) {
+        // The second stroke is a little weaker than the first, by a per-strike amount.
+        const float second = strength(1);
+        restroke = second * strokeAt(a - strokes.gap) * 0.8f *
+                   (0.75f + 0.25f * boltHash(0x51u, boltEventIndex(t0), 1u, 0u, 1u));
+        strongest = std::max(strongest, second);
     }
-    // The faint channel between strokes and after the last one.
+    // The faint channel between the strokes and after the last one.
     float glow = 0.0f;
     if (a <= last) {
-        glow = 0.08f;
-    } else if (afterglow > 0.0f && a < last + afterglow) {
-        const float x = 1.0f - (a - last) / afterglow;
-        glow = 0.08f * x * x;
+        glow = 0.08f * strongest;
+    } else if (strokes.afterglow > 0.0f && a < last + strokes.afterglow) {
+        const float x = 1.0f - (a - last) / strokes.afterglow;
+        glow = 0.08f * strongest * x * x;
         s.cold = 1.0f - x;
     }
-    s.brightness = std::max(total, glow);
+    s.brightness = std::max(stroke + restroke, glow);
     if (s.brightness < 2e-3f) {
         return s;
     }
-    // Branches take the first stroke fully and next to nothing of the restrikes, which run down the channel
-    // that first stroke opened and no other.
-    s.branchGain = std::clamp((first + 0.06f * (total - first) + 0.3f * glow) / std::max(s.brightness, 1e-6f), 0.0f, 1.0f);
+    // Branches take the first stroke fully and next to nothing of the second, which runs down the channel the
+    // first one opened and no other -- unless the first was held back, when the second is the strike.
+    const float shared = first < 1.0f ? 1.0f : 0.06f;
+    s.branchGain = std::clamp((stroke + shared * restroke + 0.3f * glow) / std::max(s.brightness, 1e-6f), 0.0f, 1.0f);
     s.live = true;
     return s;
 }
 
-// The strikes in the air now, newest first, and the instance's envelope.
-std::size_t liveStrikes(const E& e, const EffectContext& ctx, std::array<Strike, kMaxStrikes>& out, float& envelope) {
+// The strikes in the air now, newest first. When more are in the air than are drawn, the faintest are left out.
+//
+// Each triggered strike fades by its own age. One envelope for them all, from the newest event, would put out
+// the ones still glowing for as long as the new one waits or fades in: a dark blink nobody asked for.
+std::size_t liveStrikes(const E& e, const EffectContext& ctx, std::array<Strike, kMaxStrikes>& out) {
     if (!e.enabled || (e.owner.kind != EffectTarget::World && e.owner.kind != EffectTarget::Entity)) {
         return 0;
     }
-    if (!windowEnvelope(e, ctx, envelope)) {
+    const bool triggered = e.activation == Activation::Trigger;
+    float window = 1.0f;
+    if (!triggered && !windowEnvelope(e, ctx, window)) {
         return 0;
     }
-    std::array<double, kMaxStrikes> times{};
+    std::array<double, 32> times{};
     const std::size_t n = effectEventTimes(e, ctx, times);
     std::size_t live = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        const Strike s = strikeAt(e, times[i], ctx.seconds);
-        if (s.live) {
+        Strike s = strikeAt(e, ctx, times[i]);
+        s.envelope = triggered ? timingEnvelope(e.timing, ctx.seconds - s.t0, std::numeric_limits<double>::infinity()) : window;
+        if (!s.live || !(s.envelope > 1e-4f)) {
+            continue;
+        }
+        if (live < out.size()) {
             out[live++] = s;
+            continue;
+        }
+        const auto faintest = std::min_element(out.begin(), out.end(), [](const Strike& x, const Strike& y) {
+            return x.brightness * x.envelope < y.brightness * y.envelope;
+        });
+        if (faintest->brightness * faintest->envelope < s.brightness * s.envelope) {
+            std::move(faintest + 1, out.end(), faintest);
+            out.back() = s;
         }
     }
     return live;
+}
+
+// Every strike of `e` fired in [from, now], whether or not its window is still open: a strike whose window
+// has closed has still flashed.
+void firedStrikes(const E& e, const EffectContext& ctx, double from, std::vector<double>& out) {
+    static thread_local std::vector<double> events;
+    const auto take = [&](const EffectContext& at, auto&& newest) {
+        for (std::size_t room = 64;; room *= 2) {
+            events.assign(room, 0.0);
+            const std::size_t n = newest(at, std::span<double>(events));
+            if (n == room && events[n - 1] >= from && room < 8192) {
+                continue; // it may have fired more often than that
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                if (events[i] >= from && events[i] <= ctx.seconds) {
+                    out.push_back(events[i]);
+                }
+            }
+            return;
+        }
+    };
+    if (e.activation == Activation::Trigger) {
+        if (ctx.triggers == nullptr) {
+            return;
+        }
+        const std::string_view owner =
+            e.owner.kind == EffectTarget::Entity ? std::string_view(e.owner.name) : std::string_view();
+        take(ctx, [&](const EffectContext& at, std::span<double> into) {
+            const std::size_t n = at.triggers->lastTriggers(e.timing.trigger, owner, at.seconds, into);
+            for (std::size_t i = 0; i < n; ++i) {
+                into[i] += e.timing.delay;
+            }
+            return n;
+        });
+        return;
+    }
+    const auto at = [&](double seconds) {
+        EffectContext then = ctx;
+        then.seconds = seconds;
+        take(then, [&](const EffectContext& c, std::span<double> into) { return effectEventTimes(e, c, into); });
+    };
+    at(ctx.seconds);
+    // And as it was just before each window of it that has closed since.
+    const auto closed = [&](double end) {
+        if (end > from && end <= ctx.seconds) {
+            at(end - 1e-6);
+        }
+    };
+    if (e.activation == Activation::Window) {
+        closed(e.timing.windowStart + e.timing.windowSeconds);
+    } else if (e.activation != Activation::Always) {
+        for (const ShotSpan& shot : ctx.shots) {
+            closed(shot.end);
+        }
+    }
 }
 
 // Where strike `index` runs: from its cloud end to the point it lands.
@@ -301,8 +403,7 @@ std::size_t strikeLamps(const E& e, const BoltPlacement& p, std::uint64_t seed, 
 
 EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, RibbonSink& sink, std::string& reason) {
     std::array<Strike, kMaxStrikes> strikes{};
-    float envelope = 0.0f;
-    const std::size_t n = liveStrikes(e, ctx, strikes, envelope);
+    const std::size_t n = liveStrikes(e, ctx, strikes);
     if (n == 0) {
         if (const char* waiting = effectTriggerDormancy(e, ctx); waiting != nullptr && reason.empty()) {
             reason.assign(waiting);
@@ -342,7 +443,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
         look.tip = leading ? 8.0f : 0.0f;
         look.coreWidth = std::max(kRows.f(e, "coreWidth"), 0.005f);
         look.glowWidth = std::max(kRows.f(e, "glowWidth"), look.coreWidth);
-        look.opacity = envelope;
+        look.opacity = s.envelope;
         look.eye = ctx.cameraPosition;
         look.hasEye = true;
         look.branchGain = s.branchGain;
@@ -361,8 +462,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
 
 std::size_t records(const E& e, const EffectContext& ctx) {
     std::array<Strike, kMaxStrikes> strikes{};
-    float envelope = 0.0f;
-    const std::size_t n = liveStrikes(e, ctx, strikes, envelope);
+    const std::size_t n = liveStrikes(e, ctx, strikes);
     const std::uint64_t seed = instanceSeed(e, kRows.f(e, "seed"));
     std::size_t placed = 0;
     for (std::size_t k = 0; k < n; ++k) {
@@ -379,8 +479,7 @@ bool light(const E& e, const EffectContext& ctx, EffectLight& out) {
         return false;
     }
     std::array<Strike, kMaxStrikes> strikes{};
-    float envelope = 0.0f;
-    const std::size_t n = liveStrikes(e, ctx, strikes, envelope);
+    const std::size_t n = liveStrikes(e, ctx, strikes);
     const std::uint64_t seed = instanceSeed(e, kRows.f(e, "seed"));
     float best = 0.0f;
     for (std::size_t k = 0; k < n; ++k) {
@@ -389,7 +488,7 @@ bool light(const E& e, const EffectContext& ctx, EffectLight& out) {
             continue;
         }
         // The leader barely lights anything; the strokes do.
-        const float b = strikes[k].reveal < 1e29f ? 0.02f : strikes[k].brightness;
+        const float b = (strikes[k].reveal < 1e29f ? 0.02f : strikes[k].brightness) * strikes[k].envelope;
         if (b > best) {
             best = b;
             out.position = glm::mix(p.start, p.end, 0.67f);
@@ -398,14 +497,14 @@ bool light(const E& e, const EffectContext& ctx, EffectLight& out) {
     if (!(best > 1e-3f)) {
         return false;
     }
-    out.intensity = intensity * best * envelope;
+    out.intensity = intensity * best;
     out.color = glm::max(glm::mix(kRows.rgb(e, "glowColor"), kRows.rgb(e, "coreColor"), 0.6f), glm::vec3(0.0f));
     out.range = std::max(kRows.f(e, "flashRange"), 1.0f);
     out.volumetric = std::clamp(kRows.f(e, "flashFog"), 0.0f, 1.0f);
     out.castsShadow = kRows.b(e, "castsShadows");
     // ADR-3461: the sky follows the same curve, and is as strong as the flash is against the presets' 20 000 cd
     // (never more than twice that), so "Flash" 0 still means the bolt lights nothing.
-    out.skyFlash = std::max(kRows.f(e, "skyFlash"), 0.0f) * best * envelope * std::min(intensity / 20000.0f, 2.0f);
+    out.skyFlash = std::max(kRows.f(e, "skyFlash"), 0.0f) * best * std::min(intensity / 20000.0f, 2.0f);
     return true;
 }
 
@@ -438,18 +537,18 @@ struct Look {
 };
 
 const Look kLooks[] = {
-    // A storm over a valley: tall, heavily branched, wandering, blue-white, flickering three times.
+    // A storm over a valley: tall, heavily branched, wandering, blue-white, flashing twice.
     {"Storm Strike", 0.26f, 0.6f, 0.5f, 140.0f, 30.0f, 120.0f, {0.86f, 0.9f, 1.0f}, 70.0f, 0.4f,
-     {0.42f, 0.58f, 1.0f}, 1.4f, 5.0f, 25000.0f, 0.08f, 2.0f, 0.34f, 0.4f, repeat(2.7, 0.4)},
-    // On the music's drops: a single hard stroke and a quick release.
+     {0.42f, 0.58f, 1.0f}, 1.4f, 5.0f, 25000.0f, 0.08f, 1.0f, 0.18f, 0.4f, repeat(2.7, 0.4)},
+    // On the music's drops: two hard strokes close together and a quick release.
     {"Beat Lightning", 0.22f, 0.45f, 0.45f, 90.0f, 14.0f, 40.0f, {0.9f, 0.92f, 1.0f}, 80.0f, 0.3f,
      {0.55f, 0.5f, 1.0f}, 1.8f, 5.0f, 25000.0f, 0.04f, 1.0f, 0.14f, 0.25f, music("drop")},
     // Gold judgement from above onto the owner: straight-ish, few branches, slow to fade.
     {"Divine Smite", 0.14f, 0.3f, 0.4f, 60.0f, 4.0f, 0.0f, {1.0f, 0.93f, 0.7f}, 90.0f, 0.5f,
-     {1.0f, 0.68f, 0.22f}, 2.0f, 6.0f, 25000.0f, 0.12f, 0.0f, 0.1f, 0.9f, repeat(4.0, 0.5)},
+     {1.0f, 0.68f, 0.22f}, 2.0f, 6.0f, 25000.0f, 0.12f, 1.0f, 0.2f, 0.9f, repeat(4.0, 0.5)},
     // A red sprite: slow, soft and red, a tall jagged tendril (use a Target above to shoot it up).
     {"Red Sprite", 0.34f, 0.7f, 0.6f, 200.0f, 50.0f, 60.0f, {1.0f, 0.55f, 0.5f}, 25.0f, 0.8f,
-     {1.0f, 0.12f, 0.18f}, 1.5f, 14.0f, 8000.0f, 0.3f, 0.0f, 0.2f, 1.4f, repeat(5.0, 1.0)},
+     {1.0f, 0.12f, 0.18f}, 1.5f, 14.0f, 8000.0f, 0.3f, 1.0f, 0.24f, 1.4f, repeat(5.0, 1.0)},
 };
 
 void applyLook(E& e, const Look& l) {
@@ -520,7 +619,7 @@ EffectSchema buildSchema() {
     s.displayName = "Lightning";
     s.description =
         "A lightning strike: a branching channel from the sky down to its target, with a leader, a "
-        "blinding return stroke, flickering restrikes and a fading afterglow, flashing light over the "
+        "blinding return stroke, one restrike and a fading afterglow, flashing light over the "
         "world. Fires on a trigger -- a beat, a drop, a marker, a schedule -- and every strike is the "
         "same strike however the timeline reaches it.";
     s.performance = PerformanceClass::Low;
@@ -553,6 +652,38 @@ EffectSchema buildSchema() {
 }
 
 } // namespace
+
+double lightningLookbackSeconds(const EffectInstance& e) {
+    return static_cast<double>(strokesOf(e).seconds()) + kFlashLookbackSeconds;
+}
+
+void scheduleLightning(std::span<const EffectInstance> effects, const EffectContext& ctx, FlashSchedule& out) {
+    static thread_local std::vector<double> fired;
+    out.strokes.clear();
+    // The strikes still in the air reach back by the longest one's length, and the limit some way further.
+    float longest = 0.0f;
+    const auto counts = [](const E& e) { return e.enabled && e.kind == EffectKind::Lightning; };
+    for (const E& e : effects) {
+        if (counts(e)) {
+            longest = std::max(longest, strokesOf(e).seconds());
+        }
+    }
+    const double from = ctx.seconds - static_cast<double>(longest) - kFlashLookbackSeconds;
+    for (const E& e : effects) {
+        if (!counts(e)) {
+            continue;
+        }
+        fired.clear();
+        firedStrikes(e, ctx, from, fired);
+        const Strokes strokes = strokesOf(e);
+        for (const double t0 : fired) {
+            for (int k = 0; k <= strokes.restrikes; ++k) {
+                out.strokes.push_back(strokes.at(t0, k));
+            }
+        }
+    }
+    limitFlashes(out);
+}
 
 const EffectSchema& lightningSchema() {
     static const EffectSchema kSchema = buildSchema();

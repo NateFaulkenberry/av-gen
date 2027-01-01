@@ -2,6 +2,7 @@
 
 #include "world/effects/effect_instance.hpp"
 #include "world/effects/effect_registry.hpp"
+#include "world/effects/flash_limit.hpp"
 #include "world/effects/history_bank.hpp"
 
 #include <algorithm>
@@ -219,9 +220,10 @@ float ribbonHistorySeconds(const EffectInstance& effect) {
     return p != nullptr && p->historySeconds != nullptr ? p->historySeconds(effect) : 0.0f;
 }
 
-void buildRibbonFrame(std::span<const EffectInstance> effects, const EffectContext& ctx,
+void buildRibbonFrame(std::span<const EffectInstance> effects, const EffectContext& given,
                       const HistoryBank& history, RibbonFrame& out, std::span<const std::uint32_t> order,
                       std::span<EffectStatus> status, std::span<std::string> reasons) {
+    const EffectContext ctx = withFlashSchedule(effects, given);
     out.vertices.clear();
     out.strips.clear();
     out.dropped = 0;
