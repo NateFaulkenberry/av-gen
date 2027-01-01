@@ -1,5 +1,7 @@
 #include "api/mcp_shaper.hpp"
 
+#include "api/job_answer.hpp"
+
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <spdlog/common.h>
@@ -274,7 +276,7 @@ json mcpCallToolResult(const json& original, const json& inputSchema, HeldAnswer
     const bool success = envelope.at("success").get<bool>();
     std::string text = envelope.value("summary", std::string{});
     text += "\n";
-    text += envelope.dump(-1, ' ', false, json::error_handler_t::replace);
+    text += agentJson(envelope);
     return json{{"content", json::array({json{{"type", "text"}, {"text", std::move(text)}}})},
                 {"structuredContent", envelope},
                 {"isError", !success}};
@@ -370,11 +372,13 @@ std::string mcpMarkdown(const json& catalogue) {
            "- `content[0]` is a text block: the summary, a newline, and the envelope as compact JSON, for clients "
            "that do not read `structuredContent`.\n"
            "- **An answer over 24,000 characters** comes in part, with a warning `ANSWER_TOO_LARGE`: its warnings and error "
-           "whole, the first part of `result`, and `leftOut`, the places cut short as `{part, shown, of}`. The whole is kept "
+           "whole, the first part of `result`, and `leftOut`, the places cut short as `{part, shown, of, missing?}`. The whole is kept "
            "for this connection only (its last 8): `session_read_answer` with the warning's `id` and a `part` reads the "
            "rest, a page at a time.\n"
-           "- **A job answers with a verdict.** `job_wait` and `job_status` put `verdict` in the record (whether it worked, "
-           "the problems, worst first, the numbers and the files) and shorten its long lists, which `leftOut` names; "
+           "- **A job answers with a verdict.** `job_wait` and `job_status` put `verdict` first in the record (`jobRan`: "
+           "only whether the job ran to its end; the problems, worst first; what was not judged; the numbers and the files), then "
+           "what was found, and the job's own details last. Warnings that are alike come as one line with a count, and long lists "
+           "are shortened; `leftOut` names each place once, with `missing` where a few keys are gone; "
            "`session_read_answer` with the job's id reads them. `avgen serve` and `avgen call` get the whole record.\n"
            "- **Files are paths.** A capture or render lists its outputs as absolute paths in the job record "
            "(`job_wait`'s `result.outputs[].path`, with `sha256` and the frame hashes). No image is inlined.\n"

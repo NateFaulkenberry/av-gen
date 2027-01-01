@@ -88,6 +88,7 @@ public:
         return envelope;
     }
     std::size_t characters = 0;
+    std::string line; // the last reply, as sent
 
 private:
     json request(const std::string& method, json params) {
@@ -98,7 +99,8 @@ private:
         while (true) {
             session_.pump();
             if (const auto nl = buffer_.find('\n'); nl != std::string::npos) {
-                const json m = json::parse(buffer_.substr(0, nl), nullptr, false);
+                line = buffer_.substr(0, nl);
+                const json m = json::parse(line, nullptr, false);
                 buffer_.erase(0, nl + 1);
                 REQUIRE_FALSE(m.is_discarded());
                 if (m.value("id", -1) == id) {
@@ -449,7 +451,8 @@ TEST_CASE("A long job answers with its problems, worst first, and the rest of it
     const json e = agent.call("job.wait", json{{"id", rehearsal}});
     const json& verdict = e.at("result").at("verdict");
     INFO(verdict.dump(1));
-    CHECK(verdict.at("worked") == true);
+    CHECK(verdict.at("jobRan") == true);
+    CHECK_FALSE(verdict.contains("worked")); // it read as "it plays well"
     CHECK(verdict.at("problems").at("count") == 3);
     CHECK(verdict.at("problems").at("worst").at(0).get<std::string>().starts_with("40 key(s) change nothing: 21, 22"));
     CHECK(verdict.at("problems").at("worst").at(1).get<std::string>().starts_with("12 key(s) are weak"));
@@ -498,21 +501,140 @@ TEST_CASE("A verdict says a job failed and why, that it still runs, and counts m
     json record{{"id", "job-1"}, {"state", "failed"}, {"outputs", json::array()}, {"result", {{"warnings", json::array()}}},
                 {"error", {{"code", "INTERNAL"}, {"message", "the picture could not be written"}, {"recovery", "free some space"}}}};
     for (int i = 0; i < 40; ++i) {
-        record["result"]["warnings"].push_back(fmt::format("warning {}", i));
+        record["result"]["warnings"].push_back(fmt::format("warning {}", std::string(static_cast<std::size_t>(i + 1), 'x')));
     }
     json v = api::jobVerdict(record);
-    CHECK(v.at("worked") == false);
+    CHECK(v.at("jobRan") == false);
     CHECK(v.at("problems").at("count") == 41);
     CHECK(v.at("problems").at("worst").size() == 8);
     CHECK(v.at("problems").at("worst").at(0) == "the picture could not be written (free some space)");
     record["state"] = "running";
-    CHECK(api::jobVerdict(record).at("worked").is_null());
+    CHECK(api::jobVerdict(record).at("jobRan").is_null());
     // Findings: an error before a warning, a remark not at all.
     record = json{{"id", "job-2"}, {"state", "succeeded"}, {"outputs", json::array()}, {"error", nullptr},
                   {"result", {{"findings", json::array({{{"severity", "warning"}, {"message", "later"}}, {{"severity", "info"}, {"message", "no"}},
                                                         {{"severity", "error"}, {"message", "first"}, {"pointer", "/a"}}})}}}};
     v = api::jobVerdict(record);
     CHECK(v.at("problems") == json{{"count", 2}, {"worst", {"/a: first", "later"}}});
+}
+
+TEST_CASE("A rehearsal's answer starts with what was found in the playing, and the scene's own warnings come after it",
+          "[ai][tools][answers][readable][jobs][rehearsal]") {
+    BigProject big;
+    const auto path = [&](const char* name) { return (big.root / "p" / name).string(); };
+    json warnings = json::array({"particle system 'mist': the pool cannot hold them"});
+    for (int i = 0; i < 63; ++i) {
+        warnings.push_back(fmt::format("modulation route {} (visual.sway{} -> thing/part{}/centre) is dead: its amount is 0 [zero-amount]",
+                                       700 + i, i % 3, i));
+    }
+    json values = json::object();
+    json routes = json::array();
+    for (int i = 0; i < 50; ++i) {
+        values[fmt::format("thing/part{:02}/a/rather/long/parameter/name", i)] = 0.5;
+        routes.push_back({{"source", "control.pad"}, {"target", fmt::format("thing/part{:02}/a/rather/long/parameter/name", i)}, {"peak", 0.5}, {"percent", 87}});
+    }
+    const json report{{"played", {{"notes", 14}, {"seconds", 47.1}}},
+                      {"judged", 50},
+                      {"ordinary", {{"keys", {{"tried", 3}, {"nothing", {40}}, {"notJudged", {36}}}},
+                                    {"knobs", {{"tried", 8}, {"dead", {{"count", 1}, {"names", {"cc 8"}}}}}},
+                                    {"pedal", {{"tried", true}, {"listens", false}}}}},
+                      {"flashing", {{"steps", 2}, {"largestStep", 23.0}, {"at", 1.0}}},
+                      {"motion", {{"judged", 541}, {"hardStops", {{"count", 1}, {"first", {{{"at", 1.5}, {"target", "thing/part01"}}}}}}}},
+                      {"routes", routes},
+                      {"loudest", {{"at", 11.0}, {"values", values}}},
+                      {"clip", {{"contactSheet", path("r-sheet.png")}}},
+                      {"notJudged", json::array({"key 36: nothing was seen to change"})}};
+    json files = json::array();
+    for (const char* name : {"r.png", "r-without.png", "r-all-keys.png", "r-sheet.png"}) {
+        files.push_back({{"path", path(name)}, {"bytes", 4}});
+    }
+    const std::string id = big.job("rehearsal.run", "capture",
+                                   json{{"kind", "capture"}, {"frames", 1}, {"rehearsal", report}, {"outputs", files}, {"warnings", warnings},
+                                        {"frameHashes", json::array({"00ff"})}},
+                                   json::array({files[0]}));
+    Agent agent(*big.session);
+    const json e = agent.call("job.wait", json{{"id", id}});
+    INFO(e.dump(1));
+    const json& record = e.at("result");
+    const json& verdict = record.at("verdict");
+
+    // The findings about the playing, then the scene's warnings, each kind once.
+    const json& problems = verdict.at("problems");
+    CHECK(problems.at("playing") == 4);
+    CHECK(problems.at("count") == 6);
+    const json& worst = problems.at("worst");
+    REQUIRE(worst.size() == 6);
+    CHECK(worst.at(0) == "1 key(s) change nothing: 40");
+    CHECK(worst.at(1) == "1 knob(s) change nothing: cc 8");
+    CHECK(worst.at(2).get<std::string>().starts_with("the picture jumps in brightness 2 time(s)"));
+    CHECK(worst.at(3).get<std::string>().starts_with("1 value(s) stop dead"));
+    CHECK(worst.at(4).get<std::string>().find("particle system 'mist'") != std::string::npos);
+    CHECK(worst.at(5).get<std::string>().starts_with("63 like this: modulation route 700 "));
+    CHECK(verdict.at("notJudged") == report.at("notJudged"));
+    CHECK(e.at("summary").get<std::string>().find("the playing: 4 finding(s), the worst: 1 key(s) change nothing: 40; and 2 kind(s) of warning") !=
+          std::string::npos);
+
+    // Every picture, the one that shows the most first.
+    CHECK(verdict.at("files") == json{{"count", 4}, {"first", {path("r-sheet.png"), path("r.png"), path("r-without.png"), path("r-all-keys.png")}}});
+
+    // The warnings are short here and whole in the record; each place left out is named once, with what is gone.
+    CHECK(record.at("result").at("warnings").size() == 2);
+    std::set<std::string> parts;
+    for (const json& g : record.at("leftOut")) {
+        CHECK(parts.insert(g.at("part").get<std::string>()).second);
+    }
+    CHECK(parts.contains("/result/warnings"));
+    const json whole = agent.call("session.read_answer", json{{"id", id}, {"part", "/result/warnings"}}).at("result").at("value");
+    CHECK(whole == warnings);
+
+    // As sent: the verdict, what was found, then the job's own details, in both places an agent may read.
+    (void)agent.call("job.wait", json{{"id", id}});
+    for (const std::string quote : {"\"", "\\\""}) {
+        const auto at = [&](const std::string& key) { return agent.line.find(quote + key + quote + ":"); };
+        INFO(quote);
+        REQUIRE(at("verdict") != std::string::npos);
+        CHECK(at("summary") < at("verdict"));
+        CHECK(at("verdict") < at("rehearsal"));
+        CHECK(at("rehearsal") < at("leftOut"));
+        CHECK(at("leftOut") < at("provenance"));
+        CHECK(at("leftOut") < at("request"));
+    }
+}
+
+TEST_CASE("A place cut twice is named once, and an object says which keys are gone", "[answers][readable]") {
+    json record{{"id", "job-1"}, {"state", "succeeded"}, {"outputs", json::array()}, {"error", nullptr}};
+    json values = json::object();
+    json keys = json::array();
+    for (int i = 0; i < 400; ++i) {
+        values[fmt::format("a/long/parameter/path/number/{:03}", i)] = i;
+        keys.push_back({{"note", i % 88}, {"what", "a sentence about this key that takes some room"}});
+    }
+    json ordinary{{"chords", {{"tried", 2}}}, {"pedal", {{"tried", true}}}, {"knobs", {{"tried", 8}}}, {"keys", 1234567}};
+    record["result"] = json{{"rehearsal", {{"loudest", {{"at", 1.0}, {"values", values}}}, {"ordinary", ordinary}, {"routes", keys}}},
+                            {"text", std::string(14000, 'x')}, {"more", std::string(9000, 'y')}};
+    const json e = api::agentJobAnswer(json{{"success", true}, {"summary", "s"}, {"result", record}});
+    INFO(e.dump(1).substr(0, 6000));
+    std::map<std::string, json> gaps;
+    for (const json& g : e.at("result").at("leftOut")) {
+        CHECK(gaps.emplace(g.at("part").get<std::string>(), g).second);
+    }
+    REQUIRE(gaps.contains("/result/rehearsal/loudest/values"));
+    const json& cut = gaps.at("/result/rehearsal/loudest/values");
+    CHECK(cut.at("of") == 400);
+    CHECK(cut.at("shown") == e.at("result").at("result").at("rehearsal").at("loudest").at("values").size());
+
+    std::vector<json> leftOut;
+    const json part = api::firstPart(json{{"small", 1}, {"list", json::array({std::string(900, 'a')})}, {"big", std::string(5000, 'b')}}, 200, "/x", leftOut);
+    INFO(part.dump() << json(leftOut).dump());
+    const auto whole = std::ranges::find_if(leftOut, [](const json& g) { return g.at("part") == "/x"; });
+    if (whole != leftOut.end()) {
+        CHECK(whole->at("missing").size() == whole->at("of").get<std::size_t>() - whole->at("shown").get<std::size_t>());
+        for (const json& name : whole->at("missing")) {
+            CHECK_FALSE(part.contains(name.get<std::string>()));
+        }
+    } else {
+        FAIL("nothing was left out of /x");
+    }
 }
 
 TEST_CASE("An answer that is too large anyway comes in part, and only the agent it was sent to can read the rest",

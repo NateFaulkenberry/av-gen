@@ -228,6 +228,100 @@ TEST_CASE("a rehearsal refuses when memory is short and stops when told", "[rehe
     CHECK(stopped.error().message.find("stopped") != std::string::npos);
 }
 
+TEST_CASE("a control is judged by what it moves through other signals; one that reaches nothing is still dead", "[rehearsal][reach]") {
+    Rig rig;
+    int key = 60;
+    std::map<std::string, int> on;
+    const auto pad = [&](const std::string& name) {
+        rig.ok("midi.set_channel", {{"name", name}});
+        rig.ok("midi.add_mapping", {{"kind", "note"}, {"number", key}, {"control", name}});
+        on[name] = key++;
+    };
+    const auto signal = [&](const std::string& name, const json& inputs) {
+        rig.ok("signal.create_source", {{"kind", "signal"}, {"name", name}, {"settings", {{"combine", "sum"}, {"inputs", inputs}}}});
+    };
+    const auto gated = [&](const std::string& source, const std::string& depth, const std::string& target) {
+        rig.ok("modulation.create", {{"source", source}, {"target", target}, {"amount", 4.0}, {"depthSource", depth}});
+    };
+    for (const char* name : {"calculated", "gate", "mapping", "viaMacro", "loop", "setting", "blocked", "unread", "alone"}) {
+        pad(name);
+    }
+    rig.ok("signal.create_source", {{"kind", "lfo"}, {"name", "wobble"}});
+    // A calculated signal.
+    signal("made", json::array({{{"source", "control.calculated"}}}));
+    rig.route("signal.made", kFocal);
+    // A route's depth, straight and through an interpret mapping.
+    gated("lfo.wobble", "control.gate", kHaze);
+    rig.ok("signal.create_source",
+           {{"kind", "interpret"}, {"name", "view"},
+            {"settings", {{"mappings", json::array({{{"name", "open"}, {"inputs", json::array({{{"signal", "control.mapping"}}})}}})}}}});
+    gated("lfo.wobble", "visual.open", kFov);
+    // A macro that a route moves, read by a calculated signal.
+    rig.ok("signal.create_source",
+           {{"kind", "macro"}, {"name", "k"}, {"settings", {{"knobs", json::array({{{"name", "m"}, {"default", 0.0}}})}}}});
+    rig.route("control.viaMacro", "macros/m");
+    signal("fromMacro", json::array({{{"source", "macro.m"}}}));
+    rig.route("signal.fromMacro", kHaze);
+    // Two signals that read each other.
+    signal("there", json::array({{{"source", "control.loop"}}, {{"source", "signal.back"}, {"amount", 0.5}}}));
+    signal("back", json::array({{{"source", "signal.there"}, {"amount", 0.5}}}));
+    rig.route("signal.back", kFocal);
+    // A source's own setting.
+    rig.ok("signal.create_source", {{"kind", "lfo"}, {"name", "other"}});
+    rig.route("control.setting", "sources/other/rate");
+    rig.route("lfo.other", kFov);
+    // A gate on something that is not there: connected, and nothing to see.
+    rig.ok("midi.set_channel", {{"name", "never"}});
+    gated("control.never", "control.blocked", kHaze);
+    // A signal nobody reads, and no reader at all.
+    signal("unused", json::array({{{"source", "control.unread"}}}));
+
+    const json report = rig.rehearse(sweep());
+    INFO(report.dump(2));
+    const json& keys = report.at("keys");
+    CHECK(keys.at("dead").at("notes") == json::array({on["unread"], on["alone"]}));
+    CHECK(keys.at("notJudged").at("notes") == json::array({on["blocked"]}));
+    CHECK(keys.at("weak").at("count") == 0);
+    CHECK(keys.at("sameAsNeighbour").at("count") == 0);
+    bool said = false;
+    for (const json& line : report.at("notJudged")) {
+        said = said || line.get<std::string>().starts_with(fmt::format("key {}:", on["blocked"]));
+    }
+    CHECK(said);
+}
+
+TEST_CASE("ordinary playing follows knobs through gates, and an unconnected knob is still named", "[rehearsal][reach]") {
+    Rig rig;
+    const auto knob = [&](const std::string& name, int number) {
+        rig.ok("midi.set_channel", {{"name", name}});
+        rig.ok("midi.add_mapping", {{"kind", "cc"}, {"number", number}, {"control", name}});
+    };
+    knob("amount", 1);
+    knob("unconnected", 2);
+    knob("shut", 3);
+    rig.ok("signal.create_source", {{"kind", "lfo"}, {"name", "wobble"}});
+    rig.ok("modulation.create", {{"source", "lfo.wobble"}, {"target", kFov}, {"amount", 4.0}, {"depthSource", "control.amount"}});
+    rig.ok("midi.set_channel", {{"name", "never"}});
+    rig.ok("modulation.create", {{"source", "control.never"}, {"target", kHaze}, {"amount", 4.0}, {"depthSource", "control.shut"}});
+    const json report = rig.rehearse({{"phrase", "ordinary"}});
+    INFO(report.dump(2));
+    const json& knobs = report.at("ordinary").at("knobs");
+    CHECK(knobs.at("dead").at("names") == json::array({"cc 2"}));
+    CHECK(knobs.at("notJudged") == json::array({"cc 3"}));
+}
+
+TEST_CASE("a sweep does not say of a knob's value that nothing moved it", "[rehearsal][reach]") {
+    Rig rig;
+    rig.keys({"a"}, 60);
+    rig.route("macro.a", kFocal);
+    rig.ok("midi.set_channel", {{"name", "level"}});
+    rig.ok("midi.add_mapping", {{"kind", "cc"}, {"number", 7}, {"control", "level"}});
+    rig.route("control.level", kHaze);
+    const json report = rig.rehearse(sweep());
+    INFO(report.dump(2));
+    CHECK(report.at("neverMoved").at("count") == 0);
+}
+
 TEST_CASE("the share of a picture that differs", "[rehearsal]") {
     const fs::path dir = fs::weakly_canonical(testsupport::processTempDir());
     std::vector<std::uint8_t> a(16 * 4, 40), b = a;

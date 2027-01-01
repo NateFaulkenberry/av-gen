@@ -1112,7 +1112,7 @@ void EngineHost::finishActive() {
         {"kind", q.capture ? "capture" : "sequence"},
         {"format", renderFormatName(q.format)},
         {"history", renderHistoryName(q.history)},
-        {"range", json{{"start", q.startSeconds}, {"end", q.endSeconds}, {"fps", q.fps}, {"frames", g.framesTotal}}},
+        {"range", json{{"start", q.startSeconds}, {"end", q.endSeconds}, {"fps", q.fps}, {"frames", out.rehearsal.is_null() ? g.framesTotal : out.frameHashes.size()}}},
         {"size", json{{"width", q.width}, {"height", q.height}}},
         // ADR-3274: what it was drawn at inside, and why: the project's render supersample multiplies both sides
         {"drawnSize", out.drawnWidth == 0 ? json(nullptr) : json{{"width", out.drawnWidth}, {"height", out.drawnHeight}}},
@@ -1185,6 +1185,9 @@ void EngineHost::finishActive() {
         r.phase = jobStateName(state);
         r.outputs = outputs;
         r.framesDone = g.framesDone;
+        if (!out.rehearsal.is_null()) {
+            r.framesTotal = g.framesTotal; // a picture there was no time for is not one it still owes
+        }
         r.result = result;
         if (state == JobState::Succeeded) {
             r.progress = 1.0;

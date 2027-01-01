@@ -5,6 +5,8 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,6 +60,7 @@ std::string some(const json& list, std::size_t all, std::size_t most = 12) {
 class Problems {
 public:
     void add(int rank, std::string text) { all_.emplace_back(rank, std::move(text)); }
+    [[nodiscard]] std::size_t count() const { return all_.size(); }
     json take() {
         std::stable_sort(all_.begin(), all_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         json worst = json::array();
@@ -164,7 +167,56 @@ void listedProblems(const json& list, int rank, Problems& out) {
     }
 }
 
+// What alike messages share: the text without its numbers, and without what is in brackets or quotes.
+std::string shapeOf(const std::string& text) {
+    std::string out;
+    int round = 0;
+    bool quoted = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        const auto letter = [&](std::size_t at) { return at < text.size() && std::isalnum(static_cast<unsigned char>(text[at])) != 0; };
+        if (c == '\'' && !(i > 0 && letter(i - 1) && letter(i + 1))) { // not the one in "model's"
+            quoted = !quoted;
+        } else if (quoted) {
+            continue;
+        } else if (c == '(') {
+            ++round;
+        } else if (c == ')' && round > 0) {
+            --round;
+        } else if (round == 0 && std::isdigit(static_cast<unsigned char>(c)) == 0) {
+            out += c;
+        }
+    }
+    return out;
+}
+
 } // namespace
+
+json alikeAsOne(const json& messages) {
+    if (!messages.is_array()) {
+        return messages;
+    }
+    struct Kind {
+        std::size_t first, count;
+    };
+    std::map<std::string, std::size_t> known; // a shape -> its place in `kinds`
+    std::vector<Kind> kinds;
+    for (std::size_t i = 0; i < messages.size(); ++i) {
+        const std::string shape = messages[i].is_string() ? shapeOf(messages[i].get_ref<const std::string&>()) : std::string{};
+        const auto [it, fresh] = messages[i].is_string() ? known.try_emplace(shape, kinds.size()) : std::pair(known.end(), true);
+        if (fresh) {
+            kinds.push_back({i, 1});
+        } else {
+            ++kinds[it->second].count;
+        }
+    }
+    json out = json::array();
+    for (const Kind& k : kinds) {
+        out.push_back(k.count == 1 ? messages[k.first]
+                                   : json(fmt::format("{} like this: {}", k.count, messages[k.first].get_ref<const std::string&>())));
+    }
+    return out;
+}
 
 json jobVerdict(const json& record) {
     const std::string state = record.value("state", std::string{});
@@ -172,6 +224,8 @@ json jobVerdict(const json& record) {
     const json& result = in(record, {"result"});
     const json& rehearsal = in(result, {"rehearsal"});
     Problems problems;
+    rehearsalProblems(rehearsal, problems);
+    const std::size_t playing = problems.count();
     if (const json& error = in(record, {"error"}); error.is_object()) {
         const std::string recovery = error.value("recovery", std::string{});
         problems.add(0, error.value("message", std::string("it failed")) + (recovery.empty() ? "" : " (" + recovery + ")"));
@@ -183,8 +237,8 @@ json jobVerdict(const json& record) {
     for (const char* key : {"errors", "failed", "findings", "problems", "diagnostics"}) {
         listedProblems(in(result, {key}), 2, problems);
     }
-    listedProblems(in(result, {"warnings"}), 3, problems);
-    rehearsalProblems(rehearsal, problems);
+    // What the scene warns of comes after everything about the playing.
+    listedProblems(alikeAsOne(in(result, {"warnings"})), rehearsal.is_object() ? 6 : 3, problems);
 
     json numbers = json::object();
     const auto number = [&](const char* name, const json& value) {
@@ -206,19 +260,28 @@ json jobVerdict(const json& record) {
     number("errors", in(result, {"counts", "error"}));
     number("warnings", in(result, {"counts", "warning"}));
 
-    json verdict{{"worked", over ? json(state == "succeeded") : json(nullptr)}, {"problems", problems.take()}, {"numbers", std::move(numbers)}};
+    json verdict{{"jobRan", over ? json(state == "succeeded") : json(nullptr)}, {"problems", problems.take()}, {"numbers", std::move(numbers)}};
     if (rehearsal.is_object()) {
+        verdict["problems"]["playing"] = playing;
+        if (const json& not_ = in(rehearsal, {"notJudged"}); not_.is_array() && !not_.empty()) {
+            verdict["notJudged"] = not_;
+        }
         verdict["checked"] = fmt::format("{} note(s) over {} s, against {} route(s)", whole(in(rehearsal, {"played", "notes"})),
                                          in(rehearsal, {"played", "seconds"}).dump(), whole(in(rehearsal, {"judged"})));
     } else if (const json& size = in(result, {"size"}); size.is_object()) {
         verdict["checked"] = fmt::format("{} picture(s) of {} x {}", whole(in(result, {"frames"})), size.value("width", json()).dump(),
                                          size.value("height", json()).dump());
     }
-    const json& outputs = in(record, {"outputs"});
+    // A rehearsal's record lists the picture asked for, and its result the others too. The contact sheet shows the most.
+    const json& listed = in(record, {"outputs"});
+    const json& more = in(result, {"outputs"});
+    const json& outputs = more.is_array() && (!listed.is_array() || more.size() > listed.size()) ? more : listed;
+    const json& sheet = in(rehearsal, {"clip", "contactSheet"});
     json first = json::array();
     if (outputs.is_array()) {
         for (std::size_t i = 0; i < std::min(outputs.size(), kFiles); ++i) {
-            first.push_back(outputs[i].is_object() ? outputs[i].value("path", json()) : outputs[i]);
+            json path = outputs[i].is_object() ? outputs[i].value("path", json()) : outputs[i];
+            first.insert(path == sheet ? first.begin() : first.end(), std::move(path));
         }
     }
     verdict["files"] = json{{"count", outputs.is_array() ? outputs.size() : 0}, {"first", std::move(first)}};
@@ -235,18 +298,33 @@ json agentJobAnswer(json envelope) {
     }
     json verdict = jobVerdict(record);
     const json& problems = verdict["problems"];
-    if (const std::size_t n = problems["count"].get<std::size_t>(); n > 0) {
-        envelope["summary"] = fmt::format("{}; {} problem(s), the worst: {}", envelope.value("summary", std::string{}), n,
-                                          problems["worst"][0].get<std::string>());
-    } else if (verdict["worked"] == json(true)) {
-        envelope["summary"] = envelope.value("summary", std::string{}) + "; no problems reported";
+    const std::string said = envelope.value("summary", std::string{});
+    const auto worst = [&] { return problems["worst"][0].get<std::string>(); };
+    const auto n = problems["count"].get<std::size_t>();
+    if (problems.contains("playing") && verdict["jobRan"] == json(true)) {
+        // The job ran: that says nothing yet about how it plays.
+        const auto playing = problems["playing"].get<std::size_t>();
+        envelope["summary"] =
+            fmt::format("{}; the playing: {}{}", said,
+                        playing > 0 ? fmt::format("{} finding(s), the worst: {}", playing, worst()) : std::string("nothing found wrong in what was judged"),
+                        n > playing ? fmt::format("; and {} kind(s) of warning about the scene", n - playing) : std::string());
+    } else if (n > 0) {
+        envelope["summary"] = fmt::format("{}; {} problem(s), the worst: {}", said, n, worst());
+    } else if (verdict["jobRan"] == json(true)) {
+        envelope["summary"] = said + "; no problems reported";
     }
     // A render lists its files twice, in the record and in its result: once is enough.
     if (json& result = record["result"]; result.is_object() && result.contains("outputs") && result["outputs"] == record["outputs"]) {
         result.erase("outputs");
     }
+    std::vector<json> leftOut;
+    if (json& result = record["result"]; result.is_object() && result.contains("warnings") && result["warnings"].is_array()) {
+        if (json kinds = alikeAsOne(result["warnings"]); kinds.size() < result["warnings"].size()) {
+            leftOut.push_back(json{{"part", "/result/warnings"}, {"shown", kinds.size()}, {"of", result["warnings"].size()}});
+            result["warnings"] = std::move(kinds);
+        }
+    }
     if (jsonCharacters(record) > kShort) {
-        std::vector<json> leftOut;
         const auto shorten = [&](json& holder, const char* key, const std::string& place, std::size_t most) {
             if (holder.is_object() && holder.contains(key)) {
                 holder[key] = firstPart(holder[key], most, place + "/" + key, leftOut);
@@ -275,13 +353,59 @@ json agentJobAnswer(json envelope) {
             }
         }
         shorten(record, "result", "", 12'000);
-        if (!leftOut.empty()) {
-            record["leftOut"] = std::move(leftOut);
-            record["readMore"] = "session.read_answer {id: this job's id, part: a part from leftOut, offset}";
-        }
+    }
+    if (!leftOut.empty()) {
+        record["leftOut"] = onePerPart(leftOut);
+        record["readMore"] = "session.read_answer {id: this job's id, part: a part from leftOut, offset}";
     }
     record["verdict"] = std::move(verdict);
     return envelope;
+}
+
+namespace {
+
+std::string plain(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
+
+// `j` with the keys `first` names first, each written by `write(key, value)`.
+template <class Write>
+std::string inOrder(const json& j, std::initializer_list<const char*> first, const Write& write) {
+    std::string out = "{";
+    const auto add = [&](const std::string& key, const json& value) {
+        out += (out.size() > 1 ? "," : "") + plain(json(key)) + ":" + write(key, value);
+    };
+    for (const char* key : first) {
+        if (const auto it = j.find(key); it != j.end()) {
+            add(key, *it);
+        }
+    }
+    for (const auto& [key, value] : j.items()) {
+        if (std::find(first.begin(), first.end(), key) == first.end()) {
+            add(key, value);
+        }
+    }
+    return out + "}";
+}
+
+} // namespace
+
+std::string agentJson(const json& envelope) {
+    if (!in(envelope, {"result", "verdict"}).is_object()) {
+        return plain(envelope);
+    }
+    const auto asIs = [](const std::string&, const json& value) { return plain(value); };
+    const auto found = [&](const std::string& key, const json& value) {
+        return key == "rehearsal" && value.is_object()
+                   ? inOrder(value, {"keys", "ordinary", "notes", "hidden", "flashing", "motion", "partial", "notDrawn", "notJudged"}, asIs)
+                   : plain(value);
+    };
+    const auto record = [&](const std::string& key, const json& value) {
+        return key == "verdict" && value.is_object()  ? inOrder(value, {"jobRan", "problems", "notJudged", "checked"}, asIs)
+               : key == "result" && value.is_object() ? inOrder(value, {"rehearsal", "errors", "findings", "warnings"}, found)
+                                                      : plain(value);
+    };
+    return inOrder(envelope, {"success", "summary", "error", "warnings", "result"}, [&](const std::string& key, const json& value) {
+        return key == "result" ? inOrder(value, {"verdict", "error", "result", "leftOut", "readMore", "outputs"}, record) : plain(value);
+    });
 }
 
 } // namespace avgen::api

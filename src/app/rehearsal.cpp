@@ -1,5 +1,7 @@
 #include "app/rehearsal.hpp"
 
+#include "app/rehearsal_reach.hpp"
+
 #include "app/engine.hpp"
 #include "analysis/analysis_runner.hpp"
 #include "analysis/channel_analysis.hpp"
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <map>
 #include <set>
 
@@ -293,20 +296,27 @@ Result<void> conclude(ConcludedPictures& out, const RehearsalPictures& pictures,
     if (take("hidden") != nullptr) {
         std::vector<int> unseen;
         std::size_t judged = 0;
+        std::vector<int> notJudged = pictures.notJudged;
         for (const RehearsalProbe& probe : pictures.probes) {
             auto a = takeFrame(staging, "hidden", probe.frame);
             auto b = takeFrame(staging, "hidden-without", probe.frame);
             if (!a || !b) {
                 return std::unexpected(!a ? a.error() : b.error());
             }
+            const bool seen = differs(*a, *b) >= kUnseen;
+            if (!seen && probe.indirect) {
+                notJudged.insert(notJudged.end(), probe.keys.begin(), probe.keys.end());
+                continue;
+            }
             judged += probe.keys.size();
-            if (differs(*a, *b) < kUnseen) {
+            if (!seen) {
                 unseen.insert(unseen.end(), probe.keys.begin(), probe.keys.end());
             }
         }
         std::sort(unseen.begin(), unseen.end());
+        std::sort(notJudged.begin(), notJudged.end());
         // "keys": they move something and the picture hardly differs: covered, off screen, or lost in a glow.
-        out.report["hidden"] = nlohmann::json{{"keys", unseen}, {"judged", judged}, {"notJudged", pictures.notJudged}};
+        out.report["hidden"] = nlohmann::json{{"keys", unseen}, {"judged", judged}, {"notJudged", notJudged}};
     }
     if (const RehearsalTake* clip = take("clip"); clip != nullptr) {
         std::vector<double> level;
@@ -498,23 +508,28 @@ struct Output {
     int target = -1;
     double full = 0.0; // 0: not comparable
     std::string source, path;
+    bool indirect = false; // ADR-3456: a control reaches the route through other signals, or through its depth
 };
 
 struct Target {
     std::string path;
     int component = -1;
+    bool indirect = false; // only `indirect` outputs drive it
 };
 
 struct Watch {
+    std::map<int, ControlReach::Reached> keys;          // ADR-3456: what a key reaches through other signals
+    std::map<std::string, ControlReach::Reached> knobs; // and a knob, by its name in the report
+    std::set<std::string> keyParameters, knobParameters; // what they write themselves
     std::vector<Output> outputs;
     std::vector<Target> targets;
-    [[nodiscard]] int target(const std::string& path, int component) {
+    [[nodiscard]] int target(const std::string& path, int component, bool indirect = false) {
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (targets[i].path == path && targets[i].component == component) {
                 return static_cast<int>(i);
             }
         }
-        targets.push_back({path, component});
+        targets.push_back({path, component, indirect});
         return static_cast<int>(targets.size() - 1);
     }
 };
@@ -533,11 +548,6 @@ struct Trace {
 
 bool beatRoute(const std::string& source) {
     return source.starts_with("beat.") || source.starts_with("tempo.") || source.starts_with("bar.");
-}
-
-bool played(const std::string& source) {
-    return source.starts_with("macro.") || source.starts_with("control.") || source.starts_with("notes.") ||
-           source.starts_with("chord.");
 }
 
 bool isNote(const control::MidiBinding& b) {
@@ -574,12 +584,87 @@ json chordJson(const sonic::Chord& chord, double at) {
                 {"confidence", two(chord.confidence)}};
 }
 
+// What the report calls a binding that is not a key; empty for a kind ordinary playing does not move.
+std::string knobName(const control::MidiBinding& b) {
+    return b.kind == control::MidiBindKind::ControlChange && b.number >= 0 && b.number < 128 ? fmt::format("cc {}", b.number)
+           : b.kind == control::MidiBindKind::PitchBend                                       ? std::string("pitch bend")
+           : b.kind == control::MidiBindKind::ChannelPressure                                 ? std::string("pressure")
+                                                                                              : std::string();
+}
+
+// The project and its scene as saved; what cannot be read is left out.
+std::vector<json> documentsOf(const Engine& engine, const std::filesystem::path& project) {
+    std::vector<json> out;
+    for (const std::filesystem::path& p : {project, std::filesystem::path(engine.compositionPath())}) {
+        std::ifstream in(p);
+        if (json j = in ? json::parse(in, nullptr, false) : json(); j.is_object()) {
+            out.push_back(std::move(j));
+        }
+    }
+    return out;
+}
+
+// ADR-3456: what each key and knob reaches through other signals, and those routes among what is watched.
+void followControls(Engine& engine, const std::filesystem::path& project, const Phrase& phrase, Watch& watch) {
+    const auto& routes = engine.modulator().routes();
+    const ControlReach reach(routes, engine.sources(), documentsOf(engine, project));
+    struct Into {
+        std::vector<std::string> signals, parameters;
+    };
+    std::map<int, Into> keys;
+    std::map<std::string, Into> knobs;
+    for (const Played& n : phrase.notes) {
+        keys[n.note]; // a key nothing is mapped to still plays the note signals
+    }
+    const auto add = [](Into& into, const control::BindingTarget& target) {
+        if (!target.signal.empty()) {
+            into.signals.push_back("control." + target.signal);
+        }
+        if (!target.parameter.empty()) {
+            into.parameters.push_back(target.parameter);
+        }
+    };
+    for (const control::MidiBinding* b : activeBindings(engine)) {
+        if (isNote(*b) && b->number >= 0) {
+            for (int n = b->number; n <= std::min(std::max(b->number, b->numberHigh), 127); ++n) {
+                add(keys[n], b->target);
+            }
+            watch.keyParameters.insert(b->target.parameter);
+        } else if (const std::string name = knobName(*b); !name.empty()) {
+            add(knobs[name], b->target);
+            watch.knobParameters.insert(b->target.parameter);
+        }
+    }
+    std::map<std::pair<std::vector<std::string>, std::vector<std::string>>, ControlReach::Reached> known;
+    std::set<std::size_t> reached;
+    for (const auto& [note, into] : keys) {
+        const auto [it, fresh] = known.try_emplace({into.signals, into.parameters});
+        if (fresh) {
+            it->second = reach.from(into.signals, into.parameters, true);
+        }
+        watch.keys[note] = it->second;
+        reached.insert(it->second.routes.begin(), it->second.routes.end());
+    }
+    for (const auto& [name, into] : knobs) {
+        const bool notes = name == "pitch bend" || name == "pressure"; // the note signals follow these too
+        const ControlReach::Reached& r = watch.knobs[name] = reach.from(into.signals, into.parameters, notes);
+        reached.insert(r.routes.begin(), r.routes.end());
+    }
+    for (const std::size_t i : reached) {
+        const params::ModRoute& r = routes[i];
+        if (engine.params().find(r.target) == nullptr || (playedSignal(r.source) && r.depthSource.empty())) {
+            continue; // watched already, by what it reads
+        }
+        watch.outputs.push_back({static_cast<int>(i), watch.target(r.target, r.component, true), 0.0, r.source, r.target, true});
+    }
+}
+
 Watch watchOf(Engine& engine) {
     Watch watch;
     const auto& routes = engine.modulator().routes();
     for (std::size_t i = 0; i < routes.size(); ++i) {
         const params::ModRoute& r = routes[i];
-        if (!r.enabled || !played(r.source) || engine.params().find(r.target) == nullptr) {
+        if (!r.enabled || !playedSignal(r.source) || engine.params().find(r.target) == nullptr) {
             continue;
         }
         watch.outputs.push_back({static_cast<int>(i), watch.target(r.target, r.component), fullOf(r), r.source, r.target});
@@ -681,6 +766,7 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
     RehearsalInput::install(*engine, std::make_shared<RehearsalInput>(events, sound));
     if (fillWatch) {
         watch = watchOf(*engine);
+        followControls(*engine, project, phrase, watch);
     }
     std::vector<params::IParameter*> targets;
     Trace trace;
@@ -748,7 +834,7 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
         const auto& routes = engine->modulator().routes();
         trace.other.resize(routes.size(), {1e30f, -1e30f});
         for (std::size_t r = 0; r < routes.size(); ++r) {
-            if (routes[r].enabled && !played(routes[r].source)) {
+            if (routes[r].enabled && !playedSignal(routes[r].source)) {
                 trace.other[r] = {std::min(trace.other[r].first, routes[r].lastOutput),
                                   std::max(trace.other[r].second, routes[r].lastOutput)};
             }
@@ -756,9 +842,18 @@ Result<Trace> run(const std::filesystem::path& project, const Phrase& phrase, co
         for (std::size_t o = 0; o < watch.outputs.size(); ++o) {
             const Output& out = watch.outputs[o];
             if (out.route >= 0) {
-                trace.outputs[o][f] = static_cast<std::size_t>(out.route) < routes.size()
-                                          ? routes[static_cast<std::size_t>(out.route)].lastOutput
-                                          : 0.0f;
+                const params::ModRoute* r = static_cast<std::size_t>(out.route) < routes.size()
+                                                ? &routes[static_cast<std::size_t>(out.route)]
+                                                : nullptr;
+                float value = r != nullptr ? r->lastOutput : 0.0f;
+                if (out.indirect && r != nullptr && !r->depthSource.empty()) { // what the gate lets through
+                    const signals::SignalBus& bus = engine->signals();
+                    const float depth = r->depthMissing ? r->depthDefault.value_or(1.0f)
+                                        : r->depthId < bus.size() ? bus.value(r->depthId)
+                                                                  : 1.0f;
+                    value *= r->depthMin + (r->depthMax - r->depthMin) * depth;
+                }
+                trace.outputs[o][f] = value;
             } else {
                 const Target& t = watch.targets[static_cast<std::size_t>(out.target)];
                 trace.outputs[o][f] = targets[static_cast<std::size_t>(out.target)]->finalComponent(
@@ -862,11 +957,11 @@ void ordinaryOf(Engine& engine, Phrase& phrase) {
         const auto status = [&](int high) { return static_cast<std::uint8_t>(high | channel); };
         Knob k{};
         if (b->kind == control::MidiBindKind::ControlChange && b->number >= 0 && b->number < 128) {
-            k = {fmt::format("cc {}", b->number), status(0xB0), b->number};
+            k = {knobName(*b), status(0xB0), b->number};
         } else if (b->kind == control::MidiBindKind::PitchBend) {
-            k = {"pitch bend", status(0xE0), 0};
+            k = {knobName(*b), status(0xE0), 0};
         } else if (b->kind == control::MidiBindKind::ChannelPressure) {
-            k = {"pressure", status(0xD0), 0};
+            k = {knobName(*b), status(0xD0), 0};
         } else {
             continue;
         }
@@ -1009,11 +1104,27 @@ struct NoteResult {
     double peak = 0.0;
     int firstMs = -1;
     std::set<int> moved;
+    bool indirect = false;  // something moved that it reaches through other signals
+    bool notJudged = false; // nothing moved, and it does reach something that way
 };
 
+// ADR-3456: whether output `o` may be counted for a control that reaches `reached`.
+bool mayMove(const Output& o, const ControlReach::Reached* reached) {
+    return !o.indirect || (reached != nullptr && reached->routes.contains(static_cast<std::size_t>(o.route)));
+}
+
+template <class Name>
+const ControlReach::Reached* reachedBy(const std::map<Name, ControlReach::Reached>& all, const Name& name) {
+    const auto it = all.find(name);
+    return it == all.end() ? nullptr : &it->second;
+}
+
 // The held pairs whose second key nothing answered at once.
-std::vector<json> unanswered(const Phrase& phrase, const Trace& with, const Trace& rest) {
-    std::vector<json> silent;
+struct Unanswered {
+    std::vector<json> silent, notJudged; // notJudged: the second key works through other signals, in its own time
+};
+Unanswered unanswered(const Phrase& phrase, const Trace& with, const Trace& rest, const Watch& watch) {
+    Unanswered out;
     const std::size_t frames = with.targets.empty() ? 0 : with.targets.front().size();
     for (std::size_t p = 0; p < phrase.pairs.size(); ++p) {
         const auto fb = static_cast<std::size_t>(std::ceil(phrase.pairAt[p] * kFps - 1e-6));
@@ -1032,10 +1143,12 @@ std::vector<json> unanswered(const Phrase& phrase, const Trace& with, const Trac
             answered = range > 1e-6 && after - before > kMoved * range;
         }
         if (!answered) {
-            silent.push_back(json::array({phrase.pairs[p].first, phrase.pairs[p].second}));
+            const ControlReach::Reached* second = reachedBy(watch.keys, phrase.pairs[p].second);
+            (second != nullptr && second->any() ? out.notJudged : out.silent)
+                .push_back(json::array({phrase.pairs[p].first, phrase.pairs[p].second}));
         }
     }
-    return silent;
+    return out;
 }
 
 template <class T>
@@ -1050,10 +1163,10 @@ json listed(const std::vector<T>& all, std::size_t most = kListed) {
 // What ordinary playing showed: which keys answer only a hard or a held touch, what a chord's later keys add, whether
 // anything listens to the pedal, and which knobs move nothing. What was not tried is named.
 json ordinaryReport(const Phrase& phrase, const std::vector<NoteResult>& results, const Trace& with, const Trace& rest,
-                    const std::vector<std::vector<float>>& d, const std::vector<double>& threshold) {
+                    const std::vector<std::vector<float>>& d, const std::vector<double>& threshold, const Watch& watch) {
     struct Key {
         double soft = 0.0, hard = 0.0, held = 0.0;
-        bool moved = false;
+        bool moved = false, indirect = false, notJudged = false;
     };
     std::map<int, Key> keys;
     for (const NoteResult& r : results) {
@@ -1064,11 +1177,15 @@ json ordinaryReport(const Phrase& phrase, const std::vector<NoteResult>& results
         Key& k = keys[note.note];
         (note.way == Way::Soft ? k.soft : note.way == Way::Hard ? k.hard : k.held) = r.peak;
         k.moved = k.moved || !r.moved.empty();
+        k.indirect = k.indirect || r.indirect;
+        k.notJudged = k.notJudged || r.notJudged;
     }
-    std::vector<int> nothing, faint, onlyHard, onlyHeld;
+    std::vector<int> nothing, faint, onlyHard, onlyHeld, notJudged;
     for (const auto& [n, k] : keys) {
         if (!k.moved) {
-            nothing.push_back(n);
+            (k.notJudged ? notJudged : nothing).push_back(n);
+        } else if (k.indirect) {
+            continue; // it does something; how strongly depends on what else its signals hear
         } else if (k.soft < kWeak && k.hard >= kWeak) {
             onlyHard.push_back(n);
         } else if (k.hard < kWeak && k.held >= kWeak) {
@@ -1082,10 +1199,13 @@ json ordinaryReport(const Phrase& phrase, const std::vector<NoteResult>& results
                            {"weakHoweverPlayed", faint},
                            {"onlyHard", onlyHard},
                            {"onlyHeld", onlyHeld},
+                           {"notJudged", notJudged},
                            {"notTried", json{{"count", phrase.keysNotTried.size()},
                                              {"notes", listed(phrase.keysNotTried, 88)}}}}}};
-    const std::vector<json> silent = unanswered(phrase, with, rest);
-    out["chords"] = json{{"tried", phrase.pairs.size()}, {"addsNothing", listed(silent, 8)}};
+    const Unanswered pairs = unanswered(phrase, with, rest, watch);
+    out["chords"] = json{{"tried", phrase.pairs.size()},
+                         {"addsNothing", listed(pairs.silent, 8)},
+                         {"notJudged", listed(pairs.notJudged, 8)}};
 
     // The pedal: 0.6 s after the key is let go, is anything higher than after the same note without the pedal? A long
     // release is in both.
@@ -1094,27 +1214,32 @@ json ordinaryReport(const Phrase& phrase, const std::vector<NoteResult>& results
         const auto held = static_cast<std::size_t>(std::ceil((phrase.pedalNoteOffAt + 0.6) * kFps));
         const auto plain = static_cast<std::size_t>(std::ceil((phrase.plainNoteOffAt + 0.6) * kFps));
         for (std::size_t o = 0; o < d.size() && !listens; ++o) {
-            listens = plain < d[o].size() && d[o][held] - d[o][plain] > threshold[o];
+            listens = !watch.outputs[o].indirect && plain < d[o].size() && d[o][held] - d[o][plain] > threshold[o];
         }
     }
     out["pedal"] = json{{"tried", phrase.pedalUpAt > 0.0}, {"listens", listens}};
 
-    std::vector<std::string> dead, weak;
+    std::vector<std::string> dead, unjudged;
     for (const Swept& k : phrase.swept) {
+        const ControlReach::Reached* reached = reachedBy(watch.knobs, k.name);
         const auto f0 = static_cast<std::size_t>(std::ceil(k.from * kFps));
         const auto f1 = static_cast<std::size_t>(k.to * kFps);
         bool moved = false;
         for (std::size_t o = 0; o < d.size(); ++o) {
+            if (!mayMove(watch.outputs[o], reached)) {
+                continue;
+            }
             for (std::size_t f = f0; f <= f1 && f < d[o].size(); ++f) {
                 moved = moved || d[o][f] - d[o][f0 > 0 ? f0 - 1 : 0] > threshold[o];
             }
         }
         if (!moved) {
-            dead.push_back(k.name);
+            (reached != nullptr && reached->any() ? unjudged : dead).push_back(k.name);
         }
     }
     out["knobs"] = json{{"tried", phrase.swept.size()},
                         {"dead", json{{"count", dead.size()}, {"names", dead}}},
+                        {"notJudged", unjudged},
                         {"notTried", phrase.knobsNotTried}};
     return out;
 }
@@ -1160,9 +1285,12 @@ void probe(RehearsalPictures& pictures, const Phrase& phrase, const std::vector<
     std::map<int, int> channelOf;
     std::set<int> every(phrase.keys.begin(), phrase.keys.end());
     every.insert(phrase.keysNotTried.begin(), phrase.keysNotTried.end());
-    std::set<int> seen;
+    std::set<int> seen, indirect;
     for (const NoteResult& r : results) {
         const Played& note = phrase.notes[r.index];
+        if (r.indirect) {
+            indirect.insert(note.note);
+        }
         every.insert(note.note);
         channelOf[note.note] = note.channel;
         const bool alone = note.sweepKey >= 0 || note.way == Way::Hard || (note.way == Way::Asked && note.retrigger < 0);
@@ -1210,7 +1338,7 @@ void probe(RehearsalPictures& pictures, const Phrase& phrase, const std::vector<
         const int channel = channelOf.count(key) != 0 ? channelOf.at(key) : 0;
         take.events.push_back({down, static_cast<std::uint8_t>(0x90 | channel), static_cast<std::uint8_t>(key), 100});
         take.events.push_back({down + 0.6, static_cast<std::uint8_t>(0x80 | channel), static_cast<std::uint8_t>(key), 0});
-        pictures.probes.push_back({chosen[i]->second, static_cast<int>(i) * 10 + 3});
+        pictures.probes.push_back({chosen[i]->second, static_cast<int>(i) * 10 + 3, indirect.contains(key)});
         judged.insert(chosen[i]->second.begin(), chosen[i]->second.end());
     }
     for (const int key : every) {
@@ -1378,16 +1506,24 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         }
     }
     // What moved with no key down, and what was not judged.
+    std::set<int> followed; // ADR-3456: routes a key or a knob reaches through other signals
+    for (const Output& o : watch.outputs) {
+        if (o.indirect) {
+            followed.insert(o.route);
+        }
+    }
     std::size_t notJudged = 0, onBeat = 0, moving = 0;
     const bool live = engine->projectIsLive();
     bool chords = false;
     for (std::size_t r = 0; r < engine->modulator().routes().size(); ++r) {
         const params::ModRoute& route = engine->modulator().routes()[r];
         chords = chords || (route.enabled && route.source.starts_with("chord."));
-        if (!route.enabled || played(route.source)) {
+        if (!route.enabled || playedSignal(route.source)) {
             continue;
         }
-        (beatRoute(route.source) ? onBeat : notJudged) += 1;
+        if (!followed.contains(static_cast<int>(r))) {
+            (beatRoute(route.source) ? onBeat : notJudged) += 1;
+        }
         moving += r < rest->other.size() && rest->other[r].second - rest->other[r].first > 1e-4f ? 1 : 0;
     }
     engine.reset();
@@ -1405,6 +1541,14 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         }
         if (watch.outputs[o].full > 0.0) {
             threshold[o] = kMoved * watch.outputs[o].full;
+        } else if (watch.outputs[o].indirect) { // no full value of its own: a share of all it did in both runs
+            float lo = 1e30f, hi = -1e30f;
+            for (const auto* run : {&with->outputs[o], &rest->outputs[o]}) {
+                const auto [least, most] = std::minmax_element(run->begin(), run->end());
+                lo = std::min(lo, *least);
+                hi = std::max(hi, *most);
+            }
+            threshold[o] = std::max(1e-7, kMoved * (static_cast<double>(hi) - lo));
         }
     }
 
@@ -1436,7 +1580,11 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
             }
         }
         end = std::min(std::max(end, f0 + 2), frames - 1);
+        const ControlReach::Reached* reached = reachedBy(watch.keys, note.note);
         for (std::size_t o = 0; o < outputs; ++o) {
+            if (!mayMove(watch.outputs[o], reached)) {
+                continue;
+            }
             const double base = f0 > 0 ? d[o][f0 - 1] : 0.0;
             double rise = 0.0;
             int first = -1;
@@ -1450,9 +1598,11 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                 continue;
             }
             r.moved.insert(watch.outputs[o].target);
+            r.indirect = r.indirect || watch.outputs[o].indirect;
             r.peak = std::max(r.peak, watch.outputs[o].full > 0.0 ? rise / watch.outputs[o].full : 1.0);
             r.firstMs = r.firstMs < 0 ? first : std::min(r.firstMs, first);
         }
+        r.notJudged = r.moved.empty() && reached != nullptr && reached->any();
         results.push_back(std::move(r));
     }
     const auto row = [&](const NoteResult& r) {
@@ -1462,13 +1612,16 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                     {"at", round2(note.at - kLeadSeconds)},
                     {"firstResponseMs", r.firstMs < 0 ? json(nullptr) : json(r.firstMs)},
                     {"percent", std::llround(r.peak * 100.0)},
-                    {"changed", r.moved.empty() ? "nothing changed" : fmt::format("{} target(s)", r.moved.size())}};
+                    {"changed", r.notJudged       ? "not judged: it works through other signals, and nothing was seen this time"
+                                : r.moved.empty() ? "nothing changed"
+                                                  : fmt::format("{} target(s)", r.moved.size())}};
     };
 
     if (ordinary) {
-        report["ordinary"] = ordinaryReport(*phrase, results, *with, *rest, d, threshold);
+        report["ordinary"] = ordinaryReport(*phrase, results, *with, *rest, d, threshold, watch);
     } else if (sweep) {
-        std::vector<int> dead;
+        std::vector<int> dead, unjudged;
+        std::set<int> indirect;
         std::vector<NoteResult> weak;
         std::map<int, std::set<int>> moved;
         for (const NoteResult& r : results) {
@@ -1477,8 +1630,11 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
                 continue;
             }
             moved[note.note] = r.moved;
+            if (r.indirect) {
+                indirect.insert(note.note);
+            }
             if (r.moved.empty()) {
-                dead.push_back(note.note);
+                (r.notJudged ? unjudged : dead).push_back(note.note);
             } else if (r.peak < kWeak) {
                 weak.push_back(r);
             }
@@ -1492,25 +1648,28 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         std::vector<json> same;
         for (auto it = moved.begin(); it != moved.end(); ++it) {
             if (const auto next = std::next(it);
-                next != moved.end() && !it->second.empty() && it->second == next->second) {
+                next != moved.end() && !it->second.empty() && it->second == next->second && !indirect.contains(it->first)) {
                 same.push_back(json::array({it->first, next->first}));
             }
         }
-        const std::vector<json> silent = unanswered(*phrase, *with, *rest);
+        const Unanswered pairs = unanswered(*phrase, *with, *rest, watch);
         const std::size_t tested = moved.size();
         report["keys"] = json{{"mapped", phrase->keys.size()},
                               {"tested", tested},
                               {"dead", json{{"count", dead.size()}, {"notes", listed(dead)}}},
+                              {"notJudged", json{{"count", unjudged.size()}, {"notes", listed(unjudged)}}},
                               {"weak", json{{"count", weak.size()}, {"worst", std::move(worst)}}},
                               {"sameAsNeighbour", json{{"count", same.size()}, {"pairs", listed(same, 8)}}},
                               {"silentSecondKey", json{{"tried", phrase->pairs.size()},
-                                                       {"count", silent.size()},
-                                                       {"pairs", listed(silent, 8)}}}};
+                                                       {"count", pairs.silent.size()},
+                                                       {"pairs", listed(pairs.silent, 8)},
+                                                       {"notJudged", pairs.notJudged.size()}}}};
     } else {
-        std::size_t nothing = 0, weakCount = 0;
+        std::size_t nothing = 0, unjudged = 0, weakCount = 0;
         int slowest = 0;
         for (const NoteResult& r : results) {
-            nothing += r.moved.empty() ? 1 : 0;
+            nothing += r.moved.empty() && !r.notJudged ? 1 : 0;
+            unjudged += r.notJudged ? 1 : 0;
             weakCount += !r.moved.empty() && r.peak < kWeak ? 1 : 0;
             slowest = std::max(slowest, r.firstMs);
         }
@@ -1519,6 +1678,7 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
             rows.push_back(row(results[i]));
         }
         report["notes"] = json{{"nothingChanged", nothing},
+                               {"notJudged", unjudged},
                                {"weak", weakCount},
                                {"slowestFirstResponseMs", slowest},
                                {"rows", std::move(rows)}};
@@ -1577,8 +1737,22 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
             }
         }
     }
+    // ADR-3456: a sweep turns no knob, so what only a knob moves is not "never moved" by it.
+    std::vector<char> tried(watch.targets.size(), 0);
+    for (const Output& o : watch.outputs) {
+        const auto owned = [&o](const auto& all) {
+            return std::any_of(all.begin(), all.end(), [&o](const auto& entry) {
+                return entry.second.own.contains(static_cast<std::size_t>(o.route));
+            });
+        };
+        const bool knobOnly = o.route < 0 ? watch.knobParameters.contains(o.path) && !watch.keyParameters.contains(o.path)
+                                          : owned(watch.knobs) && !owned(watch.keys);
+        if (!o.indirect && !(sweep && knobOnly)) {
+            tried[static_cast<std::size_t>(o.target)] = 1;
+        }
+    }
     for (std::size_t t = 0; t < watch.targets.size(); ++t) {
-        if (movedTarget[t] == 0) {
+        if (movedTarget[t] == 0 && tried[t] != 0) {
             never.push_back(watch.targets[t].path);
         }
     }
@@ -1597,6 +1771,9 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
             {"full", output.full > 0.0 ? json(output.full) : json(nullptr)},
             {"percent", output.full > 0.0 ? json(std::llround(*peak / output.full * 100.0)) : json(nullptr)},
             {"at", round2(static_cast<double>(peak - d[o].begin()) / kFps - kLeadSeconds)}});
+        if (output.indirect) {
+            routes.back()["indirect"] = true;
+        }
         for (std::size_t f = 0; f < frames; ++f) {
             if (d[o][f] > threshold[o]) {
                 score[f] += 1.0 + 0.001 * std::min(1.0, output.full > 0.0 ? d[o][f] / output.full : 1.0);
@@ -1613,9 +1790,37 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         report["routes"] = listed(std::vector<json>(routes.begin(), routes.end()), 24);
     }
     json cannot = json::array();
+    {
+        std::set<std::string> names;
+        for (const NoteResult& r : results) {
+            if (r.notJudged) {
+                names.insert(fmt::format("key {}", phrase->notes[r.index].note));
+            }
+        }
+        for (const NoteResult& r : results) { // another touch of it did something
+            if (!r.moved.empty()) {
+                names.erase(fmt::format("key {}", phrase->notes[r.index].note));
+            }
+        }
+        if (ordinary) {
+            for (const json& k : report["ordinary"]["knobs"]["notJudged"]) {
+                names.insert(k.get<std::string>());
+            }
+        }
+        if (!names.empty()) {
+            const std::vector<std::string> first(names.begin(), std::next(names.begin(), static_cast<std::ptrdiff_t>(
+                                                                                             std::min(names.size(), kListed))));
+            cannot.push_back(fmt::format("{}{}: nothing was seen to change, but each works through other signals, which may have "
+                                         "had nothing to say then. Not a fault by itself: play it at another moment with "
+                                         "`notes` or `knobs` and look at the picture",
+                                         fmt::join(first, ", "),
+                                         names.size() > first.size() ? fmt::format(" and {} more", names.size() - first.size())
+                                                                     : ""));
+        }
+    }
     if (notJudged > 0) {
         cannot.push_back(fmt::format(
-            "{} route(s) from sound or other signals: the keys are judged on top of them, they are not judged", notJudged));
+            "{} route(s) from sound or other signals that no key or knob reaches: the keys are judged on top of them, they are not judged", notJudged));
     }
     if (onBeat > 0) {
         cannot.push_back(fmt::format("{} route(s) that follow the beat or tempo: a live show takes those from a MIDI "
@@ -1637,6 +1842,9 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
     // What the keys had set at that moment, for the performance tools: set these values and profile.
     json values = json::object();
     for (const Target& t : watch.targets) {
+        if (t.indirect) {
+            continue; // the sound is in it too
+        }
         std::vector<double> now;
         for (const auto& [path, series] : with->driven) {
             if (path == t.path && at < series.size()) {

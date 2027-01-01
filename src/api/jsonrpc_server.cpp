@@ -144,8 +144,20 @@ class Wire {
 public:
     Wire(int fd, bool socket) : fd_(fd), socket_(socket) {}
 
+    // ADR-3456: an answer to an agent is read from its start, so a job's has its verdict there.
+    static std::string written(const json& message) {
+        const auto dump = [](const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); };
+        const auto result = message.find("result");
+        if (result == message.end() || !result->is_object() || !result->contains("structuredContent")) {
+            return dump(message);
+        }
+        return fmt::format(R"({{"jsonrpc":"2.0","id":{},"result":{{"content":{},"isError":{},"structuredContent":{}}}}})",
+                           dump(message.value("id", json())), dump(result->value("content", json::array())),
+                           dump(result->value("isError", json(false))), agentJson(result->at("structuredContent")));
+    }
+
     void send(const json& message) {
-        const std::string line = message.dump(-1, ' ', false, json::error_handler_t::replace) + "\n";
+        const std::string line = written(message) + "\n";
         const std::lock_guard lock(mutex_);
         tInWriter = true;
         std::size_t done = 0;

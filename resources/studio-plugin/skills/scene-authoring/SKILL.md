@@ -21,7 +21,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
 3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
    engine supports: what each domain is for and its tools' names. Give it a `domain` for that one with every tool described.
 4. **Long answers come in parts.** In a big project a list gives short rows, a page at a time: narrow it (`query`, `name`,
-   `group`), or pass `nextOffset` as `offset`. A finished job answers with `verdict` first: whether it worked, its
+   `group`), or pass `nextOffset` as `offset`. A finished job answers with `verdict` first: `jobRan` (only that the job itself ran, not that the result is good), its
    `problems` with the worst first, the numbers and the files. Where an answer has `leftOut`, or a warning
    ANSWER_TOO_LARGE, read a missing part with `session.read_answer {id, part, offset}`. Never repeat a change to see its result.
 
@@ -381,7 +381,9 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    soft, hard and held, rolled chords, the sustain pedal and every knob and wheel. Fix keys that answer only a hard or
    a held touch, and dead knobs, or say why they should be so. The keys play over a made-up loop, or over a sound file
    of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
-   their own. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
+   their own. `notJudged` names keys and knobs that work through calculated signals, gates or depths and showed nothing
+   this time: that is not a fault and not a reason to rewire them. Play them with `notes` or `knobs` at a moment when
+   what they act on is there, and look at the picture. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
    limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
    after a phrase. Look at `clip.contactSheet`. Fix what `bright` shows washing out to white, `flashing` steps you
    did not mean, and `hidden` keys (covered, off screen or lost in a glow). For the cost of the loudest moment, set
