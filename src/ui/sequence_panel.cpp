@@ -1253,13 +1253,15 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             draw->AddRectFilled(a, b, pal.playing, 3.0f);
         }
         // A fade is drawn where it happens, so a dip to black is visible without opening anything.
+        // Less dark on a light page, where the name over it is dark too.
+        const ImU32 fade = IM_COL32(0, 0, 0, ((pal.panel >> IM_COL32_G_SHIFT) & 0xFFU) > 128U ? 60 : 140);
         if (shot.in.kind == seq::TransitionKind::FadeIn && shot.in.seconds > 0.0) {
             draw->AddRectFilled(a, ImVec2(toX(shot.startSeconds + shot.in.seconds), b.y),
-                                IM_COL32(0, 0, 0, 140), 3.0f);
+                                fade, 3.0f);
         }
         if (shot.out.kind == seq::TransitionKind::FadeOut && shot.out.seconds > 0.0) {
             draw->AddRectFilled(ImVec2(toX(shot.endSeconds() - shot.out.seconds), a.y), b,
-                                IM_COL32(0, 0, 0, 140), 3.0f);
+                                fade, 3.0f);
         }
         if (b.x - a.x > 24.0f) {
             draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
