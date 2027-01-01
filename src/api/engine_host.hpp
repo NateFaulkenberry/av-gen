@@ -167,6 +167,14 @@ public:
     bool cancelJob(const JobTable& table, const std::string& id);
     // Any job queued or running.
     [[nodiscard]] bool hasJobs() const { return active_ != nullptr || !pending_.empty(); }
+    // What quitting now would cut short (ADR-3455): every job of the operator's (`operators`, and local ones), and
+    // anyone's render.start that writes a sequence or a video. Another client's single capture and a rehearsal are
+    // not counted, nor is a job already told to stop.
+    struct UnfinishedJobs {
+        std::size_t running = 0;
+        std::size_t waiting = 0;
+    };
+    [[nodiscard]] UnfinishedJobs unfinishedAtQuit(const JobTable* operators) const;
     // A job will be stepped by the next `stepJobs`: one is running, or one can start. False while a show holds them
     // and while only held entries wait. What Studio's frame reads where it used to read "a render job exists".
     [[nodiscard]] bool jobInLoop();

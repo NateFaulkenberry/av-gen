@@ -258,7 +258,7 @@ int dialogFooter(std::span<const DialogButton> buttons) {
     }
     // The close mark, in the corner of the title's line: it does what Cancel does.
     for (std::size_t i = 0; i < buttons.size() && pressed < 0; ++i) {
-        if (buttons[i].role != ButtonRole::Cancel || !buttons[i].gate.visible()) {
+        if ((buttons[i].role != ButtonRole::Cancel && !buttons[i].dismisses) || !buttons[i].gate.visible()) {
             continue;
         }
         const ImGuiWindow* w = ImGui::GetCurrentWindow();
@@ -279,7 +279,7 @@ int dialogFooter(std::span<const DialogButton> buttons) {
             if (!b.gate.enabled()) {
                 continue;
             }
-            if ((enter && b.role == ButtonRole::Primary) || (escape && b.role == ButtonRole::Cancel)) {
+            if ((enter && b.role == ButtonRole::Primary) || (escape && (b.role == ButtonRole::Cancel || b.dismisses))) {
                 pressed = static_cast<int>(i);
                 break;
             }

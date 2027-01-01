@@ -604,6 +604,10 @@ private:
                       const std::filesystem::path& path = {});
     // Draws the modal and applies the answer. Called from inside the ImGui frame.
     void serviceCloseGate();
+    // ADR-3455: the renders a quit would cut short, and what a quit from the system or the window does.
+    [[nodiscard]] ui::RenderWork quitRenderWork() const;
+    void handleQuitEvent();
+    bool keepRecovery_ = false; // the system took Studio down with unsaved work
     // True when opening `path` would replace the current project rather than add to it. A .wav, a
     // .hdr or a .wgsl modifies the open project; a project document replaces it.
     [[nodiscard]] static bool opensADifferentProject(const std::filesystem::path& path);

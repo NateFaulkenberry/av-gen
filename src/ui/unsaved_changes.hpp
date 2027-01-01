@@ -25,6 +25,7 @@
 // not be tested without all three.
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 
@@ -37,6 +38,13 @@ enum class CloseIntent {
     OpenProject,  // File > Open, Open Recent, Examples, Engineering Labs, a dropped project
     Quit,         // the window's close button, Cmd-Q, SDL_EVENT_QUIT
     CloseProject, // Close project: back to Home (ADR-2272)
+};
+
+// ADR-3455: the renders a quit would cut short.
+struct RenderWork {
+    std::size_t running = 0;
+    std::size_t waiting = 0;
+    [[nodiscard]] bool any() const { return running + waiting > 0; }
 };
 
 // The three buttons, in the owner's words: Yes / No / Cancel.
@@ -63,13 +71,18 @@ public:
     bool requestClose(CloseIntent intent, std::filesystem::path path = {}) {
         return requestClose(intent, false, std::move(path));
     }
-    bool requestClose(CloseIntent intent, bool dirty, std::filesystem::path path = {}) {
+    // A quit with `renders` under way asks too, saved or not: one question for both (ADR-3455).
+    bool requestClose(CloseIntent intent, bool dirty, std::filesystem::path path = {}, RenderWork renders = {}) {
         if (state_ != State::Idle) {
             return false;
         }
-        if (!dirty) {
+        const bool aboutRenders = intent == CloseIntent::Quit && renders.any();
+        if (!dirty && !aboutRenders) {
             return true;
         }
+        dirty_ = dirty;
+        aboutRenders_ = aboutRenders;
+        renders_ = renders;
         intent_ = intent;
         path_ = std::move(path);
         state_ = State::Prompting;
@@ -125,8 +138,16 @@ public:
     void reset() {
         state_ = State::Idle;
         path_.clear();
+        dirty_ = false;
+        aboutRenders_ = false;
+        renders_ = {};
     }
 
+    // The question is (or was) about renders as well. The counts follow the work while it is up.
+    [[nodiscard]] bool aboutRenders() const { return aboutRenders_; }
+    [[nodiscard]] const RenderWork& renders() const { return renders_; }
+    void setRenders(RenderWork renders) { renders_ = renders; }
+    [[nodiscard]] bool dirty() const { return dirty_; }
     [[nodiscard]] State state() const { return state_; }
     [[nodiscard]] bool prompting() const { return state_ == State::Prompting; }
     // True whenever the application must not start another close, open or quit: the modal is up or
@@ -141,6 +162,9 @@ private:
     State state_ = State::Idle;
     CloseIntent intent_ = CloseIntent::Quit;
     std::filesystem::path path_;
+    bool dirty_ = false;
+    bool aboutRenders_ = false;
+    RenderWork renders_;
 };
 
 // What a difference the revisions did not record may be attributed to (ADR-440, ADR-2154).
@@ -193,6 +217,27 @@ private:
                                                         const std::string& projectName) {
     const std::string subject = projectName.empty() ? "this project" : projectName;
     return "Save changes to " + subject + " before " + closeIntentVerb(intent) + "?";
+}
+
+// What the quit question says when renders are (or were) under way.
+struct QuitWords {
+    std::string title;
+    std::string body;
+};
+[[nodiscard]] inline QuitWords quitWords(RenderWork renders) {
+    const auto count = [](std::size_t n) { return std::to_string(n) + (n == 1 ? " render is " : " renders are "); };
+    QuitWords words;
+    if (renders.running > 0) {
+        words = {"Quit while rendering?", count(renders.running) + "running"};
+        if (renders.waiting > 0) {
+            words.body += ", " + std::to_string(renders.waiting) + " waiting";
+        }
+    } else if (renders.waiting > 0) {
+        words = {"Quit with renders waiting?", count(renders.waiting) + "waiting"};
+    } else {
+        words = {"Quit AV Gen?", "Rendering has finished"};
+    }
+    return words;
 }
 
 // Draws the modal for a gate that is prompting, and reports which button was pressed.

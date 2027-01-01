@@ -3,12 +3,10 @@
 #include "ui/unsaved_changes.hpp"
 
 #include "ui/kit/layout.hpp"
-#include "ui/kit/tokens.hpp"
 
 #include <imgui.h>
 
-#include <cfloat>
-
+#include <span>
 #include <string>
 
 namespace avgen::ui {
@@ -18,51 +16,60 @@ UnsavedAnswer drawUnsavedChangesModal(const UnsavedChangesGate& gate, const std:
     if (answered != nullptr) {
         *answered = false;
     }
-    // ImGui's modal has to be opened in the same frame stack it is begun in, and `OpenPopup` is
-    // idempotent while the popup is already open, so this can simply be asserted every frame the
-    // gate is prompting. The alternative -- remembering "I have opened it" -- is a second copy of
-    // the gate's state, and two answers to "is the dialog up" is how a dialog ends up invisible
-    // with the application still blocked behind it.
-    const char* kId = "Unsaved changes##avgen";
     if (!gate.prompting()) {
         return UnsavedAnswer::Cancel;
     }
-    ImGui::OpenPopup(kId);
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
-                            ImVec2(0.5f, 0.5f));
+    // ADR-3455: one question for the renders and the unsaved work. Once the renders are over and there is still work to
+    // save, it is the ordinary question again.
+    const bool renders = gate.aboutRenders() && (gate.renders().any() || !gate.dirty());
+    const QuitWords quit = renders ? quitWords(gate.renders()) : QuitWords{"Save changes?", {}};
+    const std::string subject = projectName.empty() ? std::string("This project") : "\u201c" + projectName + "\u201d";
+    const std::string unsaved = subject + " has changes that are not saved.";
     UnsavedAnswer answer = UnsavedAnswer::Cancel;
     bool chose = false;
-    // `nullptr` for `p_open`: no close box. A window-manager close on a dialog whose whole subject
-    // is losing work is an ambiguous answer, and this dialog has no ambiguous answer.
-    // ADR-2663: the kit's dialog padding and button row. macOS's order and words: Don't Save on the left of Cancel,
-    // Save rightmost and the default (Return); Escape is Cancel. It used to be Yes / No / Cancel with Yes on the left.
-    const kit::Metrics& m = kit::metrics();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.dialogPadX, m.dialogPadY));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f, 0.0f), ImVec2(560.0f, FLT_MAX));
-    const bool open = ImGui::BeginPopupModal(kId, nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::PopStyleVar();
-    if (open) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.gapGroup));
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 520.0f);
-        kit::title(unsavedChangesQuestion(gate.intent(), projectName));
-        kit::muted("If you don't save, your changes will be lost.");
-        ImGui::PopTextWrapPos();
-        const kit::DialogButton buttons[] = {
-            {"Don't Save", kit::ButtonRole::Destructive, session::Gate::ok()},
-            {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
-            {"Save", kit::ButtonRole::Primary, session::Gate::ok()},
+    // ADR-2663/3453: the shared pop-up. The close mark and Escape change nothing; Return presses the main button, which
+    // is never one that loses work. Asked again every frame: the gate alone says whether the dialog is up.
+    constexpr const char* kSlot = "unsaved-changes";
+    if (kit::beginDialog(nullptr, kSlot, "Unsaved changes##avgen", true, 460.0f, quit.title)) {
+        kit::beginDialogCard();
+        if (renders) {
+            kit::beginAnswer(gate.renders().any() ? kit::Answer::Says : kit::Answer::Good, quit.body);
+            kit::endAnswer();
+        }
+        if (gate.dirty()) {
+            kit::beginAnswer(kit::Answer::Asks, unsaved);
+            kit::endAnswer();
+        }
+        kit::endDialogCard();
+        using R = kit::ButtonRole;
+        const auto press = [&](std::span<const kit::DialogButton> buttons, std::span<const UnsavedAnswer> answers) {
+            if (const int i = kit::dialogFooter(buttons); i >= 0) {
+                answer = answers[static_cast<std::size_t>(i)];
+                chose = true;
+            }
         };
-        switch (kit::dialogFooter(buttons)) {
-        case 0: answer = UnsavedAnswer::Discard; chose = true; break;
-        case 1: answer = UnsavedAnswer::Cancel; chose = true; break;
-        case 2: answer = UnsavedAnswer::Save; chose = true; break;
-        default: break;
+        using A = UnsavedAnswer;
+        if (!renders) {
+            const kit::DialogButton b[] = {{"Don't save", R::Auxiliary}, {"Cancel", R::Cancel}, {"Save", R::Primary}};
+            const A a[] = {A::Discard, A::Cancel, A::Save};
+            press(b, a);
+        } else if (!gate.renders().any()) {
+            const kit::DialogButton b[] = {{"Cancel", R::Cancel}, {"Quit", R::Primary}};
+            const A a[] = {A::Cancel, A::Discard};
+            press(b, a);
+        } else if (gate.dirty()) {
+            const kit::DialogButton b[] = {{"Quit without saving", R::Auxiliary},
+                                           {"Save and quit", R::Secondary},
+                                           {"Keep rendering", R::Primary, session::Gate::ok(), true}};
+            const A a[] = {A::Discard, A::Save, A::Cancel};
+            press(b, a);
+        } else {
+            const kit::DialogButton b[] = {{"Quit", R::Auxiliary},
+                                           {"Keep rendering", R::Primary, session::Gate::ok(), true}};
+            const A a[] = {A::Discard, A::Cancel};
+            press(b, a);
         }
-        ImGui::PopStyleVar();
-        if (chose) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+        kit::endDialog(nullptr, kSlot, chose);
     }
     if (answered != nullptr) {
         *answered = chose;
