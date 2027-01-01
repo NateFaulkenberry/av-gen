@@ -14,8 +14,8 @@ namespace {
 constexpr double kNever = std::numeric_limits<double>::infinity();
 // Pictures are drawn a little before they are seen: the logo's going is decided that much ahead.
 constexpr double kLead = 0.05;
-// Time alone does not say a wait is stuck: one long frame is not.
-constexpr int kLimitFrames = 10;
+// One long frame says nothing about whether the rest is stuck: it counts as this much at most.
+constexpr double kLongFrame = 1.0;
 } // namespace
 
 void ShowOpening::begin(const Facts& facts, bool logo) {
@@ -26,7 +26,6 @@ void ShowOpening::begin(const Facts& facts, bool logo) {
     logoGoesAt_ = sceneComesAt_ = kNever;
     endedAtStart_ = facts.ended;
     last_ = facts;
-    changedAt_ = facts.now;
 }
 
 void ShowOpening::stop() { *this = ShowOpening{}; }
@@ -46,11 +45,10 @@ void ShowOpening::update(const Facts& facts) {
     const std::uint64_t building = facts.begun > facts.ended ? facts.begun - facts.ended : 0;
     const std::uint64_t missing = std::max(facts.missing, building);
     if (facts.begun != last_.begun || facts.ended != last_.ended) {
-        changedAt_ = facts.now;
-        framesSince_ = 0;
+        unchanged_ = 0.0;
         even_ = SteadyStateDetector{20, 0.05, 2, 40};
     } else {
-        ++framesSince_;
+        unchanged_ += std::clamp(facts.now - last_.now, 0.0, kLongFrame);
         if (missing == 0) {
             even_.note(std::max(facts.frameMs, kEasyFrameMs));
         }
@@ -65,10 +63,8 @@ void ShowOpening::update(const Facts& facts) {
         if (facts.now < beganAt_ + (logo_ ? core::kOpeningLogoSeconds - kLead : 0.0)) {
             return;
         }
-        const double since = facts.now - changedAt_;
         const double limit = missing == 0 ? kUnevenLimit : building == 0 ? kIdleLimit : kOneBuildLimit;
-        early_ = !ready && framesSince_ >= kLimitFrames && since > limit;
-        early_ = early_ || (!ready && facts.now - beganAt_ > kWholeLimit);
+        early_ = !ready && (unchanged_ > limit || facts.now - beganAt_ > kWholeLimit);
         if (ready || early_) {
             decide(facts.now);
         }

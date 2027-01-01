@@ -79,8 +79,7 @@ private:
     std::uint64_t done_ = 0;
     std::uint64_t total_ = 0;
     Facts last_;
-    double changedAt_ = 0.0; // a build begun or ended
-    int framesSince_ = 0;    // frames since then
+    double unchanged_ = 0.0; // seconds since a build began or ended, as the frames saw them
     SteadyStateDetector even_{20, 0.05, 2, 40}; // from 60 frames without a build on
     bool early_ = false; // a limit ended the wait, and what it was waiting for has not come yet
 };
