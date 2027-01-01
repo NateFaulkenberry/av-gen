@@ -64,7 +64,11 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kChevronRight, "\xee\x81\xb3", 0xE073, "chevron-right") \
     X(kUp, "\xee\x81\x8e", 0xE04E, "arrow-up") \
     X(kDown, "\xee\x81\x86", 0xE046, "arrow-down") \
-    X(kAttach, "\xee\x84\xb1", 0xE131, "paperclip")
+    X(kAttach, "\xee\x84\xb1", 0xE131, "paperclip") \
+    X(kPlay, "\xee\x85\x80", 0xE140, "play") \
+    X(kTrash, "\xee\x86\x8e", 0xE18E, "trash-2") \
+    X(kProjector, "\xee\x92\xb4", 0xE4B4, "projector") \
+    X(kStop, "\xee\x85\xab", 0xE16B, "square")
 
 #define AVGEN_KIT_ICON_CONSTANT(name, utf8, codepoint, lucide) inline constexpr const char* name = utf8;
 AVGEN_KIT_ICONS(AVGEN_KIT_ICON_CONSTANT)

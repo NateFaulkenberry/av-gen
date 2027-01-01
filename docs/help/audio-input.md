@@ -31,8 +31,8 @@ because the musical-structure fold needs to see the whole track at once.
 
 ## A live device
 
-Available in the live editor only. **Show setup** lists the capture devices under **Audio input**, rescanned
-every few seconds, with a peak meter and the device's name and sample rate.
+Available in the live editor only. In **Show setup**, the **Sound in** card lists the capture devices under
+**Input**, rescanned every few seconds, with the level, the sample rate and the dropouts so far.
 
 Devices are matched by a case-insensitive substring of their name, first match wins; an empty name
 means the system default. From the command line, `--input` alone opens the default device and
@@ -40,7 +40,7 @@ means the system default. From the command line, `--input` alone opens the defau
 
 There is no switch for live input. A project with no song always reacts to your audio and MIDI inputs, in Show setup
 and in Perform. A project with a song plays the song until you open an audio input in Show setup: the song goes silent
-and the scene reacts to you, and choosing **(none)** gives the song back. **Go live** asks what such a project should
+and the scene reacts to you, and choosing **None** gives the song back. **Go live** asks what such a project should
 react to, **The song** or **My live input**, and remembers the answer for that project on this Mac. Leaving Perform puts
 everything back as it was.
 
@@ -79,9 +79,9 @@ can follow the bass alone while the picture still plays the whole song. See the 
 
 ## Several sources from one interface
 
-On an interface with more than two inputs, Show setup lists every input channel under **Audio input** with a
-meter. Tick a channel to analyse it on its own as `stem.<key>.*`, beside the main mix; label it (Drum bus, Bass DI);
-tick **Pair** to treat it and the next channel as one stereo source; set its **Role** (drums on the drum bus: the role is what
+On an interface with more than two inputs, Show setup lists every input channel under **Sound in**,
+**Separate channels**, with a meter. Tick a channel to analyse it on its own as `stem.<key>.*`, beside the main mix; name it
+(Drum bus, Bass DI); tick **Stereo** to treat it and the next channel as one stereo source; set its **Role** (drums on the drum bus: the role is what
 `role.drums.*` reads; no source names an instrument, so there is no kick, snare or hat signal). The map is remembered for that interface on this machine.
 
 AV Gen cannot know what is plugged in: the drum bus is only on input 1 if your mixer sends it there. Give each
@@ -89,7 +89,7 @@ part its own physical output on the mixer (a group or aux bus, pre-fader if the 
 cable it to its own interface input. A stem key used offline (`drums`) works live when an input has the same key, and
 anything read by role (`role.drums.*`) works live when an input has that role, whatever its key.
 
-When the interface is unplugged the panel says **Disconnected**, its sources read 0, and nothing else is opened in its
+When the interface is unplugged the card says **Disconnected**, its sources read 0, and nothing else is opened in its
 place; it is reopened when it comes back. `avgen --list-audio-devices` prints every device's channels per stream;
 `avgen --input-meter <device>` prints each input's level once a second -- move a signal from input to input to see
 which channel answers.
@@ -105,8 +105,8 @@ analyses the stem again).
 
 ## Feeds: the beat and the response from a source
 
-By default the beat clock (`beat.*`, bars, `music.*`) and `response.*` follow the main mix. The **Feeds** row, under
-the Inputs table and under the Stems section, lets a source drive them instead:
+By default the beat clock (`beat.*`, bars, `music.*`) and `response.*` follow the main mix. **What follows which sound** in
+Show setup's **Sound in** card, and the **Feeds** row under the Stems section, let a source drive them instead:
 
 - **Beat**: for a loaded song, the beat clock from this stem. A clean kick or drum bus gives a steadier grid than a
   full mix. While live the beat comes from a MIDI clock or the transport's tempo, never from a source.

@@ -2479,17 +2479,33 @@ void Application::initShowSetup() {
     if (store_ == nullptr || panel_ == nullptr || engine_ == nullptr || perform_ == nullptr) {
         return;
     }
-    setup_ = std::make_unique<ui::workspace::ShowSetupWorkspace>(*store_);
+    setup_ = std::make_unique<ui::workspace::ShowSetupWorkspace>();
     ui::workspace::ShowSetupHost& h = setup_->host;
     h.facts = [this] { return showSetupFacts(); };
-    h.drawAudio = [this] { panel_->refreshLiveDevices(); panel_->drawLiveAudio(*engine_); };
-    h.drawMidi = [this] { panel_->drawLiveMidi(*engine_); };
-    h.drawOsc = [this] { panel_->drawLiveOsc(*engine_); };
-    h.drawOutputs = [this] { panel_->drawOutputs(*engine_); };
-    h.drawProjection = [this] { panel_->drawLiveProjection(*engine_); };
-    h.drawProjectionButton = [this] { panel_->drawProjectionButton(); };
-    h.drawQuality = [this] { panel_->drawLiveQuality(*engine_); };
-    h.drawFeel = [this] { panel_->drawLiveFeel(*engine_); };
+    h.refresh = [this] { panel_->refreshLiveDevices(); };
+    h.drawSound = [this](bool locked) { panel_->drawLiveAudio(*engine_, locked); };
+    h.drawControl = [this](bool locked) {
+        panel_->drawLiveMidi(*engine_, locked);
+        panel_->drawLiveTempoCard(*engine_, locked);
+        panel_->drawLiveOsc(*engine_, locked);
+    };
+    h.drawProjection = [this](bool locked) { panel_->drawLiveProjection(locked); };
+    h.drawOutputs = [this](bool locked) {
+        panel_->drawOutputs(locked);
+        panel_->drawShare(locked);
+    };
+    h.drawQuality = [this](bool locked) { panel_->drawLiveQuality(locked); };
+    h.projecting = [this] { return panel_->projection.active; };
+    h.startProjection = [this] {
+        if (panel_->onStartProjection) {
+            panel_->onStartProjection();
+        }
+    };
+    h.stopProjection = [this] {
+        if (panel_->onStopProjection) {
+            panel_->onStopProjection();
+        }
+    };
     h.setList = [this] { return setListView(); };
     h.moveEntry = [this](std::size_t index, int delta) {
         if (setList_.move(index, delta) >= 0) {
@@ -2521,7 +2537,6 @@ void Application::initShowSetup() {
     };
     static_cast<ui::workspace::TakesHost&>(h) = takesHost();
     h.goLive = [this] { perform_->requestGoLive(); };
-    h.setCompact = [this](bool compact) { panel_->liveCompact = compact; };
     commands_.rebind(
         ui::shell::cmd::kShowSetup, [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Setup); },
         [this] {
@@ -6158,6 +6173,10 @@ void Application::loadAudio(const std::filesystem::path& path) {
 
 void Application::applyShare(const std::string& kind, const std::string& name) {
     share_.close();
+    if (panel_) {
+        panel_->shareOpen = false;
+        panel_->shareFailed = false;
+    }
     if (kind == "off") {
         if (panel_) panel_->shareStatus = share::TextureShare::describe();
         return;
@@ -6168,6 +6187,7 @@ void Application::applyShare(const std::string& kind, const std::string& name) {
         if (panel_) {
             panel_->setStatus(r.error().message);
             panel_->shareStatus = r.error().message;
+            panel_->shareFailed = true;
         }
         return;
     }
@@ -10431,10 +10451,14 @@ int Application::runLive() {
             }
             if (fpsFrames % 30 == 0) {
                 const auto st = share_.stats();
-                panel_->shareStatus = fmt::format("{} '{}': {} frames{}{}", share::TextureShare::kindName(share_.kind()),
-                                                  share_.name(), st.framesPublished,
-                                                  st.clients >= 0 ? fmt::format(", {} client(s)", st.clients) : std::string(),
-                                                  st.lastError.empty() ? std::string() : ", error: " + st.lastError);
+                panel_->shareOpen = true;
+                panel_->shareFailed = !st.lastError.empty();
+                panel_->shareStatus = panel_->shareFailed
+                                          ? st.lastError
+                                          : fmt::format("{} frames as \"{}\"{}", st.framesPublished, share_.name(),
+                                                        st.clients < 0    ? std::string()
+                                                        : st.clients == 0 ? std::string(", nobody is watching")
+                                                                          : fmt::format(", to {}", st.clients));
             }
         }
         outputs_.pumpEvents(/*pumpQueue*/ false); // the primary window already pumped this frame
@@ -12306,6 +12330,8 @@ void Application::serviceProjection() {
     }
     auto& view = panel_->projection;
     view.active = projection_.active();
+    view.display = projection_.displayName();
+    view.slow = out != nullptr && out->open() && out->pacer.interval() > 1;
     if (out != nullptr && out->open()) {
         view.status = fmt::format("Projecting on {}: {}x{} px, the picture {}x{}. Esc in that window, or Stop, ends it.",
                                   projection_.displayName().empty() ? "the default display" : projection_.displayName(),

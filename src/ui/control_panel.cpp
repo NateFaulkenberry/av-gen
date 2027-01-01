@@ -1410,7 +1410,8 @@ void ControlPanel::drawModulation(app::Engine& engine) {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Outputs")) {
-            drawOutputsTab(engine);
+            drawOutputs();
+            drawShare();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -2843,33 +2844,6 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
 }
 
 
-// ADR-2426 (F-8): the OSC receiver's own row, for Show setup (the Control tab has the whole map).
-void ControlPanel::drawLiveOsc(app::Engine& engine) {
-    auto& hub = engine.control();
-    auto& map = hub.map();
-    const auto status = hub.status();
-    bool ioChanged = ImGui::Checkbox("OSC", &map.oscEnabled);
-    ImGui::SameLine();
-    int port = map.oscPort;
-    ImGui::SetNextItemWidth(80);
-    if (ImGui::InputInt("port", &port, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
-        map.oscPort = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
-        ioChanged = true;
-    }
-    if (status.oscOpen) {
-        ImGui::TextDisabled("listening on %s:%u%s: %llu msgs", status.oscBind.c_str(), status.oscPort,
-                            status.oscExposed ? " (reachable from the network)" : "",
-                            static_cast<unsigned long long>(status.osc.messages));
-    } else {
-        ImGui::TextDisabled("%s", !status.oscError.empty() ? status.oscError.c_str()
-                                  : hub.liveOsc()           ? "closed"
-                                                            : "off for this run (--osc-port / --osc-bind opens it)");
-    }
-    if (ioChanged) {
-        hub.applyIo();
-    }
-}
-
 void ControlPanel::drawControlTab(app::Engine& engine) {
     auto& hub = engine.control();
     auto& map = hub.map();
@@ -3072,134 +3046,6 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                         map.oscPrefix.c_str());
 }
 
-
-void ControlPanel::drawOutputsTab(app::Engine& /*engine*/) {
-    if (outputs == nullptr) {
-        ImGui::TextDisabled("outputs unavailable");
-        return;
-    }
-    const auto displays = platform::Window::displays();
-    std::vector<std::string> displayLabels;
-    std::vector<const char*> displayNames;
-    for (const auto& d : displays) {
-        displayLabels.push_back(fmt::format("{}: {} ({}x{} @ {:.0f} Hz{})", d.index, d.name, d.width, d.height,
-                                            static_cast<double>(d.refreshRate), d.primary ? ", primary" : ""));
-    }
-    for (const auto& l : displayLabels) {
-        displayNames.push_back(l.c_str());
-    }
-    newOutputDisplay_ = std::clamp(newOutputDisplay_, 0, std::max(0, static_cast<int>(displayNames.size()) - 1));
-    ImGui::SetNextItemWidth(260);
-    ImGui::Combo("##display", &newOutputDisplay_, displayNames.data(), static_cast<int>(displayNames.size()));
-    ImGui::SameLine();
-    ImGui::Checkbox("fullscreen", &newOutputFullscreen_);
-    ImGui::SameLine();
-    if (ImGui::Button("Add output") && !displays.empty()) {
-        app::OutputDesc desc;
-        desc.name = "output" + std::to_string(outputs->outputs().size() + 1);
-        desc.display = displays[static_cast<std::size_t>(newOutputDisplay_)].index;
-        desc.fullscreen = newOutputFullscreen_;
-        if (auto r = outputs->add(desc); !r) {
-            status_ = r.error().message;
-        } else if (onOutputsChanged) {
-            onOutputsChanged();
-        }
-    }
-    ImGui::Separator();
-    std::string removeName;
-    bool changed = false;
-    for (auto& out : outputs->outputs()) {
-        auto& d = out->desc;
-        ImGui::PushID(d.name.c_str());
-        const bool open = ImGui::TreeNodeEx(d.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen, "%s  display %d%s  %s%s", d.name.c_str(),
-                                            d.display, d.fullscreen ? " fullscreen" : "", out->open() ? "open" : "closed",
-                                            out->lastError.empty() ? "" : "  !");
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 24);
-        if (ImGui::Button("x")) {
-            removeName = d.name;
-        }
-        if (open) {
-            if (!out->lastError.empty()) {
-                ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s", out->lastError.c_str());
-            }
-            changed |= ImGui::Checkbox("enabled", &d.enabled);
-            ImGui::SameLine();
-            changed |= ImGui::Checkbox("fullscreen", &d.fullscreen);
-            ImGui::SameLine();
-            changed |= ImGui::Checkbox("borderless", &d.borderless);
-            ImGui::SameLine();
-            changed |= ImGui::Checkbox("on top", &d.alwaysOnTop);
-            ImGui::SetNextItemWidth(60);
-            changed |= ImGui::InputInt("display", &d.display, 0, 0);
-            ImGui::SameLine();
-            int size[2] = {static_cast<int>(d.width), static_cast<int>(d.height)};
-            ImGui::SetNextItemWidth(140);
-            if (ImGui::InputInt2("size", size)) {
-                d.width = static_cast<std::uint32_t>(std::clamp(size[0], 16, 16384));
-                d.height = static_cast<std::uint32_t>(std::clamp(size[1], 16, 16384));
-                changed = true;
-            }
-            // Mapping: crop, warp corners, blend, colour. Edits apply live (no reopen needed).
-            auto& m = d.mapping;
-            float crop[4] = {m.crop.x, m.crop.y, m.crop.w, m.crop.h};
-            if (ImGui::DragFloat4("crop x y w h", crop, 0.002f, 0.0f, 1.0f)) {
-                m.crop = {crop[0], crop[1], std::max(0.001f, crop[2]), std::max(0.001f, crop[3])};
-            }
-            static const char* cornerNames[] = {"top-left", "top-right", "bottom-right", "bottom-left"};
-            for (int c = 0; c < 4; ++c) {
-                float xy[2] = {m.corners[static_cast<std::size_t>(c)].x, m.corners[static_cast<std::size_t>(c)].y};
-                ImGui::SetNextItemWidth(160);
-                if (ImGui::DragFloat2(cornerNames[c], xy, 0.002f, -0.5f, 1.5f)) {
-                    m.corners[static_cast<std::size_t>(c)] = {xy[0], xy[1]};
-                }
-            }
-            float blend[4] = {m.blend.left, m.blend.right, m.blend.top, m.blend.bottom};
-            if (ImGui::DragFloat4("blend l r t b", blend, 0.002f, 0.0f, 0.5f)) {
-                m.blend = {blend[0], blend[1], blend[2], blend[3]};
-            }
-            ImGui::SetNextItemWidth(90);
-            ImGui::DragFloat("blend gamma", &m.blendGamma, 0.01f, 0.1f, 5.0f);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(90);
-            ImGui::DragFloat("brightness", &m.brightness, 0.01f, 0.0f, 4.0f);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(90);
-            ImGui::DragFloat("gamma", &m.gamma, 0.01f, 0.2f, 4.0f);
-            ImGui::Checkbox("flip X", &m.flipX);
-            ImGui::SameLine();
-            ImGui::Checkbox("flip Y", &m.flipY);
-            ImGui::SameLine();
-            if (ImGui::Button("reset mapping")) {
-                m = rendering::OutputMapping::identity();
-            }
-            ImGui::TextDisabled("%llu frames presented", static_cast<unsigned long long>(out->framesPresented));
-            ImGui::TreePop();
-        }
-        ImGui::PopID();
-    }
-    if (!removeName.empty()) {
-        outputs->remove(removeName);
-        changed = true;
-    }
-    if (changed && onOutputsChanged) {
-        onOutputsChanged();
-    }
-    ImGui::Separator();
-    ImGui::TextUnformatted("Share");
-    static const char* shareKinds[] = {"off", "syphon", "ndi"};
-    ImGui::SetNextItemWidth(90);
-    ImGui::Combo("##sharekind", &shareKind_, shareKinds, 3);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(140);
-    ImGui::InputText("name", shareName_, sizeof(shareName_));
-    ImGui::SameLine();
-    if (ImGui::Button("Apply") && onShare) {
-        onShare(shareKinds[shareKind_], shareName_);
-    }
-    if (!shareStatus.empty()) {
-        ImGui::TextWrapped("%s", shareStatus.c_str());
-    }
-}
 
 void ControlPanel::noteCanvasDrawn() {
     if (canvas_.valid()) {

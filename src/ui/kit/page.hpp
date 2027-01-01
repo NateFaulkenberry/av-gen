@@ -72,6 +72,7 @@ struct PageAction {
     const char* icon = nullptr;
     const char* tooltip = nullptr;
     session::Gate gate = session::Gate::ok();
+    float width = 0.0f; // 0: as wide as its words; a button whose words change says the widest, so nothing moves
 };
 // The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
 // right. Returns the button pressed, or -1.
@@ -111,7 +112,10 @@ struct Card {
 bool beginCard(const Card& card);
 void endCard();
 // A part of a card that opens in place, under a line. Its rows follow when it is open; there is nothing to end.
-bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false);
+// `mark`: a button at the end of its heading; `marked` says it was pressed.
+struct RowMark;
+bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false,
+              const RowMark* mark = nullptr, bool* marked = nullptr);
 // Opens or closes a card or a part from outside (a test, a link to it). Call where it is drawn.
 void setOpen(const char* id, bool open);
 
@@ -122,6 +126,9 @@ void setOpen(const char* id, bool open);
 bool fieldRow(std::string_view label, float controlWidth = -1.0f);
 // A value that is only read.
 void textRow(std::string_view label, std::string_view value, Tone tone = Tone::Plain);
+
+// A sentence that needs reading, across the card, with its mark. It wraps.
+void cardNote(Tone tone, std::string_view text);
 
 // A box to tick, in the height of a row.
 bool check(const char* label, bool* on);

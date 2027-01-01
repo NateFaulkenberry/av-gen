@@ -254,7 +254,7 @@ float actionsWidth(std::span<const PageAction> actions, ButtonSize size, float g
     float w = 0.0f;
     for (const PageAction& a : actions) {
         if (a.gate.visible()) {
-            w += buttonSize(a.label, {.kind = a.kind, .size = size, .icon = a.icon}).x + (w > 0.0f ? gapX : 0.0f);
+            w += buttonSize(a.label, {.kind = a.kind, .size = size, .icon = a.icon, .width = a.width}).x + (w > 0.0f ? gapX : 0.0f);
         }
     }
     return w;
@@ -269,7 +269,7 @@ int actionsAt(float right, float midY, std::span<const PageAction> actions, Butt
         if (!a.gate.visible()) {
             continue;
         }
-        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip};
+        const ButtonLook look{.kind = a.kind, .size = size, .icon = a.icon, .tooltip = a.tooltip, .width = a.width};
         const ImVec2 box = buttonSize(a.label, look);
         ImGui::SetCursorScreenPos(ImVec2(x, midY - box.y * 0.5f));
         if (button(a.label, look, a.gate)) {
@@ -568,20 +568,46 @@ void endCard() {
     ImGui::Dummy(ImVec2(f.width, bottom - f.at.y + m.cardGap - ImGui::GetStyle().ItemSpacing.y));
 }
 
-bool cardPart(const char* id, std::string_view title, const Heading& state, bool startsOpen) {
+bool cardPart(const char* id, std::string_view title, const Heading& state, bool startsOpen, const RowMark* mark,
+              bool* marked) {
     const Metrics& m = metrics();
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     const float y = at.y + 4.0f;
+    const float markRoom = mark != nullptr ? m.valueAction + 4.0f : 0.0f;
     ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, y), ImVec2(at.x + width, y), ink(palette().line));
-    const bool open = heading(id, title, state, true, startsOpen, false, false, ImVec2(at.x, y), width, m.partHead);
+    const bool open = heading(id, title, state, true, startsOpen, false, false, ImVec2(at.x, y), width - markRoom, m.partHead);
+    if (mark != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(at.x + width - m.valueAction, y + (m.partHead - m.valueAction) * 0.5f));
+        if (iconButton(mark->id, mark->glyph, mark->tooltip, mark->gate, palette().textMuted) && marked != nullptr) {
+            *marked = true;
+        }
+    }
     // Its rows start right under it: the heading has room of its own.
     ImGui::SetCursorScreenPos(at);
     ImGui::Dummy(ImVec2(width, y - at.y + m.partHead - ImGui::GetStyle().ItemSpacing.y));
     return open;
 }
 
-// ---- rows ------------------------------------------------------------------------------------------------------------------
+void cardNote(Tone tone, std::string_view text) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float lead = kMark + kInner;
+    const char* mark = tone == Tone::Good                           ? icon::kSuccess
+                       : tone == Tone::Warning || tone == Tone::Bad ? icon::kWarning
+                                                                    : icon::kInfo;
+    const ImU32 colour = ink(toneColour(tone == Tone::Plain ? Tone::Muted : tone));
+    markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + kMark * 0.5f, at.y + 2.0f + ImGui::GetTextLineHeight() * 0.5f), mark,
+           colour, 14.0f);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + lead, at.y + 2.0f));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(40.0f, ImGui::GetContentRegionAvail().x));
+    ImGui::PushStyleColor(ImGuiCol_Text, toneColour(tone));
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::EndGroup();
+}
 
 bool fieldRow(std::string_view label, float controlWidth) { return formRow(label, controlWidth, metrics().fieldLabel); }
 
@@ -627,7 +653,11 @@ bool beginCombo(const char* id, std::string_view preview) {
     const ImU32 mark = ink(palette().textMuted);
     const float h = ImGui::GetFrameHeight();
     const std::string shown = ellipsize(preview, std::max(1.0f, width - ImGui::GetStyle().FramePadding.x - 24.0f), textWidth);
+    [[maybe_unused]] ImGuiContext& g = *GImGui;
+    [[maybe_unused]] const ImGuiID item = ImGui::GetID(id);
     const bool open = ImGui::BeginCombo(id, shown.c_str(), ImGuiComboFlags_NoArrowButton);
+    // BeginCombo gives the tests its place and no name.
+    IMGUI_TEST_ENGINE_ITEM_INFO(item, id, open ? ImGuiItemStatusFlags_Openable | ImGuiItemStatusFlags_Opened : ImGuiItemStatusFlags_Openable);
     markAt(dl, ImVec2(at.x + width - 13.0f, at.y + h * 0.5f), icon::kChevronDown, mark);
     return open;
 }

@@ -18,7 +18,10 @@ struct LiveTempoRects {
     TransportBar::FieldRect tempo, tap, beatOne;
 };
 
-void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects = nullptr);
+// Line: one line with its name, and where the tempo comes from under it. Card: a labelled row of a card whose heading says
+// where it comes from.
+enum class LiveTempoLook : std::uint8_t { Line, Card };
+void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects = nullptr, LiveTempoLook look = LiveTempoLook::Line);
 
 struct TempoSourceRects {
     TransportBar::FieldRect source, transport; // the file's source combo, the Start/Stop box

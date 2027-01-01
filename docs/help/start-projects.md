@@ -124,7 +124,7 @@ The file dialogs filter as follows. Audio: `wav`, `flac`, `mp3`, `ogg`, `aif`, `
 ## Live scenes
 
 A live scene is a project made to be played with live audio and MIDI rather than rendered. Opening one turns live
-input on; pick the audio input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
+input on; pick the sound input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
 **View ▸ Show setup**). Perform's set list lists the scenes you play; its Previous and Next buttons, PageUp and
 PageDown step through the same list, and a MIDI program change n opens scene n. Show setup's **Target** holds the
 live picture to 30, 60, 90 or 120 fps.

@@ -58,6 +58,10 @@
 #include <utility>
 #include <vector>
 
+namespace avgen::platform {
+struct DisplayInfo;
+}
+
 namespace avgen::ui {
 
 struct FrameStats {
@@ -170,6 +174,8 @@ public:
     // projection reopens with them).
     struct ProjectionView {
         bool active = false;      // the button says Stop
+        bool slow = false;        // its window takes frames too slowly to show every one (ADR-1089)
+        std::string display;      // the display it is on; empty: the default one
         std::string status;       // where it is projecting, or why it stopped
     } projection;
     std::function<void()> onStartProjection;
@@ -249,25 +255,26 @@ public:
     app::OutputManager* outputs = nullptr;
     std::function<void()> onOutputsChanged; // re-open windows after add/remove/edit
     std::string shareStatus;                // describe() + live stats from the host
-    // ADR-2426 (F-8): the Live panel's sections one by one, drawn in place by Show setup. `drawLive` is these in order.
-    // Show setup draws the sections in a readable column: normal-size buttons and no repeated heading. Advanced's Live
-    // panel leaves it false and is unchanged.
-    bool liveCompact = false;
+    bool shareOpen = false;
+    bool shareFailed = false; // `shareStatus` says what went wrong
+    // ADR-2426 (F-8): Show setup's cards. `locked`: shown, and nothing in them can be changed (a show is running).
     void refreshLiveDevices();
-    void drawLiveProjection(app::Engine& engine);
-    void drawProjectionButton();
-    void drawLiveQuality(app::Engine& engine);
-    void drawLiveAudio(app::Engine& engine);
+    void drawLiveAudio(app::Engine& engine, bool locked = false);
+    void drawLiveMidi(app::Engine& engine, bool locked = false);
+    void drawLiveTempoCard(app::Engine& engine, bool locked = false);
+    void drawLiveOsc(app::Engine& engine, bool locked = false); // the OSC receiver: on, port, what it is listening on
+    void drawLiveProjection(bool locked = false);               // where it opens and how; the page's bar starts it
+    void drawOutputs(bool locked = false);                      // more output windows
+    void drawShare(bool locked = false);                        // Syphon or NDI
+    void drawLiveQuality(bool locked = false);
     void drawSonic(app::Engine& engine); // ADR-1020: the Sonic Garden diagnostic view
     // The bars' meters, as last drawn (ADR-3445).
     [[nodiscard]] const std::vector<kit::Meter>& channelMeters() const { return channelMeters_; }
     [[nodiscard]] const std::map<std::string, kit::Meter, std::less<>>& sonicMeters() const { return sonicMeters_; }
-    void drawLiveMidi(app::Engine& engine);
     // ADR-3419: the MIDI devices the input box lists; a test puts a stand-in here.
     std::function<std::vector<control::MidiDeviceInfo>()> listMidiDevices = [] { return control::listMidiInputs(); };
-    void drawLiveFeel(app::Engine& engine);
-    void drawLiveOsc(app::Engine& engine);       // the OSC receiver: on, port, what it is listening on
-    void drawOutputs(app::Engine& engine) { drawOutputsTab(engine); } // output windows and the Syphon / NDI share
+    std::function<std::vector<app::ProjectionDisplay>()> listDisplays; // the connected ones when not set
+    std::function<std::vector<audio::AudioDeviceInfo>()> listAudioInputs = [] { return audio::listCaptureDevices(); };
     std::function<void(const std::string&, const std::string&)> onShare; // kind ("syphon"/"ndi"/"off"), name
     // The frame to show in the canvas, as the ImGui texture id for the render target the host just
     // drew into (a WGPUTextureView, in this backend). Zero before the first frame exists.
@@ -501,7 +508,6 @@ public:
 private:
     void drawTimelineTab(app::Engine& engine);
     void drawControlTab(app::Engine& engine);
-    void drawOutputsTab(app::Engine& engine);
     void drawWorldWindow(app::Engine& engine);
     void drawWorldBuilderWindow(app::Engine& engine);
     void drawEditWindow(app::Engine& engine);
@@ -614,6 +620,14 @@ private:
     // ADR-1521: the Inputs table's label being typed, per device channel.
     std::vector<std::array<char, 48>> liveInputLabels_;
     void drawLiveInputs(app::Engine& engine);
+    bool drawLiveInput(app::Engine& engine, std::vector<audio::InputSource>& sources, std::uint32_t c, std::uint32_t channels);
+    void drawMainMix(app::Engine& engine, std::uint32_t channels);
+    void drawLiveSignal(app::Engine& engine);
+    bool drawOutput(app::Output& out, const std::vector<platform::DisplayInfo>& displays, std::string& removeName);
+    void drawQualityChoices(app::AppSettings& machine);
+    void drawQualityNow();
+    void drawQualityLimits(app::AppSettings* machine);
+    std::string outputProblem_; // why Add did not add one
     // ADR-3445: what the meters show. Stepped once a frame by whoever draws first.
     std::vector<kit::Meter> channelMeters_;
     std::map<std::string, kit::Meter, std::less<>> sonicMeters_;

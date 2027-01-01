@@ -90,23 +90,23 @@ struct Ui {
 
 } // namespace
 
-TEST_CASE("Show setup draws the live tempo row among the audio controls", "[ui][live-tempo][adr3359]") {
+TEST_CASE("Show setup draws the live tempo in a card of its own", "[ui][live-tempo][adr3359]") {
     Ui ui;
     ui::studio::StudioStore store;
     ui::ControlPanel panel(store);
-    ui::workspace::ShowSetupWorkspace setup(store);
+    ui::workspace::ShowSetupWorkspace setup;
     setup.host.facts = [] {
         ui::workspace::SetupFacts facts;
         facts.projectOpen = true;
         return facts;
     };
-    setup.host.drawAudio = [&] { panel.drawLiveAudio(ui.engine); }; // as Application does, without listing devices
+    setup.host.drawControl = [&](bool locked) { panel.drawLiveTempoCard(ui.engine, locked); }; // as Application does
     for (int i = 0; i < 4; ++i) {
         ui.frame([&] { setup.draw(0); });
     }
     INFO(ui.text);
     REQUIRE(ui.shows("Show setup"));
-    CHECK(ui.shows("from transport"));
+    CHECK(ui.shows("Set here"));
     CHECK(ui.shows("Beat 1 now"));
     CHECK(ui.shows("Tap"));
 }

@@ -405,7 +405,8 @@ void PerformWorkspace::drawTakes(bool recording) {
     const ImVec2 corner(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4.0f);
     const ImGuiViewport* view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(corner, ImGuiCond_Always);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(view->WorkSize.x, view->WorkSize.y * 0.6f));
+    const float takesWidth = std::min(440.0f, view->WorkSize.x);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(takesWidth, 0.0f), ImVec2(takesWidth, view->WorkSize.y * 0.6f));
     if (!ImGui::BeginPopup(kTakesPopup)) {
         return;
     }

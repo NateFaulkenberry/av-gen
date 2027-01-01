@@ -1,6 +1,8 @@
 #include "ui/live_tempo_row.hpp"
 
 #include "app/control_hub.hpp"
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/page.hpp"
 
 #include <imgui.h>
 
@@ -12,24 +14,29 @@ TransportBar::FieldRect lastItem() {
 }
 } // namespace
 
-void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects) {
+void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects, LiveTempoLook look) {
+    const bool card = look == LiveTempoLook::Card;
     const bool live = engine.liveTempo();
     const bool clock = engine.clockDrivesLiveTempo();
     LiveTempoRects drawn;
     ImGui::PushID("live-tempo");
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Tempo");
-    ImGui::SameLine();
+    if (card) {
+        kit::fieldRow("Tempo", 92.0f);
+    } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Tempo");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(92.0f);
+    }
     ImGui::BeginDisabled(!live || clock);
     auto bpm = static_cast<float>(engine.tempo().bpm);
-    ImGui::SetNextItemWidth(92.0f);
     if (ImGui::DragFloat("##bpm", &bpm, 0.1f, static_cast<float>(audio::kMinPlausibleBpm),
                          static_cast<float>(audio::kMaxPlausibleBpm), "%.1f bpm")) {
         engine.setTempoOverride(static_cast<double>(bpm));
     }
     drawn.tempo = lastItem();
     ImGui::SameLine();
-    ImGui::Button("Tap");
+    kit::button("Tap");
     drawn.tap = lastItem();
     if (ImGui::IsItemActivated()) { // on the way down: the moment is the tap
         engine.tapTempo();
@@ -37,13 +44,13 @@ void drawLiveTempo(app::Engine& engine, LiveTempoRects* rects) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!live);
-    ImGui::Button("Beat 1 now");
+    kit::button("Beat 1 now");
     drawn.beatOne = lastItem();
     if (ImGui::IsItemActivated()) {
         engine.beatOneNow();
     }
     ImGui::EndDisabled();
-    if (live) {
+    if (live && !card) {
         ImGui::TextDisabled("%s", clock ? "from MIDI clock" : "from transport");
     }
     ImGui::PopID();
