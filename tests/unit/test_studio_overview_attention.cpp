@@ -113,7 +113,7 @@ TEST_CASE("Overview says in plain words what the project holds, and that a new o
     REQUIRE(m.next.size() == 4);
     CHECK(m.next[0].label == "Describe a change...");
 
-    const OverviewModel empty = buildOverview(state, json{{"nodeCount", 0}, {"hasAudio", false}}, "/home/someone", false);
+    const OverviewModel empty = buildOverview(state, json{{"nodeCount", 0}, {"hasAudio", false}, {"modulationRoutes", 6}, {"lights", 1}}, "/home/someone", false);
     REQUIRE(empty.facts.size() == 5);
     CHECK(empty.facts[0].value == "Empty");
     CHECK(empty.facts[4].value == "None");

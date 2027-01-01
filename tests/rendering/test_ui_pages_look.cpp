@@ -194,6 +194,11 @@ TEST_CASE("Render is whole at every size", "[ui][render][pages-look][render-look
             page.frame();
         }
         CHECK(page.cut() == "");
+        if (const ui::e2e::Item* files = page.find("Finished files")) { // in sight, so every word of its rows is
+            CAPTURE(files->rect.x1 - files->rect.x0);
+            CHECK((shot.size.x < 900.0f || page.shows("older version")));
+            CHECK((shot.size.x < 900.0f || page.shows("File missing")));
+        }
         CHECK(page.find("Render", 0, true, true) != nullptr); // the button
         CHECK((page.find("##stop") != nullptr) == shot.running);
         if (kOut != nullptr) {
@@ -303,6 +308,7 @@ TEST_CASE("Overview is whole at every size", "[ui][studio][overview][pages-look]
             s.page.frame();
         }
         CHECK(s.page.cut() == "");
+        CHECK((s.page.find(shot.fresh ? "Describe your world..." : "Describe a change...") != nullptr));
         INFO(s.rig.controller->projectState().dump().substr(0, 3000));
         if (!shot.fresh) {
             CHECK(s.rig.controller->projectState().value("nodeCount", 0) == 48);

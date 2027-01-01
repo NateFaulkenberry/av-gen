@@ -162,7 +162,8 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
         add("Lights", lights > 0, std::to_string(lights), "None");
         const std::int64_t tracks = number(ps, "timelineTracks");
         add("Timeline", tracks > 0, count(tracks, "track", "tracks"), "None");
-        m.fresh = (counted ? objects == 0 : !state.hasComposition) && routes == 0 && tracks == 0;
+        // Not the reactions or the lights: the engine puts a few in every new project.
+        m.fresh = (counted ? objects == 0 : !state.hasComposition) && !music && tracks == 0;
     }
     for (const AssetItem& item : state.external) {
         const bool importable = item.kind == "audio" || item.kind == "audioClip" || item.kind == "stem";

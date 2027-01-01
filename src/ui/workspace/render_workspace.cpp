@@ -435,9 +435,9 @@ void RenderWorkspace::draw(ImGuiID dockspace) {
         // The least each part takes: its longest row, as it is drawn.
         constexpr float kSettings = 400.0f;
         constexpr float kJobs = 320.0f;
-        constexpr float kFinished = 340.0f;
-        static constexpr std::array<kit::SizedColumn, 2> kTwo{{{1.0f, kSettings}, {1.0f, kSettings}}};
-        static constexpr std::array<kit::SizedColumn, 3> kThree{{{1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kSettings}}};
+        constexpr float kFinished = 430.0f; // a date and "older version" on one line
+        static constexpr std::array<kit::SizedColumn, 2> kTwo{{{1.0f, kSettings}, {1.0f, kFinished}}};
+        static constexpr std::array<kit::SizedColumn, 3> kThree{{{1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kFinished}}};
         static constexpr std::array<kit::SizedColumn, 4> kFour{{{1.0f, kSettings}, {1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kFinished}}};
         static constexpr std::array<kit::SizedColumn, 1> kOne{};
         const int columns = kit::columnsFor(ImGui::GetContentRegionAvail().x + 2.0f * kit::metrics().pageMargin);
@@ -609,9 +609,14 @@ void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
             form_.width = form_.height = 0;
         }
 
-        kit::fieldRow("Frame rate", kNumberField);
+        double fps = form_.fps > 0.0 ? form_.fps : f.fps;
+        float fpsW = kNumberField; // wider for one like 23.976
         {
-            double fps = form_.fps > 0.0 ? form_.fps : f.fps;
+            const kit::MonoScope mono;
+            fpsW = std::max(fpsW, textWidth(fmt::format("{:g} fps", fps)) + 2.0f * ImGui::GetStyle().FramePadding.x + 2.0f);
+        }
+        kit::fieldRow("Frame rate", fpsW);
+        {
             const kit::MonoScope mono;
             if (ImGui::InputDouble("##fps", &fps, 0.0, 0.0, "%g fps")) {
                 form_.fps = fps <= 0.0 || std::abs(fps - f.fps) < 1e-6 ? 0.0 : fps;
@@ -1043,7 +1048,8 @@ void RenderWorkspace::drawFile(const ResultCard& card, bool first) {
         flag += flag.empty() ? final : ", " + final;
     }
     std::string tip = file.empty() ? card.title : file;
-    for (const std::string& more : {standingOf(card) == OutputStanding::Current ? std::string("Shows the scene as it is now") : std::string(),
+    for (const std::string& more : {made, standingOf(card) == OutputStanding::Older ? std::string("Older version") : std::string(),
+                                    standingOf(card) == OutputStanding::Current ? std::string("Shows the scene as it is now") : std::string(),
                                     final, card.tier.empty() ? std::string() : "Detail: " + card.tier,
                                     card.author.empty() ? std::string() : "Made by " + card.author}) {
         tip += more.empty() ? "" : "\n" + more;
@@ -1059,7 +1065,7 @@ void RenderWorkspace::drawFile(const ResultCard& card, bool first) {
     }};
     const std::string name = fileName(card);
     const int pressed = kit::tallRow(card.job.c_str(),
-                                     {.name = name, .under = kind, .third = made, .thirdEnd = flag,
+                                     {.name = name, .under = kind, .third = card.present ? std::string_view(made) : std::string_view(), .thirdEnd = flag,
                                       .thirdEndTone = card.present ? kit::Tone::Warning : kit::Tone::Bad, .picture = &shown, .first = first,
                                       .tooltip = tip.c_str()},
                                      marks);

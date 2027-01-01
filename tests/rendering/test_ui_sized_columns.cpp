@@ -3,6 +3,7 @@
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "rendering/ui_page.hpp"
+#include "ui/kit/fonts.hpp"
 #include "ui/kit/sized_columns.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/session/session_client.hpp"
@@ -10,6 +11,7 @@
 #include "ui/workspace/render_workspace.hpp"
 
 #include <catch2/catch_approx.hpp>
+#include <fmt/format.h>
 
 using namespace avgen;
 using Catch::Approx;
@@ -117,7 +119,7 @@ TEST_CASE("Render: a divider gives the part on one side what the other loses", "
     for (const float display : {1440.0f, 2560.0f}) {
         const std::vector<std::string>& cards = display > 2000.0f ? kFour : kThree;
         for (int divider = 1; divider < static_cast<int>(cards.size()); ++divider) {
-            for (const float dx : {-40.0f, 30.0f}) {
+            for (const float dx : {-40.0f, 20.0f}) { // at 1440 the last part has 26 to give
                 CAPTURE(display, divider, dx);
                 RenderPage p({display, 1000.0f});
                 const std::vector<float> was = p.widths(cards);
@@ -220,4 +222,21 @@ TEST_CASE("Render: dragging a divider presses nothing beside it", "[ui][render][
     CHECK(divider.rect.x1 - divider.rect.x0 >= 12.0f);
     CHECK(p.item("What to render").rect.x1 <= divider.rect.x0);
     CHECK(p.item("Queue").rect.x0 >= divider.rect.x1);
+}
+
+TEST_CASE("Render: a frame rate is whole in its field", "[ui][render][render-page]") {
+    for (const double fps : {60.0, 29.97, 23.976}) {
+        CAPTURE(fps);
+        RenderPage p({1440.0f, 1000.0f});
+        float words = 0.0f;
+        const auto draw = p.page.body;
+        p.page.body = [&] {
+            draw();
+            const kit::MonoScope mono;
+            words = ImGui::CalcTextSize(fmt::format("{:g} fps", fps).c_str()).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+        };
+        p.render->form().fps = fps;
+        p.page.frames(3);
+        CHECK(p.width("##fps") >= words);
+    }
 }
