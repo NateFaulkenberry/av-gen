@@ -295,6 +295,7 @@ public:
     // unless the application has made it read-only, and draws the selection's outlines; `overlay` draws Inspect's
     // toolbar and "Where in frame?" over the image rectangle and returns true while the pointer is on that chrome (the
     // canvas is then not hovered, so a click on a toolbar button is not also a pick).
+    void drawWorldPreparing(const CanvasRect& image);
     void drawInspectCanvas(app::Engine& engine, ImGuiID node, const std::function<bool(const CanvasRect&)>& overlay,
                            const char* windowName = "Viewport###inspect.canvas");
     // Binds this panel's menu items, declared in ui/shell/command_table.cpp, to what they do and when they can.
@@ -348,6 +349,8 @@ public:
     // Set by the host while the output's resolution is being rebuilt on the GPU, so the toolbar can
     // say the preview is busy rather than appearing to have ignored the change (spec §15).
     bool previewResizing = false;
+    // ADR-3452: set by the host while the world on the canvas is still being prepared and there is no picture of it.
+    bool worldPreparing = false;
     // Entering fullscreen preview closes every panel and leaves the canvas the whole window;
     // leaving it puts back exactly what was open. Held here rather than in `EditorLayout` because
     // it is a *suspended* state and not a layout: it must not be written to the layout file, or a

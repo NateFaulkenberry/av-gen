@@ -2,6 +2,7 @@
 
 #include "audio/waveform_window.hpp"
 #include "core/mip_prep.hpp"
+#include "rendering/cloud_renderer.hpp"
 #include "rendering/face_culling.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/frame_input_hash.hpp"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <thread>
 #include <cmath>
@@ -3727,6 +3729,121 @@ bool SceneRenderer::prepareTextures(const scene::Scene& scene, std::shared_ptr<S
     }
     finishTextureUpload(scene);
     return true;
+}
+
+// ADR-3452. The chains are built a batch at a time from copies of level 0, because the scene a window shows can be
+// changed or replaced while the workers run.
+struct WorldPrep {
+    static constexpr std::size_t kBatchTextures = 8;
+    static constexpr std::size_t kBatchBytes = std::size_t{96} << 20; // level 0 held twice while a batch builds
+
+    std::uint64_t identity = 0;
+    std::uint64_t version = 0;
+    std::size_t first = 0; // the batch's first texture
+    std::vector<std::vector<std::uint8_t>> copies;
+    std::vector<image::MipSource> sources;
+    std::size_t held = 0;
+    std::unique_ptr<image::MipPrep> mips; // declared after the copies it reads: destroyed (joined) first
+    WorldPrepStats stats;
+    std::thread noise;
+    std::atomic<bool> noiseDone{false};
+
+    explicit WorldPrep(const scene::Scene& scene) : identity(scene.identity), version(scene.textureVersion) {
+        stats.textures = scene.textures.size();
+    }
+    ~WorldPrep() {
+        if (noise.joinable()) {
+            noise.join();
+        }
+    }
+    [[nodiscard]] bool of(const scene::Scene& scene) const {
+        return identity == scene.identity && version == scene.textureVersion && stats.textures == scene.textures.size();
+    }
+    void dropBatch() {
+        mips.reset();
+        copies.clear();
+        sources.clear();
+        held = 0;
+    }
+};
+
+WorldPrepStats SceneRenderer::worldPrepStats(const WorldPrep& prep) { return prep.stats; }
+
+bool SceneRenderer::prepareWorld(const scene::Scene& scene, std::shared_ptr<WorldPrep>& prep,
+                                 std::chrono::steady_clock::time_point deadline) {
+    if (!prep || !prep->of(scene)) {
+        textureUploadFor_ = nullptr;
+        prep = std::make_shared<WorldPrep>(scene);
+    }
+    WorldPrep& p = *prep;
+    // The cloud noise is made once a process, on the CPU, by the first frame with clouds: made here, off this thread.
+    if (scene.clouds.active() && !p.noise.joinable()) {
+        p.noise = std::thread([&p] {
+            static_cast<void>(cloudNoiseVolume());
+            p.noiseDone.store(true, std::memory_order_release);
+        });
+    }
+    const bool noiseReady = !p.noise.joinable() || p.noiseDone.load(std::memory_order_acquire);
+    if (texturesUploaded(scene)) {
+        p.dropBatch();
+        return noiseReady;
+    }
+    // Begun here and still ours, or begun again (a `render` or another upload came between two calls).
+    if (textureUploadFor_ != &p || textureScene_ != nullptr) {
+        beginTextureUpload(scene);
+        textureUploadFor_ = &p;
+        p.dropBatch();
+        p.first = 0;
+        p.stats.uploaded = 0;
+        p.stats.bytes = 0;
+    }
+    const auto spent = [&] { return std::chrono::steady_clock::now() >= deadline; };
+    while (textures_.size() < scene.textures.size()) {
+        if (!p.mips) {
+            if (p.copies.empty()) {
+                p.first = textures_.size();
+            }
+            const std::size_t next = p.first + p.copies.size();
+            if (next < scene.textures.size() && p.copies.size() < WorldPrep::kBatchTextures &&
+                p.held < WorldPrep::kBatchBytes) {
+                const scene::TextureData& data = scene.textures[next];
+                const bool build = !data.isHdr() && data.valid();
+                p.copies.push_back(build ? data.data : std::vector<std::uint8_t>{});
+                p.held += p.copies.back().size();
+                p.sources.push_back({nullptr, data.width, data.height, data.format == scene::TextureFormat::Rgba8Srgb});
+                p.stats.chainsBuilt += build ? 1 : 0;
+                if (spent()) {
+                    return false;
+                }
+                continue;
+            }
+            // The copies are all made: their addresses stay put from here until the batch is dropped.
+            for (std::size_t i = 0; i < p.copies.size(); ++i) {
+                p.sources[i].level0 = p.copies[i].empty() ? nullptr : &p.copies[i];
+            }
+            p.mips = std::make_unique<image::MipPrep>(p.sources);
+        }
+        if (!p.mips->ready()) {
+            return false;
+        }
+        const std::size_t slot = textures_.size() - p.first;
+        uploadNextTexture(scene, &p.mips->chain(slot));
+        p.mips->chain(slot) = {};
+        const gpu::GpuTexture& made = textures_.back();
+        if (made.valid()) {
+            p.stats.bytes += gpu::textureBytes(made.format, made.width, made.height, made.mipLevels);
+        }
+        p.stats.uploaded = textures_.size();
+        if (slot + 1 == p.copies.size()) {
+            p.dropBatch();
+        }
+        if (textures_.size() < scene.textures.size() && spent()) {
+            return false;
+        }
+    }
+    finishTextureUpload(scene);
+    p.dropBatch();
+    return noiseReady;
 }
 
 void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {

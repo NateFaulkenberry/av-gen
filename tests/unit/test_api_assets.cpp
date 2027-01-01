@@ -18,8 +18,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <unistd.h>
 
 using namespace avgen;
@@ -143,6 +146,43 @@ TEST_CASE("listing the project's own files never looks through the other folders
     REQUIRE(mine.result.at("assets").size() == 1);
     CHECK(mine.result.at("assets")[0].at("id") == "asset://project/models/column.glb");
     CHECK(mine.result.at("cut") == false);
+}
+
+TEST_CASE("asset.list walks the files on the caller's thread: the window's frames do not pay for a large project",
+          "[api][assets][adr3452]") {
+    // ADR-3452: Inspect's Assets tab asks for the project's files as it opens, and a project's renders are thousands.
+    Rig rig("list_offhost");
+    const fs::path folder = rig.create("mine");
+    fs::create_directories(folder / "renders");
+    for (int i = 0; i < 3000; ++i) {
+        std::ofstream(folder / "renders" / ("frame" + std::to_string(i) + ".png")) << "x";
+    }
+    std::atomic<bool> done{false};
+    api::CallResult listed;
+    double wholeMs = 0.0;
+    double hostMs = 0.0;
+    const auto ms = [](auto from) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    };
+    const auto start = std::chrono::steady_clock::now();
+    std::thread caller([&] {
+        listed = rig.s->call("asset.list", json{{"source", "project"}, {"limit", 5000}});
+        wholeMs = ms(start);
+        done = true;
+    });
+    while (!done) {
+        const auto before = std::chrono::steady_clock::now();
+        if (rig.host.queue().pump() > 0) {
+            hostMs += ms(before);
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    caller.join();
+    INFO("whole " << wholeMs << " ms, host thread " << hostMs << " ms");
+    REQUIRE(listed.success);
+    checkOutput(*rig.s, "asset.list", listed);
+    CHECK(listed.result.at("matches").get<std::size_t>() >= 3000);
+    CHECK(hostMs < 0.25 * wholeMs);
 }
 
 TEST_CASE("PoC steps 1-3: create a project, import a model, make a node from its id, from another working directory",

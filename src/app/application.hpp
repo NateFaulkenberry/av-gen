@@ -133,6 +133,10 @@ namespace avgen::rendering {
 struct RenderStats;
 } // namespace avgen::rendering
 
+namespace avgen::rendering {
+struct WorldPrep; // ADR-3452
+}
+
 namespace avgen::app {
 
 struct AppOptions {
@@ -930,6 +934,9 @@ private:
     void runDraftDemo(const std::string& stage);
     std::uint64_t draftDemoLogged_ = 0;
     [[nodiscard]] bool holdSceneFrame(double renderTime);
+    // ADR-3452: a piece of the world's preparation, when this frame has room for one. True: the world is on screen (or
+    // about to be) and is not ready, so it is not drawn this frame.
+    [[nodiscard]] bool serviceWorldPrepare(bool watched, bool suspended);
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
     [[nodiscard]] std::string allowPersonsFolder(const std::filesystem::path& folder);
@@ -1108,6 +1115,17 @@ private:
     std::chrono::steady_clock::time_point lastWorldFrameAt_{}; // ADR-364: the reduced-rate cadence's last drawn frame
     std::uint64_t worldFramesDrawn_ = 0; // frames the world was recorded in (the E2E reads it)
     bool viewportWasUnwatched_ = false;
+    // ADR-3452. The preparation under way (null: none), the scene last drawn, and what the log says when it ends.
+    std::shared_ptr<rendering::WorldPrep> worldPrep_;
+    std::uint64_t worldDrawnIdentity_ = 0;
+    struct WorldPrepRun {
+        std::uint64_t identity = 0;
+        int starts = 0; // a scene that changes every frame is drawn as it always was after a few
+        int slices = 0;
+        double spentMs = 0.0;
+        double longestMs = 0.0;
+        std::chrono::steady_clock::time_point began{};
+    } worldPrepRun_;
     // ADR-1083: the ladder rung last applied to the renderer, and what it was applied under. A
     // change in any of them re-applies; nothing else touches the ladder's fields.
     struct AppliedLiveQuality {

@@ -11,6 +11,7 @@
 #include "ui/studio/perform_target.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "app/application.hpp"
+#include "app/world_prepare.hpp"
 
 #include "app/take_control.hpp"
 #include "app/take_playback.hpp"
@@ -2297,6 +2298,70 @@ void Application::initDraftControls() {
     h.openResults = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Create); };
     h.playing = [this] { return engine_ != nullptr && engine_->isPlaying(); };
     h.images = [this] { return viewerImageCache_.get(); };
+}
+
+bool Application::serviceWorldPrepare(bool watched, bool suspended) {
+    constexpr int kWorldPrepStarts = 4;
+    if (renderer_ == nullptr || engine_ == nullptr || store_ == nullptr || panel_ == nullptr) {
+        return false;
+    }
+    const scene::Scene& scene = engine_->scene();
+    WorldPrepareFacts f;
+    f.prepared = renderer_->worldPrepared(scene);
+    f.watched = watched;
+    f.drawn = worldDrawnIdentity_ == scene.identity;
+    f.returning = viewportWasUnwatched_;
+    f.live = outputs_.openCount() > 0 || share_.isOpen() || projection_.active() || currentShowState().active ||
+             store_->show.active || store_->show.performanceMode;
+    f.suspended = suspended || profilePause_->running();
+    f.working = (host_ != nullptr && (host_->jobInLoop() || host_->jobStats().running)) || (ai_ != nullptr && ai_->taskActive());
+    f.capture = options_.captureUi.has_value();
+    const ImGuiIO& io = ImGui::GetIO();
+    f.input = io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || ImGui::IsAnyItemActive() || io.WantTextInput ||
+              !io.InputQueueCharacters.empty();
+    for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b) {
+        f.input = f.input || io.MouseDown[b];
+    }
+    WorldPrepRun& run = worldPrepRun_;
+    if (run.identity != scene.identity) {
+        run = {};
+        run.identity = scene.identity;
+        worldPrep_.reset(); // the last project's
+    }
+    if (run.starts > kWorldPrepStarts) {
+        f.prepared = true; // it does not hold still: the next frame that shows it uploads it all, as before
+    }
+    // The picture of another scene is not this one's.
+    panel_->worldPreparing = !f.prepared && !f.drawn && !f.live && !f.capture;
+    const WorldPreparePlan plan = planWorldPrepare(f);
+    if (!plan.prepare) {
+        return plan.holdWorld;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const rendering::WorldPrep* const before = worldPrep_.get();
+    const bool ready = renderer_->prepareWorld(scene, worldPrep_, start + plan.budget);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (worldPrep_.get() != before) {
+        if (run.starts++ == 0) {
+            run.began = start;
+        }
+    }
+    ++run.slices;
+    run.spentMs += ms;
+    run.longestMs = std::max(run.longestMs, ms);
+    if (ready) {
+        const rendering::WorldPrepStats stats = rendering::SceneRenderer::worldPrepStats(*worldPrep_);
+        log::info("world prepared {}: {} texture(s), {:.0f} MB on the GPU, {} frame(s) over {:.0f} ms, {:.0f} ms of the "
+                  "window's thread, longest {:.1f} ms",
+                  watched ? "with the viewport waiting" : "ahead of the viewport", stats.uploaded,
+                  static_cast<double>(stats.bytes) / (1024.0 * 1024.0), run.slices,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - run.began).count(),
+                  run.spentMs, run.longestMs);
+        worldPrep_.reset();
+        panel_->worldPreparing = false;
+        return false;
+    }
+    return plan.holdWorld;
 }
 
 bool Application::holdSceneFrame(double renderTime) {
@@ -10010,11 +10075,14 @@ int Application::runLive() {
             static const bool drawUnwatched = std::getenv("AVGEN_UNWATCHED_DRAW") != nullptr;
             const bool watched = drawUnwatched || panel_->canvasDrawnThisFrame() || performDrawing_ ||
                                  outputs_.openCount() > 0 || share_.isOpen() || projection_.active();
-            viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender, watched);
+            // ADR-3452: an unwatched world is prepared, and a viewport over an unprepared one is not drawn until it is.
+            const bool preparing = serviceWorldPrepare(watched, viewportSuspended_);
+            viewportPolicy = viewportPolicyFor(activity, settings_.suspendViewportDuringRender, watched && !preparing);
             if (viewportPolicy.drawWorld == viewportWasUnwatched_ && !viewportSuspended_) {
                 viewportWasUnwatched_ = !viewportPolicy.drawWorld;
                 if (viewportWasUnwatched_) {
-                    log::info("viewport: nothing shows the world; not drawing it (ADR-3063)");
+                    log::info("viewport: {}", watched ? "the world is not ready; drawing it once it is (ADR-3452)"
+                                                      : "nothing shows the world; not drawing it (ADR-3063)");
                 } else {
                     log::info("viewport: the world is shown again after {} frame(s) not drawn", viewportFramesUnwatched_);
                     viewportFramesUnwatched_ = 0;
@@ -10195,6 +10263,7 @@ int Application::runLive() {
                 log::error("render: {}", r.error().message);
                 return 2;
             }
+            worldDrawnIdentity_ = engine_->scene().identity; // ADR-3452
             // ADR-3274: the world stopped part way: the canvas keeps the last frame, and the quality ladder answers below
             liveWorkStopped_ = !renderer_->stoppedWork().empty();
             ++worldFramesDrawn_;

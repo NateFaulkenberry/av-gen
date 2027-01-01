@@ -672,6 +672,17 @@ struct TextureCompressionStats {
 // The mip chains of one state of a scene's textures, built on worker threads (ADR-3374).
 struct SceneMips;
 
+// ADR-3452: a window's preparation of a scene it has not drawn yet.
+struct WorldPrep;
+
+// ADR-3452: how far a preparation stands. Counts only; the log and the tests read them.
+struct WorldPrepStats {
+    std::size_t textures = 0;   // of the scene
+    std::size_t uploaded = 0;   // on the GPU so far
+    std::size_t chainsBuilt = 0; // mip chains handed to the workers, over the whole preparation
+    std::uint64_t bytes = 0;    // GPU memory of the uploaded textures
+};
+
 class SceneRenderer;
 
 // The pipelines a renderer of `shaders` will need, compiled before one is made, without the calling thread waiting for
@@ -703,6 +714,16 @@ public:
     // while `mips` is being built.
     [[nodiscard]] bool prepareTextures(const scene::Scene& scene, std::shared_ptr<SceneMips>& mips,
                                        std::chrono::steady_clock::time_point deadline);
+
+    // ADR-3452: what the first `render` of `scene` would do before drawing that can be done ahead of it, a piece at a
+    // time on the window's thread: the texture upload (the same chains, the same bytes) and the cloud noise. Safe over
+    // a scene that changes or goes away between calls: the workers read copies, and a changed scene starts again. Works
+    // for about until `deadline`, at least one piece a call, and never waits for a worker. True when nothing is left.
+    [[nodiscard]] bool prepareWorld(const scene::Scene& scene, std::shared_ptr<WorldPrep>& prep,
+                                    std::chrono::steady_clock::time_point deadline);
+    // True when a `render` of `scene` would upload no texture.
+    [[nodiscard]] bool worldPrepared(const scene::Scene& scene) const { return texturesUploaded(scene); }
+    [[nodiscard]] static WorldPrepStats worldPrepStats(const WorldPrep& prep);
 
     SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
     ~SceneRenderer();
@@ -1778,7 +1799,7 @@ private:
     std::vector<gpu::GpuTexture> textures_;
     const scene::Scene* textureScene_ = nullptr;
     std::vector<bool> textureIsNormal_;             // of the upload under way
-    const SceneMips* textureUploadFor_ = nullptr;   // the prep a piecewise upload is taking its chains from
+    const void* textureUploadFor_ = nullptr;        // the prep a piecewise upload is taking its chains from
     std::uint64_t textureIdentity_ = 0;
     std::uint64_t textureVersion_ = ~0ull;
     std::unordered_map<std::uint64_t, wgpu::BindGroup> materialBindGroups_;
