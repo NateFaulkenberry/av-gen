@@ -52,17 +52,17 @@ enum class Mode : int { Lens = 0, BlackHole = 1 };
 constexpr EffectField kFields[] = {
     storedFloat("einsteinRadius", "Einstein radius", 2.0f, 0.01f, 5000.0f, 0.2f, 40.0f).main().fmt("%.2f m").log()
         .floorAt(0.01f).sec("Lens")
-        .tooltip("The radius of the ring the background is smeared into, in metres at the mass. The\n"
+        .tooltip("The radius of the ring the background is smeared into, in meters at the mass. The\n"
                  "lens reaches several times further (Reach)."),
     storedChoice("mode", "Mode", 0, kModes).main()
         .tooltip("Lens: the mass is invisible, only its bending shows. Black hole: an event-horizon disc\n"
-                 "sits at its centre, ringed by the photon ring."),
+                 "sits at its center, ringed by the photon ring."),
     storedFloat("horizonScale", "Horizon size", 0.45f, 0.05f, 0.95f, 0.1f, 0.9f).main()
         .tooltip("Black hole: the horizon disc's radius as a fraction of the Einstein radius."),
     storedFloat("chroma", "Chroma", 0.04f, 0.0f, 1.0f, 0.0f, 1.0f).main()
-        .tooltip("Splits the colours along the bend. Gravity bends every colour alike; a touch reads as\n"
+        .tooltip("Splits the colors along the bend. Gravity bends every color alike; a touch reads as\n"
                  "a camera lens looking at it."),
-    storedColor("ringColor", "Ring colour", glm::vec3(1.0f, 0.82f, 0.58f)).main().sec("Ring"),
+    storedColor("ringColor", "Ring color", glm::vec3(1.0f, 0.82f, 0.58f)).main().sec("Ring"),
     storedFloat("photonRing", "Ring glow", 0.0f, 0.0f, 60.0f, 0.0f, 12.0f).main()
         .tooltip("A glowing ring, in HDR: it reaches the bloom. Around the horizon in Black hole mode (a\n"
                  "photon ring, or with a wide ring an accretion glow); on the Einstein ring otherwise.\n"
@@ -75,8 +75,8 @@ constexpr EffectField kFields[] = {
     storedFloat("feather", "Edge feather", 0.5f, 0.05f, 1.0f, 0.1f, 1.0f)
         .tooltip("How much of the reach the bend spends fading out: high is a gentle, invisible edge."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the mass is. On an entity: an offset from the centre of the\n"
-                 "owner's bounds, in world metres."),
+        .tooltip("On the World: where the mass is. On an entity: an offset from the center of the\n"
+                 "owner's bounds, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
 };
@@ -148,7 +148,7 @@ EffectSchema buildSchema() {
     s.description =
         "Light from behind bends around an invisible mass: the background and the sky are stretched into "
         "arcs around an Einstein ring, with a mirrored image inside it. In Black hole mode an event-horizon "
-        "disc sits at the centre, ringed by a glowing photon ring or accretion glow. What stands in front "
+        "disc sits at the center, ringed by a glowing photon ring or accretion glow. What stands in front "
         "of the mass is not bent.";
     s.performance = PerformanceClass::Medium;
     s.primaryCost = CostFragment | CostBandwidth | CostExtraPass;

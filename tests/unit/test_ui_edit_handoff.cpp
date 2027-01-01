@@ -36,8 +36,8 @@ studio::InspectedSubject sceneSubject(SelectionRef::Kind kind, std::string name)
 } // namespace
 
 TEST_CASE("A finding's code reads as plain words, and the route audit is its own group", "[ui][edit][problems]") {
-    CHECK(ed::problemKind("route.dead") == "Dead route");
-    CHECK(ed::problemKind("route.hazard") == "Route may not work");
+    CHECK(ed::problemKind("route.dead") == "A reaction does nothing");
+    CHECK(ed::problemKind("route.hazard") == "A reaction may not work");
     CHECK(ed::problemKind("asset.missing") == "Missing file");
     CHECK(ed::problemKind("schema.range") == "Wrong value");
     CHECK(ed::problemKind("something.new") == "Problem");
@@ -164,7 +164,7 @@ TEST_CASE("Create's change rows reach their editor through the pointer table", "
         return {nullptr, nullptr};
     };
 
-    auto [g, r] = find("Scene", "Glow");
+    auto [g, r] = find("Objects", "Glow");
     REQUIRE(r != nullptr);
     ws::RowPointer rp = ws::rowPointer(*g, *r, index);
     CHECK(rp.document == "scene");
@@ -175,19 +175,19 @@ TEST_CASE("Create's change rows reach their editor through the pointer table", "
     CHECK(node.section == ed::Section::Node);
 
     // A node the change removed has no editor.
-    std::tie(g, r) = find("Scene", "Old");
+    std::tie(g, r) = find("Objects", "Old");
     REQUIRE(r != nullptr);
     CHECK(ws::rowPointer(*g, *r, index).empty());
 
-    std::tie(g, r) = find("Look", "Fern");
+    std::tie(g, r) = find("Values", "Fern");
     REQUIRE(r != nullptr);
     CHECK(ws::rowPointer(*g, *r, index).pointer == "/nodes/7");
-    std::tie(g, r) = find("Look", "scene");
+    std::tie(g, r) = find("Values", "scene");
     REQUIRE(r != nullptr);
     rp = ws::rowPointer(*g, *r, index);
     CHECK(ed::editorFor(rp.document, rp.pointer).section == ed::Section::Environment);
 
-    std::tie(g, r) = find("Reactivity", "audio.bass -> scene/volumeDensity");
+    std::tie(g, r) = find("Reactions", "audio.bass -> scene/volumeDensity");
     REQUIRE(r != nullptr);
     rp = ws::rowPointer(*g, *r, index);
     CHECK(ed::planGoTo(ed::editorFor(rp.document, rp.pointer)).kind == ed::GoToPlan::Kind::OpenModulation);
@@ -228,4 +228,14 @@ TEST_CASE("Every problem is its own row, however many there are or what kind", "
         warnings += r.kind == "Project warning" ? 1 : 0;
     }
     CHECK(warnings == 3);
+
+    // A warning there are plainer words for is said in them, and the engine's own sentence stays with the row.
+    const char* engine = "route 29 (beat.source -> procedural/lamp/material/emissive) does nothing: the chain settles to one value [flat-chain]";
+    m.reset();
+    m.setOpened({engine});
+    const auto said = ed::problemRows(m.problems({1, 1}));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].kind == "A reaction does nothing");
+    CHECK(said[0].message == "From the beat to lamp's Emissive. Its settings give the same value whatever it hears.");
+    CHECK(said[0].engine == engine);
 }

@@ -8,6 +8,7 @@
 #include "ui/inspect/selection_logic.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/property_row.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/tree_state.hpp"
@@ -115,9 +116,9 @@ void InspectEditor::drawLines(std::vector<edit::TreeLine>& lines, kit::PropertyR
         const std::string& name = heading ? line.key : line.row.path;
         const std::string& path = heading ? line.gate : line.row.path;
         if (heading && line.depth == 0 && y > ImGui::GetCursorStartPos().y + 1.0f) {
-            y += m.grid; // the first level stands apart
+            y += 2.0f * m.grid; // the first level stands apart
         }
-        const float usual = heading ? m.valueRowPitch() : usualRow;
+        const float usual = heading ? kit::headingPitch(line.depth == 0, line.open) : usualRow;
         if (line.height <= 0.0f && !heights_.empty()) {
             if (const auto it = heights_.find(name); it != heights_.end()) {
                 line.height = it->second;
@@ -230,10 +231,8 @@ bool InspectEditor::drawHeading(const std::string& title, const std::string& key
 // The search and "collapse all", above the part that scrolls.
 void InspectEditor::drawSearchBox() {
     const kit::Metrics& m = kit::metrics();
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(m.itemSpacingX, (m.valueRowHeight - ImGui::GetFontSize()) * 0.5f));
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - m.valueRowHeight - m.grid);
-    ImGui::InputTextWithHint("##inspector.search", "Search every value", searchBuf_, sizeof(searchBuf_));
-    ImGui::PopStyleVar();
+    kit::searchBox("##inspector.search", "Search every value", searchBuf_, sizeof(searchBuf_),
+                   ImGui::GetContentRegionAvail().x - m.valueRowHeight - m.grid);
     if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         searchBuf_[0] = 0;
     }

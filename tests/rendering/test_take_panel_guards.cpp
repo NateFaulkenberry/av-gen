@@ -2,6 +2,7 @@
 // Sequence panel, a generated world in the World Builder panel. Both panels are driven headlessly (no window, no GPU);
 // they are here because this is the test binary that links them.
 
+#include "rendering/imgui_errors.hpp"
 #include "app/engine.hpp"
 #include "app/job_system.hpp"
 #include "app/world_builder.hpp"
@@ -32,6 +33,7 @@ namespace {
 struct Frames {
     ImGuiContext* context = ImGui::CreateContext();
     Frames() {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 720.0f);
         io.IniFilename = nullptr;

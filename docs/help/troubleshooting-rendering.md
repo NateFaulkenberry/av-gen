@@ -25,7 +25,7 @@ with a spot if the shadow matters. See [Lights](help://rendering/lights).
 ## Metal is black, or reflections are missing
 
 Reflections come entirely from the environment. With no HDR map and the procedural sky's background
-off, there may still be *lighting* but nothing recognisable to reflect. There are no screen-space
+off, there may still be *lighting* but nothing recognizable to reflect. There are no screen-space
 reflections in AV Gen. See [Environment and sky](help://rendering/environment).
 
 ## A wide scene of small objects has almost no shadows

@@ -57,27 +57,27 @@ constexpr EffectField kFields[] = {
         .tooltip("The half-width of the gap at its widest, fully open. 0 is a hairline crack."),
     storedFloat("jaggedness", "Jaggedness", 0.22f, 0.0f, 0.6f, 0.0f, 0.45f).main().clampTo(0.0f, 0.6f)
         .tooltip("How far the crack zig-zags from a straight line."),
-    storedColor("edgeColor", "Edge colour", glm::vec3(0.72f, 0.4f, 1.0f)).main().sec("Edge"),
+    storedColor("edgeColor", "Edge color", glm::vec3(0.72f, 0.4f, 1.0f)).main().sec("Edge"),
     storedFloat("edgeEmission", "Edge brightness", 3.0f, 0.0f, 200.0f, 0.0f, 12.0f).main().floorAt(0.0f)
-        .tooltip("HDR brightness of the white-hot line along the edge. The colour falls off from it."),
+        .tooltip("HDR brightness of the white-hot line along the edge. The color falls off from it."),
     storedFloat("edgeWidth", "Edge width", 0.12f, 0.005f, 20.0f, 0.02f, 1.0f).fmt("%.2f m").sec("Edge").floorAt(0.005f)
-        .tooltip("How far the edge colour reaches from the gap."),
+        .tooltip("How far the edge color reaches from the gap."),
     storedFloat("coreWidth", "Hot line width", 0.02f, 0.001f, 5.0f, 0.005f, 0.2f).fmt("%.3f m").floorAt(0.001f),
     storedFloat("flicker", "Flicker", 0.3f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
         .tooltip("How much the edge stutters."),
     storedFloat("flickerRate", "Flicker rate", 12.0f, 0.0f, 60.0f, 0.0f, 30.0f).fmt("%.1f Hz").floorAt(0.0f),
     storedChoice("interior", "Interior", 0, kInteriors).main().sec("Interior")
         .tooltip("Void: black, with faint distant stars. Other World: drifting clouds behind the crack.\n"
-                 "Glitch: shifted colour blocks."),
-    storedColor("interiorColor", "Interior colour", glm::vec3(0.35f, 0.12f, 0.6f)).main(),
-    storedColor("interiorColor2", "Second colour", glm::vec3(0.1f, 0.45f, 0.9f)).sec("Interior"),
+                 "Glitch: shifted color blocks."),
+    storedColor("interiorColor", "Interior color", glm::vec3(0.35f, 0.12f, 0.6f)).main(),
+    storedColor("interiorColor2", "Second color", glm::vec3(0.1f, 0.45f, 0.9f)).sec("Interior"),
     storedFloat("interiorBrightness", "Interior brightness", 0.5f, 0.0f, 20.0f, 0.0f, 2.0f).floorAt(0.0f),
     storedFloat("shear", "Shear", 0.2f, 0.0f, 10.0f, 0.0f, 1.0f).fmt("%.2f m").sec("Distortion").floorAt(0.0f)
         .tooltip("How far the image on either side is pushed apart."),
     storedFloat("shearBand", "Shear reach", 1.2f, 0.05f, 50.0f, 0.2f, 6.0f).fmt("%.2f m").floorAt(0.05f)
         .tooltip("How far from the crack the image is bent."),
     storedFloat("chroma", "Chroma", 0.4f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
-        .tooltip("The colour split at the edge and in the bent image."),
+        .tooltip("The color split at the edge and in the bent image."),
     storedFloat("shardRate", "Shards", 30.0f, 0.0f, 2000.0f, 0.0f, 300.0f).fmt("%.0f /s").sec("Shards").floorAt(0.0f)
         .tooltip("Glowing splinters thrown off the crack, per second; more while it opens."),
     storedFloat("yaw", "Heading", 0.0f, -360.0f, 360.0f, -180.0f, 180.0f).fmt("%.1f deg").sec("Placement")
@@ -85,7 +85,7 @@ constexpr EffectField kFields[] = {
     storedFloat("roll", "Roll", 0.0f, -180.0f, 180.0f, -90.0f, 90.0f).fmt("%.1f deg")
         .tooltip("0 runs the crack vertically; 90 horizontally."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m")
-        .tooltip("On the World: the tear's centre. On an entity: an offset from its centre."),
+        .tooltip("On the World: the tear's center. On an entity: an offset from its center."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
 };
@@ -350,8 +350,8 @@ EffectSchema buildSchema() {
     s.key = "realityTear";
     s.enumName = "RealityTear";
     s.displayName = "Reality Tear";
-    s.description = "A jagged crack in space: white-hot edges falling off to colour round a void or another "
-                    "world, the image on either side pushed apart with a colour split, shards thrown off, "
+    s.description = "A jagged crack in space: white-hot edges falling off to color round a void or another "
+                    "world, the image on either side pushed apart with a color split, shards thrown off, "
                     "a stuttering flicker. It tears open with its activation or a keyed Open, and every "
                     "opening is a new crack.";
     s.performance = PerformanceClass::Medium;

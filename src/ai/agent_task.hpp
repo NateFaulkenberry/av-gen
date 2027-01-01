@@ -243,6 +243,18 @@ struct TaskMessage {
 };
 [[nodiscard]] const char* taskMessageStateName(TaskMessage::State state);
 
+// ADR-3471: whose words a request or a message is. Anything but the person's own typing is sent to the assistant behind a
+// first line AV Gen writes (`composeUserTurn`), so that it can never be read as one of the program's own "/" commands.
+struct TurnSource {
+    enum class Kind : std::uint8_t {
+        Person,  // typed in Studio: sent as it is, unless it begins with "/" (ADR-3480)
+        Program, // another program, approved by the person
+        Phone,   // the person, on a paired device
+    };
+    Kind kind = Kind::Person;
+    std::string name; // the program's or the device's, as it calls itself
+};
+
 // What the orchestrator said at the end of one of the task's turns, and how many of the person's messages came before it.
 struct TaskReply {
     std::string text;
@@ -267,6 +279,12 @@ public:
     [[nodiscard]] const std::string& briefing() const { return briefing_; }
     void setBriefing(std::string briefing) {
         briefing_ = std::move(briefing);
+        changed();
+    }
+    // Whose words the prompt is. Set before the task starts.
+    [[nodiscard]] const TurnSource& source() const { return source_; }
+    void setSource(TurnSource source) {
+        source_ = std::move(source);
         changed();
     }
     // ADR-3400: whom it was given to, from its first moment to its last.
@@ -372,6 +390,7 @@ private:
     std::string original_;
     std::atomic<AssistantKind> assistant_{AssistantKind::Claude};
     std::string briefing_;
+    TurnSource source_;
     std::optional<ToolContext::Proposal> proposal_;
     std::optional<TaskPause> pause_;
     std::optional<TaskHold> hold_;

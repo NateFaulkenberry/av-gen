@@ -203,6 +203,34 @@ void ImageCache::clear() {
     done_.clear();
 }
 
+LoadedPicture loadPicture(const std::filesystem::path& file, std::uint32_t maxW, std::uint32_t maxH) {
+    LoadedPicture out;
+    if (assets::isVideoFile(file)) {
+        auto reader = assets::openVideoReader(file);
+        if (!reader) {
+            out.error = reader.error().message;
+        } else if (auto frame = assets::readVideoFrame(**reader, (*reader)->info().frames / 3); !frame) {
+            out.error = frame.error().message;
+        } else {
+            out.sourceWidth = frame->width;
+            out.sourceHeight = frame->height;
+            out.pixels = fitWithin(frame->rgba.data(), frame->width, frame->height, maxW, maxH);
+        }
+        return out;
+    }
+    auto image = assets::loadImage(file, true);
+    if (!image) {
+        out.error = image.error().message;
+    } else if (image->bytesPerPixel() != 4 || !image->valid()) {
+        out.error = "not an 8-bit image";
+    } else {
+        out.sourceWidth = image->width;
+        out.sourceHeight = image->height;
+        out.pixels = fitWithin(image->data.data(), image->width, image->height, maxW, maxH);
+    }
+    return out;
+}
+
 ImageCache::Stats ImageCache::stats() const {
     Stats s = counters_;
     s.capacity = slots_.size();
@@ -238,32 +266,11 @@ void ImageCache::worker() {
         }
         Decoded d;
         d.key = std::move(job.first);
-        if (assets::isVideoFile(job.second)) {
-            // A video's poster: the frame a third of the way in (the first is often black, a fade or a title).
-            auto reader = assets::openVideoReader(job.second);
-            if (!reader) {
-                d.error = reader.error().message;
-            } else if (auto frame = assets::readVideoFrame(**reader, (*reader)->info().frames / 3); !frame) {
-                d.error = frame.error().message;
-            } else {
-                d.sourceWidth = frame->width;
-                d.sourceHeight = frame->height;
-                d.pixels = fitWithin(frame->rgba.data(), frame->width, frame->height, options_.slotWidth,
-                                     options_.slotHeight);
-            }
-        } else {
-            auto image = assets::loadImage(job.second, true);
-            if (!image) {
-                d.error = image.error().message;
-            } else if (image->bytesPerPixel() != 4 || !image->valid()) {
-                d.error = "not an 8-bit image";
-            } else {
-                d.sourceWidth = image->width;
-                d.sourceHeight = image->height;
-                d.pixels = fitWithin(image->data.data(), image->width, image->height, options_.slotWidth,
-                                     options_.slotHeight);
-            }
-        }
+        LoadedPicture loaded = loadPicture(job.second, options_.slotWidth, options_.slotHeight);
+        d.pixels = std::move(loaded.pixels);
+        d.sourceWidth = loaded.sourceWidth;
+        d.sourceHeight = loaded.sourceHeight;
+        d.error = std::move(loaded.error);
         {
             std::lock_guard lock(mutex_);
             done_.push_back(std::move(d));

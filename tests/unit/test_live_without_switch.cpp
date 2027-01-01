@@ -2,6 +2,7 @@
 // song until an input is opened or a show is told to react to one; and a show puts everything back. Every device here is
 // the synthetic capture backend and injected MIDI: no port, microphone or speaker is opened.
 
+#include "ai/context.hpp"
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
 #include "audio/audio_file.hpp"
@@ -75,6 +76,18 @@ struct Live {
         const auto id = engine.signals().find(name);
         REQUIRE(id.has_value());
         return engine.signals().value(*id);
+    }
+    bool wasOn = false;
+    // One frame of the editor: its live input service, then the engine. Returns true when live input just turned on.
+    bool editorFrame(bool performing = false, bool projecting = false) {
+        const bool justOn = app::serviceLiveInput(engine, *show, performing, projecting, wasOn, settings.live.midiInput,
+                                                  settings.live.smoothing);
+        frames(1);
+        return justOn;
+    }
+    bool stoppedAtStart() {
+        // The playhead is the transport's: with an input open, Engine::positionSeconds() counts what was captured.
+        return engine.transport().state() == app::TransportState::Stopped && engine.transport().positionSeconds() == 0.0;
     }
     void note() {
         engine.control().injectMidi(std::array<std::uint8_t, 3>{0x90, 60, 100});
@@ -265,6 +278,155 @@ TEST_CASE("a show that reacts to the song closes an open input and reopens it af
     CHECK(live.opened.size() == 1);
 }
 
+TEST_CASE("opening a live project never starts the transport", "[live][adr3389]") {
+    Live live;
+    const fs::path plain = savedProject("open-plain", false);
+    const fs::path first = savedProject("open-live-a", false, true);
+    const fs::path second = savedProject("open-live-b", false, true);
+
+    REQUIRE(live.engine.loadProject(plain).has_value());
+    CHECK_FALSE(live.editorFrame());
+    CHECK(live.stoppedAtStart());
+
+    REQUIRE(live.engine.loadProject(first).has_value()); // after a project that is not live
+    CHECK(live.editorFrame()); // live input turns on: the caller opens the saved input
+    live.editorFrame();
+    CHECK(live.engine.liveSonic());
+    CHECK(live.engine.control().map().midiEnabled);
+    CHECK(live.engine.liveSonicSmoothing() == live.settings.live.smoothing);
+    CHECK(live.stoppedAtStart());
+
+    REQUIRE(live.engine.loadProject(second).has_value()); // after a live one
+    live.editorFrame();
+    live.editorFrame();
+    CHECK(live.stoppedAtStart());
+
+    // A live project left playing does not hand its playhead to the next one.
+    REQUIRE(live.engine.play().has_value());
+    live.frames(5);
+    REQUIRE(live.engine.loadProject(first).has_value());
+    live.editorFrame();
+    CHECK(live.stoppedAtStart());
+
+    live.engine.newProject();
+    live.editorFrame();
+    CHECK(live.stoppedAtStart());
+}
+
+TEST_CASE("--live turns live input on without starting the transport", "[live][adr3389]") {
+    Live live;
+    live.engine.setLiveForced(true);
+    REQUIRE(live.engine.loadProject(savedProject("forced", false)).has_value());
+    REQUIRE(live.engine.setLiveSonic(true).has_value());
+    CHECK(live.editorFrame());
+    CHECK(live.stoppedAtStart());
+}
+
+TEST_CASE("the inputs of a stopped live project still reach the signals", "[live][adr3389]") {
+    Live live;
+    REQUIRE(live.engine.loadProject(savedProject("stopped-signals", false, true)).has_value());
+    live.editorFrame();
+    live.note();
+    CHECK(live.signal("notes.active") == 1.0f);
+    REQUIRE(live.openInput().has_value());
+    float heard = 0.0f;
+    for (int i = 0; i < 180 && heard <= 0.0f; ++i) {
+        live.device->pump(6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        live.editorFrame();
+        heard = live.signal("response.level");
+    }
+    CHECK(heard > 0.0f);
+    CHECK(live.stoppedAtStart());
+}
+
+TEST_CASE("the playhead of a stopped project is still while an input is heard", "[live][adr3389]") {
+    Live live;
+    REQUIRE(live.engine.loadProject(savedProject("still-playhead", false, true)).has_value());
+    REQUIRE(live.openInput().has_value());
+    for (int i = 0; i < 60 && live.engine.positionSeconds() <= 0.0; ++i) {
+        live.device->pump(6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        live.editorFrame();
+    }
+    REQUIRE(live.engine.positionSeconds() > 0.0); // the sound moves on
+    CHECK(live.engine.playheadSeconds() == 0.0);
+    CHECK(ai::ambientContext(live.engine).at("positionSeconds") == 0.0); // what the assistant is told
+
+    REQUIRE(live.engine.play().has_value());
+    live.frames(30);
+    CHECK(live.engine.playheadSeconds() > 0.3);
+    CHECK(ai::ambientContext(live.engine).at("positionSeconds") == live.engine.playheadSeconds());
+}
+
+TEST_CASE("--play starts a project with or without audio, and only when asked", "[live][adr3389]") {
+    Live live;
+    REQUIRE(live.engine.loadProject(savedProject("launch", false, true)).has_value());
+    app::playOnLaunch(live.engine, false);
+    CHECK(live.stoppedAtStart());
+    app::playOnLaunch(live.engine, true);
+    CHECK(live.engine.isPlaying());
+}
+
+TEST_CASE("Go live and Start projection play; opening another project in a show does not", "[live][adr3389]") {
+    Live live;
+    const fs::path first = savedProject("show-a", false, true);
+    const fs::path second = savedProject("show-b", false, true);
+    REQUIRE(live.engine.loadProject(first).has_value());
+    live.editorFrame();
+    CHECK(live.stoppedAtStart());
+
+    live.editorFrame(true); // Go live
+    CHECK(live.engine.isPlaying());
+
+    REQUIRE(live.engine.loadProject(second).has_value());
+    live.editorFrame(true);
+    CHECK(live.stoppedAtStart());
+
+    live.editorFrame(); // out of the show
+    CHECK(live.stoppedAtStart());
+    app::playOnStartProjection(live.engine); // Start projection of a live project
+    CHECK(live.engine.isPlaying());
+    live.engine.stop();
+    live.editorFrame(false, true); // ...and of one with no song, through the show
+    CHECK(live.engine.isPlaying());
+
+    REQUIRE(live.engine.loadProject(first).has_value()); // opened while projecting
+    live.editorFrame(false, true);
+    CHECK(live.stoppedAtStart());
+}
+
+TEST_CASE("Start projection leaves a project that is not live to its own transport", "[live][adr3389]") {
+    Live live;
+    REQUIRE(live.engine.loadProject(savedProject("projected-song", true)).has_value());
+    app::playOnStartProjection(live.engine);
+    CHECK(live.stoppedAtStart());
+}
+
+TEST_CASE("a set-list switch keeps playing only when the picture was moving", "[live][adr3389]") {
+    Live live;
+    const fs::path first = savedProject("set-a", false, true);
+    const fs::path second = savedProject("set-b", false, true);
+    REQUIRE(live.engine.loadProject(first).has_value());
+    CHECK_FALSE(app::switchKeepsPlaying(live.engine, false));
+    CHECK(app::switchKeepsPlaying(live.engine, true)); // projecting
+
+    REQUIRE(live.engine.play().has_value());
+    CHECK(app::switchKeepsPlaying(live.engine, false));
+    std::optional<fs::path> resume = second;
+    REQUIRE(live.engine.loadProject(second).has_value());
+    CHECK(live.stoppedAtStart());
+    app::resumeAfterSwitch(live.engine, resume, true);
+    CHECK(live.engine.isPlaying());
+    CHECK_FALSE(resume.has_value());
+
+    resume = first; // the open failed: spent, and nothing starts
+    live.engine.stop();
+    app::resumeAfterSwitch(live.engine, resume, false);
+    CHECK_FALSE(live.engine.isPlaying());
+    CHECK_FALSE(resume.has_value());
+}
+
 TEST_CASE("projecting a project with no song opens the saved inputs; a song project is left alone",
           "[live][adr3444]") {
     Live live;
@@ -277,6 +439,9 @@ TEST_CASE("projecting a project with no song opens the saved inputs; a song proj
     live.show->service(false, true);
     CHECK(live.show->active());
     CHECK(live.opened == std::vector<std::string>{"Interface"});
+    CHECK_FALSE(live.engine.isPlaying()); // ADR-3389: opened while projecting, not started by the person
+    live.show->service(false, false);
+    live.show->service(false, true); // Start projection
     CHECK(live.engine.isPlaying());
     live.show->service(false, false);
     CHECK_FALSE(live.engine.hasLiveInput());

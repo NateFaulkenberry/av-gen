@@ -1,4 +1,4 @@
-// ADR-2451 (C2 Piece 6): Settings > Claude > Agents and the limits that follow it, without a window. What is checked:
+// ADR-2451 (C2 Piece 6): Settings > Agents and the limits that follow it, without a window. What is checked:
 //   - the agents' switches, models, effort, agents-at-once and Blender paths round-trip through the settings file, an
 //     unusable value falls back to its default, and nothing token-shaped is accepted;
 //   - a plan leaves a disabled role out and overrides a role's model and effort;

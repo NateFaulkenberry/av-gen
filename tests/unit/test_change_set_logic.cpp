@@ -34,18 +34,18 @@ TEST_CASE("A transaction's affected block becomes grouped rows", "[ui][create][c
     };
     const auto groups = groupAffected(affected);
     REQUIRE(groups.size() == 5);
-    CHECK(groups[0].name == "Scene");
-    CHECK(groups[0].summary == "+2 nodes");
+    CHECK(groups[0].name == "Objects");
+    CHECK(groups[0].summary == "2 added");
     CHECK(groups[0].rows[0].label == "Glow");
-    CHECK(groups[1].name == "Look");
+    CHECK(groups[1].name == "Values");
     CHECK(groups[1].summary == "4 values");
     REQUIRE(groups[1].rows.size() == 3);
     CHECK(groups[1].rows[0].label == "scene");
     CHECK(groups[1].rows[1].label == "Glow");
     CHECK(groups[1].rows[1].detail == "2 values");
-    CHECK(groups[2].name == "Reactivity");
+    CHECK(groups[2].name == "Reactions");
     CHECK(groups[2].rows[0].label == "audio.bass -> scene/volumeDensity");
-    CHECK(groups[2].summary == "+1 route");
+    CHECK(groups[2].summary == "1 added");
     CHECK(groups[3].name == "Files");
     CHECK_FALSE(groups[3].rows[0].warning);
     CHECK(groups[3].rows[1].warning); // overwritten
@@ -61,7 +61,7 @@ TEST_CASE("Grouping is tolerant and shows only what changed", "[ui][create][chan
                                                                 {"component", 2}}}}}}});
     REQUIRE(g.size() == 1);
     CHECK(g[0].rows[0].label == "audio.high -> a/b [2]");
-    CHECK(g[0].summary == "-1 route");
+    CHECK(g[0].summary == "1 removed");
 }
 
 // ---- C1: rows that select a node in Inspect ----------------------------------------------------------------------
@@ -91,18 +91,18 @@ const ChangeRow* rowNamed(const std::vector<ChangeGroup>& groups, const char* gr
 TEST_CASE("Scene and Look rows name the node a click selects; domains and removed nodes name none",
           "[ui][create][changeset][c1]") {
     const auto groups = groupAffected(kAffected);
-    const ChangeRow* pulse = rowNamed(groups, "Scene", "Pulse");
-    const ChangeRow* glow = rowNamed(groups, "Scene", "Glow");
-    const ChangeRow* old = rowNamed(groups, "Scene", "Old");
+    const ChangeRow* pulse = rowNamed(groups, "Objects", "Pulse");
+    const ChangeRow* glow = rowNamed(groups, "Objects", "Glow");
+    const ChangeRow* old = rowNamed(groups, "Objects", "Old");
     REQUIRE((pulse && glow && old));
     CHECK(pulse->node == "Pulse");
     CHECK(glow->node == "Glow");
     CHECK(old->node.empty()); // removed by this very change: nothing to select
     CHECK_FALSE(selectable(*old));
     // Look: a node's values select the node; the `scene` domain is not a node.
-    CHECK(rowNamed(groups, "Look", "Glow")->node == "Glow");
-    CHECK(rowNamed(groups, "Look", "scene")->node.empty());
-    CHECK_FALSE(selectable(*rowNamed(groups, "Look", "scene")));
+    CHECK(rowNamed(groups, "Values", "Glow")->node == "Glow");
+    CHECK(rowNamed(groups, "Values", "scene")->node.empty());
+    CHECK_FALSE(selectable(*rowNamed(groups, "Values", "scene")));
     // A route or a file never selects.
     const auto other = groupAffected(json{{"routes", {{"added", {{{"source", "audio.bass"}, {"target", "a/b"}}}}}},
                                           {"files", {{"created", {"models/x.glb"}}}}});
@@ -117,26 +117,26 @@ TEST_CASE("A row whose node no longer exists reads as removed and does not selec
     auto groups = groupAffected(kAffected);
     const std::set<std::string> live{"Glow"}; // Pulse was added and has since been deleted; Old is long gone
     resolveNodes(groups, [&](const std::string& n) { return live.contains(n); });
-    const ChangeRow* glow = rowNamed(groups, "Scene", "Glow");
-    const ChangeRow* pulse = rowNamed(groups, "Scene", "Pulse");
+    const ChangeRow* glow = rowNamed(groups, "Objects", "Glow");
+    const ChangeRow* pulse = rowNamed(groups, "Objects", "Pulse");
     REQUIRE((glow && pulse));
     CHECK(selectable(*glow));
     CHECK_FALSE(glow->gone);
     CHECK(pulse->gone);
     CHECK_FALSE(selectable(*pulse));
     CHECK(pulse->detail == "added, now removed");
-    const ChangeRow* pulseValues = rowNamed(groups, "Look", "Pulse");
+    const ChangeRow* pulseValues = rowNamed(groups, "Values", "Pulse");
     REQUIRE(pulseValues);
     CHECK(pulseValues->gone);
     CHECK(pulseValues->detail == "1 value, now removed");
-    CHECK(selectable(*rowNamed(groups, "Look", "Glow")));
+    CHECK(selectable(*rowNamed(groups, "Values", "Glow")));
     // The domain row and the already-removed node row are untouched.
-    CHECK_FALSE(rowNamed(groups, "Look", "scene")->gone);
-    CHECK_FALSE(rowNamed(groups, "Scene", "Old")->gone);
+    CHECK_FALSE(rowNamed(groups, "Values", "scene")->gone);
+    CHECK_FALSE(rowNamed(groups, "Objects", "Old")->gone);
 }
 
 TEST_CASE("With no scene to ask, rows stay selectable", "[ui][create][changeset][c1]") {
     auto groups = groupAffected(kAffected);
     resolveNodes(groups, {});
-    CHECK(selectable(*rowNamed(groups, "Scene", "Pulse")));
+    CHECK(selectable(*rowNamed(groups, "Objects", "Pulse")));
 }

@@ -40,8 +40,8 @@ constexpr float kPulseInterval = 0.45f;
 constexpr float kBaseline = 0.15f;
 
 constexpr EffectField kFields[] = {
-    storedColor("color", "Colour", kNear).main(),
-    storedColor("colorFar", "Far colour", kFar).main(),
+    storedColor("color", "Color", kNear).main(),
+    storedColor("colorFar", "Far color", kFar).main(),
     storedFloat("intensity", "Brightness", kIntensity, 0.0f, 500.0f, 0.0f, 40.0f).main().floorAt(0.0f)
         .tooltip("The veins' light at the crest of a pulse. Blooms as a light source."),
     storedFloat("pulseSpeed", "Pulse speed", kPulseSpeed, -10.0f, 10.0f, 0.0f, 2.0f).fmt("%.2f /s").main()
@@ -50,7 +50,7 @@ constexpr EffectField kFields[] = {
     storedFloat("scale", "Vein density", kScale, 0.25f, 64.0f, 1.0f, 20.0f).fmt("%.1f")
         .sec("Network").tooltip("How many vein cells across the entity."),
     storedFloat("width", "Vein width", kWidth, 0.002f, 0.5f, 0.01f, 0.2f).fmt("%.3f")
-        .tooltip("How thick the channels are at the source; they thin towards the tips."),
+        .tooltip("How thick the channels are at the source; they thin toward the tips."),
     storedFloat("noise", "Organic wander", kNoise, 0.0f, 2.0f, 0.0f, 1.0f)
         .tooltip("How much the network meanders. 0 is straight-edged, like a circuit."),
     storedChoice("coordinate", "Flows", 0, kCoordinateNames)
@@ -137,7 +137,7 @@ EffectSchema buildSchema() {
     s.key = "pulsingVeins";
     s.enumName = "PulsingVeins";
     s.displayName = "Pulsing Veins";
-    s.description = "A network of glowing veins over the entity, thinning towards its tips, with pulses of light "
+    s.description = "A network of glowing veins over the entity, thinning toward its tips, with pulses of light "
                     "flowing outward along them from the source. Blooms as light.";
     s.performance = PerformanceClass::Low;
     s.primaryCost = CostFragment;

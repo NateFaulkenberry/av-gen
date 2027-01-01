@@ -926,7 +926,7 @@ TEST_CASE("one layer filter serves the World panel and Edit's Exposed parameters
             CHECK((shown.size() == 1) == avgen::ui::layerShowsPath(layer, p));
         }
     }
-    CHECK(std::string(layerLabel(AuthoringLayer::Beginner)) == "Beginner");
+    CHECK(std::string(layerLabel(AuthoringLayer::Beginner)) == "Basics");
     CHECK(layerFromIndex(-4) == AuthoringLayer::Beginner);
     CHECK(layerFromIndex(1) == AuthoringLayer::Intermediate);
     CHECK(layerFromIndex(9) == AuthoringLayer::Advanced);

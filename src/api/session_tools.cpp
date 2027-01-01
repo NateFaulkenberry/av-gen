@@ -306,10 +306,10 @@ void registerSessionTools(ai::ToolRegistry& registry) {
     diff.idempotent = false; // it may clear a false "dirty"
     diff = ai::withLive(diff, ai::LiveShow::Never, ai::kLiveWhyWholeDocument);
     add(registry, "project.diff_saved", "Compare with the saved project",
-        "Serialise the project and compare it with what was last saved or opened: the exact answer to \"would a "
-        "save write anything different?\". Expensive (a full serialisation: up to hundreds of milliseconds on a "
+        "Serialize the project and compare it with what was last saved or opened: the exact answer to \"would a "
+        "save write anything different?\". Expensive (a full serialization: up to hundreds of milliseconds on a "
         "large project), so ask only when it matters -- before closing. session.info's `revisions.dirty` is the "
-        "cheap answer, and errs only towards dirty: a value edited and then set back. When nothing differs and "
+        "cheap answer, and errs only toward dirty: a value edited and then set back. When nothing differs and "
         "the revisions said dirty, this clears it. A difference the revisions did not record is reported as "
         "`unrecorded` with its paths and left as it is.",
         schema::object({}), diff,

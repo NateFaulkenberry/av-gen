@@ -74,7 +74,7 @@ float waterRingArea2(std::span<const glm::vec3> ring) {
 
 Result<std::vector<glm::vec3>> waterEllipseRing(glm::vec2 center, glm::vec2 size, float level, std::uint32_t segments) {
     if (!(size.x > 0.0f) || !(size.y > 0.0f) || !std::isfinite(size.x) || !std::isfinite(size.y)) {
-        return fail("an ellipse needs a size above 0 in both x and z (metres, full width)");
+        return fail("an ellipse needs a size above 0 in both x and z (meters, full width)");
     }
     segments = std::clamp<std::uint32_t>(segments, 8, 256);
     std::vector<glm::vec3> ring;
@@ -93,7 +93,7 @@ Result<std::vector<glm::vec3>> waterEllipseRing(glm::vec2 center, glm::vec2 size
 
 Result<std::vector<glm::vec3>> waterChannelRing(std::span<const glm::vec3> line, float width) {
     if (!(width > 0.0f) || !std::isfinite(width)) {
-        return fail("a channel needs a width above 0 (metres)");
+        return fail("a channel needs a width above 0 (meters)");
     }
     std::vector<WaterChannelPoint> points;
     points.reserve(line.size());
@@ -368,15 +368,15 @@ void roundFallsFeet(std::vector<WaterChannelSample>& samples, std::vector<glm::v
 
 Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> line) {
     if (line.size() < 2) {
-        return fail("a channel needs at least two centreline points");
+        return fail("a channel needs at least two centerline points");
     }
     for (std::size_t i = 0; i < line.size(); ++i) {
         const float w = line[i].width;
         if (!(w > 0.0f) || !std::isfinite(w)) {
-            return fail("a channel needs a width above 0 (metres); point {} has {}", i, w);
+            return fail("a channel needs a width above 0 (meters); point {} has {}", i, w);
         }
         if (i > 0 && sameXz(line[i].position, line[i - 1].position)) {
-            return fail("centreline points {} and {} are at the same place", i - 1, i);
+            return fail("centerline points {} and {} are at the same place", i - 1, i);
         }
     }
     // Smooth through the points (centripetal Catmull-Rom): a few waypoints become a bending line. Fewer steps per segment when the line is long,
@@ -419,7 +419,7 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
     }
     samples.push_back(WaterChannelSample{line.back().position, {1.0f, 0.0f}, line.back().width});
     if (samples.size() > perSide) {
-        return fail("the centreline has too many points ({}); a channel takes at most {}", line.size(), perSide / 2);
+        return fail("the centerline has too many points ({}); a channel takes at most {}", line.size(), perSide / 2);
     }
     std::size_t n = samples.size();
     for (std::size_t k = 0; k < n; ++k) {
@@ -428,7 +428,7 @@ Result<WaterChannelMesh> buildWaterChannel(std::span<const WaterChannelPoint> li
         glm::vec2 dir(after.x - before.x, after.z - before.z);
         const float len = glm::length(dir);
         if (len < 1e-6f) {
-            return fail("the centreline doubles back on itself at point {}", k);
+            return fail("the centerline doubles back on itself at point {}", k);
         }
         samples[k].direction = dir / len;
         if (k > 0) {

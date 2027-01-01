@@ -36,8 +36,8 @@ constexpr float kInterval = 0.6f;
 
 constexpr EffectField kFields[] = {
     storedFloat("amplitude", "Amplitude", kAmplitude, -2.0f, 2.0f, 0.0f, 0.3f).fmt("%.3f m").main()
-        .tooltip("How far each bulge pushes the surface out, in metres along its normal.\n"
-                 "Negative is a travelling constriction."),
+        .tooltip("How far each bulge pushes the surface out, in meters along its normal.\n"
+                 "Negative is a traveling constriction."),
     storedFloat("speed", "Speed", kSpeed, -10.0f, 10.0f, 0.0f, 2.0f).fmt("%.2f /s").main()
         .tooltip("How fast the bulges travel, in body lengths per second."),
     storedFloat("bandWidth", "Bulge width", kBandWidth, 0.005f, 1.0f, 0.02f, 0.3f).fmt("%.2f").main()

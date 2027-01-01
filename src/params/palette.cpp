@@ -508,7 +508,7 @@ Result<Palette> Palette::fromJson(const nlohmann::json& j) {
             for (auto it = sj["colors"].begin(); it != sj["colors"].end(); ++it) {
                 auto c = readColor(it.value());
                 if (!c) {
-                    return fail("palette state '{}': colour '{}' must be [r, g, b]", s.name, it.key());
+                    return fail("palette state '{}': color '{}' must be [r, g, b]", s.name, it.key());
                 }
                 s.colors[it.key()] = *c;
             }

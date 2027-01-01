@@ -1,6 +1,6 @@
 // Studio E2E: Substance 3D Painter for the art agent (ADR-3130), driven as a person does.
 //
-// The person points Settings > Claude > Agents at Substance 3D Painter (here a stand-in in the scratch home's
+// The person points Settings > Art programs at Substance 3D Painter (here a stand-in in the scratch home's
 // Applications, which tools/studio-e2e/run.sh puts there), then asks Create to make the crate rusty in Painter. The fake
 // Claude delegates to the art agent, whose painter.texture runs the stand-in Painter through its remote-scripting
 // endpoint; the maps land in art/work/<asset>/maps/ under the shared names and the .spp in art/src/painter/.
@@ -50,23 +50,6 @@ std::string savedPainterPath() {
 
 fs::path mapsFolder(Driver& d) { return d.projectFile().parent_path() / "art" / "work" / "e2e_crate" / "maps"; }
 
-StepResult closeSettings(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (!d.windowOpen(kSettings) || w == nullptr) {
-        return StepResult::done();
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
-
-StepResult scrollSettingsToEnd(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    return d.scroll(w->Pos.x + w->Size.x * 0.7f, w->Pos.y + w->Size.y * 0.6f, -40.0f, 8);
-}
 
 // The model to texture: a small quad with UVs, the person's own, in the project.
 StepResult writeModel(Driver& d) {
@@ -86,7 +69,7 @@ void addPainterTests(std::vector<TestDef>& out) {
     out.push_back(
         T("regress.painter-texture-model", "regress",
           "Set Substance 3D Painter in Settings, ask to make the crate rusty: the maps land in art/work/<asset>/maps")
-            .screen("Settings > Claude > Agents; Create > composer")
+            .screen("Settings > Art programs; Create > composer")
             .component("the Substance 3D Painter path field; the art agent's painter tools")
             .expect("typing the Painter path into Settings saves it; asking Create to make the crate rusty in Painter has the "
                     "art agent run painter.texture with a smart material, and art/work/e2e_crate/maps/ holds "
@@ -106,15 +89,13 @@ void addPainterTests(std::vector<TestDef>& out) {
             .step("a model in the project", writeModel)
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Art programs", exactly(kSettings, "Art programs"))
             .frames("the page", 6)
-            .step("scroll to the end", scrollSettingsToEnd, 15.0)
-            .frames("settled", 4)
             .type("the Painter path", byId(kSettings, "##painter-path"), fakePainter().string())
             .key("Enter", "Enter")
             .waitFor("the path is saved", [](Driver&) { return savedPainterPath() == fakePainter().string(); },
                      "settings.json to name Painter", 10.0)
-            .step("close Settings", closeSettings)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 5.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .type("the request", byId(kThread, "##message"), kRequest)

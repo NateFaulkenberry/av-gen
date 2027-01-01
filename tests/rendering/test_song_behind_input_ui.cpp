@@ -3,6 +3,7 @@
 // `InspectWorkspace`, `InspectEditor`, operator session and engine. The player is `Pulled` and the input synthetic: no
 // device is opened. Headless ImGui, no GPU.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "api/view_host.hpp"
 #include "app/edit_system.hpp"
@@ -91,6 +92,7 @@ struct Rig {
         inspect->editor = editor.get();
 
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 1000.0f);
         io.IniFilename = nullptr;
@@ -265,9 +267,9 @@ TEST_CASE("Inspect: Assets shows the project's song, also while a live input set
         }
         REQUIRE(rig.ready(Bottom::Assets));
         CHECK(rig.shows(listed ? "night-song" : "night-song.wav"));
-        CHECK(rig.text.find("not in use") == std::string::npos);
+        CHECK(rig.text.find("Not in use") == std::string::npos);
         rig.openInput();
-        CHECK(rig.shows("not in use"));
+        CHECK(rig.shows("Not in use"));
         CHECK(rig.text.find("night-song") != std::string::npos);
         std::error_code ec;
         fs::remove_all(outside, ec);

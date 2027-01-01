@@ -722,7 +722,7 @@ const std::vector<PainterToolSpec>& painterToolSpecs() {
          "Texture one model in Substance 3D Painter: Studio opens Painter (a window shows briefly), loads the model, bakes "
          "its mesh maps, applies the smart material (or a plain material fill) to every texture set, exports "
          "art/work/<asset>/maps/<asset>_baseColor.png, _orm.png (R occlusion, G roughness, B metallic) and _normal.png "
-         "(OpenGL) and _height.png (grey, white high; its depth in metres is yours to choose), saves the editable project as art/src/painter/<asset>.spp, and closes Painter. About 20 s for a "
+         "(OpenGL) and _height.png (gray, white high; its depth in meters is yours to choose), saves the editable project as art/src/painter/<asset>.spp, and closes Painter. About 20 s for a "
          "simple model at 2048. The model needs UVs. A run is cut off when a show starts.",
          false, true},
     };
@@ -1136,7 +1136,7 @@ api::CallResult PainterLane::texture(const json& arguments, const fs::path& proj
             return abandon(ToolErrorCode::Unavailable,
                            fmt::format("Painter didn't become ready within {} s",
                                        std::chrono::duration_cast<std::chrono::seconds>(c.readyTimeout).count()),
-                           "it may be waiting on a prompt (a recovered project, a licence, an update): the person opens "
+                           "it may be waiting on a prompt (a recovered project, a license, an update): the person opens "
                            "Painter once, answers it and closes it");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(200));

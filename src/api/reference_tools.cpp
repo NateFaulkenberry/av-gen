@@ -124,7 +124,7 @@ ai::ToolError jobError(ToolErrorCode code, std::string message, std::string reco
 // A web fetch's refusal, as the tool's error.
 ai::ToolError fetchError(const assets::WebFetchError& e) {
     if (e.kind == "cancelled") {
-        return jobError(ToolErrorCode::Cancelled, "the fetch was cancelled", "call reference.fetch_image again");
+        return jobError(ToolErrorCode::Cancelled, "the fetch was canceled", "call reference.fetch_image again");
     }
     if (e.kind == "address" || e.kind == "host" || e.kind == "scheme" || e.kind == "credentials" || e.kind == "redirect") {
         return jobError(ToolErrorCode::PermissionDenied, e.message,
@@ -193,7 +193,7 @@ CpuJobOutcome runFetch(const FetchRequest& request, CpuJobContext& job) {
         return out;
     }
     if (job.cancelled()) {
-        out.error = jobError(ToolErrorCode::Cancelled, "the fetch was cancelled", "call reference.fetch_image again");
+        out.error = jobError(ToolErrorCode::Cancelled, "the fetch was canceled", "call reference.fetch_image again");
         return out;
     }
     if (const auto decoded = assets::loadImageFromMemory(bytes, true, request.base); !decoded) {
@@ -330,7 +330,7 @@ CpuJobOutcome runBoard(const BoardRequest& request, CpuJobContext& job) {
     json members = json::array();
     for (std::size_t i = 0; i < request.images.size(); ++i) {
         if (job.cancelled()) {
-            out.error = jobError(ToolErrorCode::Cancelled, "the board was cancelled", "call reference.board again");
+            out.error = jobError(ToolErrorCode::Cancelled, "the board was canceled", "call reference.board again");
             return out;
         }
         const fs::path& file = request.images[i];
@@ -799,7 +799,7 @@ CpuJobOutcome runFileFetch(const FileFetchRequest& request, CpuJobContext& job) 
         return out;
     }
     if (job.cancelled()) {
-        out.error = jobError(ToolErrorCode::Cancelled, "the fetch was cancelled", "call reference.fetch_file again");
+        out.error = jobError(ToolErrorCode::Cancelled, "the fetch was canceled", "call reference.fetch_file again");
         return out;
     }
     job.progress(0.8, "saving");
@@ -964,7 +964,7 @@ ToolResult startFileFetch(const json& args, ai::ToolContext& ctx) {
     const auto licence = boundedText(args, "licence", 200, true);
     if (!licence) {
         return ToolResult::failure(ToolErrorCode::InvalidArguments, licence.error(),
-                                   "say the licence the page gives the file (\"CC0 1.0\", \"public domain\")",
+                                   "say the license the page gives the file (\"CC0 1.0\", \"public domain\")",
                                    json{{"field", "licence"}});
     }
     request.licence = trim(*licence);
@@ -1224,7 +1224,7 @@ CpuJobOutcome runTextureFetch(const TextureSetRequest& request, CpuJobContext& j
     for (std::size_t i = 0; i < request.urls.size(); ++i) {
         if (job.cancelled()) {
             undo();
-            out.error = jobError(ToolErrorCode::Cancelled, "the fetch was cancelled", "call reference.fetch_texture_set again");
+            out.error = jobError(ToolErrorCode::Cancelled, "the fetch was canceled", "call reference.fetch_texture_set again");
             return out;
         }
         job.progress(0.05 + 0.6 * static_cast<double>(i) / static_cast<double>(request.urls.size()), "fetching");
@@ -1439,7 +1439,7 @@ ToolResult startTextureFetch(const json& args, ai::ToolContext& ctx) {
     const auto licence = boundedText(args, "licence", 200, true);
     if (!licence) {
         return ToolResult::failure(ToolErrorCode::InvalidArguments, licence.error(),
-                                   "say the licence the site gives the set (\"CC0\")", json{{"field", "licence"}});
+                                   "say the license the site gives the set (\"CC0\")", json{{"field", "licence"}});
     }
     request.licence = trim(*licence);
     const auto pageUrl = boundedText(args, "pageUrl", 2000, false);
@@ -1524,9 +1524,9 @@ void registerReferenceTools(ai::ToolRegistry& registry) {
         "Blender: a motion-capture .bvh, a .glb, a binary .fbx, or a .zip of them. Find it with web search and web "
         "fetch first; prefer CC0 or public-domain sources, never a site that needs a sign-in, never a paid store. Pass "
         "the file's own https URL (the download link, not the page), the page you found it on as `pageUrl`, and the "
-        "licence the page gives it as `licence` (with `licenceUrl` and the licence's words as `licenceText` when the "
+        "license the page gives it as `licence` (with `licenceUrl` and the license's words as `licenceText` when the "
         "page has them). Saved as references/web/<name>.<glb|fbx|bvh> with <name>.source.json beside it, which keeps "
-        "the URL, the URL after redirects, the page, the licence, when, the size and the sha256. A .zip is unpacked into "
+        "the URL, the URL after redirects, the page, the license, when, the size and the sha256. A .zip is unpacked into "
         "references/web/<name>/, keeping only its GLB, FBX and BVH files that check out, their PNG and JPEG textures and "
         "text files; the note lists what was kept and left out. A CPU job: returns {job} at once; job.wait gives {path, "
         "relativePath, source, bytes, format, sha256, url, finalUrl, files?}. Only https, only public addresses, at most "
@@ -1535,10 +1535,10 @@ void registerReferenceTools(ai::ToolRegistry& registry) {
         "nothing is overwritten. Needs a saved project.";
     file.definition.inputSchema = schema::object(
         {{"url", schema::string("The file's https URL (the download link)")},
-         {"licence", schema::string("The licence the page gives the file: \"CC0 1.0\", \"public domain\", \"CC BY 4.0\"")},
+         {"licence", schema::string("The license the page gives the file: \"CC0 1.0\", \"public domain\", \"CC BY 4.0\"")},
          {"pageUrl", schema::string("The page the file was found on")},
-         {"licenceUrl", schema::string("Where the licence is stated (the page's licence link)")},
-         {"licenceText", schema::string("The licence's words as the page gives them (kept in the source note, at most "
+         {"licenceUrl", schema::string("Where the license is stated (the page's license link)")},
+         {"licenceText", schema::string("The license's words as the page gives them (kept in the source note, at most "
                                         "20,000 characters)")},
          {"name", schema::string("The file name without extension (one plain name: letters, digits, spaces, - _ ( ) .); "
                                  "default: from the URL")},
@@ -1562,7 +1562,7 @@ void registerReferenceTools(ai::ToolRegistry& registry) {
             "https://ambientcg.com/get?file=<Name>_2K-PNG.zip) or the set's image files one by one (Poly Haven, from its "
             "files API on dl.polyhaven.org: diff, nor_gl, arm or rough/ao/metal, disp). Prefer 2K, PNG, and the OpenGL "
             "normal map. Only PNG, JPEG and EXR images are kept (by their bytes); everything else in a zip is dropped and "
-            "listed in `dropped`. Saved with references/textures/<name>.source.json (the URLs, the site, the licence you "
+            "listed in `dropped`. Saved with references/textures/<name>.source.json (the URLs, the site, the license you "
             "state, the date, what was kept and dropped) and shown to the person as a result card. The result maps the "
             "files to AV Gen's slots: `maps` {baseColor, normal, orm, height} (orm is Poly Haven's ARM; separate AO, "
             "roughness and metalness come as `ormFrom` to be packed), and `normal` says the convention: AV Gen reads "
@@ -1574,7 +1574,7 @@ void registerReferenceTools(ai::ToolRegistry& registry) {
         set.definition.inputSchema = schema::object(
             {{"urls", schema::array(schema::string("An https download link on polyhaven.com, dl.polyhaven.org or ambientcg.com"),
                                     "One .zip, or 1 to 12 image files of the set")},
-             {"licence", schema::string("The licence the site gives the set, as the page states it: \"CC0\"")},
+             {"licence", schema::string("The license the site gives the set, as the page states it: \"CC0\"")},
              {"pageUrl", schema::string("The set's page on the site")},
              {"name", schema::string("The set's folder name (one plain name: letters, digits, spaces, - _ ( ) .); default: from "
                                      "the URL")},

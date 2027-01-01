@@ -155,7 +155,7 @@ Result<RecordReport> recordFromCopy(const std::filesystem::path& copy, const dir
     std::uint64_t recordedFrames = 0;
     for (std::uint64_t f = 0; f <= lastFrame; ++f) {
         if (cancelled()) {
-            return fail("record: cancelled");
+            return fail("record: canceled");
         }
         frame(engine, f);
         recordedFrames = f;
@@ -318,7 +318,7 @@ Result<RecordReport> recordFromCopy(const std::filesystem::path& copy, const dir
     };
     for (std::uint64_t f = 0; f <= recordedFrames; ++f) {
         if (cancelled()) {
-            return fail("record: cancelled");
+            return fail("record: canceled");
         }
         frame(**check, f);
         const double t = static_cast<double>(f) / 60.0;
@@ -490,7 +490,7 @@ Result<WatchReport> watchFromCopy(const std::filesystem::path& copy, double unti
     const auto lastFrame = static_cast<std::uint64_t>(std::ceil(untilSeconds * 60.0));
     for (std::uint64_t f = 0; f <= lastFrame; ++f) {
         if (cancel != nullptr && cancel->load()) {
-            return fail("watch: cancelled");
+            return fail("watch: canceled");
         }
         frame(engine, f);
         if (progress && f % 60 == 0) {

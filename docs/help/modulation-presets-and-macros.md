@@ -23,7 +23,7 @@ preset captured from one scene can be applied to another and will simply do less
 
 Two presets can be **blended**. Component by component, the result is a linear interpolation. A
 parameter present in only one of the two is taken from that one at full weight once the blend
-favours it, and left unchanged before that.
+favors it, and left unchanged before that.
 
 > [!WARNING]
 > A preset recalled by a timeline cue silently outranks whatever the scene file set for the same

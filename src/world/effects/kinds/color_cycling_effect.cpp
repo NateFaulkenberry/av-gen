@@ -25,7 +25,7 @@ namespace {
 using E = EffectInstance;
 
 constexpr const char* const kAxisNames[] = {"Up", "Forward", "Right"};
-constexpr const char* const kChannelNames[] = {"Base colour", "Emission", "Both"};
+constexpr const char* const kChannelNames[] = {"Base color", "Emission", "Both"};
 
 constexpr float kSpeed = 0.1f;
 constexpr float kRange = 1.0f;
@@ -34,13 +34,13 @@ constexpr float kPhase = 0.0f;
 
 constexpr EffectField kFields[] = {
     storedFloat("speed", "Speed", kSpeed, -20.0f, 20.0f, -2.0f, 2.0f).fmt("%.2f turns/s").main()
-        .tooltip("How fast the hue turns, in trips round the colour wheel per second."),
+        .tooltip("How fast the hue turns, in trips round the color wheel per second."),
     storedFloat("range", "Range", kRange, 0.0f, 1.0f, 0.0f, 1.0f).fmt("%.2f").main()
         .tooltip("1: all the way round the wheel. Less: the hue swings back and forth that\n"
-                 "far either side of the entity's own colours."),
+                 "far either side of the entity's own colors."),
     storedFloat("spatialFrequency", "Rainbow bands", kFrequency, 0.0f, 50.0f, 0.0f, 6.0f).fmt("%.1f").main()
         .tooltip("How many hue cycles fit across the entity. 0 changes it all at once; more\n"
-                 "sends rainbow bands travelling across it."),
+                 "sends rainbow bands traveling across it."),
     storedChoice("channel", "Applies to", 2, kChannelNames),
     storedChoice("axis", "Band direction", 0, kAxisNames).sec("Bands")
         .tooltip("Which of the entity's own axes the bands run along."),
@@ -114,13 +114,13 @@ EffectSchema buildSchema() {
     s.key = "colorCycling";
     s.enumName = "ColorCycling";
     s.displayName = "Color Cycling";
-    s.description = "The entity's colours turn round the colour wheel over time -- all at once, swinging within "
-                    "a range, or as rainbow bands travelling across it. Base colour, emission, or both.";
+    s.description = "The entity's colors turn round the color wheel over time -- all at once, swinging within "
+                    "a range, or as rainbow bands traveling across it. Base color, emission, or both.";
     s.performance = PerformanceClass::VeryLow;
     s.primaryCost = CostFragment;
     s.addLabel = "Color Cycling";
-    s.addTip = "This entity's colours cycle through the rainbow, or drift within a range,\n"
-               "optionally as bands travelling across it.";
+    s.addTip = "This entity's colors cycle through the rainbow, or drift within a range,\n"
+               "optionally as bands traveling across it.";
     s.targets = targetBit(EffectTarget::Entity);
     s.category = EffectCategory::Lighting;
     s.stage = RenderStage::Material;

@@ -168,7 +168,7 @@ std::size_t enforceCanvasCentre(ImGuiID dockspace, const EditorLayout& layout) {
         const ImGuiID actual = canvas->DockNode != nullptr ? canvas->DockNode->ID : canvas->DockId;
         if (actual != centre->ID) {
             ImGui::DockBuilderDockWindow(kCanvasWindow.data(), centre->ID);
-            log::warn("editor: the canvas had come adrift of the centre node ({} rather than {}) "
+            log::warn("editor: the canvas had come adrift of the center node ({} rather than {}) "
                       "and has been docked back",
                       actual, centre->ID);
             ++evicted;
@@ -193,8 +193,8 @@ std::size_t enforceCanvasCentre(ImGuiID dockspace, const EditorLayout& layout) {
         // visible and recoverable, where leaving it in the centre is neither.
         const ImGuiID home = homeNodeFor(region, layout, centre);
         ImGui::DockBuilderDockWindow(window->Name, home);
-        log::warn("editor: '{}' was sharing the canvas's centre node and has been moved {}", name,
-                  home != 0 ? "back beside its neighbours" : "out to a floating window");
+        log::warn("editor: '{}' was sharing the canvas's center node and has been moved {}", name,
+                  home != 0 ? "back beside its neighbors" : "out to a floating window");
         ++evicted;
     }
     // A panel that has not been shown yet has no window, so it is not in the node's list above --
@@ -219,8 +219,8 @@ std::size_t enforceCanvasCentre(ImGuiID dockspace, const EditorLayout& layout) {
                 region = panel->region;
             }
             settings->DockId = homeNodeFor(region, layout, centre);
-            log::warn("editor: '{}' was recorded in the canvas's centre node and has been moved {}",
-                      name, settings->DockId != 0 ? "back beside its neighbours" : "out to float");
+            log::warn("editor: '{}' was recorded in the canvas's center node and has been moved {}",
+                      name, settings->DockId != 0 ? "back beside its neighbors" : "out to float");
             ++evicted;
         }
     }

@@ -32,15 +32,15 @@ int windowsNamed(const std::string& part) {
 } // namespace
 
 void addEdgeTests(std::vector<TestDef>& out) {
-    out.push_back(T("edge.double-click-new-project", "edge", "A double click on New Project... opens one sheet")
+    out.push_back(T("edge.double-click-new-project", "edge", "A double click on New project... opens one sheet")
                       .home()
                       .screen("Home")
-                      .component("New Project... button")
+                      .component("New project... button")
                       .expect("one New Project sheet, which Cancel closes; no error")
                       .step("Home", [](Driver& d) {
                           return d.projectOpen() ? StepResult::skip("needs Home") : StepResult::done();
                       })
-                      .doubleClick("double-click New Project...", exactly(kHome, "New Project..."))
+                      .doubleClick("double-click New project...", exactly(kHome, "New project..."))
                       .frames("settle", 10)
                       .check("one sheet", [](Driver& d) -> std::optional<std::string> {
                           const int n = windowsNamed("New Project##studio");
@@ -64,7 +64,7 @@ void addEdgeTests(std::vector<TestDef>& out) {
                       .step("Home", [](Driver& d) {
                           return d.projectOpen() ? StepResult::skip("needs Home") : StepResult::done();
                       })
-                      .click("New Project...", exactly(kHome, "New Project..."))
+                      .click("New project...", exactly(kHome, "New project..."))
                       .waitFor("the sheet", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
                       .type("name", byId(kNewProject, "##name"), kUnicodeName)
                       .frames("gate", 3)

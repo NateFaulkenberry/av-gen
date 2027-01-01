@@ -38,7 +38,7 @@ useful consequence: **a source can be modulated by a route like anything else.**
 `sine`, `triangle`, `saw`, `square` and `sample&hold`. With `beatSync` on, the LFO's period is
 `beatsPerCycle` beats rather than `rate` hertz, so it stays locked to the tempo.
 
-Use `lfo.<name>` when you want 0 to 1 and `lfo.<name>.bipolar` when you want a value centred on
+Use `lfo.<name>` when you want 0 to 1 and `lfo.<name>.bipolar` when you want a value centered on
 zero to add to something.
 
 ## Choosing at random

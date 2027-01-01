@@ -185,7 +185,11 @@ private:
     std::optional<LiveStroke> stroke_;
     void finishStroke(const ViewRect& image);
     void drawDrawings(ImDrawList& dl, const ViewerPane& pane);
-    void drawDrawingRow(const Note& note, float width);
+    void goTo(const Note& n);
+    void eraseDrawing(const std::string& id);
+    static constexpr float kListHead = 34.0f;
+    std::size_t listRows_ = 0; // how many rows the list drew last, and how high they were
+    float listH_ = 0.0f;
     // The frame each clip result was last shown on (a still: none); drawings are on the picture at that frame.
     std::map<std::string, std::optional<std::int64_t>> shownFrame_;
     enum class Surface : std::uint8_t { Viewport, Pane, List };

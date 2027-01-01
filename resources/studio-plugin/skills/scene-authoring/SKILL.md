@@ -39,7 +39,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
   you place the returned id. Sound comes in with `asset.import_audio` or `audio.import_stem`, and only when the person
   asked for that sound in this project. The other project is only
   read: never open it, and never put a path outside this project in a node, a material or a patch. If a path is refused,
-  the person can add its folder in Settings > Claude > Readable folders; say which folder, and do not look for a way
+  the person can add its folder in Settings > Folders and files; say which folder, and do not look for a way
   round it.
 - **Size things from the camera before you model them.** At distance `d`, a camera with vertical field of view `v`
   sees a height of `2 * d * tan(v / 2)` (width: that times the aspect). Check the subject's size, the lens and the
@@ -182,7 +182,7 @@ with `auto: true` puts them under folded "Parameters" and "Routes" groups, by th
   `timeline.color_group`); `timeline.organise` colours the groups it makes. A nested group wears its parent's colour.
 - A group with `arrangedBy: owner` is the person's. Do not move, rename, fold or delete it, or take a track out of it,
   unless asked. A new track may join the end of it when it clearly belongs there, unless the group is `locked`.
-- The organising is its own undo step, "Organised the timeline", so the person can take it back and keep the rest.
+- The organising is its own undo step, "Organized the timeline", so the person can take it back and keep the rest.
 
 ## Patching the scene document: look keys up, never guess them
 

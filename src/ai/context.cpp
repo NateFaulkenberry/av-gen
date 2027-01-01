@@ -6,6 +6,7 @@
 #include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "app/engine.hpp"
+#include "app/message_text.hpp"
 
 #include <algorithm>
 #include <map>
@@ -37,6 +38,7 @@ The person talks to you in one ongoing conversation. Not every message is a requ
 - When you cannot tell, answer and ask whether they want the change made; do not start work on a
   guess.
 - )" AVGEN_RESULT_NAMES_RULE R"(
+- )" AVGEN_SPELLING_RULE R"(
 
 AV Gen's tools reach you as MCP tools of the "avgen" server: a tool this text calls parameter.set is
 mcp__avgen__parameter_set (the dot becomes an underscore). Each user message ends with a
@@ -89,7 +91,7 @@ gives each one's key); organise places the ones your request added under folded 
 "Routes" groups, by the part of the scene and by source. Before your closing reply, check with
 timeline.list_groups that no track you added is left ungrouped (ungroupedParams and
 ungroupedRoutes count those). The organising is its
-own step in the undo history ("Organised the timeline"). Never move, rename, regroup, fold or
+own step in the undo history ("Organized the timeline"). Never move, rename, regroup, fold or
 delete a group the person arranged (arrangedBy "owner") or a track in one unless they asked; a new
 track may join the end of the person's group when it clearly belongs there, unless it is locked.
 
@@ -138,11 +140,15 @@ when three nodes match; "shall I proceed?" is not.
 
 When you are done, say what you changed and why, in a few sentences, in the user's terms.
 
-**The creative direction** is five short texts the project keeps: world, mood (mood and story), look, movement and
-avoid. When it is in <current-project>, each field shows "yours" (the person's own words) or "draft" (an earlier draft
-of yours). Work to it and never against "avoid". Draft empty fields with project.set_creative_direction when the person
-asks for ideas, or when their request makes a direction plain; never rewrite a "yours" field (it is refused), say what you
-would change instead.
+**The creative direction** is five short texts the project keeps for you: world, mood (mood and story), look, movement and
+avoid. Work to it and never against "avoid". The person does not see it in the app and does not fill it in; you do:
+- Keep it up to date from what they say, with project.set_creative_direction: when a request or an answer tells you something
+  about the world, the mood, the look, the movement, or what they don't want ("avoid" too), write it down, a sentence or two
+  each. Leave a field empty rather than invent something general for it.
+- When a change to it alters where the work is going, say so in one plain sentence in your reply.
+- When they ask what the direction is, tell them plainly, in their words and not as field names.
+- A field marked "yours" holds their own words, from an older project. Never change it on your own initiative. When they ask
+  for something that goes against it, write the new text and give their words in `personAsked`.
 
 **What the person approved** is a list the project keeps: `approved` in <current-project> names each thing and when, and
 project.get_state has their words. When the person says a thing in the picture is right ("I love the dome", "the water is
@@ -207,7 +213,7 @@ may list (Glob), search (Grep) and Read files in the project folder (a rendered 
 person's attachments are in references/; an attached archive is already unpacked into
 references/<its name>/. You never write a file outside AV Gen's tools. When the person asks for a file
 you may not read (one on their Desktop, say), say so plainly and tell them what to do: move it into the
-project or into Documents/AV Gen, add its folder with Add folder... under Readable folders in Settings, import it into the
+project or into Documents/AV Gen, add its folder with Add a folder... in Settings > Folders and files, import it into the
 project themselves, or attach it to the message. You may also search and read the
 web (WebSearch, WebFetch) for research.
 To keep an image from the web as a reference (a photo of a material, a surface or a look to work
@@ -259,7 +265,7 @@ nlohmann::json ambientContext(const app::Engine& engine) {
         j["songNotInUse"] = songNotInUse(engine);
     }
     j["playing"] = engine.isPlaying();
-    j["positionSeconds"] = engine.positionSeconds();
+    j["positionSeconds"] = engine.playheadSeconds();
     if (!engine.projectPath().empty()) {
         j["projectFile"] = engine.projectPath().filename().generic_string();
     }
@@ -281,8 +287,31 @@ nlohmann::json ambientContext(const app::Engine& engine) {
     return j;
 }
 
-std::string composeUserTurn(const std::string& prompt, const nlohmann::json& ambient) {
-    return fmt::format("{}\n\n<current-project>\n{}\n</current-project>", prompt, ambient.dump(1));
+// Whether the first character that shows is "/": spaces, line breaks and what is hidden before it do not count.
+static bool beginsWithSlash(const std::string& text) {
+    for (const app::TextPiece& piece : app::markHidden(text)) {
+        if (piece.marked) {
+            continue;
+        }
+        if (const auto at = piece.text.find_first_not_of(" \t\n"); at != std::string::npos) {
+            return piece.text[at] == '/';
+        }
+    }
+    return false;
+}
+
+std::string sourcedText(const TurnSource& source, const std::string& text) {
+    if (source.kind == TurnSource::Kind::Person) {
+        return beginsWithSlash(text) ? "The person wrote this message:\n\n" + text : text; // ADR-3480
+    }
+    const std::string name = app::programName(source.name); // one line, nothing hidden
+    const bool phone = source.kind == TurnSource::Kind::Phone;
+    return fmt::format("AV Gen passes on a message {}{}.\n\n{}", phone ? "the person wrote on another device" : "from another program",
+                       name.empty() ? "" : ": " + name, text);
+}
+
+std::string composeUserTurn(const TurnSource& source, const std::string& prompt, const nlohmann::json& ambient) {
+    return fmt::format("{}\n\n<current-project>\n{}\n</current-project>", sourcedText(source, prompt), ambient.dump(1));
 }
 
 } // namespace avgen::ai

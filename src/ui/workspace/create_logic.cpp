@@ -138,17 +138,6 @@ std::string agentLabel(std::string_view role) {
     return out;
 }
 
-std::string agentChip(std::string_view role) {
-    if (isOrchestratorRole(role)) {
-        return "ORCH";
-    }
-    std::string out(role);
-    for (char& c : out) {
-        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    }
-    return out;
-}
-
 std::string agentAuthor(std::string_view role) {
     if (isOrchestratorRole(role)) {
         return "Orchestrator";
@@ -856,7 +845,7 @@ Gate sendGate(const ComposerFacts& f) {
     }
     switch (f.step) {
     case AssistantStep::Choose: return {GateState::Disabled, "Choose Claude or Gemini first", {}};
-    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Gemini"};
+    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Assistant"};
     case AssistantStep::None: break;
     }
     if (!f.configured) {

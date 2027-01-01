@@ -262,7 +262,7 @@ TEST_CASE("The header maps the state to one chip, one line, and Approve/Reject o
     it.task->append(step);
     f.newest = &it;
     h = headerFor(f);
-    CHECK(h.chip == "Iteration 3 \xc2\xb7 Working");
+    CHECK(h.chip == "Iteration 3 working");
     CHECK(h.role == ChipRole::Agent);
     CHECK(h.activity == "parameter.set: scene/volumeDensity");
     CHECK(h.agents == "Orchestrator working");
@@ -281,7 +281,7 @@ TEST_CASE("The header maps the state to one chip, one line, and Approve/Reject o
     done.outcome = o;
     f.newest = &done;
     h = headerFor(f);
-    CHECK(h.chip == "Iteration 4 \xc2\xb7 Failed");
+    CHECK(h.chip == "Iteration 4 failed");
     CHECK(h.role == ChipRole::Error);
     CHECK(h.activity == "the render failed");
     CHECK_FALSE(h.decision);
@@ -378,7 +378,7 @@ TEST_CASE("The limit banner offers the plan's choices, and during a show only St
     CHECK(resetText(static_cast<double>(std::chrono::system_clock::to_time_t(at("2026-11-29T03:00:00Z"))), now, true) ==
           "Sun 03:00");
     CHECK(resetText(static_cast<double>(std::chrono::system_clock::to_time_t(at("2026-12-25T03:00:00Z"))), now, true) ==
-          "25 Dec 03:00");
+          "Dec 25, 03:00");
 }
 
 TEST_CASE("The usage meter says what Claude Code reported, and nothing without the seam", "[ui][create][thread]") {
@@ -418,15 +418,7 @@ TEST_CASE("The usage meter says what Claude Code reported, and nothing without t
     CHECK(usageMeterFrom(true, "acc-a", "Studio", u, now, false).text == "Weekly: OK");
 }
 
-TEST_CASE("A message's text and the whole conversation read as plain text",
-          "[ui][create][thread]") {
-    ThreadRow section;
-    section.kind = ThreadRowKind::Section;
-    section.n = 1;
-    section.title = "Done";
-    ThreadRow you;
-    you.kind = ThreadRowKind::Person;
-    you.text = "Thicken the fog";
+TEST_CASE("A message's text is copied as it was written, and an error's with its title", "[ui][create][thread]") {
     ThreadRow bot;
     bot.kind = ThreadRowKind::Orchestrator;
     bot.text = "I raised the density to 0.25.\n\n- fog density";
@@ -434,15 +426,8 @@ TEST_CASE("A message's text and the whole conversation read as plain text",
     err.kind = ThreadRowKind::Error;
     err.title = "set_param";
     err.text = "out of range";
-    CHECK_FALSE(rowCopyable(section));
-    CHECK(rowCopyable(you));
     CHECK(rowText(bot) == bot.text); // verbatim, markdown and all
     CHECK(rowText(err) == "set_param: out of range");
-    const std::string all = conversationText({section, you, bot, err});
-    CHECK(all.find("--- Iteration 1 (Done) ---") == 0);
-    CHECK(all.find("You: Thicken the fog") != std::string::npos);
-    CHECK(all.find("Orchestrator: I raised the density to 0.25.") != std::string::npos);
-    CHECK(all.find("Error: set_param: out of range") != std::string::npos);
 }
 
 TEST_CASE("A message's selectable text is stable per frame and carries no markers", "[ui][create][thread]") {
@@ -468,14 +453,18 @@ TEST_CASE("the thread follows new content at the bottom, and leaves a person who
     CHECK(threadFollows(300.0f, 500.0f, true));    // the person's own message always goes to the bottom
 }
 
-TEST_CASE("the message box grows from three lines to 40% of the panel", "[create][composer]") {
+TEST_CASE("the message box grows from one line to ten, or 40% of a small panel", "[create][composer]") {
     using avgen::ui::workspace::composerBoxHeight;
     const float line = 16.0f;
     const float pad = 4.0f;
-    const float three = line * 3.0f + pad * 2.0f;
-    CHECK(composerBoxHeight(0.0f, line, pad, 800.0f) == three);
-    CHECK(composerBoxHeight(line * 2.0f, line, pad, 800.0f) == three);          // two lines still get three
-    CHECK(composerBoxHeight(line * 10.0f, line, pad, 800.0f) == line * 10.0f + pad * 2.0f);
-    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 800.0f) == 320.0f);       // capped at 40%, then it scrolls inside
-    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 50.0f) == three);         // a tiny panel keeps the minimum
+    const float one = line + pad * 2.0f;
+    const float ten = line * 10.0f + pad * 2.0f;
+    CHECK(composerBoxHeight(0.0f, line, pad, 800.0f) == one);
+    CHECK(composerBoxHeight(line, line, pad, 800.0f) == one);
+    CHECK(composerBoxHeight(line * 2.0f, line, pad, 800.0f) == line * 2.0f + pad * 2.0f);
+    CHECK(composerBoxHeight(line * 10.0f, line, pad, 800.0f) == ten);
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 800.0f) == ten);  // then it scrolls inside
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 2000.0f) == ten); // the same in a taller panel
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 300.0f) == 120.0f);
+    CHECK(composerBoxHeight(line * 5000.0f, line, pad, 50.0f) == one);
 }

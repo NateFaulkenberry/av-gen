@@ -1,6 +1,7 @@
 # ADR-2426: The Show setup page: the development side of a show
 
-- Status: Accepted (2026-12-08), ui/114-f6-setlist (Studio UI overhaul plan Phase F, piece F-8).
+- Status: Accepted (2026-12-08), ui/114-f6-setlist (Studio UI overhaul plan Phase F, piece F-8). The layout (point 3) and the
+  line that said an output starts a show (point 5) are replaced by the 2026-12-31 note at the end.
 - Builds on ADR-2425 (the set list), ADR-2416 (Perform), ADR-2391 (a show holds the assistant's task), ADR-1025/1026/1087
   (the Live panel's devices, projection and live quality).
 - Code: `ui/workspace/show_setup_logic.*` (the decisions), `ui/workspace/show_setup_workspace.*` (the page),
@@ -42,3 +43,14 @@
 - There is no way into Show setup from inside Perform, on purpose: Perform is left first (Leave Perform), and the page is
   development-side.
 - The Live panel's Scene dropdown and this page's set list read the same list (ADR-2425).
+
+## 2026-12-31: cards in columns (ADR-3453)
+
+- The page is a bar and cards in one to four columns, in `ui/show_setup_sections.cpp` (sound, MIDI, tempo, OSC) and
+  `ui/show_setup_picture.cpp` (projection, more outputs, the shared picture, live quality). The set list and the takes are
+  the page's own. Advanced's Outputs tab draws the same two output cards.
+- What needs attention is said in the card's heading, so a folded card still tells, and in a sentence on its rows. Counts
+  that are only read now and then (dropouts by kind, frames presented, quality changes) are in tooltips.
+- That something starts a show is the tooltip of the buttons that do it (Start projection, Add, Apply), not a line on the page.
+  While a show runs, one line under the bar says what is locked, and each locked card has a lock in its heading.
+- The list of more outputs leaves out the projection, whose picture shape is set by its own card every frame.

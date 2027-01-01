@@ -415,9 +415,9 @@ TEST_CASE("the monitor is bounded, coalesces a knob's stream, and describes mess
     MidiMessage bend;
     bend.kind = MidiKind::PitchBend;
     bend.value14 = 8192;
-    CHECK(midiMessageDescription(bend) == "Pitch bend  centre");
+    CHECK(midiMessageDescription(bend) == "Pitch bend  center");
     bend.value14 = 8192 + 1474; // +18%
-    CHECK(midiMessageDescription(bend) == "Pitch bend  centre +18%");
+    CHECK(midiMessageDescription(bend) == "Pitch bend  center +18%");
     MidiMessage nrpn;
     nrpn.kind = MidiKind::Nrpn;
     nrpn.param = 1234;

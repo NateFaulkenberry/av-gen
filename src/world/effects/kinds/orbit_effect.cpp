@@ -26,7 +26,7 @@ constexpr const char* const kFaceNames[] = {"Keep heading", "Turn with orbit"};
 
 constexpr EffectField kFields[] = {
     storedFloat("radius", "Radius", 3.0f, 0.0f, 500.0f, 0.0f, 30.0f).main().fmt("%.2f m").sec("Orbit")
-        .tooltip("How far from its own position the owner circles, in metres."),
+        .tooltip("How far from its own position the owner circles, in meters."),
     storedFloat("period", "Period", 8.0f, 0.1f, 600.0f, 0.5f, 60.0f).main().fmt("%.1f s").floorAt(0.1f)
         .tooltip("Seconds per lap. The angle is a pure function of the timeline, so a scrub lands\n"
                  "exactly where a play does -- which is also why no route should drive it."),
@@ -37,7 +37,7 @@ constexpr EffectField kFields[] = {
     storedBool("reverse", "Clockwise", false).main(),
     storedChoice("face", "Facing", 0, kFaceNames).main()
         .tooltip("Keep heading: the owner slides round the circle without turning.\n"
-                 "Turn with orbit: it turns once per lap, so the same side always faces the centre."),
+                 "Turn with orbit: it turns once per lap, so the same side always faces the center."),
     storedFloat("tilt", "Tilt", 0.0f, -90.0f, 90.0f, -60.0f, 60.0f).fmt("%.0f deg").sec("Plane")
         .tooltip("Tilts the orbit out of the horizontal."),
     storedFloat("tiltHeading", "Tilt direction", 0.0f, -360.0f, 360.0f, 0.0f, 360.0f).fmt("%.0f deg")

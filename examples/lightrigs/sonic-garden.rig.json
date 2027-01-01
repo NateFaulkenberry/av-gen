@@ -2,7 +2,7 @@
   "format": "avgen-lightrig",
   "version": 1,
   "name": "SonicGarden",
-  "description": "The Sonic Garden's rig. The key and the rim are fixed in the world, not to the camera: each world's routes place them (a low sun behind the lotus, a cold high moon over the observatory, a low side light in the heavy air, almost nothing in the void), and the procedural sky takes its sun from the key, so a camera move never drags the sun across the sky. A whisper of fill and a low light from under the hero complete it; every light's colour temperature and intensity is driven by the interpreter's families, so the rig is neutral on its own.",
+  "description": "The Sonic Garden's rig. The key and the rim are fixed in the world, not to the camera: each world's routes place them (a low sun behind the lotus, a cold high moon over the observatory, a low side light in the heavy air, almost nothing in the void), and the procedural sky takes its sun from the key, so a camera move never drags the sun across the sky. A whisper of fill and a low light from under the hero complete it; every light's color temperature and intensity is driven by the interpreter's families, so the rig is neutral on its own.",
   "keyIntensity": 1.6,
   "ambientIntensity": 0.035,
   "ambientColor": [0.3, 0.3, 0.34],

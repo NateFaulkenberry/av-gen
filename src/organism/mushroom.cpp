@@ -358,7 +358,7 @@ const search::GeneratorSchema& mushroomSchema() {
         s.parameters = search::ParameterSchema({
             {"aspect", 0.25f, 1.6f, false, "cap radius over stem height -- the strongest silhouette determinant"},
             {"rimTangentDeg", -70.0f, 40.0f, false, "the identity parameter: parasol, bell, cone, chanterelle"},
-            {"centreTangentDeg", -40.0f, 40.0f, false, "domed, flat or depressed centre"},
+            {"centreTangentDeg", -40.0f, 40.0f, false, "domed, flat or depressed center"},
             {"capThickness", 0.04f, 0.35f, false, "cap thickness as a fraction of cap radius"},
             {"stemCurvature", 0.0f, 0.45f, false, "a straight stem reads as a cylinder"},
             {"stemTaper", 0.4f, 1.5f, false, "below 1 narrows upward, above 1 flares"},
@@ -686,7 +686,7 @@ std::vector<AlignmentDefect> checkMushroomAlignment(const search::Subject& subje
         glm::length(glm::vec2(a.capAttach.x - a.stemTop.x, a.capAttach.z - a.stemTop.z));
     if (planar > tolerance) {
         out.push_back({"cap-off-stem", planar,
-                       fmt::format("cap attachment is {:.4f} m from the stem's top centre, tolerance "
+                       fmt::format("cap attachment is {:.4f} m from the stem's top center, tolerance "
                                    "{:.4f} m (stem top radius {:.4f} m)",
                                    planar, tolerance, a.stemTopRadius)});
     }

@@ -683,7 +683,7 @@ std::string sweepTable(const SweepSummary& summary) {
              << summary.largestStepPercent << "% at arm '" << summary.points[summary.largestStepIndex].arm
              << "'\n";
     } else {
-        text << "  no adjacent step clears the floor: every arm is indistinguishable from its neighbour\n";
+        text << "  no adjacent step clears the floor: every arm is indistinguishable from its neighbor\n";
     }
     return text.str();
 }

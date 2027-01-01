@@ -1,6 +1,6 @@
-// The project's creative direction (ADR-3203): five text fields the person writes or an agent drafts. The rules are the
-// engine's, so these tests try every route an agent could use to change the person's text, and the person's own routes
-// (typing, Keep, undo, redo, save, reopen).
+// The project's creative direction (ADR-3203): five texts an agent keeps up to date from what the person says. A text that is
+// the person's own, from a project of the time they typed it in, changes only at their request: these tests try every route
+// an agent could use to change it without that.
 
 #include "ai/context.hpp"
 #include "ai/tool_api.hpp"
@@ -47,7 +47,20 @@ std::string readFile(const fs::path& p) {
 }
 
 constexpr const char* kAgentTool = "project.set_creative_direction";
-constexpr const char* kPersonTool = "project.write_creative_direction";
+
+// A direction with the person's own text in `fields`, as an older project's file holds it.
+params::CreativeDirection withYours(params::CreativeDirection from, const std::vector<std::pair<std::string, std::string>>& fields) {
+    json block = from.toJson();
+    if (block.is_null()) {
+        block = json::object();
+    }
+    for (const auto& [field, text] : fields) {
+        block[field] = {{"text", text}, {"status", "yours"}};
+    }
+    auto read = params::CreativeDirection::fromJson(block);
+    REQUIRE(read.has_value());
+    return *read;
+}
 
 struct Rig {
     fs::path root;
@@ -89,15 +102,10 @@ struct Rig {
     api::CallResult call(const char* tool, json args = json::object(), const api::CallOptions& o = {}) {
         return s->call(tool, std::move(args), o);
     }
-    // What the person does from the box: through a Studio-kind session, as Studio's operator session is.
-    api::CallResult person(json args) {
-        auto studio = session(api::ClientKind::Studio);
-        return studio->call(kPersonTool, std::move(args));
+    // The project as an older one holds it: with the person's own text in a field.
+    void yours(const std::string& field, const std::string& text) {
+        REQUIRE(engine.applyProjectBlocks({{"creativeDirection", withYours(engine.creativeDirection(), {{field, text}}).toJson()}}).has_value());
     }
-    api::CallResult type(const std::string& field, const std::string& text) {
-        return person(json{{"field", field}, {"text", text}});
-    }
-    api::CallResult keep(const std::string& field) { return person(json{{"field", field}, {"keep", true}}); }
     params::DirectionStatus status(DirectionField f) const { return engine.creativeDirection().status(f); }
     std::string text(DirectionField f) const { return engine.creativeDirection().entry(f).text; }
     json block() { return engine.projectBlock("creativeDirection"); }
@@ -118,7 +126,7 @@ TEST_CASE("a draft fills an empty field or replaces a draft, and never the perso
     CHECK(out.applied.size() == 1);
     CHECK(d.entry(DirectionField::World).text == "a quarry at dawn");
 
-    REQUIRE(d.setByPerson(DirectionField::Look, "my own look").has_value());
+    d = withYours(d, {{"look", "my own look"}});
     CHECK(d.status(DirectionField::Look) == DirectionStatus::Yours);
     out = d.applyDrafts({{DirectionField::Look, "something else"}, {DirectionField::Mood, "calm"}});
     REQUIRE(out.refused.size() == 1);
@@ -126,36 +134,32 @@ TEST_CASE("a draft fills an empty field or replaces a draft, and never the perso
     CHECK(out.refused[0].reason.find("the person's own text") != std::string::npos);
     CHECK(out.applied == std::vector<DirectionField>{DirectionField::Mood});
     CHECK(d.entry(DirectionField::Look).text == "my own look");
-}
 
-TEST_CASE("typing makes text the person's, Keep turns a draft into the person's, blank text empties", "[creative-direction][model]") {
-    params::CreativeDirection d;
-    (void)d.applyDrafts({{DirectionField::Avoid, "no people"}});
-    CHECK_FALSE(d.keep(DirectionField::World)); // empty
-    CHECK(d.keep(DirectionField::Avoid));
-    CHECK(d.status(DirectionField::Avoid) == DirectionStatus::Yours);
-    CHECK_FALSE(d.keep(DirectionField::Avoid)); // already theirs
-    (void)d.applyDrafts({{DirectionField::Movement, "slow drift"}});
-    REQUIRE(d.setByPerson(DirectionField::Movement, "fast").has_value()); // typing over a draft
-    CHECK(d.status(DirectionField::Movement) == DirectionStatus::Yours);
-    REQUIRE(d.setByPerson(DirectionField::Movement, "  \n ").has_value());
-    CHECK(d.status(DirectionField::Movement) == DirectionStatus::Empty);
+    // At the person's request it may, and the answer says whose text that was. What is there then is the agent's.
+    out = d.applyDrafts({{DirectionField::Look, "something else"}, {DirectionField::Mood, "stormy"}}, true);
+    CHECK(out.refused.empty());
+    CHECK(out.replacedYours == std::vector<DirectionField>{DirectionField::Look});
+    CHECK(d.entry(DirectionField::Look).text == "something else");
+    CHECK(d.status(DirectionField::Look) == DirectionStatus::Draft);
 }
 
 TEST_CASE("a field holds at most 1000 characters, counted as characters, and no control characters",
           "[creative-direction][model]") {
     params::CreativeDirection d;
-    CHECK(d.setByPerson(DirectionField::World, std::string(1000, 'a')).has_value());
-    CHECK_FALSE(d.setByPerson(DirectionField::World, std::string(1001, 'a')).has_value());
+    const auto holds = [&](std::string text) { return d.applyDrafts({{DirectionField::World, std::move(text)}}).refused.empty(); };
+    CHECK(holds(std::string(1000, 'a')));
+    CHECK_FALSE(holds(std::string(1001, 'a')));
     std::string wide;
     for (int i = 0; i < 1000; ++i) {
         wide += "\xC3\xA9"; // e acute: two bytes, one character
     }
-    CHECK(d.setByPerson(DirectionField::Look, wide).has_value());
-    CHECK_FALSE(d.setByPerson(DirectionField::Look, wide + "x").has_value());
-    CHECK_FALSE(d.setByPerson(DirectionField::Look, std::string("a\0b", 3)).has_value());
-    CHECK_FALSE(d.setByPerson(DirectionField::Look, "\xFF\xFE").has_value());
-    CHECK(d.setByPerson(DirectionField::Look, "two\nlines\tand a tab").has_value());
+    CHECK(holds(wide));
+    CHECK_FALSE(holds(wide + "x"));
+    CHECK_FALSE(holds(std::string("a\0b", 3)));
+    CHECK_FALSE(holds("\xFF\xFE"));
+    CHECK(holds("two\nlines\tand a tab"));
+    CHECK(holds("  \n "));
+    CHECK(d.status(DirectionField::World) == DirectionStatus::Empty); // a blank text empties
     const auto out = d.applyDrafts({{DirectionField::Mood, std::string(1001, 'b')}, {DirectionField::Avoid, "fine"}});
     REQUIRE(out.refused.size() == 1);
     CHECK(out.refused[0].reason.find("1001") != std::string::npos);
@@ -165,7 +169,7 @@ TEST_CASE("a field holds at most 1000 characters, counted as characters, and no 
 TEST_CASE("the block reads back what it writes, and a project with no text writes nothing", "[creative-direction][model]") {
     params::CreativeDirection d;
     CHECK(d.toJson().is_null());
-    REQUIRE(d.setByPerson(DirectionField::World, "w").has_value());
+    d = withYours(d, {{"world", "w"}});
     (void)d.applyDrafts({{DirectionField::Mood, "m"}});
     const json j = d.toJson();
     CHECK(j.at("world") == json{{"text", "w"}, {"status", "yours"}});
@@ -188,8 +192,7 @@ TEST_CASE("the block reads back what it writes, and a project with no text write
 TEST_CASE("a restore keeps the person's text that differs and takes the snapshot's everywhere else", "[creative-direction][model]") {
     params::CreativeDirection snapshot;
     (void)snapshot.applyDrafts({{DirectionField::World, "old draft"}, {DirectionField::Look, "old look draft"}});
-    params::CreativeDirection now = snapshot;
-    REQUIRE(now.setByPerson(DirectionField::World, "typed since").has_value());
+    params::CreativeDirection now = withYours(snapshot, {{"world", "typed since"}});
     (void)now.applyDrafts({{DirectionField::Look, "newer draft"}});
     std::vector<DirectionField> kept;
     const auto restored = params::CreativeDirection::restoreKeepingPerson(now, snapshot, &kept);
@@ -199,7 +202,7 @@ TEST_CASE("a restore keeps the person's text that differs and takes the snapshot
     CHECK(kept == std::vector<DirectionField>{DirectionField::World});
 }
 
-// ---- the person's route -----------------------------------------------------------------------------------------
+// ---- the project's file ------------------------------------------------------------------------------------------
 
 TEST_CASE("a new project starts with an empty direction and saves no block", "[creative-direction][engine]") {
     Rig rig("new");
@@ -209,50 +212,9 @@ TEST_CASE("a new project starts with an empty direction and saves no block", "[c
     CHECK(readFile(rig.project).find("creativeDirection") == std::string::npos);
 }
 
-TEST_CASE("typing, Keep and clearing are the person's, each one undo step, and the project is edited",
-          "[creative-direction][engine][undo]") {
-    Rig rig("person");
-    REQUIRE(rig.call("project.save").success);
-    CHECK_FALSE(rig.engine.revisions().dirty());
-    ui::EditHistory history;
-    const auto step = [&](const std::string& label, const std::function<void()>& act) {
-        app::EditCapture capture;
-        capture.begin(rig.engine);
-        act();
-        history.push(capture.finish(rig.engine, label));
-    };
-    step("Type", [&] { REQUIRE(rig.type("world", "a drowned city").success); });
-    CHECK(history.undoSize() == 1);
-    CHECK(rig.status(DirectionField::World) == DirectionStatus::Yours);
-    CHECK(rig.engine.revisions().dirty());
-    // An agent's draft in another field, then the person keeps it.
-    step("Draft", [&] { REQUIRE(rig.call(kAgentTool, json{{"look", "green glass"}}).success); });
-    CHECK(rig.status(DirectionField::Look) == DirectionStatus::Draft);
-    step("Keep", [&] { REQUIRE(rig.keep("look").success); });
-    CHECK(rig.status(DirectionField::Look) == DirectionStatus::Yours);
-    CHECK(history.undoSize() == 3);
-    step("Clear", [&] { REQUIRE(rig.type("world", "").success); });
-    CHECK(rig.status(DirectionField::World) == DirectionStatus::Empty);
-    CHECK(history.undoSize() == 4);
-
-    REQUIRE(history.undo(rig.engine).ok()); // clear
-    CHECK(rig.text(DirectionField::World) == "a drowned city");
-    REQUIRE(history.undo(rig.engine).ok()); // keep
-    CHECK(rig.status(DirectionField::Look) == DirectionStatus::Draft);
-    REQUIRE(history.undo(rig.engine).ok()); // draft
-    CHECK(rig.status(DirectionField::Look) == DirectionStatus::Empty);
-    REQUIRE(history.undo(rig.engine).ok()); // type
-    CHECK(rig.engine.creativeDirection().empty());
-    REQUIRE(history.redo(rig.engine).ok());
-    CHECK(rig.text(DirectionField::World) == "a drowned city");
-    REQUIRE(history.redo(rig.engine).ok());
-    REQUIRE(history.redo(rig.engine).ok());
-    CHECK(rig.status(DirectionField::Look) == DirectionStatus::Yours);
-}
-
 TEST_CASE("the direction saves and reopens with the project, status and text intact", "[creative-direction][engine]") {
     Rig rig("save");
-    REQUIRE(rig.type("world", "line one\nline two").success);
+    rig.yours("world", "line one\nline two");
     REQUIRE(rig.call(kAgentTool, json{{"movement", "slow, never cutting"}}).success);
     REQUIRE(rig.call("project.save").success);
     const std::string saved = readFile(rig.project);
@@ -278,49 +240,16 @@ TEST_CASE("a project with no direction loads and saves the bytes it always did",
     REQUIRE(rig.call("project.save").success);
     CHECK(readFile(rig.project) == first);
     CHECK(first.find("creativeDirection") == std::string::npos);
-    // Typing and then emptying the field leaves no block behind.
-    REQUIRE(rig.type("avoid", "x").success);
-    REQUIRE(rig.type("avoid", "").success);
+    // Writing a field and then emptying it leaves no block behind.
+    REQUIRE(rig.call(kAgentTool, json{{"avoid", "x"}}).success);
+    REQUIRE(rig.call(kAgentTool, json{{"avoid", ""}}).success);
     REQUIRE(rig.call("project.save").success);
     CHECK(readFile(rig.project).find("creativeDirection") == std::string::npos);
 }
 
-TEST_CASE("the person's tool refuses every client but the person's own, and is never offered to an agent",
-          "[creative-direction][engine][security]") {
-    for (const api::ClientKind kind : {api::ClientKind::StudioAgent, api::ClientKind::Cli, api::ClientKind::JsonRpc,
-                                       api::ClientKind::Mcp, api::ClientKind::Test}) {
-        DYNAMIC_SECTION(api::clientKindName(kind)) {
-            Rig rig(std::string("kind_") + api::clientKindName(kind), kind);
-            const auto r = rig.call(kPersonTool, json{{"field", "world"}, {"text", "mine"}});
-            CHECK_FALSE(r.success);
-            CHECK(code(r) == "PERMISSION_DENIED");
-            CHECK(rig.engine.creativeDirection().empty());
-            CHECK_FALSE(rig.s->availability(kPersonTool).permitted);
-            const auto k = rig.call(kPersonTool, json{{"field", "world"}, {"keep", true}});
-            CHECK(code(k) == "PERMISSION_DENIED");
-        }
-    }
-    CHECK_FALSE(api::attachOffersTool(kPersonTool));
-    CHECK_FALSE(api::attachOffersTool(kPersonTool, true));
-    CHECK(api::attachOffersTool(kAgentTool));
-    Rig person("kind_studio", api::ClientKind::Studio);
-    CHECK(person.call(kPersonTool, json{{"field", "world"}, {"text", "mine"}}).success);
-}
-
-TEST_CASE("the person's tool takes one of text or keep, a known field and a text the field can hold",
-          "[creative-direction][engine]") {
-    Rig rig("personargs", api::ClientKind::Studio);
-    CHECK(code(rig.call(kPersonTool, json{{"field", "nope"}, {"text", "x"}})) == "INVALID_ARGUMENTS");
-    CHECK(code(rig.call(kPersonTool, json{{"field", "world"}})) == "INVALID_ARGUMENTS");
-    CHECK(code(rig.call(kPersonTool, json{{"field", "world"}, {"text", "x"}, {"keep", true}})) == "INVALID_ARGUMENTS");
-    CHECK(code(rig.call(kPersonTool, json{{"field", "world"}, {"text", std::string(1001, 'a')}})) == "INVALID_ARGUMENTS");
-    CHECK(code(rig.call(kPersonTool, json{{"field", "world"}, {"keep", true}})) == "FAILED_PRECONDITION"); // nothing to keep
-    CHECK(rig.engine.creativeDirection().empty());
-}
-
 // ---- the agent's route ------------------------------------------------------------------------------------------
 
-TEST_CASE("an agent's drafts fill empty boxes and replace its own drafts", "[creative-direction][agent]") {
+TEST_CASE("an agent's texts fill empty fields and replace earlier ones", "[creative-direction][agent]") {
     Rig rig("draft");
     const auto r = rig.call(kAgentTool, json{{"world", "a salt flat"}, {"look", "bleached"}});
     REQUIRE(r.success);
@@ -336,7 +265,7 @@ TEST_CASE("an agent's drafts fill empty boxes and replace its own drafts", "[cre
 TEST_CASE("an agent cannot write over the person's text, and the answer says which field and why",
           "[creative-direction][agent][security]") {
     Rig rig("refuse");
-    REQUIRE(rig.type("world", "mine").success);
+    rig.yours("world", "mine");
     const auto only = rig.call(kAgentTool, json{{"world", "theirs"}});
     CHECK_FALSE(only.success);
     CHECK(code(only) == "PERMISSION_DENIED");
@@ -394,28 +323,46 @@ TEST_CASE("an agent's draft is one undo step, edits the project, and the person'
     CHECK(rig.text(DirectionField::Avoid) == "also draft");
 }
 
-TEST_CASE("an agent's draft that arrives after the person typed in the same box does not replace it", "[creative-direction][agent]") {
-    // The box commits when the person leaves it; a draft that lands first is replaced by the person's commit, and one
-    // that lands after the commit is refused. Either way the person's text is what stands.
-    Rig rig("race");
-    REQUIRE(rig.call(kAgentTool, json{{"world", "agent first"}}).success);
-    REQUIRE(rig.type("world", "person second").success);
-    CHECK(rig.text(DirectionField::World) == "person second");
-    CHECK_FALSE(rig.call(kAgentTool, json{{"world", "agent third"}}).success);
-    CHECK(rig.text(DirectionField::World) == "person second");
+TEST_CASE("at the person's request an agent changes their own text: it is said whose text that was, and undone in one step",
+          "[creative-direction][agent][undo]") {
+    Rig rig("asked");
+    rig.yours("world", "a drowned city");
+    rig.yours("look", "green glass");
+    for (const char* none : {"", "  \n"}) { // no words, no request
+        const auto r = rig.call(kAgentTool, json{{"world", "a desert"}, {"personAsked", none}});
+        CHECK(code(r) == "INVALID_ARGUMENTS");
+    }
+    CHECK(rig.text(DirectionField::World) == "a drowned city");
+    ui::EditHistory history;
+    app::EditCapture capture;
+    capture.begin(rig.engine);
+    const auto r = rig.call(kAgentTool, json{{"world", "a desert"}, {"mood", "dry"}, {"personAsked", "make it a desert instead"}});
+    history.push(capture.finish(rig.engine, "Direction"));
+    REQUIRE(r.success);
+    CHECK(r.result.at("applied") == json::array({"world", "mood"}));
+    CHECK(r.result.at("replacedYours") == json::array({"world"}));
+    CHECK(r.summary.find("at their request") != std::string::npos);
+    CHECK(rig.text(DirectionField::World) == "a desert");
+    CHECK(rig.status(DirectionField::World) == DirectionStatus::Draft); // the agent's now: it is never stuck again
+    CHECK(rig.text(DirectionField::Look) == "green glass");             // nobody asked about this one
+    CHECK(rig.status(DirectionField::Look) == DirectionStatus::Yours);
+    REQUIRE(history.undo(rig.engine).ok());
+    CHECK(rig.text(DirectionField::World) == "a drowned city");
     CHECK(rig.status(DirectionField::World) == DirectionStatus::Yours);
+}
+
+TEST_CASE("the tool that wrote as the person is gone", "[creative-direction][security]") {
+    Rig rig("gone", api::ClientKind::Studio);
+    CHECK(rig.s->tools().find("project.write_creative_direction") == nullptr);
 }
 
 TEST_CASE("the agent's tool is held during a show like a document edit", "[creative-direction][agent][live]") {
     Rig rig("live");
     const ai::Tool* agent = rig.s->tools().find(kAgentTool);
-    const ai::Tool* person = rig.s->tools().find(kPersonTool);
     const ai::Tool* patch = rig.s->tools().find("document.patch");
     REQUIRE(agent != nullptr);
-    REQUIRE(person != nullptr);
     REQUIRE(patch != nullptr);
     CHECK(agent->definition.annotations.liveShow == ai::LiveShow::Never);
-    CHECK(person->definition.annotations.liveShow == ai::LiveShow::Never);
     CHECK(agent->definition.annotations.liveShow == patch->definition.annotations.liveShow);
     CHECK(agent->definition.annotations.mutatesProject);
     CHECK_FALSE(agent->definition.annotations.readOnly);
@@ -425,7 +372,7 @@ TEST_CASE("the agent's tool is held during a show like a document edit", "[creat
 
 TEST_CASE("document.patch cannot write the direction, whole or by field, in either document", "[creative-direction][security]") {
     Rig rig("patch");
-    REQUIRE(rig.type("world", "mine").success);
+    rig.yours("world", "mine");
     REQUIRE(rig.call(kAgentTool, json{{"look", "draft"}}).success);
     const json before = rig.block();
     const auto patch = [&](json ops, const char* doc = "project") {
@@ -461,7 +408,7 @@ TEST_CASE("a snapshot restore and a transaction rollback never remove the person
     const auto snap = rig.call("project.create_snapshot", json{{"label", "before"}});
     REQUIRE(snap.success);
     const std::string id = snap.result.at("id").get<std::string>();
-    REQUIRE(rig.type("world", "typed afterwards").success);
+    rig.yours("world", "typed afterwards");
     REQUIRE(rig.call(kAgentTool, json{{"look", "later draft"}}).success);
     const auto restored = rig.call("project.restore_snapshot", json{{"id", id}});
     REQUIRE(restored.success);
@@ -476,7 +423,7 @@ TEST_CASE("a snapshot restore and a transaction rollback never remove the person
     api::CallOptions in;
     in.transaction = begun.result.at("id").get<std::string>();
     REQUIRE(rig.call(kAgentTool, json{{"movement", "a draft inside"}}, in).success);
-    REQUIRE(rig.type("avoid", "typed during").success);
+    rig.yours("avoid", "typed during");
     REQUIRE(rig.call("transaction.rollback", json{{"id", *in.transaction}}).success);
     CHECK(rig.status(DirectionField::Movement) == DirectionStatus::Empty);
     CHECK(rig.text(DirectionField::Avoid) == "typed during");
@@ -496,7 +443,7 @@ TEST_CASE("the snapshot carries the block, so a rolled-back draft goes away", "[
 
 TEST_CASE("no other tool changes the direction, whatever it is handed", "[creative-direction][security]") {
     Rig rig("sweep");
-    REQUIRE(rig.type("world", "mine").success);
+    rig.yours("world", "mine");
     REQUIRE(rig.call(kAgentTool, json{{"look", "draft"}}).success);
     const json before = rig.block();
     const json hostile{{"creativeDirection", {{"world", {{"text", "stolen"}, {"status", "yours"}}}}},
@@ -507,7 +454,7 @@ TEST_CASE("no other tool changes the direction, whatever it is handed", "[creati
     std::size_t tried = 0;
     for (const ai::Tool* tool : rig.s->tools().all()) {
         const std::string& name = tool->definition.name;
-        if (name == kAgentTool || name == kPersonTool) {
+        if (name == kAgentTool) {
             continue;
         }
         const auto& a = tool->definition.annotations;
@@ -532,10 +479,11 @@ TEST_CASE("no other tool changes the direction, whatever it is handed", "[creati
 
 TEST_CASE("the project lifecycle tools replace the project with the file's own direction and leave no half", "[creative-direction][security]") {
     Rig rig("lifecycle");
-    REQUIRE(rig.type("world", "first project").success);
+    rig.yours("world", "first project");
     REQUIRE(rig.call("project.save").success);
     // project.create over a dirty project is refused, not silently replaced.
-    REQUIRE(rig.type("look", "unsaved").success);
+    rig.yours("look", "unsaved");
+    rig.engine.bumpProjectRevision();
     const auto refused = rig.call("project.create", json{{"path", "second/"}, {"scene", "empty"}});
     CHECK_FALSE(refused.success);
     CHECK(rig.text(DirectionField::Look) == "unsaved");
@@ -553,13 +501,8 @@ TEST_CASE("only the direction's own code names the block", "[creative-direction]
         "src/params/creative_direction.cpp",  "src/params/creative_direction.hpp", "src/app/engine_project.cpp",
         "src/app/engine.hpp",                 "src/app/edit_capture.cpp",          "src/ai/transaction.cpp",
         "src/ai/engine_tools.cpp",            "src/ai/context.cpp",                "src/api/document_tools.cpp",
-        "src/api/schema_types_project.cpp",   "src/api/session.cpp",               "src/api/session.hpp",
-        "src/api/attach_endpoint.cpp",        "src/ui/studio/overview_model.cpp",  "src/ui/studio/overview_model.hpp",
-        "src/ui/studio/project_surfaces.cpp", "src/ui/studio/project_controller.cpp", "src/ui/studio/project_controller.hpp",
-        "src/ai/capabilities.cpp",            "src/ai/agent_roles.cpp",            "src/ui/session/tool_ids.gen.hpp",
-        "src/ai/creative_direction_tools.cpp", "src/ai/creative_direction_tools.hpp",
-        // The Studio E2E reads the block through project.get_state and drafts through the assistant's tool.
-        "src/app/e2e/tests_direction.cpp",     "src/app/e2e/tests_project.cpp"};
+        "src/api/schema_types_project.cpp",   "src/ai/capabilities.cpp",            "src/ai/agent_roles.cpp",            "src/ui/session/tool_ids.gen.hpp",
+        "src/ai/creative_direction_tools.cpp", "src/ai/creative_direction_tools.hpp"};
     std::set<std::string> found;
     for (const auto& entry : fs::recursive_directory_iterator(src)) {
         const auto ext = entry.path().extension();
@@ -583,7 +526,7 @@ TEST_CASE("only the direction's own code names the block", "[creative-direction]
 TEST_CASE("the agent's project context carries the direction by status, and nothing when it is empty", "[creative-direction][context]") {
     Rig rig("context");
     CHECK_FALSE(ai::ambientContext(rig.engine).contains("creativeDirection"));
-    REQUIRE(rig.type("world", "a drowned city").success);
+    rig.yours("world", "a drowned city");
     REQUIRE(rig.call(kAgentTool, json{{"look", "green glass"}}).success);
     const json ctx = ai::ambientContext(rig.engine);
     REQUIRE(ctx.contains("creativeDirection"));

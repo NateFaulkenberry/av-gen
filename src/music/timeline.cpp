@@ -49,7 +49,7 @@ constexpr std::array<FeatureInfo, kCount> kFeatures{{
      "Attacks per second: the mix's broadband onsets, or a stem's own onsets, over windows of at least one hop.", true,
      true},
     {"brightness", "Hz",
-     "Where the spectrum's centre of mass sits in Hz, averaged over the window's audible hops (a stem's weighted by "
+     "Where the spectrum's center of mass sits in Hz, averaged over the window's audible hops (a stem's weighted by "
      "its level).",
      true, true},
     {"bass", "dB",

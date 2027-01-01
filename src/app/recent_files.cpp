@@ -222,9 +222,12 @@ RecentPresence RecentFiles::presence(const RecentEntry& entry) {
     return std::filesystem::is_regular_file(entry.path, ec) ? RecentPresence::Present : RecentPresence::Missing;
 }
 
-std::vector<std::filesystem::path> RecentFiles::presentPaths() const {
+std::vector<std::filesystem::path> RecentFiles::presentPaths(std::size_t most) const {
     std::vector<std::filesystem::path> out;
     for (const RecentEntry& e : entries_) {
+        if (out.size() >= most) {
+            break;
+        }
         if (presence(e) == RecentPresence::Present) {
             out.push_back(e.path);
         }

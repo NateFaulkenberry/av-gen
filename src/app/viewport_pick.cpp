@@ -161,7 +161,7 @@ Result<glm::vec3> pickNormalAt(gpu::Context& context, const wgpu::Texture& linea
     const std::uint32_t rightX = pixel.x + step <= maxX ? pixel.x + step : (pixel.x >= step ? pixel.x - step : pixel.x);
     const std::uint32_t downY = pixel.y + step <= maxY ? pixel.y + step : (pixel.y >= step ? pixel.y - step : pixel.y);
     if (rightX == pixel.x || downY == pixel.y) {
-        return fail("pick normal: no room for neighbours at ({}, {})", pixel.x, pixel.y);
+        return fail("pick normal: no room for neighbors at ({}, {})", pixel.x, pixel.y);
     }
 
     const glm::uvec2 centre = pixel;
@@ -183,7 +183,7 @@ Result<glm::vec3> pickNormalAt(gpu::Context& context, const wgpu::Texture& linea
         float depth = 0.0f;
         std::memcpy(&depth, &(*texels)[static_cast<std::size_t>(i)], sizeof(depth));
         if (!(depth < kPickFarDistance)) {
-            return fail("pick normal: a neighbour is sky");
+            return fail("pick normal: a neighbor is sky");
         }
         points[i] = worldPositionAtTexel(view, taps[i], target, depth);
     }
@@ -194,7 +194,7 @@ Result<glm::vec3> pickNormalAt(gpu::Context& context, const wgpu::Texture& linea
     const glm::vec3 cross = glm::cross(b, a);
     const float length = glm::length(cross);
     if (length < 1e-9f) {
-        return fail("pick normal: the neighbourhood is degenerate");
+        return fail("pick normal: the neighborhood is degenerate");
     }
     glm::vec3 normal = cross / length;
     if (glm::dot(normal, view.cameraPosition - points[0]) < 0.0f) {

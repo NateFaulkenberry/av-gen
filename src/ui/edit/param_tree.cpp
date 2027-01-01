@@ -1,5 +1,6 @@
 #include "ui/edit/param_tree.hpp"
 
+#include "core/american.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/ui_logic.hpp"
 
@@ -357,7 +358,7 @@ TreeLines treeLines(const ParamTree& tree, const TreeLinesOptions& o) {
     for (std::size_t v = 0; v < values.size(); ++v) {
         const ParamTree::Value& value = values[v];
         if ((o.skip != nullptr && o.skip->contains(value.path)) || (o.accept && !o.accept(value.path)) ||
-            !std::all_of(words.begin(), words.end(), [&](const std::string& w) { return value.words.find(w) != std::string::npos; })) {
+            !std::all_of(words.begin(), words.end(), [&](const std::string& w) { return foundIn(value.words, w); })) {
             continue;
         }
         shown[v] = 1;

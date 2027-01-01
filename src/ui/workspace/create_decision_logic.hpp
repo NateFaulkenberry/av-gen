@@ -11,7 +11,7 @@
 //   - a decision card shows the prompt and the options with the engine's labels; a destructive option is marked and
 //     never the default; there is no timeout, so no countdown;
 //   - a show-hold card says writes are held while the show runs; when the show ends it stays held, with Resume;
-//   - both offer Stop: "Keep what it did", or "Undo now" (during a show: "the audience may see a stall").
+//   - both offer Stop: "Stop and keep", or "Stop and undo" (during a show: "the audience may see a stall").
 //
 // The journal's `decision` record (app/workspace_journal) is the closed decision; `journalDecisionFrom` builds it from the
 // control plane's `DecisionRecord`, which the engine does not write itself.
@@ -54,8 +54,8 @@ struct HeldCard {
     bool canResume = false; // ShowEnded: Resume is offered
     std::string resumeLabel = "Resume";
     bool showRunning = false; // a show is on right now (the stop-undo warning applies)
-    std::string stopKeepLabel = "Keep what it did";
-    std::string stopUndoLabel; // "Undo now" or "Undo now (the audience may see a stall)"
+    std::string stopKeepLabel = "Stop and keep";
+    std::string stopUndoLabel; // "Stop and undo" or "Stop and undo (the audience may see a stall)"
     [[nodiscard]] bool hasDecision() const { return kind == HeldKind::Decision; }
 };
 

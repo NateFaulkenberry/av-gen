@@ -355,7 +355,7 @@ ReactivityProposal proposeReactivity(const ReactiveCatalog& catalog, const Music
     b.plan.tier = Tier::Baked;
     b.plan.provenance = Provenance{"script", "avgen reactivity proposer (ADR-927)",
                                    "the default reactivity proposal: micro, meso and macro routes from the reactive "
-                                   "catalogue and the music's layers"};
+                                   "catalog and the music's layers"};
 
     // ---- depth follows the section ----------------------------------------------------------------
     float eLo = 1.0f;
@@ -574,7 +574,7 @@ ReactivityProposal proposeReactivity(const ReactiveCatalog& catalog, const Music
             const float delay = 60.0f + 30.0f * static_cast<float>(lamps++);
             b.route(*t, tp, 1.0f, delay, ReactiveLevel::Micro, t->owner,
                     fmt::format("The {} ({:.1f} m, lamps among the small lights) flare on the {} {:.0f} ms late, their "
-                                "own colour against the heroes'.{}",
+                                "own color against the heroes'.{}",
                                 name, t->size, tp.layer, delay, depthWords()));
             continue;
         }
@@ -702,7 +702,7 @@ ReactivityProposal proposeReactivity(const ReactiveCatalog& catalog, const Music
             keysJson.push_back({{"time", s.startSeconds + glide}, {"value", value[i]}, {"interp", "linear"}});
         }
         hue.settings = {{"keys", keysJson}, {"loopLength", 0.0}, {"mode", "value"}};
-        hue.reason = fmt::format("The glowing layers' colour follows the song's sections and never its audio, gliding "
+        hue.reason = fmt::format("The glowing layers' color follows the song's sections and never its audio, gliding "
                                  "over a bar into each: {} (turns of hue).",
                                  arcText);
         const std::size_t routesBefore = b.plan.routes.size();
@@ -715,7 +715,7 @@ ReactivityProposal proposeReactivity(const ReactiveCatalog& catalog, const Music
             const float scale = std::max(0.6f, 1.0f - 0.15f * static_cast<float>(k));
             // Add of the timeline's value: the amount is the scale itself, not a fraction of a base of 0.
             b.route(t, tp, 1.0f, 250.0f * static_cast<float>(k), ReactiveLevel::Macro, t.owner,
-                    fmt::format("The {}' colour turns with the sections ({:.0f}% of the arc, {:.0f} ms after the smaller "
+                    fmt::format("The {}' color turns with the sections ({:.0f}% of the arc, {:.0f} ms after the smaller "
                                 "layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the "
                                 "audio.",
                                 shortName(t), scale * 100.0f, 250.0f * static_cast<float>(k)));

@@ -1,10 +1,12 @@
 #include "ui/workspace/edit_direction.hpp"
 
+#include "ui/kit/kit_logic.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -110,9 +112,11 @@ void DirectionSection::drawDirection(const Panel& panel, Clock::time_point now) 
         ImGui::PushID(row.key.c_str());
         ImGui::SetCursorPosX(panel.labels);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(row.label.c_str());
+        const auto wide = [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+        const std::string label = c.stacked ? row.label : kit::ellipsize(row.label, control - panel.labels - 8.0f, wide);
+        ImGui::TextUnformatted(label.c_str());
         if (ImGui::IsItemHovered() && !row.tip.empty()) {
-            ImGui::SetTooltip("%s", row.tip.c_str());
+            ui::tooltip("%s", (label == row.label ? row.tip : row.label + "\n" + row.tip).c_str());
         }
         if (!c.stacked) {
             ImGui::SameLine();
@@ -125,7 +129,7 @@ void DirectionSection::drawDirection(const Panel& panel, Clock::time_point now) 
             const std::string shown = at == row.choices.end() ? current : row.shown[static_cast<std::size_t>(at - row.choices.begin())];
             ImGui::BeginDisabled(!gate.enabled());
             ImGui::SetNextItemWidth(room);
-            if (ImGui::BeginCombo("##v", shown.c_str())) {
+            if (kit::beginCombo("##v", shown.c_str())) {
                 for (std::size_t i = 0; i < row.choices.size(); ++i) {
                     if (ImGui::Selectable(row.shown[i].c_str(), row.choices[i] == current) && row.choices[i] != current) {
                         set(row, row.choices[i], now);
@@ -206,7 +210,7 @@ void DirectionSection::drawStale(const Panel& panel) {
     ImGui::PopStyleColor();
     ImGui::SameLine();
     const session::Gate gate = env_.recutGate ? env_.recutGate() : session::Gate{session::GateState::Disabled, "Not available", {}};
-    if (kit::gatedButton("Re-cut", gate) && env_.recut) {
+    if (kit::button("Re-cut", {}, gate) && env_.recut) {
         env_.recut();
     }
 }
@@ -252,7 +256,7 @@ void DirectionSection::drawSpanRows(Clock::time_point now) {
             fields_.patch(edit::spanLabel(s, spot ? "spotlights its subject" : "no spotlight"), edit::spanFieldPatch(s, "spotlight", spot), now);
         }
         ImGui::SameLine();
-        if (kit::gatedButton("Remove", gate)) {
+        if (kit::button("Remove", {}, gate)) {
             fields_.patch(edit::spanLabel(s, "removed"), edit::spanRemovePatch(s), now);
         }
         if (!s.subject.empty()) {
@@ -261,7 +265,7 @@ void DirectionSection::drawSpanRows(Clock::time_point now) {
         }
         ImGui::PopID();
     }
-    if (kit::gatedButton("Add a span at the playhead", gate)) {
+    if (kit::button("Add a span at the playhead", {}, gate)) {
         const double at = env_.playhead ? env_.playhead() : 0.0;
         fields_.patch(fmt::format("Add a shot span at {:.2f} s", at), edit::spanAddPatch(at, 4.0), now);
     }

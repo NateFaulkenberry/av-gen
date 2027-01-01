@@ -654,7 +654,7 @@ void NavGrid::buildRegions() {
             if (next == 0xFFFFu) {
                 // 65,534 disconnected pieces is not a world, it is a bug in whatever made it. Stop
                 // labelling rather than wrap the counter and silently merge two regions into one.
-                log::warn("nav grid: more than {} disconnected regions; the rest are unlabelled",
+                log::warn("nav grid: more than {} disconnected regions; the rest are unlabeled",
                           next - 1);
                 return;
             }

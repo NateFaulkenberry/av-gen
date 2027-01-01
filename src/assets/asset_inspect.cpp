@@ -533,7 +533,7 @@ json imageInspect(const fs::path& file, const std::string& type, bool load, cons
     }
     out["header"] = header->toJson();
     const bool env = type == "environment";
-    out["engineReadsAs"] = header->hdr ? "rgba32Float" : "rgba8 (sRGB for a colour slot, unorm for a data slot)";
+    out["engineReadsAs"] = header->hdr ? "rgba32Float" : "rgba8 (sRGB for a color slot, unorm for a data slot)";
     if (header->bitDepth == 16) notes.push_back("a 16-bit source is read as 8-bit");
     if (header->container == "exr") {
         if (header->exrMultipart) notes.push_back("a multipart EXR: the engine reads RGBA from a single-part file only");

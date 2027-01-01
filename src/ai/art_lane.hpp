@@ -175,7 +175,7 @@ struct ArtLaneConfig {
     // Substance 3D Painter (ai/painter_lane, ADR-3130): `painter.*`, behind the looser wall, fixed actions only. Its temporary
     // folder is this config's.
     PainterConfig painter;
-    // The person's own folder of Substance materials (Settings > Claude > Agents > Material library), read in place by
+    // The person's own folder of Substance materials (Settings > Art programs > Material library), read in place by
     // Designer and Painter; empty: none.
     std::filesystem::path materialLibrary;
     // Substance 3D Sampler (ai/sampler_lane, ADR-3131): `sampler.*`, a normal launch with the network denied.

@@ -21,6 +21,7 @@
 #include "ui/studio/store.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -56,14 +57,15 @@ public:
     void answer(bool liveInput);
 
     // Every frame. Performing is a show; projecting without Perform is one only for a project with no song.
+    // A show the person starts (Go live, Start projection) starts the transport; a project opened does not (ADR-3389).
     void service(bool performing, bool projecting);
     [[nodiscard]] bool active() const { return active_; }
     // Why the saved audio input is not being heard, in words for the person; empty when nothing is wrong.
     [[nodiscard]] const std::string& problem() const { return problem_; }
 
 private:
-    void begin();
-    void apply(); // the open project's rule
+    void begin(bool startTransport);
+    void apply(bool startTransport); // the open project's rule
     void end();
     [[nodiscard]] std::string projectKey() const;
 
@@ -75,12 +77,33 @@ private:
     bool commandLineSound_ = false;
     bool active_ = false;
     std::uint64_t generation_ = 0;
+    std::optional<std::uint64_t> seenGeneration_; // the project at the last `service`, show or not
     // As it was before the show.
     std::string inputBefore_; // the open input's name; empty: none
     std::optional<bool> answered_; // the Go-live sheet's answer for the show that is beginning
     bool startedTransport_ = false;
     std::string problem_;
 };
+
+// ---- ADR-3389: opening a project never starts the transport ----------------------------------------------------------
+// The places that do start it are here, so that they can be tested without a window.
+
+// The editor's live input, once a frame. A show opens what it needs; outside one, the frame live input turns on sets
+// this machine's MIDI filter and smoothing, and returns true: the caller then opens the saved audio input. `wasOn` is
+// the caller's memory of the last frame. Nothing here starts the transport outside a show.
+[[nodiscard]] bool serviceLiveInput(Engine& engine, LiveShow& show, bool performing, bool projecting, bool& wasOn,
+                                    const std::string& midiFilter, float smoothing);
+
+// `--play`, and the live speed test: the run asked for playback, with or without an audio file.
+void playOnLaunch(Engine& engine, bool autoplay);
+
+// ADR-1342: a live scene's camera moves only while the transport plays, so Start projection starts it.
+void playOnStartProjection(Engine& engine);
+
+// ADR-1342: a set-list switch made while the picture moves keeps playing in the next scene...
+[[nodiscard]] bool switchKeepsPlaying(const Engine& engine, bool projecting);
+// ...once it has loaded. `resume` is the scene that switch asked for, and is spent either way.
+void resumeAfterSwitch(Engine& engine, std::optional<std::filesystem::path>& resume, bool loaded);
 
 class PerformController {
 public:

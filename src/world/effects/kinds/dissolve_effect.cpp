@@ -46,7 +46,7 @@ constexpr EffectField kFields[] = {
     storedFloat("progress", "Progress", kProgress, 0.0f, 1.0f, 0.0f, 1.0f).main()
         .tooltip("How much of the entity has dissolved: 0 whole, 1 gone. Key it, route it,\n"
                  "or give it a Duration and a Window activation to play it."),
-    storedColor("edgeColor", "Edge colour", kEdgeColor).main(),
+    storedColor("edgeColor", "Edge color", kEdgeColor).main(),
     storedFloat("edgeEmission", "Edge brightness", kEdgeEmission, 0.0f, 500.0f, 0.0f, 60.0f).main().floorAt(0.0f)
         .tooltip("The burning edge's light. Blooms as a light source."),
     storedFloat("scale", "Hole size", kScale, 0.25f, 64.0f, 0.5f, 16.0f).fmt("%.1f")
@@ -61,7 +61,7 @@ constexpr EffectField kFields[] = {
     storedFloat("duration", "Duration", kDuration, 0.0f, 120.0f, 0.0f, 10.0f).fmt("%.1f s").sec("Timing")
         .tooltip("0: Progress is used as it is. Above 0: after the activation window\n"
                  "opens, the progress climbs from 0 to Progress over this many seconds."),
-    storedBool("reverse", "Materialise (reverse)", false)
+    storedBool("reverse", "Materialize (reverse)", false)
         .tooltip("Run it backwards: the entity starts gone and forms out of the noise."),
 };
 
@@ -77,7 +77,7 @@ void set(E& e, float progress, glm::vec3 edge, float emission, float scale, floa
     e.values.setBool("dissolve/reverse", reverse);
 }
 
-constexpr const char* kStyleNames[] = {"Burn Away", "Teleport Out", "Materialise"};
+constexpr const char* kStyleNames[] = {"Burn Away", "Teleport Out", "Materialize"};
 
 void burnAway(E& e) {
     set(e, kProgress, kEdgeColor, kEdgeEmission, kScale, kEdgeWidth, 0, kBias, false);
@@ -151,7 +151,7 @@ EffectSchema buildSchema() {
     s.primaryCost = CostFragment;
     s.addLabel = "Dissolve";
     s.addTip = "This entity burns away through holes in a noise pattern, edges glowing -- or\n"
-               "materialises out of it. Its shadow dissolves too. Key Progress to animate it.";
+               "materializes out of it. Its shadow dissolves too. Key Progress to animate it.";
     s.targets = targetBit(EffectTarget::Entity);
     s.category = EffectCategory::Motion;
     s.stage = RenderStage::Material;

@@ -283,7 +283,7 @@ InspectorSection lightSection(const std::string& id, const std::string& type, co
     add("Emission",
         {row("intensity", intensityLabel(type), {}, true), row("color"), row("temperature"),
          row("tint")},
-        "Colour and temperature multiply: 6500 K is neutral and leaves the colour alone.");
+        "Color and temperature multiply: 6500 K is neutral and leaves the color alone.");
     std::string where;
     if (type == "directional" || type == "spot") {
         where = "Where the light comes FROM, in world space.";
@@ -391,10 +391,10 @@ struct EnvRow {
 // The legacy Environment panel's "Sky and fog" rows, in its order, with its words.
 constexpr EnvRow kSkyAndFog[] = {
     {"scene/volumeDensity", "Fog density", "", false},
-    {"scene/fogColor", "Fog colour", "The colour of the air. Fog takes sky overrides it with the sky's colour in the far distance.", false},
+    {"scene/fogColor", "Fog color", "The color of the air. Fog takes sky overrides it with the sky's color in the far distance.", false},
     {"scene/fogSky", "Fog takes sky",
-     "At 1 the far distance fades into the sky behind it, aurora included, instead of into the fog colour.", false},
-    {"scene/fogSkyDistance", "Fog takes sky from (m)", "Where the fog has become the sky: nearer air keeps the fog colour. 0 is automatic.", false},
+     "At 1 the far distance fades into the sky behind it, aurora included, instead of into the fog color.", false},
+    {"scene/fogSkyDistance", "Fog takes sky from (m)", "Where the fog has become the sky: nearer air keeps the fog color. 0 is automatic.", false},
     {"scene/fogHeight", "Fog height (m)", "", false},
     {"scene/fogHeightFalloff", "Fog height falloff", "", false},
     {"scene/fogUpperDensity", "Fog upper density", "", false},
@@ -403,7 +403,7 @@ constexpr EnvRow kSkyAndFog[] = {
      "0 is the flat plane at Fog height; 1 measures that height from the ground under each point. Inert in a scene with no terrain.", false},
     {"scene/fogPooling", "Fog pools in valleys",
      "The layer pools in the basins. At 1 it is measured from the basins alone and Fog follows ground has no effect.", false},
-    {"scene/horizonDensity", "Horizon density", "The air grows denser with distance from the eye: 1 doubles it a kilometre out.", false},
+    {"scene/horizonDensity", "Horizon density", "The air grows denser with distance from the eye: 1 doubles it a kilometer out.", false},
     {"scene/volumeShadowSteps", "Fog shadow steps",
      "A bank lights from a direction and casts a shaft. The cost scales with how many lights light the fog: about +10 ms per light at 4 steps.", false},
     {"scene/volumeShadowStrength", "Fog shadow strength", "", false},
@@ -420,10 +420,10 @@ constexpr EnvRow kSkyAndFog[] = {
 constexpr EnvRow kSky[] = {
     {"env/sky/enabled", "Sky", "", false},
     {"env/sky/background", "Show sky as background", "", false},
-    {"env/sky/zenithColor", "Zenith colour", "", false},
-    {"env/sky/horizonColor", "Horizon colour", "", false},
-    {"env/sky/groundColor", "Ground colour", "", false},
-    {"env/sky/sunColor", "Sun colour", "", false},
+    {"env/sky/zenithColor", "Zenith color", "", false},
+    {"env/sky/horizonColor", "Horizon color", "", false},
+    {"env/sky/groundColor", "Ground color", "", false},
+    {"env/sky/sunColor", "Sun color", "", false},
     {"env/sky/sunIntensity", "Sun intensity", "", false},
     {"env/sky/sunSize", "Sun size", "", false},
     {"env/sky/sunGlow", "Sun glow", "", false},
@@ -458,12 +458,12 @@ struct LeafName {
     std::string_view name;
 };
 constexpr LeafName kLightNames[] = {
-    {"color", "Colour"},          {"azimuth", "Azimuth (deg)"},      {"elevation", "Elevation (deg)"},
+    {"color", "Color"},          {"azimuth", "Azimuth (deg)"},      {"elevation", "Elevation (deg)"},
     {"range", "Range (m)"},       {"innerCone", "Inner cone (deg)"}, {"outerCone", "Outer cone (deg)"},
     {"width", "Width (m)"},       {"height", "Height (m)"},          {"radius", "Radius (m)"},
     {"castsShadow", "Cast shadows"}, {"angularSize", "Angular size (deg)"}, {"volumetric", "In-scatter"},
 };
-constexpr LeafName kNodeNames[] = {{"rotation", "Rotation (degrees)"}, {"journey/distance", "Journey anchor"}};
+constexpr LeafName kNodeNames[] = {{"rotation", "Rotation (deg)"}, {"journey/distance", "Journey anchor"}};
 
 } // namespace
 

@@ -125,7 +125,7 @@ nlohmann::json approvedContext(const app::Engine& engine) {
 void registerApprovalTools(ToolRegistry& registry) {
     add(registry, kApproveTool, "Record what the person approved",
         "Record one thing in the picture that the person has said is right, in their own words. Only when they have said so: "
-        "never on your own judgement, and never because a review passed it. It keeps a reviewer or an agent from reopening "
+        "never on your own judgment, and never because a review passed it. It keeps a reviewer or an agent from reopening "
         "the thing on its own; it locks nothing, and the person's newest request always wins. The same thing again renews "
         "its entry. Undoing a request does not take an approval back; project.withdraw_approval does. The list is in "
         "project.get_state (`approved`) and in Studio's Overview, where the person can remove an entry.",

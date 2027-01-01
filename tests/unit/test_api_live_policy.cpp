@@ -136,7 +136,6 @@ const std::map<std::string, LiveShow> kHeldDuringShow = {
     {"overlay.picture", LiveShow::Never},
     {"overlay.remove", LiveShow::Never},
     {"project.set_creative_direction", LiveShow::Never},   // ADR-3203: an edit of the project document, like document.patch
-    {"project.write_creative_direction", LiveShow::Never}, // ADR-3203: the person's own typing and Keep
     {"project.approve", LiveShow::Never},           // ADR-3371: a change to the project's file
     {"project.withdraw_approval", LiveShow::Never}, // ADR-3371
     {"picture.crop", LiveShow::Never},              // ADR-3371: a CPU job

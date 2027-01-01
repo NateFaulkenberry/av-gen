@@ -12,11 +12,12 @@ it, and ended in a hard line along the silhouette of the rock behind. It showed 
 
 When clouds are active and the frame has blended meshes, the renderer makes a see-through layer: a depth-only pass of
 those meshes into its own buffer (their nearest view distance, of every covering fragment: the ordinary depth pass
-dithers a blended surface by its opacity, which left a lattice of pixels with no distance and the cloud painted on them), and the same lit draws over nothing against the opaque
+dithers a blended surface by its opacity, which left a lattice of pixels with no distance and the cloud painted on them), and the lit draws over nothing against the opaque
 depth (their own colour W, premultiplied, and coverage a). The composite uses them: with f = 0 where the cloud
-(premultiplied C, alpha) is in front of the surface and 1 where it is behind, the frame F becomes
-`C (1 - f a) + f alpha W + (1 - alpha) F`. For f = 1 that is exactly the surface over (cloud over what is behind it);
-for f = 0 it is the old composite; f is a smooth step over 0.9 to 1.1 times the surface's distance.
+(premultiplied C, alpha) is in front of the surface and 1 where it is behind, the frame F without those meshes becomes
+`C (1 - f a) + W (1 - alpha + f alpha) + (1 - alpha)(1 - a) F`. For f = 1 that is the surface over (cloud over what is
+behind it); for f = 0 it is cloud over (surface over what is behind it); f is a smooth step over 0.9 to 1.1 times the
+surface's distance.
 
 Without clouds, or without a blended mesh in view, nothing is recorded and the frame is as before.
 `AVGEN_NO_CLOUD_SEETHROUGH=1` is the measurement arm.
@@ -41,16 +42,19 @@ pixel in twenty, where foliage behind the water hides the background, could not 
 
 ## Cost
 
-A private view with about 170,000 see-through pixels (large waterfalls), 1920x1080, on the development Mac while other
-work shared it; with the layer off (`AVGEN_NO_CLOUD_SEETHROUGH=1`) and on, alternating, twice each.
+A private view with about 170,000 see-through pixels (large waterfalls), 1920x1080, on the development Mac, with the
+layer off (`AVGEN_NO_CLOUD_SEETHROUGH=1`) and on, alternating, twice each.
 
-| | off | on |
+The first version drew the blended meshes twice, in the scene pass and again for the layer, and cost about 3.5 ms a
+frame at High. Now they are shaded once: when the layer is made the scene pass leaves them out, and the cloud composite
+lays the clouds and the layer over the frame together (if the clouds draw nothing that frame, the layer is laid over by
+itself). Offline frames of the view differ from the first version's by 0.003 levels in the mean and nowhere by more
+than 8.
+
+| live profile, headless, GPU median, ms | off | on |
 |---|---|---|
-| live profile, headless, High: GPU median, ms | 32.6, 33.1 | 36.4, 36.4 |
-| of which the `clouds` passes, ms | 6.4, 6.3 | 10.8, 10.7 |
-| offline render, 61 frames: GPU mean without the slowest, ms | 75, 79 | 82, 82 |
+| High | 40.07, 39.96 | 40.57, 39.96 |
+| Realtime | 31.76, 32.33 | 32.29, 32.16 |
 
-So about 3.5 ms a frame live on that shot, and nothing without clouds or without a blended mesh in view. To lower it:
-draw the layer at the march's half size (a quarter of the pixels; softer water edges against cloud), take its colour
-from the ordinary blended draw through a second target instead of drawing it again, or read its depth in the composite
-instead of a linearising pass of its own. None of these is done or measured.
+So about 0.2 ms a frame on that shot, and nothing without clouds or without a blended mesh in view. The pass labels
+move: about 4.8 ms of the see-through shading is booked under `clouds` instead of under the scene pass.

@@ -26,7 +26,7 @@ Result<glm::vec3> vec3Of(const json& j, const char* key) {
 
 Result<CloudLobe> lobeOf(const json& l) {
     if (!l.is_object() || !l.contains("c") || !l.contains("r")) {
-        return fail("clouds: a lobe needs 'c' (centre) and 'r' (radius)");
+        return fail("clouds: a lobe needs 'c' (center) and 'r' (radius)");
     }
     CloudLobe lobe;
     auto c = vec3Of(l.at("c"), "c");
@@ -90,7 +90,7 @@ Result<std::vector<CloudLobe>> readCloudLobes(const json& j, const std::vector<s
 }
 
 Result<void> Clouds::validate() const {
-    if (!(extinction > 0.0f && extinction <= 1.0f)) return fail("clouds: extinction must be in (0, 1] per metre");
+    if (!(extinction > 0.0f && extinction <= 1.0f)) return fail("clouds: extinction must be in (0, 1] per meter");
     if (steps < 8 || steps > 512) return fail("clouds: steps must be in [8, 512]");
     if (lightSteps < 0 || lightSteps > 32) return fail("clouds: lightSteps must be in [0, 32]");
     if (!(lightDistance > 0.0f && lightDistance <= 20000.0f)) return fail("clouds: lightDistance must be in (0, 20000]");
@@ -110,14 +110,14 @@ Result<void> Clouds::validate() const {
         if (!(sea.top > sea.base)) return fail("clouds: sea.top must be above sea.base");
         if (!(sea.coverage >= 0.0f && sea.coverage <= 1.0f)) return fail("clouds: sea.coverage must be in [0, 1]");
         if (!(sea.coverageScale > 0.0f && sea.coverageScale <= 1.0f)) {
-            return fail("clouds: sea.coverageScale must be in (0, 1] cycles per metre");
+            return fail("clouds: sea.coverageScale must be in (0, 1] cycles per meter");
         }
         if (!(sea.density >= 0.0f && sea.density <= 4.0f)) return fail("clouds: sea.density must be in [0, 4]");
-        if (!(sea.relief >= 0.0f && sea.relief <= 2000.0f)) return fail("clouds: sea.relief must be in [0, 2000] metres");
+        if (!(sea.relief >= 0.0f && sea.relief <= 2000.0f)) return fail("clouds: sea.relief must be in [0, 2000] meters");
         if (!(sea.reliefScale >= 50.0f && sea.reliefScale <= 100000.0f)) {
-            return fail("clouds: sea.reliefScale must be in [50, 100000] metres");
+            return fail("clouds: sea.reliefScale must be in [50, 100000] meters");
         }
-        if (!(sea.billow >= 0.0f && sea.billow <= 500.0f)) return fail("clouds: sea.billow must be in [0, 500] metres");
+        if (!(sea.billow >= 0.0f && sea.billow <= 500.0f)) return fail("clouds: sea.billow must be in [0, 500] meters");
         if (!(sea.farFade >= 0.0f && sea.farFade <= 1.0f)) return fail("clouds: sea.farFade must be in [0, 1]");
         if (sea.breaks.size() > 2) return fail("clouds: at most 2 sea breaks");
         for (const CloudSea::Break& b : sea.breaks) {
@@ -158,7 +158,7 @@ Result<void> Clouds::validate() const {
     if (!(multiScatter >= 0.0f && multiScatter <= 1.0f)) return fail("clouds: multiScatter must be in [0, 1]");
     if (!(resolution >= 0.25f && resolution <= 1.0f)) return fail("clouds: resolution must be in [0.25, 1]");
     if (!(temporal >= 0.0f && temporal <= 0.97f)) return fail("clouds: temporal must be in [0, 0.97]");
-    if (!(minStep > 0.0f && minStep <= 1000.0f)) return fail("clouds: minStep must be in (0, 1000] metres");
+    if (!(minStep > 0.0f && minStep <= 1000.0f)) return fail("clouds: minStep must be in (0, 1000] meters");
     if (!(stepGrowth >= 0.0f && stepGrowth <= 0.5f)) return fail("clouds: stepGrowth must be in [0, 0.5]");
     if (!(maxDistance > 0.0f && maxDistance <= 200000.0f)) return fail("clouds: maxDistance must be in (0, 200000]");
     if (!std::isfinite(drift.x + drift.y + drift.z)) return fail("clouds: drift must be finite");

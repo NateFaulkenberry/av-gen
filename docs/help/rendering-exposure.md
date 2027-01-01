@@ -31,7 +31,7 @@ change exposure.
 | `camera/exposure/compensation` | 0 | −8 – +8 EV, both modes |
 | `camera/exposure/minEv`, `maxEv` | −4, 16 | the automatic mode's clamp |
 | `camera/exposure/speedUp`, `speedDown` | 3, 1 | EV per second when adapting |
-| `camera/exposure/meterCenterWeight` | 0.6 | 0 flat average, 1 centre-weighted |
+| `camera/exposure/meterCenterWeight` | 0.6 | 0 flat average, 1 center-weighted |
 
 In automatic mode the meter reads the image *before* exposure is applied and consumes the previous
 frame's readback, so it lags by a frame — which is what makes it smooth.

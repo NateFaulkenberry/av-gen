@@ -1,13 +1,12 @@
 #pragma once
 
-// The project's creative direction (ADR-3203): five short text fields the person writes, or an agent drafts for them to
-// keep. The rules about who may overwrite what live HERE, in one value type, so every route that changes the text (the
-// person's box, Keep, the agent's tool, an undo, a snapshot restore) goes through the same checks rather than a prompt
-// asking nicely.
+// The project's creative direction (ADR-3203): five short texts that say what the project is for. An agent keeps them up to
+// date from what the person says. The rules about what may be overwritten live HERE, in one value type, so every route that
+// changes the text (the agent's tool, an undo, a snapshot restore) goes through the same checks.
 //
-//   Yours   the person's text. Nothing an agent does changes it.
-//   Draft   an agent's text. An agent may replace it; the person may keep it (it becomes Yours) or type over it.
-//   Empty   no text. Either may fill it.
+//   Yours   the person's own text, from a project of the time they typed it in. An agent changes it only at their request.
+//   Draft   an agent's text. An agent may replace it.
+//   Empty   no text.
 //
 // Saved as the project's "creativeDirection" block, only when some field has text, so a project without one writes the
 // file it always did.
@@ -51,6 +50,7 @@ struct DirectionRefusal {
 struct DirectionDraftOutcome {
     std::vector<DirectionField> applied;
     std::vector<DirectionRefusal> refused;
+    std::vector<DirectionField> replacedYours; // those of `applied` that held the person's text
 };
 
 class CreativeDirection {
@@ -66,13 +66,9 @@ public:
     [[nodiscard]] bool empty() const;
     bool operator==(const CreativeDirection&) const = default;
 
-    // The person writes `text` (an empty or blank text empties the field). Refused only for a text the field cannot hold.
-    [[nodiscard]] Result<void> setByPerson(DirectionField field, std::string text);
-    // The person keeps an agent's draft as their own. False when the field is not a draft.
-    bool keep(DirectionField field);
-    // An agent's drafts. A field holding the person's text is refused and left alone; the others are applied.
-    // An empty text empties a draft (and does nothing to an empty field).
-    [[nodiscard]] DirectionDraftOutcome applyDrafts(const std::vector<std::pair<DirectionField, std::string>>& drafts);
+    // An agent's texts. A field holding the person's text is refused and left alone unless `atRequest` (they asked for the
+    // change); the others are applied. An empty text empties the field.
+    [[nodiscard]] DirectionDraftOutcome applyDrafts(const std::vector<std::pair<DirectionField, std::string>>& drafts, bool atRequest = false);
 
     // What a snapshot restore or a transaction's rollback does with the direction: the snapshot's text for every field
     // except one that is the person's now and differs, which is kept, because an agent's undo must never remove it.

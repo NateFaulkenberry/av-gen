@@ -422,7 +422,7 @@ Result<void> Staging::setDesc(StagingDesc desc) {
             if (visualCycle(beat, a, b)) {
                 return fail("scenario '{}', beat '{}': '{}' and '{}' each take their station from "
                             "the other and one of them measures from the drawn position, so the "
-                            "behaviours' own offsets go round the loop every frame and the pair "
+                            "behaviors' own offsets go round the loop every frame and the pair "
                             "walks away. Hold one of the two stations with `hold`.",
                             scenario.name, beat.name, a, b);
             }

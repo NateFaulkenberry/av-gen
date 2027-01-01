@@ -55,8 +55,8 @@ constexpr EffectField kFields[] = {
     storedFloat("brightness", "Brightness", 8.0f, 0.0f, 40.0f, 0.0f, 16.0f).main()
         .tooltip("HDR emission. Above ~1 the particles feed the bloom."),
     storedFloat("size", "Size", 0.06f, 0.002f, 2.0f, 0.01f, 0.3f).main().fmt("%.3f m").log(),
-    storedColor("color", "Colour", glm::vec3(1.0f)).main()
-        .tooltip("Tints the look's own colours (fireflies' green-gold, embers' blackbody ramp)."),
+    storedColor("color", "Color", glm::vec3(1.0f)).main()
+        .tooltip("Tints the look's own colors (fireflies' green-gold, embers' blackbody ramp)."),
     storedFloat("radius", "Spawn radius", 3.0f, 0.05f, 500.0f, 0.2f, 40.0f).main().fmt("%.1f m").log()
         .tooltip("The region around the owner particles are born in."),
     storedFloat("life", "Particle life", 5.0f, 0.1f, 30.0f, 0.5f, 10.0f).fmt("%.1f s").sec("Motion"),

@@ -1,15 +1,22 @@
 #include "ui/world_builder_panel.hpp"
 #include "ui/world_edit.hpp"
 
-#include "ui/style.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 #include "app/engine.hpp"
 #include "core/log.hpp"
+#include "ui/style.hpp"
 
 #include <SDL3/SDL_filesystem.h>
+#include <fmt/format.h>
 #include <imgui.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <ranges>
 
 namespace avgen::ui {
 namespace {
@@ -26,12 +33,8 @@ std::string clockText(double seconds) {
     return buffer;
 }
 
-void weightSlider(const char* label, float& value, const char* tooltip) {
-    ImGui::SliderFloat(label, &value, 0.0f, 1.0f, "%.2f");
-    if (tooltip != nullptr && ImGui::IsItemHovered()) {
-        tooltipUnformatted(tooltip);
-    }
-}
+const char* plural(std::size_t n) { return n == 1 ? "" : "s"; }
+
 } // namespace
 
 Result<assets::AssetLibrary> WorldBuilderPanel::resolveLibrary() const {
@@ -66,122 +69,97 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
         }
         if (auto lib = resolveLibrary()) {
             libraryCount_ = lib->size();
-            libraryLabel_ = lib->license().empty() ? std::string("unknown licence") : lib->license();
+            libraryLabel_ = lib->license().empty() ? std::string("unknown license") : lib->license();
             library_ = std::move(*lib);
         }
     }
 
-    if (ImGui::CollapsingHeader("Recipe", ImGuiTreeNodeFlags_DefaultOpen)) {
-        drawRecipe();
-    }
+    drawRecipe();
 
-    ImGui::Separator();
-    if (libraryCount_ > 0) {
-        ImGui::TextDisabled("Library: %zu assets (%s)", libraryCount_, libraryLabel_.c_str());
-        if (ImGui::IsItemHovered()) {
-            tooltip("%s", libraryPath_.string().c_str());
-        }
-    } else {
-        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "No asset library found");
-    }
-
-    const bool busy = builder.busy();
-    ImGui::BeginDisabled(busy || libraryCount_ == 0);
-    if (ImGui::Button("Generate World", ImVec2(-1.0f, 0.0f))) {
+    const bool none = libraryCount_ == 0;
+    const session::Gate gate = builder.busy() ? session::Gate{session::GateState::Disabled, "A world is being made.", {}}
+                               : none         ? session::Gate{session::GateState::Disabled, "No asset library was found.", {}}
+                                              : session::Gate::ok();
+    if (kit::button("Generate world", {.kind = kit::ButtonKind::Primary}, gate)) {
         auto library = resolveLibrary();
         if (!library) {
             status_ = library.error().message;
+            failed_ = true;
         } else {
             lastJob_ = builder.generate(recipe, std::move(*library));
-            status_ = "generating '" + recipe.world + "'...";
+            status_.clear();
+            failed_ = false;
         }
     }
-    ImGui::EndDisabled();
-    if (busy) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("working...");
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    kit::fitText(none ? std::string("No asset library found") : fmt::format("{} asset{}, {}", libraryCount_, plural(libraryCount_), libraryLabel_),
+                 none ? palette().warning : palette().textMuted);
+    if (!none && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        ui::tooltip("%s", libraryPath_.string().c_str());
     }
     if (!status_.empty()) {
-        ImGui::TextWrapped("%s", status_.c_str());
+        kit::cardNote(failed_ ? kit::Tone::Bad : kit::Tone::Good, status_);
     }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
 
-    ImGui::Separator();
-    if (lastWorld && ImGui::CollapsingHeader("World contents", ImGuiTreeNodeFlags_DefaultOpen)) {
-        drawWorldContents(engine);
-    }
-
-    ImGui::Separator();
-    if (ImGui::CollapsingHeader("Place assets")) {
-        drawPlacement();
-    }
-
-    ImGui::Separator();
+    drawWorldContents(engine);
     drawJobs(jobs);
-    (void)engine;
 }
 
 void WorldBuilderPanel::drawRecipe() {
-    char name[128];
-    std::snprintf(name, sizeof(name), "%s", recipe.world.c_str());
-    if (ImGui::InputText("Name", name, sizeof(name))) {
-        recipe.world = name;
+    if (kit::beginCard({.id = "Recipe", .title = "Recipe"})) {
+        (void)kit::fieldRow("Name");
+        char name[128];
+        std::snprintf(name, sizeof(name), "%s", recipe.world.c_str());
+        if (ImGui::InputText("##name", name, sizeof(name))) {
+            recipe.world = name;
+        }
+        (void)kit::fieldRow("Seed", 90.0f);
+        int seed = static_cast<int>(recipe.seed);
+        if (kit::typed("##seed", &seed)) {
+            recipe.seed = static_cast<std::uint32_t>(std::max(seed, 0));
+        }
+        ImGui::SameLine();
+        if (kit::iconButton("another-seed", kit::icon::kAgain, "Another seed: the same recipe, laid out differently")) {
+            recipe.seed = (recipe.seed * 1103515245U + 12345U) % 100000U;
+        }
+        kit::sliderRow("Size", &recipe.extent, 50.0f, 2000.0f, "%.0f m", "How far the world goes, side to side");
     }
-    int seed = static_cast<int>(recipe.seed);
-    if (ImGui::InputInt("Seed", &seed)) {
-        recipe.seed = static_cast<std::uint32_t>(std::max(seed, 0));
+    kit::endCard();
+    if (kit::beginCard({.id = "Composition", .title = "Composition"})) {
+        auto& c = recipe.composition;
+        kit::sliderRow("Foreground", &c.foreground, 0.0f, 1.0f, "%.2f", "How dense the near ground is");
+        kit::sliderRow("Midground", &c.midground, 0.0f, 1.0f);
+        kit::sliderRow("Background", &c.background, 0.0f, 1.0f, "%.2f", "Silhouettes on the ridge line, seen from far away");
+        kit::sliderRow("Empty space", &c.negativeSpace, 0.0f, 1.0f, "%.2f", "How much of the world is left empty");
+        kit::sliderRow("Landmarks", &c.focalStrength, 0.0f, 1.0f, "%.2f", "How far the main subject outranks everything around it");
     }
-    ImGui::SliderFloat("Extent (m)", &recipe.extent, 50.0f, 2000.0f, "%.0f");
-
-    if (ImGui::TreeNodeEx("Composition", ImGuiTreeNodeFlags_DefaultOpen)) {
-        weightSlider("Foreground", recipe.composition.foreground, "How dense the near ground is");
-        weightSlider("Midground", recipe.composition.midground, nullptr);
-        weightSlider("Background", recipe.composition.background,
-                     "Silhouettes on the ridge line, seen from far away");
-        weightSlider("Negative space", recipe.composition.negativeSpace,
-                     "How much of the world is deliberately left empty.");
-        weightSlider("Landmark emphasis", recipe.composition.focalStrength,
-                     "How far the focal subject outranks everything around it");
-        ImGui::TreePop();
+    kit::endCard();
+    if (kit::beginCard({.id = "What grows", .title = "What grows"})) {
+        auto& e = recipe.ecology;
+        for (const auto& [label, value] : {std::pair<const char*, float*>{"Flora", &e.flora}, {"Fungi", &e.fungi}, {"Rock", &e.rock},
+                                           {"Crystal", &e.crystal}, {"Creatures", &e.creature}, {"Structures", &e.structure}}) {
+            kit::sliderRow(label, value, 0.0f, 1.0f, "%.2f", "0: none at all");
+        }
     }
-    if (ImGui::TreeNodeEx("Ecology", ImGuiTreeNodeFlags_DefaultOpen)) {
-        weightSlider("Flora", recipe.ecology.flora, nullptr);
-        weightSlider("Fungi", recipe.ecology.fungi, nullptr);
-        weightSlider("Rock", recipe.ecology.rock, nullptr);
-        weightSlider("Crystal", recipe.ecology.crystal, nullptr);
-        weightSlider("Creature", recipe.ecology.creature, nullptr);
-        weightSlider("Structure", recipe.ecology.structure, nullptr);
-        ImGui::TextDisabled("A weight of 0 means absent, not rare.");
-        ImGui::TreePop();
+    kit::endCard();
+    auto& a = recipe.atmosphere;
+    if (kit::beginCard({.id = "Atmosphere", .title = "Atmosphere", .state = {.text = fmt::format("Fog {:.2f}", a.fog)}, .startsOpen = false})) {
+        kit::sliderRow("Fog", &a.fog, 0.0f, 1.0f);
+        kit::sliderRow("Spores", &a.spores, 0.0f, 1.0f);
+        kit::sliderRow("Floating", &a.floating, 0.0f, 1.0f);
+        kit::sliderRow("Depth haze", &a.depthHaze, 0.0f, 1.0f);
     }
-    if (ImGui::TreeNode("Atmosphere")) {
-        weightSlider("Fog", recipe.atmosphere.fog, nullptr);
-        weightSlider("Spores", recipe.atmosphere.spores, nullptr);
-        weightSlider("Floating", recipe.atmosphere.floating, nullptr);
-        weightSlider("Depth haze", recipe.atmosphere.depthHaze, nullptr);
-        ImGui::TreePop();
+    kit::endCard();
+    auto& l = recipe.lighting;
+    if (kit::beginCard({.id = "Light", .title = "Light", .state = {.text = fmt::format("Key {:.2f}", l.key)}, .startsOpen = false})) {
+        kit::sliderRow("Key", &l.key, 0.0f, 1.0f, "%.2f", "The moon or the sun");
+        kit::sliderRow("Living light", &l.bioluminescence, 0.0f, 1.0f, "%.2f", "How much of the light the world itself gives");
+        kit::sliderRow("Light in the air", &l.volumetric, 0.0f, 1.0f);
+        kit::sliderRow("Bounce", &l.bounce, 0.0f, 1.0f);
     }
-    if (ImGui::TreeNode("Lighting")) {
-        weightSlider("Key (moon/sun)", recipe.lighting.key, nullptr);
-        weightSlider("Bioluminescence", recipe.lighting.bioluminescence,
-                     "How much of the world's light the world itself provides");
-        weightSlider("Volumetric", recipe.lighting.volumetric, nullptr);
-        weightSlider("Bounce", recipe.lighting.bounce, nullptr);
-        ImGui::TreePop();
-    }
-}
-
-
-void WorldBuilderPanel::drawPlacement() {
-    // The brush moved to the Edit panel (ADR-092), where it can show a live ghost and where it sits
-    // beside the selection and the history it shares an undo stack with. Two windows holding two
-    // halves of one job is the "collection of engineering panels" §43 warns about, and the brush
-    // had the worse half: it could arm an asset but could not say where it would land.
-    if (!library_ || library_->size() == 0) {
-        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "No asset library found");
-        return;
-    }
-    ImGui::TextDisabled("%zu assets loaded.", library_->size());
-    ImGui::TextWrapped("Painting, selecting, grouping and undo are in the Edit panel.");
+    kit::endCard();
 }
 
 void WorldBuilderPanel::drawWorldContents(app::Engine& engine) {
@@ -189,134 +167,107 @@ void WorldBuilderPanel::drawWorldContents(app::Engine& engine) {
         return;
     }
     const app::GeneratedWorld& world = *lastWorld;
-    ImGui::TextDisabled("%zu layer(s), %zu hero(es), %zu zone(s), %zu region(s)",
-                        world.composed.layers.size(), world.composed.plan.heroes.size(),
-                        world.composed.plan.zones.size(), world.composed.clearances.size());
-
-    if (ImGui::TreeNodeEx("Heroes", ImGuiTreeNodeFlags_DefaultOpen)) {
-        // Listed in the order the composer ranked them, because that order *is* the composition:
-        // it is what a camera director sorts by, so seeing it is seeing what the shot will be about.
-        for (const world::HeroPoint& hero : world.composed.plan.heroes) {
-            ImGui::PushID(hero.name.c_str());
-            const bool open = ImGui::TreeNodeEx(hero.name.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth,
-                                                "%s  (%.2f)", hero.name.c_str(),
-                                                static_cast<double>(hero.importance));
-            if (open) {
-                ImGui::Text("%.0f m tall, stand-off %.0f m, active within %.0f m",
-                            static_cast<double>(hero.height),
-                            static_cast<double>(hero.preferredCameraDistance),
-                            static_cast<double>(hero.activationRadius));
-                ImGui::Text("reacts as: %s",
-                            hero.reactionProfile.empty() ? "nothing" : hero.reactionProfile.c_str());
-                // The node this hero became is an ordinary node, so its transform is edited through
-                // the parameters every other node uses. Duplicating a transform editor here would be
-                // a second place that moves things, and the two would disagree.
-                const std::string prefix = "nodes/" + hero.name + "/";
-                if (engine.params().find(prefix + "position") != nullptr) {
-                    ImGui::TextDisabled("edit as '%s*' in the inspector", prefix.c_str());
-                } else {
-                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "not placed in the scene");
-                }
-                if (ImGui::SmallButton("Frame it")) {
-                    // Handled by the viewport, which owns the camera. The panel only asks.
-                    focusRequest = hero;
-                }
-                ImGui::TreePop();
+    const auto& plan = world.composed.plan;
+    const std::size_t layers = world.composed.layers.size();
+    if (kit::beginCard({.id = "Made", .title = "In this world", .state = {.text = fmt::format("{} layer{}", layers, plural(layers))}})) {
+        // In the order the composer ranked them, which is the composition: what a camera director sorts by.
+        bool first = true;
+        for (const world::HeroPoint& hero : plan.heroes) {
+            const bool placed = engine.params().find("nodes/" + hero.name + "/position") != nullptr;
+            const kit::RowMark marks[] = {{.id = "Frame it", .glyph = kit::icon::kFrame, .tooltip = "Look at it"}};
+            const std::string about = fmt::format("{:.0f} m tall. Cameras stay {:.0f} m away. It answers the music within {:.0f} m{}.", hero.height,
+                                                  hero.preferredCameraDistance, hero.activationRadius,
+                                                  hero.reactionProfile.empty() ? std::string() : ", as " + hero.reactionProfile);
+            const std::string rank = placed ? fmt::format("{:.2f}", hero.importance) : std::string("Not placed");
+            if (kit::listRow(hero.name.c_str(), {.name = hero.name, .detail = rank, .first = first, .tooltip = about.c_str(), .icon = kit::icon::kStar},
+                             marks) == 0) {
+                focusRequest = hero; // the viewport owns the camera: the panel only asks
             }
-            ImGui::PopID();
+            first = false;
         }
-        ImGui::TreePop();
-    }
-
-    if (ImGui::TreeNode("Zones")) {
-        for (const world::EcologicalZone& zone : world.composed.plan.zones) {
-            ImGui::PushID(zone.name.c_str());
-            if (ImGui::TreeNodeEx(zone.name.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth, "%s  (%.0f m)",
-                                  zone.name.c_str(), static_cast<double>(zone.radius))) {
+        if (kit::cardPart("Zones", "Zones", {.text = std::to_string(plan.zones.size())})) {
+            first = true;
+            for (const world::EcologicalZone& zone : plan.zones) {
+                std::string more;
                 for (const auto& [category, scale] : zone.emphasis) {
-                    ImGui::Text("%s x%.2f", category.c_str(), static_cast<double>(scale));
+                    more += fmt::format("{}{} x{:.2f}", more.empty() ? "" : ", ", category, scale);
                 }
-                ImGui::TreePop();
+                kit::listRow(zone.name.c_str(), {.name = zone.name, .detail = fmt::format("{:.0f} m", zone.radius), .first = first,
+                                                 .tooltip = more.empty() ? nullptr : more.c_str()});
+                first = false;
             }
-            ImGui::PopID();
         }
-        ImGui::TreePop();
-    }
-
-    if (ImGui::TreeNode("Art direction")) {
         const world::ArtDirectionProfile& p = world.composed.profile;
-        ImGui::Text("%s", p.name.c_str());
-        ImGui::TextWrapped("%s", p.description.c_str());
-        ImGui::Text("ladder %.3f .. %.2f (gap %.1fx)", static_cast<double>(p.emission.silhouette),
-                    static_cast<double>(p.emission.brightest), static_cast<double>(p.emission.gap()));
-        ImGui::Text("key %.1f : ambient %.1f  (%.1f:1)", static_cast<double>(p.lighting.keyIntensity),
-                    static_cast<double>(p.lighting.ambientIntensity),
-                    static_cast<double>(p.lighting.keyToAmbient()));
-        ImGui::ColorButton("accent", ImVec4(p.heroAccent.r, p.heroAccent.g, p.heroAccent.b, 1.0f));
-        ImGui::SameLine();
-        ImGui::TextDisabled("reserved accent%s", p.reserveAccent ? "" : " (released)");
-        ImGui::TreePop();
+        if (kit::cardPart("Art direction", "Art direction", {.text = p.name})) {
+            kit::muted(p.description, true);
+            kit::textRow("Glow", fmt::format("{:.3f} to {:.2f}", p.emission.silhouette, p.emission.brightest));
+            kit::textRow("Key to fill", fmt::format("{:.1f} to {:.1f}, {:.1f}:1", p.lighting.keyIntensity, p.lighting.ambientIntensity, p.lighting.keyToAmbient()));
+            (void)kit::fieldRow("Accent", 24.0f);
+            ImGui::ColorButton("accent", ImVec4(p.heroAccent.r, p.heroAccent.g, p.heroAccent.b, 1.0f), 0, ImVec2(24.0f, 24.0f));
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            kit::muted(p.reserveAccent ? "Kept for the heroes" : "Used everywhere");
+        }
     }
+    kit::endCard();
 }
 
 void WorldBuilderPanel::drawJobs(app::JobSystem& jobs) {
     const auto statuses = jobs.statuses();
-    ImGui::Text("Jobs (%zu)", statuses.size());
-    if (statuses.empty()) {
-        ImGui::TextDisabled("nothing running");
-        return;
-    }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Clear finished")) {
-        jobs.clearFinished();
-    }
-
-    for (const auto& job : statuses) {
-        ImGui::PushID(static_cast<int>(job.id));
-        const bool open = ImGui::TreeNodeEx(
-            job.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
-            "%s  [%s]", job.name.c_str(), app::jobStateName(job.state));
-        if (open) {
-            if (job.stageCount > 1 || !job.stageName.empty()) {
-                ImGui::Text("Stage %d / %d: %s", job.stageIndex + 1, job.stageCount,
-                            job.stageName.c_str());
+    const auto over = [](const app::JobStatus& j) { return app::jobStateIsTerminal(j.state); };
+    const auto running = std::ranges::count_if(statuses, [&](const auto& j) { return !over(j); });
+    if (kit::beginCard({.id = "Jobs", .title = "Jobs", .state = {.text = running == 0 ? std::string("None running") : fmt::format("{} running", running)}})) {
+        bool first = true;
+        for (const auto& job : statuses) {
+            ImGui::PushID(static_cast<int>(job.id));
+            const bool failed = job.state == app::JobState::Failed;
+            std::string now = over(job) || job.state == app::JobState::Queued || job.state == app::JobState::Paused
+                                  ? std::string(app::jobStateName(job.state))
+                                  : (job.stageName.empty() ? job.currentOperation : job.stageName);
+            now = now.empty() ? std::string(app::jobStateName(job.state)) : now;
+            now[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(now[0])));
+            if (!over(job) && job.stageCount > 1) {
+                now += fmt::format(", {} of {}", job.stageIndex + 1, job.stageCount);
             }
-            if (!job.currentOperation.empty()) {
-                ImGui::TextDisabled("%s", job.currentOperation.c_str());
+            const kit::RowMark marks[] = {{.id = "Cancel", .glyph = kit::icon::kClose, .tooltip = "Cancel",
+                                           .gate = !job.cancellable || over(job) ? session::Gate{session::GateState::Hidden, {}, {}} : session::Gate::ok()}};
+            std::string log;
+            for (const auto& line : job.logs) {
+                log += (log.empty() ? "" : "\n") + line;
             }
-            // The honest bit. A job whose stages cannot measure themselves gets a striped bar and
-            // the word indeterminate, not a number somebody might act on.
-            if (job.progressKnown) {
-                ImGui::ProgressBar(job.progress, ImVec2(-1.0f, 0.0f));
-            } else {
-                ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()),
-                                   ImVec2(-1.0f, 0.0f), "indeterminate");
+            const std::string& about = failed && !job.error.empty() ? job.error : log.empty() ? job.currentOperation : log;
+            if (kit::listRow("job", {.name = job.name, .detail = now, .first = first, .tooltip = about.empty() ? nullptr : about.c_str(),
+                                     .tone = failed ? kit::Tone::Bad : kit::Tone::Plain}, marks) == 0) {
+                static_cast<void>(jobs.cancel(job.id));
             }
-            ImGui::Text("Elapsed %s", clockText(job.elapsedSeconds).c_str());
-            ImGui::SameLine();
-            if (job.estimatedRemainingSeconds >= 0.0) {
-                ImGui::Text("| Remaining %s", clockText(job.estimatedRemainingSeconds).c_str());
-            } else {
-                ImGui::TextDisabled("| Remaining: calculating...");
-            }
-            if (!job.error.empty()) {
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", job.error.c_str());
-            }
-            if (job.cancellable && !app::jobStateIsTerminal(job.state)) {
-                if (ImGui::SmallButton("Cancel")) {
-                    static_cast<void>(jobs.cancel(job.id));
+            first = false;
+            if (!over(job)) {
+                // What is left is often not known, and then it is not said.
+                const std::string time = job.estimatedRemainingSeconds >= 0.0 ? "-" + clockText(job.estimatedRemainingSeconds) : clockText(job.elapsedSeconds);
+                if (job.progressKnown) {
+                    ImGui::SetNextItemWidth(-1.0f);
+                    kit::meter(job.progress, time);
+                } else {
+                    kit::busyGlyph();
+                    ImGui::SameLine();
+                    kit::monoText(time);
                 }
             }
-            if (!job.logs.empty() && ImGui::TreeNode("Details")) {
-                for (const auto& line : job.logs) {
-                    ImGui::TextWrapped("%s", line.c_str());
-                }
-                ImGui::TreePop();
+            if (failed && !job.error.empty()) {
+                kit::cardNote(kit::Tone::Bad, job.error);
             }
-            ImGui::TreePop();
+            ImGui::PopID();
         }
-        ImGui::PopID();
+        const session::Gate clear = static_cast<std::size_t>(running) == statuses.size() ? session::Gate{session::GateState::Disabled, "Nothing has finished.", {}}
+                                                                                         : session::Gate::ok();
+        if (!statuses.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+        }
+        if (kit::button("Clear finished", {}, clear)) {
+            jobs.clearFinished();
+        }
     }
+    kit::endCard();
 }
 
 void WorldBuilderPanel::applyFinished(app::Engine& engine, app::WorldBuilder& builder, EditHistory& history) {
@@ -331,11 +282,12 @@ void WorldBuilderPanel::applyFinished(app::Engine& engine, app::WorldBuilder& bu
         history.push(measuredEdit(engine, "Generate " + world.recipe.world, [&] { installed = app::installWorld(engine, world); }));
         if (!installed) {
             status_ = installed.error().message;
+            failed_ = true;
             log::warn("world builder: {}", status_);
         } else {
-            status_ = "'" + world.recipe.world + "': " +
-                      std::to_string(world.composed.layers.size()) + " layer(s) in " +
-                      std::to_string(world.composeSeconds) + " s";
+            const std::size_t layers = world.composed.layers.size();
+            status_ = fmt::format("{}: {} layer{} in {:.1f} s", world.recipe.world, layers, plural(layers), world.composeSeconds);
+            failed_ = false;
             lastWorld = world;
         }
     }

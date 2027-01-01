@@ -1,5 +1,7 @@
 #include "ui/edit/problems_model.hpp"
 
+#include "ui/warning_words.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -149,6 +151,11 @@ std::vector<ProblemRow> problemRows(const std::vector<Problem>& list) {
             r.severity = p.severity;
             r.kind = problemKind(p.code);
             r.message = p.message;
+            if (auto said = warningWords(p.message)) {
+                r.kind = std::move(said->title);
+                r.message = std::move(said->under);
+                r.engine = p.message;
+            }
             for (char& c : r.message) {
                 if (c == '\n' || c == '\r') {
                     c = ' '; // a sentence is one paragraph; the panel wraps it
@@ -175,7 +182,7 @@ std::string problemKind(const std::string& code) {
         const char* label;
     };
     static constexpr Kind kKinds[] = {
-        {"route.dead", "Dead route"},          {"route.hazard", "Route may not work"},
+        {"route.dead", "A reaction does nothing"},          {"route.hazard", "A reaction may not work"},
         {"asset.missing", "Missing file"},     {"asset.relinked", "File moved"},
         {"parameter.unknown", "Unknown setting"}, {"scene.unknownKey", "Unknown scene entry"},
         {"project.warning", "Project warning"}, {"project.unknownKey", "Unknown project entry"},

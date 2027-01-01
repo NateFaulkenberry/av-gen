@@ -446,7 +446,7 @@ Result<audio::AudioFile> readClipAudio(const std::filesystem::path& file, const 
             if (cancel.load()) {
                 CFRelease(sample);
                 [reader cancelReading];
-                return fail("video: reading the sound of '{}' was cancelled", file.string());
+                return fail("video: reading the sound of '{}' was canceled", file.string());
             }
             CMBlockBufferRef data = CMSampleBufferGetDataBuffer(sample);
             const std::size_t frames = static_cast<std::size_t>(CMSampleBufferGetNumSamples(sample));
