@@ -147,7 +147,7 @@ void ShowSetupWorkspace::drawSetList(const SectionState& state) {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::SmallButton("Remove") && host.removeEntry) {
+        if (ImGui::Button("Remove") && host.removeEntry) {
             host.removeEntry(static_cast<std::size_t>(row.index));
         }
         if (!row.status.empty()) {

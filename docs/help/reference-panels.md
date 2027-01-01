@@ -44,8 +44,8 @@ walks, turns, pauses and chooses where to go, headed by what owns it.
   just was**, and under each of its considerers the **slowest and fastest pace** of its walks, how
   long it **stays at its post**, and how much it **hurries** toward or away from an event.
 
-The same controls are in **Edit** (search for the character, or Browse every value by group) under **entity**, one heading per character and
-behaviour, on the Intermediate and Advanced authoring layers.
+The same controls are in **Inspect** (search for the character, or open **All values**) under **Characters**, one heading
+per character and behaviour.
 
 ### Effects
 

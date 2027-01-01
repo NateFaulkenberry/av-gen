@@ -95,23 +95,23 @@ Known limit: a light renamed in the scene file keeps its old id, and Edit finds 
 in Edit pins the id, so a light renamed there keeps working; one renamed by hand-editing the file shows "No values are
 registered" with the reason, and Advanced edits it.
 
-## 3. Parameters (`ControlPanel::drawParameters`; Edit: the inspector's sections, the search box, Browse by group)
+## 3. Parameters (`ControlPanel::drawParameters`; Edit: the inspector's sections, the search box, the tree of all values, ADR-3443)
 
 | # | Legacy control | Status in Edit |
 |---|---|---|
 | 1 | Help header ("modulation/parameters") | **MISSING**: the Help panel stays (Help menu); Edit has no link to that page |
-| 2 | Every exposed parameter, by group (a tree of groups) | in Edit: with nothing selected, Browse by group (`parameter.list_groups`) opens a group as rows; a node's, light's, camera's and the environment's values are its sections |
+| 2 | Every exposed parameter, by group (a tree of groups) | in Edit: one tree, opened in place, with nothing selected or under "All values"; a node's, light's, camera's and the environment's values are its sections |
 | 3 | Only parameters the engine marks exposed | in Edit (`parameter.get` reports `exposed: false`; those rows are hidden) |
 | 4 | The World window's authoring-layer filter (`world.shows`) hides parameters of layers that are switched off | **MISSING**: Edit shows every exposed parameter of the selection |
-| 5 | Sub-groups by path segment, open by default up to 8 | in Edit (Exposed parameters; closed beyond 8 groups, as the legacy list did) |
-| 6 | A sub-group's `enabled` leads it and greys the rest, with "(off)" in the header | in Edit (the gate row leads and greys the rest); the "(off)" mark in the header is **MISSING** (the grey rows say it) |
+| 5 | Sub-groups by path segment, open by default up to 8 | in Edit (groups inside groups; what is open is remembered) |
+| 6 | A sub-group's `enabled` leads it and greys the rest, with "(off)" in the header | in Edit (the switch is in the heading, and off it greys the rest) |
 | 7 | The value widget by kind: bool checkbox, int slider, colour, float slider, vectors as range sliders | in Edit; vectors are drags with no range bar (changed); the colour picker is HDR when the range passes 1 (changed) |
-| 8 | `= 0.51` the modulated value beside the row | in Edit (`~0.51`) |
-| 9 | `[A]` marks a value a timeline track drives | in Edit (the filled key dot) |
-| 10 | The music meter's detect note (`meterDetectNote`) on `music/meter` rows | **MISSING**: the rows are reachable (Browse by group > music); the note is not drawn |
-| 11 | `[ignored]` and its tooltip for camera values the mode or lens does not use; the menu item that switches the mode | in Edit for the Camera section (the marker and a fix button); **MISSING** for a camera value reached by search or Browse by group |
+| 8 | `= 0.51` the modulated value beside the row | in Edit (at the end of the label, and a tick on the slider) |
+| 9 | `[A]` marks a value a timeline track drives | in Edit (the diamond, filled where there is a key at the playhead) |
+| 10 | The music meter's detect note (`meterDetectNote`) on `music/meter` rows | **MISSING**: the rows are reachable (All values > Music); the note is not drawn |
+| 11 | `[ignored]` and its tooltip for camera values the mode or lens does not use; the menu item that switches the mode | in Edit (the marker and a fix button), in the Camera section, the tree and a search |
 | 12 | Right-click: Reset to default | in Edit (the row menu and the reset button) |
-| 13 | Right-click: Key at current time | in Edit (Add key, and the key dot), at the playhead |
+| 13 | Right-click: Key at current time | in Edit (Add key, and the diamond), at the playhead |
 | 14 | Right-click: MIDI Learn... (modulatable values), then opens the MIDI panel | in Edit (the row menu); the panel is not raised (changed) |
 | 15 | (none) Copy path, Show in Modulation, route badge | in Edit, new |
 

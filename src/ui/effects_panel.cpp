@@ -248,7 +248,7 @@ void EffectsSection::draw(app::Engine& engine, const world::EffectOwner& owner, 
             ImGui::BulletText("%s  (on %s '%s')", e.name.c_str(), world::effectTargetName(e.owner.kind),
                               e.owner.name.c_str());
             ImGui::SameLine();
-            if (ImGui::SmallButton("Remove")) {
+            if (ImGui::Button("Remove")) {
                 const std::string id = e.id;
                 queue("Remove " + e.name, [id](std::vector<world::EffectInstance>& l) -> Result<void> {
                     if (!world::removeEffect(l, id)) {
@@ -357,7 +357,7 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
     ImGui::SameLine();
     drawEnableBox(engine, effect);
     ImGui::SameLine();
-    if (ImGui::SmallButton("...")) {
+    if (ImGui::Button("...")) {
         ImGui::OpenPopup("##cardmenu");
     }
     if (ImGui::BeginPopup("##cardmenu")) {

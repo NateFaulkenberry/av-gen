@@ -98,6 +98,12 @@ struct Metrics {
     float radiusFrame = 2.0f; // frames, buttons
     float radiusPopup = 3.0f; // popups, menus, tooltips
     float scrollbar = 12.0f;
+    // ADR-3443: a row of values in an inspector: its controls' height, the space under it, one step of indent, and a
+    // square button at its end.
+    float valueRowHeight = 24.0f;
+    float valueRowGap = 2.0f;
+    float valueIndent = 12.0f;
+    float valueAction = 22.0f;
     float grid = 4.0f;
     float projectBarHeight = 32.0f;
     float statusBarHeight = 24.0f;
@@ -106,6 +112,7 @@ struct Metrics {
     float minCanvasWidth = 720.0f;
 
     [[nodiscard]] float controlHeight() const { return fontUi + 2.0f * framePadY; }
+    [[nodiscard]] float valueRowPitch() const { return valueRowHeight + valueRowGap; }
     [[nodiscard]] float rowPitch() const { return controlHeight() + itemSpacingY; }
 };
 [[nodiscard]] const Metrics& metrics();

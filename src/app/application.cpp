@@ -3176,6 +3176,19 @@ void Application::initInspectEditor() {
     h.copy = [](const std::string& text) { ImGui::SetClipboardText(text.c_str()); };
     h.midiLearn = [this](const std::string& path) { panel_->midi.learnFor(*engine_, path); };
     h.midiAvailable = [] { return true; };
+    h.midiTargets = [this] {
+        std::map<std::string, std::string> out;
+        const control::ControlMap map = engine_->control().activeMap();
+        for (const control::ResolvedMapping& r : control::resolveMidiMappings(map, engine_->midiSceneKey())) {
+            if (r.state != control::MidiMappingState::Active || r.binding->target.parameter.empty()) {
+                continue;
+            }
+            std::string& by = out[r.binding->target.parameter];
+            by += (by.empty() ? "" : ", ") + control::midiSourceLabel(*r.binding);
+        }
+        return out;
+    };
+    h.openMidi = [this](const std::string&) { panel_->revealPanel("MIDI"); };
     h.jumpTo = [this](std::size_t depth) { return edits_.jumpTo(depth, *engine_); };
     h.openAdvanced = [this] { (void)store_->setWorkspace(ui::shell::WorkspaceId::Advanced); };
     // A row's route badge: Advanced > Modulation > Routes, on that route.

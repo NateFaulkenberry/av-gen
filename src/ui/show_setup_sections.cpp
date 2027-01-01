@@ -107,7 +107,7 @@ void ControlPanel::drawLiveInputs(app::Engine& engine) {
         ImGui::PopStyleColor();
     }
     if (channels <= 2 && sources.empty()) {
-        if (ImGui::SmallButton("Analyse channels separately...")) {
+        if (ImGui::Button("Analyse channels separately...")) {
             sources.push_back({.key = "", .label = "Input 1", .channel = 0});
             if (onLiveInputSources) {
                 onLiveInputSources(sources);

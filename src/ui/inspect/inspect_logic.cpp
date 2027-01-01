@@ -232,23 +232,14 @@ std::vector<OutlineTree::Row> OutlineTree::rows(const OutlineView& view) const {
     struct Frame {
         std::size_t parent; // kNone: the roots
         std::size_t next;
-        std::size_t limit;
         int depth;
     };
     std::vector<Frame> stack;
-    stack.push_back({kNone, 0, roots_.size(), 0});
+    stack.push_back({kNone, 0, 0});
     while (!stack.empty()) {
         Frame& f = stack.back();
         const std::vector<std::size_t>& list = f.parent == kNone ? roots_ : children_[f.parent];
-        if (f.next >= f.limit) {
-            if (f.parent != kNone && f.limit < list.size()) {
-                Row more;
-                more.type = Row::Type::More;
-                more.node = f.parent;
-                more.depth = f.depth;
-                more.remaining = list.size() - f.limit;
-                out.push_back(more);
-            }
+        if (f.next >= list.size()) {
             stack.pop_back();
             continue;
         }
@@ -261,13 +252,7 @@ std::vector<OutlineTree::Row> OutlineTree::rows(const OutlineView& view) const {
         r.open = r.childCount > 0 && view.open.contains(nodes_[i].name);
         out.push_back(r);
         if (r.open) {
-            std::size_t limit = r.childCount;
-            if (r.childCount > kLazyChildren) {
-                const auto it = view.shown.find(nodes_[i].name);
-                limit = std::min(r.childCount, it != view.shown.end() ? std::max(it->second, kLazyChildren)
-                                                                      : kLazyChildren);
-            }
-            stack.push_back({i, 0, limit, depth + 1}); // `f` may dangle after this push; it is not used again
+            stack.push_back({i, 0, depth + 1}); // `f` may dangle after this push; it is not used again
         }
     }
     return out;
@@ -279,18 +264,8 @@ void OutlineTree::reveal(std::string_view name, OutlineView& view) const {
         return;
     }
     view.rootsOpen = true;
-    std::size_t child = *i;
-    const std::vector<std::size_t> chain = ancestors(*i);
-    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        const NodeRow& parent = nodes_[*it];
-        view.open.insert(parent.name);
-        const std::vector<std::size_t>& kids = children_[*it];
-        if (kids.size() > kLazyChildren) {
-            const auto pos = static_cast<std::size_t>(std::find(kids.begin(), kids.end(), child) - kids.begin());
-            std::size_t& shown = view.shown[parent.name];
-            shown = std::max({shown, kLazyChildren, pos + 1});
-        }
-        child = *it;
+    for (const std::size_t up : ancestors(*i)) {
+        view.open.insert(nodes_[up].name);
     }
 }
 

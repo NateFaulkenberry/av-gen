@@ -58,7 +58,8 @@ TEST_CASE("A parameter row says base, modulated, key, routes, reset and the over
     CHECK(v.base == "0.42");
     CHECK(v.modulated == "0.51");
     CHECK(v.keyed);
-    CHECK(v.routeBadge == "2 routes");
+    CHECK(v.routeTip.find("2 modulation routes") != std::string::npos);
+    CHECK_FALSE(v.keyHere);
     CHECK(v.canReset);
     CHECK(v.warning.rfind("Modulation route", 0) == 0);
     CHECK(v.warning.find("(and 1 more)") != std::string::npos);
@@ -70,6 +71,8 @@ TEST_CASE("A parameter row says base, modulated, key, routes, reset and the over
     CHECK(g->modulated.empty());
     CHECK(kit::rowView(*g).label == "Fog density");
     CHECK_FALSE(kit::parseRowFacts(json{{"path", "x"}}).has_value());
+    CHECK(kit::humaniseName("fogColor") == "Fog colour");
+    CHECK(kit::humaniseName("colorize") == "Colorize");
     CHECK(kit::formatRowValues({0.5f, 0.25f, 1.0f}) == "(0.5, 0.25, 1)");
 }
 

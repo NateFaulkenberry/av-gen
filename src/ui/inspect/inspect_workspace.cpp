@@ -714,7 +714,7 @@ void InspectWorkspace::drawOutlineRows() {
     // Scroll a revealed selection into view.
     if (!scrollTo_.empty()) {
         for (std::size_t i = 0; i < rows.size(); ++i) {
-            if (rows[i].type == OutlineTree::Row::Type::Node && tree.node(rows[i].node).name == scrollTo_) {
+            if (tree.node(rows[i].node).name == scrollTo_) {
                 const float y = static_cast<float>(i) * rowH;
                 const float top = ImGui::GetScrollY();
                 const float h = ImGui::GetWindowHeight();
@@ -736,18 +736,6 @@ void InspectWorkspace::drawOutlineRows() {
             ++rowsDrawn_;
             ImGui::PushID(i);
             const float indent = static_cast<float>(r.depth) * style.IndentSpacing;
-            if (r.type == OutlineTree::Row::Type::More) {
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent + style.IndentSpacing);
-                const std::string label = fmt::format("Show {} more of {}", std::min(r.remaining, kLazyChildren),
-                                                      withCommas(r.remaining));
-                if (ImGui::SmallButton(label.c_str())) {
-                    const std::string& parent = tree.node(r.node).name;
-                    std::size_t& shown = view_.shown[parent];
-                    shown = std::max(shown, kLazyChildren) + kLazyChildren;
-                }
-                ImGui::PopID();
-                continue;
-            }
             const NodeRow& n = tree.node(r.node);
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
             if (r.childCount > 0) {
@@ -868,15 +856,17 @@ void InspectWorkspace::drawHandoffs(const std::string& id, const std::string& fi
 // the hand-offs. Without an editor (a host that cannot write) it is the read-only facts.
 void InspectWorkspace::drawNodeInspector(const SelectionRef& ref) {
     const Subject& subject = store_->workspace.project.subject;
+    const std::function<void()> handoffs = [this, &ref] { drawNodeHandoffs(ref); };
     if (editor != nullptr) {
-        editor->drawInspector([this, ref] { drawAbout(ref); });
+        editor->drawInspector([this, ref] { drawAbout(ref); }, subject.kind == Subject::Kind::Scene ? handoffs : std::function<void()>{});
     } else if (subject.kind == Subject::Kind::Scene) {
         heading(ref.name);
         drawAbout(ref);
+        handoffs();
     }
-    if (subject.kind != Subject::Kind::Scene) {
-        return;
-    }
+}
+
+void InspectWorkspace::drawNodeHandoffs(const SelectionRef& ref) {
     std::string file;
     std::string reference = "node '" + ref.name + "'";
     if (ref.kind == SelectionRef::Kind::Light) {
@@ -943,7 +933,7 @@ void InspectWorkspace::drawAbout(const SelectionRef& ref) {
         muted("asset");
         ImGui::SameLine(150.0f);
         const std::string shown = a && !a->name.empty() ? a->name : facts->asset;
-        if (ImGui::SmallButton((shown + "  " + kit::icon::kExternal).c_str())) {
+        if (ImGui::Button((shown + "  " + kit::icon::kExternal).c_str())) {
             store_->inspect(Subject{Subject::Kind::Asset, {}, assetId, {}});
         }
         if (ImGui::IsItemHovered()) {
@@ -1046,7 +1036,7 @@ void InspectWorkspace::drawAssetDetail(const std::string& id) {
         heading(fmt::format("Used by {} node{}", withCommas(users.nodes.size()), users.nodes.size() == 1 ? "" : "s"));
         if (!users.nodes.empty()) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Select all users")) {
+            if (ImGui::Button("Select all users")) {
                 std::vector<SelectionRef> refs;
                 refs.reserve(users.nodes.size());
                 for (const std::string& n : users.nodes) {

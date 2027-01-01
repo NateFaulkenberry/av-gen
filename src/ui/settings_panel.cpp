@@ -520,7 +520,7 @@ void SettingsPanel::drawClaude() {
             const bool enter = ImGui::InputText("##rename", claudeRenameLabel_.data(), claudeRenameLabel_.size(),
                                                 ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Save") || enter) {
+            if (ImGui::Button("Save") || enter) {
                 if (auto r = claude->rename(a.id, claudeRenameLabel_.c_str()); !r) {
                     claudeError_ = r.error().message;
                 } else {
@@ -530,7 +530,7 @@ void SettingsPanel::drawClaude() {
                 }
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Cancel##rename")) {
+            if (ImGui::Button("Cancel##rename")) {
                 claudeRenameId_.clear();
             }
         } else {
@@ -732,7 +732,7 @@ void SettingsPanel::drawClaudeFolders() {
             }
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Remove")) {
+        if (ImGui::Button("Remove")) {
             folders.erase(folders.begin() + static_cast<std::ptrdiff_t>(i));
             foldersError_.clear();
             changed = true;

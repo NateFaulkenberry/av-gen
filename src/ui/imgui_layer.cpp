@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "platform/window.hpp"
+#include "ui/kit/tree_state.hpp"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -24,6 +25,7 @@ Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(platform::Window& window,
     std::unique_ptr<ImGuiLayer> layer(new ImGuiLayer());
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    kit::keepTreeStateInLayout(); // which headings are open, kept with the layout
     ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
