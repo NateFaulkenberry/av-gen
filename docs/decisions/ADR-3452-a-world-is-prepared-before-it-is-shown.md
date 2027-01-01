@@ -35,3 +35,8 @@ with 1,800 files in `renders/`).
 - The world's textures are on the GPU a little after a project opens, even if no viewport is ever shown.
 - The first drawn frame is the one it was: same chains, same upload.
 - Pipelines are still compiled at first use. A cold pipeline cache (after an install or an update) is as slow as before.
+- Measured on the large landscape, compressed textures with a warm file cache: first frame 1.5 s without preparing and
+  0.27 s with it; preparing takes 3.7 s at 4 ms a frame (longest single step 33 ms). Before a viewport is first drawn the
+  textures held can be larger than after it, because compressed versions are swapped in while drawing (874 MB against
+  461 MB here).
+- A scene with no textures and no clouds (the visualizer) gains nothing from the preparation.
