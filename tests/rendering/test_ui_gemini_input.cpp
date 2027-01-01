@@ -9,6 +9,7 @@
 #include "app/settings.hpp"
 #include "integration/fake_claude_rig.hpp"
 #include "integration/gemini_rig.hpp"
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
@@ -39,6 +40,7 @@ class Screen {
 public:
     Screen() {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 900.0f);
         io.IniFilename = nullptr;

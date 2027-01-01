@@ -8,6 +8,7 @@
 //
 // In this binary because it needs the interface fonts (avgen_platform).
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "ui/e2e/item_registry.hpp"
@@ -36,6 +37,7 @@ class Context {
 public:
     explicit Context(float width, float height = 900.0f) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(width, height);
         io.IniFilename = nullptr;

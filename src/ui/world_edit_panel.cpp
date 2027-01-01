@@ -184,7 +184,7 @@ void WorldEditPanel::drawPalette(WorldEditor& editor, const assets::AssetLibrary
 
     const float side = 46.0f;
     ImGui::BeginChild("##palette", ImVec2(0.0f, 210.0f));
-    const WrapText wrapChildText;
+    ImGui::PushTextWrapPos(0.0f); // not a guard: it has to end before the list's own window does
     const float available = ImGui::GetContentRegionAvail().x;
     const auto perRow = std::max(1, static_cast<int>(available / (side + ImGui::GetStyle().ItemSpacing.x)));
     int column = 0;
@@ -231,6 +231,7 @@ void WorldEditPanel::drawPalette(WorldEditor& editor, const assets::AssetLibrary
             ImGui::SameLine();
         }
     }
+    ImGui::PopTextWrapPos();
     ImGui::EndChild();
 
     if (kit::button("Put it down", {.tooltip = "Paint with nothing"}, editor.brushAssetId.empty() ? off("Nothing is chosen.") : session::Gate::ok())) {

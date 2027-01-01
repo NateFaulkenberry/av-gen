@@ -9,6 +9,7 @@
 // of values): `[.inspector-look]` draws the panel in use into PNGs in AVGEN_LOOK_DIR (needs the GPU, no window), and
 // `[.inspector-cost]` prints what a frame of the panel costs. AVGEN_LOOK_PROJECT=<project .json>.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "api/show_state.hpp"
 #include "app/edit_system.hpp"
@@ -130,6 +131,7 @@ public:
     explicit Screen(Rig& rig, float width = 1600.0f, const std::string& layout = {}, std::optional<app::AppearanceTheme> drawn = {})
         : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ui::kit::keepTreeStateInLayout();
         ImGui::LoadIniSettingsFromMemory(layout.c_str(), layout.size());
         first_ = layout.empty();

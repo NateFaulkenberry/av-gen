@@ -1,6 +1,7 @@
 // ADR-3419, with real ImGui mouse input: the MIDI input box on Show setup and "Listen to all inputs" in the MIDI panel
 // when the saved device is switched off. Headless ImGui (no window, no GPU); the devices are a stand-in rack.
 
+#include "rendering/imgui_errors.hpp"
 #include "app/control_hub.hpp"
 #include "app/engine.hpp"
 #include "app/settings.hpp"
@@ -78,6 +79,7 @@ struct Ui {
             REQUIRE(settings.save(file).has_value());
         });
         context = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         plots = ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1200.0f, 900.0f);

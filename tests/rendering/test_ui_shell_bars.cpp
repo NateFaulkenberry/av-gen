@@ -1,6 +1,7 @@
 // The top bar and the footer, with REAL ImGui mouse input through StudioShell::draw. No window, no GPU.
 // `[.shell-bars-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_lines.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/e2e/item_registry.hpp"
@@ -48,6 +49,7 @@ struct Bars {
     int performs = 0;
 
     explicit Bars(ImVec2 size, app::AppearanceTheme theme = app::AppearanceTheme::Dark) {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;
         io.IniFilename = nullptr;

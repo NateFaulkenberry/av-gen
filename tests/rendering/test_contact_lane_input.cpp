@@ -2,6 +2,7 @@
 // session and a real engine: its button reads the piece, a mark under the pointer is clicked, and the playhead goes to
 // that moment. Headless ImGui (no window, no GPU).
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/contact_scan.hpp"
 #include "app/engine.hpp"
@@ -46,6 +47,7 @@ public:
         panel.client = client.get();
         panel.availability = availability.get();
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 420.0f);
         io.IniFilename = nullptr;

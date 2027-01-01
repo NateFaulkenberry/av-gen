@@ -1,6 +1,7 @@
 // Render page: a render goes where the person says, also outside the project. Real pointer and keyboard input on the real
 // page, over the person's own session and a real render host; only the native dialog and the renderer are stand-ins.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 #include "app/edit_system.hpp"
@@ -139,6 +140,7 @@ struct Page {
             return r ? std::string() : r.error().message;
         };
         imgui = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1500.0f, 1000.0f);
         io.IniFilename = nullptr;

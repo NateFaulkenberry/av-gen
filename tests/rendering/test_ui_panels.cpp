@@ -115,6 +115,28 @@ TEST_CASE("Every docked panel of Advanced draws its controls and answers", "[ui]
     }
 }
 
+TEST_CASE("Every page of the docked panels is drawn without an error from Dear ImGui", "[ui][panels]") {
+    struct PanelPages {
+        const char* panel;
+        std::vector<const char*> pages;
+    };
+    const PanelPages all[] = {
+        {"Edit", {"Place", "Select"}},
+        {"World", {"List", "Values", "States", "Direction", "Scenarios", "Macros", "Debug"}},
+        {"MIDI", {"Assignments", "Monitor", "Devices"}},
+        {"Modulation", {"Routes", "Sources", "Presets", "Shaders", "Scene", "Timeline", "Control", "Outputs"}},
+    };
+    Panels p(ImVec2(900.0f, 1100.0f));
+    for (const PanelPages& one : all) {
+        p.only(one.panel);
+        for (const char* name : one.pages) {
+            INFO(one.panel << " > " << name);
+            CHECK(p.tab(name));
+            p.page.frames(4); // an error in any frame fails the case (rendering/imgui_errors.hpp)
+        }
+    }
+}
+
 TEST_CASE("Modulation: the box on a route's row switches the route, and the row beside it opens it", "[ui][panels][real-input]") {
     Panels p(ImVec2(900.0f, 620.0f));
     auto& routes = p.engine.modulator().routes();

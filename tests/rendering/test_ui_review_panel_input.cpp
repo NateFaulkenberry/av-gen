@@ -13,6 +13,7 @@
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
 
+#include "rendering/imgui_errors.hpp"
 #include "ai/agent_task.hpp"
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
@@ -92,6 +93,7 @@ class Harness {
 public:
     Harness() {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 800.0f);
         io.IniFilename = nullptr;

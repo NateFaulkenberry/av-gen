@@ -63,6 +63,17 @@ ViewRect caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, 
     return {x, y, w, h};
 }
 
+// The button on the picture's corner that turns drawing on, and how wide it is with the ground under it.
+kit::ButtonLook pencilLook(bool on) {
+    return {.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .icon = kit::icon::kEdit,
+            .tooltip = "Draw on the picture (or hold D). Shift draws an arrow.", .wordless = true, .on = on, .ink = palette().text};
+}
+float pencilWidth(const kit::ButtonLook& look) {
+    const ImVec2 box = kit::buttonSize("Draw", look);
+    return box.x + kit::overHeight() - box.y;
+}
+bool pencilShown(ViewMode mode) { return mode == ViewMode::Single || mode == ViewMode::Flip; }
+
 // The pencil where the pointer is while D is held over the picture: its tip at the pointer, drawn over everything (a
 // slanted body in the pen's red with a dark outline); an arrow's pencil carries a small arrowhead at its foot.
 void drawPencilCursor(ImDrawList& dl, ImVec2 tip, bool arrow) {
@@ -412,8 +423,14 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
     if (const std::string note = cardNote(*card); !note.empty()) {
         head += ", " + note;
     }
-    const ViewRect name = caption(dl, area, head, card->older || !card->present ? p.warning : p.text, true, right, 10.0f, 0.0f,
-                                  effectiveMode(state_) == ViewMode::Single ? char(0) : role);
+    // A long name ends before the pencil, or before the pane's edge.
+    const ViewMode mode = effectiveMode(state_);
+    const char letter = mode == ViewMode::Single ? char(0) : role;
+    const float taken = 20.0f + 16.0f + (letter != 0 ? ImGui::CalcTextSize("A").x + 7.0f : 0.0f) +
+                        (pencilShown(mode) ? pencilWidth(pencilLook(pencilOn_)) + 6.0f : 0.0f);
+    head = fitLine(head, std::max(info.pane.w - taken, 40.0f));
+    const ViewRect name = caption(dl, area, head, card->older || !card->present ? p.warning : p.text, true, right, 10.0f, 0.0f, letter);
+    info.nameRect = name;
     if (info.label = finalLabel(*card); !info.label.empty()) { // ADR-3448: always here, over any picture
         const std::string shown = fitLine(info.label, std::max(info.pane.w - 28.0f, 40.0f));
         info.labelRect = caption(dl, area, shown, card->isFinal.value_or(false) ? p.text : p.warning, true, right, 10.0f,
@@ -709,15 +726,12 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     }
     // The pencil, on the picture's corner: on, a drag draws (as it does while D is held), until it is pressed again or Escape.
     // While two are side by side or wiped the corner is B's name, and D draws.
-    if (mode == ViewMode::Single || mode == ViewMode::Flip) {
+    if (pencilShown(mode)) {
         const ImVec2 after = ImGui::GetCursorScreenPos();
         const OverPicture dark;
-        const kit::ButtonLook look{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .icon = kit::icon::kEdit,
-                                   .tooltip = "Draw on the picture (or hold D). Shift draws an arrow.", .wordless = true, .on = pencilOn_,
-                                   .ink = palette().text};
-        const ImVec2 box = kit::buttonSize("Draw", look);
+        const kit::ButtonLook look = pencilLook(pencilOn_);
         const ViewRect area = panes_.empty() ? stage : captionArea(stage, panes_.front().image);
-        kit::Over over(ImVec2(stage.x + stage.w - 10.0f - box.x - (kit::overHeight() - box.y), area.y + 10.0f));
+        kit::Over over(ImVec2(stage.x + stage.w - 10.0f - pencilWidth(look), area.y + 10.0f));
         if (kit::button("Draw", look)) {
             pencilOn_ = !pencilOn_;
         }

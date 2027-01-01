@@ -149,6 +149,7 @@ TEST_CASE("A page's heading and a pop-up's heading end in the divider", "[ui][di
             screen("Page");
             if (popup) {
                 (void)kit::windowHeader("Settings");
+                ImGui::TextUnformatted("Words"); // a heading stands over something
             } else {
                 (void)kit::pageBar("##bar", "Render", "Nothing is rendering");
             }
