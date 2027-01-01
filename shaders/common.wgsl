@@ -1357,7 +1357,7 @@ fn waterPathFrom(lightPos: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
 // toward the strike. Zero, exactly, when there is no flash.
 fn flashSkyRadiance(dir: vec3<f32>) -> vec3<f32> {
     let toward = max(dot(normalize(dir), frame.flashFrom.xyz), 0.0);
-    return frame.flashSky.rgb * (0.12 + 0.28 * toward * toward * toward * toward);
+    return frame.flashSky.rgb * (0.03 + 0.07 * toward * toward * toward * toward); // 1 still leaves the channel standing out
 }
 
 fn applyFog(color: vec3<f32>, worldPos: vec3<f32>) -> vec3<f32> {
