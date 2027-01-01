@@ -4,6 +4,7 @@
 #include "ai/approval_tools.hpp"
 #include "ai/art_lane.hpp"
 #include "ai/file_tools.hpp"
+#include "ai/full_render_rule.hpp"
 #include "ai/result_names_rule.hpp"
 #include "ai/sound_rule.hpp"
 #include "ai/studio_plugin.hpp"
@@ -99,7 +100,9 @@ AgentRole engineRole() {
         "settings cannot make (a painterly or watercolour treatment, a glow pattern of your own, a music-driven effect over "
         "the frame, or a model's own surface that ripples or shifts), write a shader: shader.check, read its preview, then "
         "shader.add (the shader-layers skill has the contract). For a show whose look should keep changing by itself, "
-        "`random` sources choose among such layers and a parameter's values (the same skill). " AVGEN_RESULT_NAMES_RULE " " kApprovedThings " " kOlderChecks " " kEngineFiles " " kWebResearch,
+        "`random` sources choose among such layers and a parameter's values (the same skill). For your own checks a Preview "
+        "is enough (`preRoll: false`, a lower tier); a picture or clip you hand over is a Final (`final` true in its result, or "
+        "make the call in `fullRender`). " AVGEN_FAULT_CHECK_RULE " " AVGEN_RESULT_NAMES_RULE " " kApprovedThings " " kOlderChecks " " kEngineFiles " " kWebResearch,
         "sonnet", "medium"};
 }
 
@@ -328,6 +331,11 @@ AgentRole reviewerRole() {
         "the same part of each with picture.crop and go through them in order. Look for a gap, a seam or a straight edge that "
         "travels or comes back, not only for flicker between two neighbouring frames. If the frames cover less time than "
         "that, write \"Flow not checked\" and name the thing.\n"
+        "8. A render is a Final or a Preview (`final` and `previewReasons` in its job's result and in output.list). A Preview may "
+        "lack things the scene has. Before you report a fault you saw in one, look at the same moment and view in a Final: "
+        "render.capture with `sameAs`, and `time` for a moment of a clip. Report only what is still there. A fault in motion "
+        "that you saw only in a Preview clip goes under \"What you did not see\", as \"Seen only in a preview\". When a fault in a "
+        "Final looks like a drawing error and not like something in the scene, add \"may be a fault in AV Gen\".\n"
         "\n"
         "OLDER PICTURES. " kOlderChecks "\n"
         "\n"
@@ -492,7 +500,7 @@ std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcu
             "person that something visual is finished, fixed or better, have the `reviewer` agent look at pictures of the "
             "scene as it is now, made after the last change.\n"
             "- Give it: the person's brief in their own words, the references (paths), what is approved, and the pictures "
-            "(paths) with where each was taken from. Where the scene or camera moves and there is a clip, give the clip "
+            "(paths, Finals) with where each was taken from. Where the scene or camera moves and there is a clip, give the clip "
             "(path) too: stills cannot show motion. First record with project.approve what the person has approved in the "
             "chat, and say it in the brief. Do not tell it what was changed, fixed or tried, or what you think of it: a "
             "second look gets the first \"Must fix\" list and nothing more about that. Start a new reviewer for every "
@@ -504,6 +512,7 @@ std::string delegationRoleText(const std::vector<AgentRole>& roles, int maxConcu
             "seconds and shows it up close. Hand over evenly spaced frames from all of it, with the time of each: a gap that "
             "comes round every few seconds can be in none of a few chosen frames. footage.look makes such a sheet, with the "
             "times on it, from a clip rendered into the project.\n"
+            "- What it saw only in a preview: render that clip in full (render.start with `sameAs`) before anyone works on it.\n"
             "- Fix what it puts under \"Must fix\". Leave \"Small things\" unless the person asks. Faults outside what the "
             "person asked for: mention them once, and ask before anyone fixes them.\n"
             "- Two rounds, then the person. The second review is a second look: say so in its brief and give it the first "

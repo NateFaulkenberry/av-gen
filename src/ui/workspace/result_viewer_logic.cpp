@@ -360,11 +360,8 @@ std::string cardNote(const ResultCard& card) {
     if (!card.present) {
         return "file missing";
     }
-    if (card.small) {
+    if (card.small && !card.isFinal) { // else its label says so
         return "small copy";
-    }
-    if (card.draft) {
-        return card.older ? "Draft view, older version" : "Draft view, not a final";
     }
     if (card.older) {
         return "older version";

@@ -467,7 +467,9 @@ call again and again.
 
 `render.capture` renders one frame of the project as it is now, unsaved edits included, to a PNG inside the project
 folder. It returns a job: `job.wait` for it, then read the image. Give a `width` of 1280 for a look (the height follows the project's aspect; go smaller
-only with a reason); `view: draft` is a fast look, and a Draft frame is never a deliverable. A pass that looks black or empty is a finding, not a pass: report it.
+only with a reason). For your own look a Preview is enough: `history: seek` with `preRoll: false`, a lower `tier`, or `view: draft`.
+The result says `final`, or why it is a Preview. What goes to the person is Final, and so is the picture you judge a fault in:
+`render.capture {"sameAs": <the picture>, "path": ...}` renders the same moment and view in full. A pass that looks black or empty is a finding, not a pass: report it.
 
 - **Approach.** Where the camera moves, look at frames in a row from the moving shot, not one still: no shadow, texture or
   detail should appear, sharpen or fade in as the camera comes closer.

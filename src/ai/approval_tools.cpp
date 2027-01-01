@@ -3,6 +3,7 @@
 #include "ai/approval_tools.hpp"
 
 #include "ai/tool_context.hpp"
+#include "api/render_verdict.hpp"
 #include "api/version.hpp"
 #include "app/engine.hpp"
 #include "params/approved_list.hpp"
@@ -39,6 +40,7 @@ json listJson(const app::Engine& engine) {
 
 ToolResult approve(const json& args, ToolContext& ctx) {
     std::string picture;
+    std::string note; // ADR-3448: they said it of a picture that does not show the scene in full
     if (const std::string given = args.value("picture", std::string{}); !given.empty()) {
         const auto file = ctx.paths().forRead(given);
         if (!file) {
@@ -53,6 +55,10 @@ ToolResult approve(const json& args, ToolContext& ctx) {
                                        json{{"field", "picture"}});
         }
         picture = relative.generic_string();
+        const json record = api::renderRecordOf(*file);
+        if (const api::RenderVerdict verdict = api::renderVerdict(record); verdict.final == false) {
+            note = api::verdictLine(verdict, api::fullRenderCall(record, *file));
+        }
     }
     params::ApprovedList next = ctx.engine().approved();
     const auto made = next.approve(args.at("thing").get<std::string>(), args.at("words").get<std::string>(), std::move(picture), utcNow());
@@ -64,8 +70,13 @@ ToolResult approve(const json& args, ToolContext& ctx) {
     if (!made->picture.empty()) {
         one["picture"] = made->picture;
     }
-    return ToolResult::ok(json{{"approved", std::move(one)}, {"count", ctx.engine().approved().items().size()}},
-                          fmt::format("approved: {}", made->thing));
+    json out{{"approved", std::move(one)}, {"count", ctx.engine().approved().items().size()}};
+    std::string summary = fmt::format("approved: {}", made->thing);
+    if (!note.empty()) {
+        summary += "; the picture was a " + note;
+        out["note"] = std::move(note);
+    }
+    return ToolResult::ok(std::move(out), std::move(summary));
 }
 
 ToolResult withdraw(const json& args, ToolContext& ctx) {
@@ -124,6 +135,7 @@ void registerApprovalTools(ToolRegistry& registry) {
                         {"picture", schema::string("The picture they said it about: a file in the project")}},
                        {"thing", "words"}),
         schema::object({{"approved", json{{"type", "object"}, {"description", "The entry: {id, thing, words, picture?, at}"}}},
+                        {"note", schema::string("Only when the picture is a Preview: what it lacks, and the call that renders it in full")},
                         {"count", schema::integer("How many things are approved now")}},
                        {"approved", "count"}, true),
         approve);

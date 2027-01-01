@@ -287,6 +287,7 @@ api::GpuJobOutcome GpuJob::outcome() const {
     o.preRollFrames = p.preRollFrames;
     o.preRollSeconds = p.preRollSeconds;
     o.preRollSkipped = p.preRollSkipped;
+    o.missing = p.missing;
     o.replayedSeconds = p.replayedSeconds;
     if (o.error.empty() && o.gpuErrors != 0) {
         o.error = fmt::format("{} GPU error(s) during the render: {}", o.gpuErrors, backend_.context().lastError());

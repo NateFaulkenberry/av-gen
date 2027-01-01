@@ -20,7 +20,7 @@ ReviewFacts ReviewDriver::factsOf(const studio::StudioStore& store) {
 }
 
 void ReviewDriver::tick(CreateModel& model, session::SessionClient& client, studio::StudioStore& store,
-                        std::chrono::system_clock::time_point now) {
+                        std::chrono::system_clock::time_point now, int projectWidth) {
     const ReviewStep step = model.review().next(factsOf(store), model.log());
     if (step.kind == ReviewStep::Kind::None) {
         return;
@@ -76,7 +76,7 @@ void ReviewDriver::tick(CreateModel& model, session::SessionClient& client, stud
                 modelPtr->append(modelPtr->review().submitted(iteration, std::move(pass->jobs), at));
             }
         };
-        (void)client.call(session::tool::render_capture, reviewCaptureArgs(step.n, m), std::move(spec));
+        (void)client.call(session::tool::render_capture, reviewCaptureArgs(step.n, m, projectWidth), std::move(spec));
     }
 }
 

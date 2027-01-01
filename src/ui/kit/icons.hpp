@@ -46,6 +46,7 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kFolderOpen, "\xee\x89\x87", 0xE247, "folder-open") \
     X(kSave, "\xee\x85\x91", 0xE151, "save") \
     X(kUndo, "\xee\x8a\xa1", 0xE2A1, "undo-2") \
+    X(kSwap, "\xee\x89\x8a", 0xE24A, "arrow-left-right") \
     X(kRedo, "\xee\x8a\xa0", 0xE2A0, "redo-2") \
     X(kGauge, "\xee\x86\xbf", 0xE1BF, "gauge") \
     X(kCommand, "\xee\x82\x9e", 0xE09E, "command") \

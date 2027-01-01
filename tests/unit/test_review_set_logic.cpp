@@ -109,6 +109,9 @@ TEST_CASE("Moments have file-safe, unique names and a path inside the project", 
     CHECK(args["history"] == "seek");
     CHECK(args["time"] == 60.0);
     CHECK(args["width"] == 1280); // medium: the height follows the project's aspect
+    CHECK(reviewCaptureArgs(2, chorus, 1920)["width"] == 1280);
+    CHECK(reviewCaptureArgs(2, chorus, 3840)["width"] == 1920); // half the project's, so it is a Final (ADR-3448)
+    CHECK(reviewCaptureArgs(2, chorus, 1080)["width"] == 1080); // never more than the project's
     CHECK_FALSE(args.contains("height"));
     CHECK(args["path"] == "renders/review/it2-chorus.png");
     CHECK(momentTimeText(12.5) == "12.5 s");
