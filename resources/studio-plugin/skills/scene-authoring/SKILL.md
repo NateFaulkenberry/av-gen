@@ -160,11 +160,12 @@ or two before calling the move done.
 
 ## Lightning
 
-The `Lightning` effect (`effect.types`, then `effect.add`) is a strike on a thing or a place. Its trigger fires it: a beat, a
-drop, a marker or a schedule. It lights the world while it lasts, throws shadows and brightens the sky, clouds and haze:
-`castsShadows` is on, and `skyFlash` is 1 (0 = the sky stays dark, more = brighter). A sky painted by a shader layer does not
-brighten. It costs a little only while a strike is lit. Do not trigger it more than three times in any second: flashing that fast
-can harm people.
+The `Lightning` effect is a strike on a thing or a place, fired by a beat, a drop, a marker or a schedule. While a strike lasts it
+lights the world, throws shadows and brightens the sky, clouds and haze. No tool of yours adds, removes or re-triggers an effect:
+ask the person to add it (select the World's environment or an object, then **+ Add Effect**, Lightning). An existing one's
+settings are parameters under `fx/<effect id>/`: among them `lightning/castsShadows` (on) and `lightning/skyFlash` (1; 0 keeps the
+sky dark). A sky painted by a shader layer does not brighten. Do not have it strike more than three times in any second:
+flashing that fast can harm people.
 
 ## Keep the timeline organised
 
