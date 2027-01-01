@@ -158,6 +158,14 @@ as a path, check it against the scene, then mend what it touches.
 A path that is `clear` has not been looked at: the check knows surfaces and the ground, not what is in frame. Capture a frame
 or two before calling the move done.
 
+## Lightning
+
+The `Lightning` effect (`effect.types`, then `effect.add`) is a strike on a thing or a place. Its trigger fires it: a beat, a
+drop, a marker or a schedule. It lights the world while it lasts, throws shadows and brightens the sky, clouds and haze:
+`castsShadows` is on, and `skyFlash` is 1 (0 = the sky stays dark, more = brighter). A sky painted by a shader layer does not
+brighten. It costs a little only while a strike is lit. Do not trigger it more than three times in any second: flashing that fast
+can harm people.
+
 ## Keep the timeline organised
 
 The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not
