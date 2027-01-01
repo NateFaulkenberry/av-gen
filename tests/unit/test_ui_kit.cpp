@@ -1,5 +1,5 @@
 // ADR-2291: the visual system's tokens, with no ImGui context. Every colour pair the UI draws reaches its contrast in
-// both themes; the metrics give a 19 pt control and a 23 pt row; and no new literal colour bypasses the theme (the
+// both themes; the metrics give a 24 pt control and a 28 pt row; and no new literal colour bypasses the theme (the
 // allowlist only shrinks).
 
 #include "ui/kit/tokens.hpp"
@@ -38,7 +38,7 @@ TEST_CASE("The only red fills are a running show and a button that can't be undo
     }
 }
 
-TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", "[ui][kit][metrics]") {
+TEST_CASE("The metrics: Inter 13, a 24 pt control, a 28 pt row, square panels", "[ui][kit][metrics]") {
     const Metrics& m = metrics();
     CHECK(m.fontUi == 13.0f);
     CHECK(m.fontMono == 13.0f); // ADR-2663: 12 sat 1.14 pt off Inter 13's baseline on a shared line
@@ -47,10 +47,11 @@ TEST_CASE("The metrics: Inter 13, a 19 pt control, a 23 pt row, square panels", 
     CHECK(m.fontTitle == 16.0f);
     CHECK(m.gapSection > m.gapGroup);
     CHECK(m.dialogButtonMinWidth >= 80.0f);
-    CHECK(m.controlHeight() == 19.0f);
-    CHECK(m.rowPitch() == 23.0f);
+    CHECK(m.controlHeight() == 24.0f);
+    CHECK(m.rowPitch() == 28.0f);
     CHECK(m.radiusPanel == 0.0f);
-    CHECK(m.radiusFrame == 2.0f);
+    CHECK(m.radiusFrame == 4.0f);
+    CHECK(m.fieldHeight == m.controlHeight()); // a docked panel's controls are the pages' ones
     CHECK(m.radiusPopup == 6.0f);
     CHECK(m.minWindowWidth == 1280.0f);
     CHECK(m.minWindowHeight == 720.0f);

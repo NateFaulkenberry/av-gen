@@ -9,6 +9,7 @@
 #include "ui/session/call_once.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -1117,7 +1118,7 @@ void InspectWorkspace::drawAssets() {
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(130.0f);
-    if (ImGui::BeginCombo("##asset-kind", assetKind_.empty() ? "every kind" : assetKind_.c_str())) {
+    if (kit::beginCombo("##asset-kind", assetKind_.empty() ? "every kind" : assetKind_.c_str())) {
         for (const char* k : {"", "model", "environment", "texture", "audio", "scene", "reference"}) {
             if (ImGui::Selectable(*k ? k : "every kind", assetKind_ == k)) {
                 assetKind_ = k;
@@ -1316,7 +1317,7 @@ void InspectWorkspace::drawLayers() {
         bool on = layer.on;
         ImGui::PushID(layer.feature.c_str());
         ImGui::BeginDisabled(!gate.enabled());
-        if (ImGui::Checkbox(layer.label.c_str(), &on)) {
+        if (kit::check(layer.label.c_str(), &on)) {
             draft->model().setLayerHidden(layer.feature, !on);
         }
         ImGui::EndDisabled();

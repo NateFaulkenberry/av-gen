@@ -110,7 +110,7 @@ void applyTheme(app::AppearanceTheme preference) {
         ImGui::StyleColorsLight(&style);
     }
 
-    // ADR-2291: the metrics are the tokens' (19 pt controls, 23 pt rows, square panels, 2 pt frames, 6 pt popups).
+    // ADR-2291: the metrics are the tokens' (24 pt controls, 28 pt rows, square panels, 4 pt frames, 6 pt popups).
     const kit::Metrics& m = kit::metrics();
     style.FontSizeBase = m.fontUi;
     style.WindowPadding = ImVec2(m.windowPadX, m.windowPadY);
@@ -212,9 +212,9 @@ void applyTheme(app::AppearanceTheme preference) {
 
     c[ImGuiCol_Tab] = solid(p.ground);
     c[ImGuiCol_TabHovered] = solid(p.hover);
-    c[ImGuiCol_TabSelected] = solid(p.lane);
+    c[ImGuiCol_TabSelected] = solid(p.raised);
     c[ImGuiCol_TabDimmed] = solid(p.ground);
-    c[ImGuiCol_TabDimmedSelected] = solid(p.panel);
+    c[ImGuiCol_TabDimmedSelected] = solid(p.card);
     // The one line that says which tab is live. A selected tab differs from its neighbours by a
     // surface that is one step lighter, which is legible and quiet; the accent overline is what
     // makes it unambiguous without shouting.

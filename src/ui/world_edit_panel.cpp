@@ -2,6 +2,7 @@
 
 #include "ui/style.hpp"
 #include "ui/world_context_menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include "core/log.hpp"
 
@@ -184,10 +185,10 @@ void WorldEditPanel::drawModeBar(app::Engine& engine, WorldEditor& editor) {
     if (editor.mode == EditorMode::Select) {
         int gizmo = static_cast<int>(editor.gizmoMode);
         ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::Combo("##gizmo", &gizmo, "Move (2)\0Rotate (3)\0Scale (4)\0")) {
+        if (kit::combo("##gizmo", &gizmo, "Move (2)\0Rotate (3)\0Scale (4)\0")) {
             editor.gizmoMode = static_cast<GizmoMode>(gizmo);
         }
-        ImGui::Checkbox("Local space", &editor.localSpace);
+        kit::check("Local space", &editor.localSpace);
         helpMarker("Move along the object's own axes rather than the world's. X toggles it.");
         // Three snap fields on one row, which is a row until the left dock is dragged in. At 1000
         // points the third ("Step", the scale snap) was drawn entirely outside the panel: not
@@ -319,7 +320,7 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
     app::PlacementSettings& brush = editor.brush;
     int mode = static_cast<int>(brush.mode);
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::Combo("##mode", &mode, "Single\0Scatter\0Cluster\0Landmark\0Eraser\0Replace\0")) {
+    if (kit::combo("##mode", &mode, "Single\0Scatter\0Cluster\0Landmark\0Eraser\0Replace\0")) {
         brush.mode = static_cast<app::PlacementMode>(mode);
     }
     switch (brush.mode) {
@@ -356,7 +357,7 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
             ImGui::SliderFloat("Random turn", &brush.yawJitter, 0.0f, 1.0f, "%.2f");
             ImGui::SliderFloat("Sink", &brush.sink, -2.0f, 2.0f, "%.2f m");
             helpMarker("Metres pushed into the ground. Negative lifts it clear.");
-            ImGui::Checkbox("Lie along the slope", &brush.alignToNormal);
+            kit::check("Lie along the slope", &brush.alignToNormal);
             helpMarker("Stand along the surface normal rather than upright. Right for rocks and fallen logs, wrong for "
                        "anything that grows toward the sky.");
             int seed = static_cast<int>(brush.seed);
@@ -368,12 +369,12 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
         }
         if (ImGui::TreeNodeEx("Where it may land", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat("Max slope", &brush.maxSlopeDegrees, 0.0f, 90.0f, "%.0f deg");
-            ImGui::Checkbox("Keep out of water", &brush.avoidWater);
-            ImGui::Checkbox("Keep clear of other objects", &brush.avoidCollisions);
+            kit::check("Keep out of water", &brush.avoidWater);
+            kit::check("Keep clear of other objects", &brush.avoidCollisions);
             if (brush.avoidCollisions) {
                 ImGui::SliderFloat("Clearance", &brush.collisionPadding, 0.0f, 8.0f, "%.2f m");
             }
-            ImGui::Checkbox("Nudge to the nearest valid spot", &brush.snapToValid);
+            kit::check("Nudge to the nearest valid spot", &brush.snapToValid);
             helpMarker("Instead of refusing, move a blocked instance to the nearest place the world accepts. The ghost "
                        "shows where it will actually go.");
             if (brush.snapToValid) {
@@ -381,7 +382,7 @@ void WorldEditPanel::drawBrush(WorldEditor& editor) {
             }
             ImGui::TreePop();
         }
-        ImGui::Checkbox("A stroke makes a group", &editor.groupStrokes);
+        kit::check("A stroke makes a group", &editor.groupStrokes);
         helpMarker("Everything one drag lays down becomes a single group, so a thicket painted in one gesture moves as "
                    "one thing.");
     }

@@ -5,6 +5,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -125,7 +126,7 @@ void DirectionSection::drawDirection(const Panel& panel, Clock::time_point now) 
             const std::string shown = at == row.choices.end() ? current : row.shown[static_cast<std::size_t>(at - row.choices.begin())];
             ImGui::BeginDisabled(!gate.enabled());
             ImGui::SetNextItemWidth(room);
-            if (ImGui::BeginCombo("##v", shown.c_str())) {
+            if (kit::beginCombo("##v", shown.c_str())) {
                 for (std::size_t i = 0; i < row.choices.size(); ++i) {
                     if (ImGui::Selectable(row.shown[i].c_str(), row.choices[i] == current) && row.choices[i] != current) {
                         set(row, row.choices[i], now);

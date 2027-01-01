@@ -31,6 +31,7 @@
 #include <SDL3/SDL_misc.h>
 #include "ui/world_context_menu.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 #include "stage/staging.hpp"
 
 #include <imgui.h>
@@ -817,7 +818,7 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
 
     const std::string current = fmt::format("{} x {}", output.width, output.height);
     ImGui::SetNextItemWidth(150.0f);
-    if (ImGui::BeginCombo("##output-preset", current.c_str())) {
+    if (kit::beginCombo("##output-preset", current.c_str())) {
         for (const OutputPreset& preset : outputPresets()) {
             const std::string label =
                 fmt::format("{}  {} x {}  ({})", preset.label, preset.width, preset.height,
@@ -912,7 +913,7 @@ void ControlPanel::drawPreviewToolbar(app::Engine& engine, const CanvasRect& rec
         if (preview.toolbar) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(130.0f);
-            if (ImGui::BeginCombo("##view-mode", previewViewModeLabel(preview.mode))) {
+            if (kit::beginCombo("##view-mode", previewViewModeLabel(preview.mode))) {
                 for (const auto mode : {PreviewViewMode::Workspace, PreviewViewMode::OutputFrame,
                                         PreviewViewMode::OutputPreview}) {
                     if (ImGui::Selectable(previewViewModeLabel(mode), mode == preview.mode)) {
@@ -957,7 +958,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
     ImGui::SetNextItemWidth(120.0f);
     const std::string size = fmt::format("{} x {}  {}", out->width, out->height,
                                          aspectLabel(out->width, out->height));
-    if (ImGui::BeginCombo("##output-size", size.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (kit::beginCombo("##output-size", size.c_str(), ImGuiComboFlags_HeightLarge)) {
         static_cast<void>(drawOutputResolutionControls(*out));
         ImGui::EndCombo();
     }
@@ -970,7 +971,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110.0f);
     const std::string zoom = zoomLabel(preview.zoom, previewFrame_.fittedScale);
-    if (ImGui::BeginCombo("##zoom", zoom.c_str())) {
+    if (kit::beginCombo("##zoom", zoom.c_str())) {
         if (ImGui::Selectable("Fit", preview.zoom.fit)) {
             preview.zoom.fit = true;
             preview.panX = 0.0f;
@@ -994,7 +995,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
     // ---- preview quality ----
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140.0f);
-    if (ImGui::BeginCombo("##quality", previewQualityLabel(preview.quality))) {
+    if (kit::beginCombo("##quality", previewQualityLabel(preview.quality))) {
         for (const auto q : {PreviewQuality::Half, PreviewQuality::Realtime, PreviewQuality::Native}) {
             if (ImGui::Selectable(previewQualityLabel(q), q == preview.quality)) {
                 preview.quality = q;
@@ -1045,7 +1046,7 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
     ImGui::SameLine();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
-    ImGui::Checkbox("safe", &preview.guides.safeAreas);
+    kit::check("safe", &preview.guides.safeAreas);
     if (ImGui::IsItemHovered()) {
         tooltip("Title-safe (%.0f%%) and action-safe (%.0f%%) areas (SMPTE ST 2046-1 / EBU R 95). Editor guides only; "
                 "they never appear in a render.",
@@ -1053,12 +1054,12 @@ void ControlPanel::drawPreviewFrameControls(app::Engine& engine) {
                           static_cast<double>(preview.guides.safe.actionFraction) * 100.0);
     }
     ImGui::SameLine();
-    ImGui::Checkbox("thirds", &preview.guides.thirds);
+    kit::check("thirds", &preview.guides.thirds);
     ImGui::SameLine();
-    ImGui::Checkbox("centre", &preview.guides.centreCross);
+    kit::check("centre", &preview.guides.centreCross);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90.0f);
-    if (ImGui::BeginCombo("##outside", outsideFrameName(preview.outside))) {
+    if (kit::beginCombo("##outside", outsideFrameName(preview.outside))) {
         for (const auto o : {OutsideFrame::Show, OutsideFrame::Dim, OutsideFrame::Hide}) {
             if (ImGui::Selectable(outsideFrameName(o), o == preview.outside)) {
                 preview.outside = o;
@@ -1492,7 +1493,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
     }
     newRouteSource_ = std::clamp(newRouteSource_, 0, std::max(0, static_cast<int>(signalNames.size()) - 1));
     ImGui::SetNextItemWidth(260);
-    ImGui::Combo("##src", &newRouteSource_, sourceLabels.data(), static_cast<int>(sourceLabels.size()));
+    kit::combo("##src", &newRouteSource_, sourceLabels.data(), static_cast<int>(sourceLabels.size()));
     ImGui::SameLine();
     ImGui::TextUnformatted("->");
     ImGui::SameLine();
@@ -1659,7 +1660,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             }
         }
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - 200);
-        ImGui::Checkbox("##on", &route.enabled);
+        kit::check("##on", &route.enabled);
         ImGui::SameLine();
         if (ImGui::Button("Copy")) {
             copyIndex = static_cast<int>(i);
@@ -1685,13 +1686,13 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             ImGui::TextDisabled("= %+.3f", static_cast<double>(route.lastOutput));
             int op = static_cast<int>(route.op);
             ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("op", &op, ops, 5)) {
+            if (kit::combo("op", &op, ops, 5)) {
                 route.op = static_cast<ModOp>(op);
                 engine.rebind();
             }
             ImGui::SameLine();
             bool bipolar = route.polarity == Polarity::Bipolar;
-            if (ImGui::Checkbox("bipolar", &bipolar)) {
+            if (kit::check("bipolar", &bipolar)) {
                 route.polarity = bipolar ? Polarity::Bipolar : Polarity::Unipolar;
             }
             ImGui::SetNextItemWidth(140);
@@ -1708,7 +1709,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             }
             // ADR-1041 / ADR-1161: the integrate stage and its bounds (a rate becomes a position; a bounded one
             // saturates and recovers at once -- a charge, a dose).
-            ImGui::Checkbox("integrate", &route.chain.integrate);
+            kit::check("integrate", &route.chain.integrate);
             if (ImGui::IsItemHovered()) {
                 tooltipUnformatted("The route outputs the running integral of the chain's value over time: a rate "
                                    "becomes a position. Bounded, it saturates at a bound and turns back as soon as "
@@ -1717,7 +1718,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             if (route.chain.integrate) {
                 bool bounded = std::isfinite(route.chain.integrateMin) || std::isfinite(route.chain.integrateMax);
                 ImGui::SameLine();
-                if (ImGui::Checkbox("bounded", &bounded)) {
+                if (kit::check("bounded", &bounded)) {
                     route.chain.integrateMin = bounded ? 0.0f : -std::numeric_limits<float>::infinity();
                     route.chain.integrateMax = bounded ? 1.0f : std::numeric_limits<float>::infinity();
                 }
@@ -1757,7 +1758,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
                 const std::vector<const char*>& labels = onBus ? sharedDepthLabels : ownLabels;
                 int depth = depthSourceIndex(choices, route.depthSource);
                 ImGui::SetNextItemWidth(170);
-                if (ImGui::Combo("depth", &depth, labels.data(), static_cast<int>(labels.size()))) {
+                if (kit::combo("depth", &depth, labels.data(), static_cast<int>(labels.size()))) {
                     route.depthSource = depth == 0 ? std::string() : choices[static_cast<std::size_t>(depth)];
                     engine.rebind(); // the depth signal is resolved at bind
                 }
@@ -1775,7 +1776,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             }
             int curve = static_cast<int>(route.chain.curve);
             ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("curve", &curve, curves, 5)) {
+            if (kit::combo("curve", &curve, curves, 5)) {
                 route.chain.curve = static_cast<CurveType>(curve);
             }
             ImGui::SameLine();
@@ -1783,7 +1784,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             ImGui::SliderFloat("k", &route.chain.curveAmount, 0.1f, 5.0f);
             int env = static_cast<int>(route.chain.envelope);
             ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("envelope", &env, envelopes, 3)) {
+            if (kit::combo("envelope", &env, envelopes, 3)) {
                 route.chain.envelope = static_cast<EnvelopeMode>(env);
             }
             if (route.chain.envelope != EnvelopeMode::None) {
@@ -1826,7 +1827,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
 void ControlPanel::drawSourcesTab(app::Engine& engine) {
     static const char* kinds[] = {"lfo", "envelope", "noise", "random", "timeline", "macro"};
     ImGui::SetNextItemWidth(110);
-    ImGui::Combo("##kind", &newSourceKind_, kinds, 6);
+    kit::combo("##kind", &newSourceKind_, kinds, 6);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140);
     ImGui::InputText("##name", newSourceName_, sizeof(newSourceName_));
@@ -1859,7 +1860,7 @@ void ControlPanel::drawSourcesTab(app::Engine& engine) {
                 int shape = static_cast<int>(lfo->shape());
                 static const char* shapes[] = {"sine", "triangle", "saw", "square", "sample&hold"};
                 ImGui::SetNextItemWidth(140);
-                if (ImGui::Combo("shape", &shape, shapes, 5)) {
+                if (kit::combo("shape", &shape, shapes, 5)) {
                     lfo->setShape(static_cast<signals::LfoShape>(shape));
                 }
             }
@@ -1870,7 +1871,7 @@ void ControlPanel::drawSourcesTab(app::Engine& engine) {
                 int mode = static_cast<int>(timeline->mode());
                 static const char* modes[] = {"values (a curve)", "events (each key > 0 a hit)"};
                 ImGui::SetNextItemWidth(200);
-                if (ImGui::Combo("keys are", &mode, modes, 2)) {
+                if (kit::combo("keys are", &mode, modes, 2)) {
                     timeline->setMode(static_cast<signals::TimelineMode>(mode));
                     reattach = true; // the bus learns the output is (or is no longer) an event
                 }
@@ -1927,10 +1928,10 @@ void ControlPanel::drawPresetsTab(app::Engine& engine) {
         morphA_ = std::clamp(morphA_, 0, static_cast<int>(names.size()) - 1);
         morphB_ = std::clamp(morphB_, 0, static_cast<int>(names.size()) - 1);
         ImGui::SetNextItemWidth(140);
-        ImGui::Combo("A", &morphA_, names.data(), static_cast<int>(names.size()));
+        kit::combo("A", &morphA_, names.data(), static_cast<int>(names.size()));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(140);
-        ImGui::Combo("B", &morphB_, names.data(), static_cast<int>(names.size()));
+        kit::combo("B", &morphB_, names.data(), static_cast<int>(names.size()));
         ImGui::SetNextItemWidth(-1);
         if (ImGui::SliderFloat("##morph", &morphT_, 0.0f, 1.0f, "A %.2f B")) {
             engine.morphPresets(names[static_cast<std::size_t>(morphA_)], names[static_cast<std::size_t>(morphB_)], morphT_);
@@ -2039,7 +2040,7 @@ void ControlPanel::drawAnalysis(app::Engine& engine) {
 // only when the project has a `sonic` block; everything here is also on the bus and in `--sonic-trace`.
 void ControlPanel::drawSonic(app::Engine& engine) {
     const sonic::SonicSetup* setup = engine.activeSonicSetup();
-    if (setup == nullptr || !ImGui::CollapsingHeader("Sonic", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (setup == nullptr || !kit::sectionBar("Sonic", ImGuiTreeNodeFlags_DefaultOpen)) {
         return;
     }
     const sonic::SonicRuntime& rt = engine.sonicRuntime();
@@ -2125,7 +2126,7 @@ void ControlPanel::drawForensicArms() {
             // survive without this", so the box that is *ticked* is the one taking something
             // away.
             bool disabled = !value;
-            if (ImGui::Checkbox(label, &disabled)) {
+            if (kit::check(label, &disabled)) {
                 value = !disabled;
                 changed = true;
             }
@@ -2522,7 +2523,7 @@ void ControlPanel::drawShadersTab(app::Engine& engine) {
     std::uint32_t reloadId = 0;
     for (const auto& layer : layers.layers()) {
         ImGui::PushID(static_cast<int>(layer->id));
-        ImGui::Checkbox("##on", &layer->enabled);
+        kit::check("##on", &layer->enabled);
         ImGui::SameLine();
         ImGui::Text("%s  [%s]  %zu inputs, %zu passes", layer->name.c_str(), shaders::layerStageName(layer->stage),
                     layer->parsed.description.inputs.size(), layer->parsed.description.passes.size());
@@ -2602,7 +2603,7 @@ void ControlPanel::drawSceneTab(app::Engine& engine) {
     // IM_ARRAYSIZE, not a literal: the count said 6 against a nine-entry list, so `field`,
     // `spline` and `sdf` could not be added from this menu at all -- three node kinds the rest
     // of the editor supports fully, unreachable because a number did not move when the list grew.
-    ImGui::Combo("##nodekind", &newNodeKind_, kinds, IM_ARRAYSIZE(kinds));
+    kit::combo("##nodekind", &newNodeKind_, kinds, IM_ARRAYSIZE(kinds));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(140);
     ImGui::InputText("##nodename", nodeName_, sizeof(nodeName_));
@@ -2649,7 +2650,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
     using namespace params;
     auto& timeline = engine.timeline();
     const auto& clock = engine.timelineClock();
-    ImGui::Checkbox("enabled", &timeline.enabled);
+    kit::check("enabled", &timeline.enabled);
     ImGui::SameLine();
     ImGui::Text("t = %.2f s, beat %.2f", clock.seconds, clock.beats);
     if (const auto cue = engine.cueState(); cue.index >= 0 &&
@@ -2671,13 +2672,13 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
     }
     keyTarget_ = std::clamp(keyTarget_, 0, std::max(0, static_cast<int>(targets.size()) - 1));
     ImGui::SetNextItemWidth(220);
-    ImGui::Combo("##keytarget", &keyTarget_, targets.data(), static_cast<int>(targets.size()));
+    kit::combo("##keytarget", &keyTarget_, targets.data(), static_cast<int>(targets.size()));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90);
-    ImGui::Combo("##keyinterp", &keyInterp_, interps, 7);
+    kit::combo("##keyinterp", &keyInterp_, interps, 7);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(80);
-    ImGui::Combo("##keybase", &keyBase_, bases, 2);
+    kit::combo("##keybase", &keyBase_, bases, 2);
     ImGui::SameLine();
     if (ImGui::Button("Add key") && !targets.empty()) {
         engine.recordKey(targets[static_cast<std::size_t>(keyTarget_)], -1, static_cast<KeyInterp>(keyInterp_),
@@ -2690,7 +2691,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         auto& track = tracks[i];
         ImGui::PushID(static_cast<int>(i));
-        ImGui::Checkbox("##on", &track.enabled);
+        kit::check("##on", &track.enabled);
         ImGui::SameLine();
         const bool open = ImGui::TreeNodeEx("track", ImGuiTreeNodeFlags_None, "%s%s  (%zu keys, %s%s)",
                                             track.target.c_str(), track.param == nullptr ? " [unbound]" : "",
@@ -2704,7 +2705,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
             static const char* modes[] = {"replace", "add", "multiply"};
             int mode = static_cast<int>(track.mode);
             ImGui::SetNextItemWidth(90);
-            if (ImGui::Combo("mode", &mode, modes, 3)) {
+            if (kit::combo("mode", &mode, modes, 3)) {
                 track.mode = static_cast<TrackMode>(mode);
             }
             ImGui::SameLine();
@@ -2769,7 +2770,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(90);
                 int interp = static_cast<int>(key.interp);
-                if (ImGui::Combo("##i", &interp, interps, 7)) {
+                if (kit::combo("##i", &interp, interps, 7)) {
                     key.interp = static_cast<KeyInterp>(interp);
                 }
                 ImGui::SameLine();
@@ -2805,7 +2806,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
     ImGui::InputText("##cuename", cueName_, sizeof(cueName_));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120);
-    ImGui::Combo("##cuepreset", &cuePreset_, presetNames.data(), static_cast<int>(presetNames.size()));
+    kit::combo("##cuepreset", &cuePreset_, presetNames.data(), static_cast<int>(presetNames.size()));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(70);
     ImGui::DragFloat("morph s", &cueMorph_, 0.05f, 0.0f, 60.0f, "%.2f");
@@ -2851,7 +2852,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     const auto status = hub.status();
     // ---- OSC ----
     bool ioChanged = false;
-    ioChanged |= ImGui::Checkbox("OSC", &map.oscEnabled);
+    ioChanged |= kit::check("OSC", &map.oscEnabled);
     ImGui::SameLine();
     int port = map.oscPort;
     ImGui::SetNextItemWidth(80);
@@ -2880,9 +2881,9 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
         map.oscPrefix = prefix;
     }
     ImGui::SameLine();
-    ImGui::Checkbox("direct scheme", &map.directOsc);
+    kit::check("direct scheme", &map.directOsc);
     // ---- MIDI ----
-    ioChanged |= ImGui::Checkbox("MIDI", &map.midiEnabled);
+    ioChanged |= kit::check("MIDI", &map.midiEnabled);
     ImGui::SameLine();
     char filter[64];
     std::snprintf(filter, sizeof(filter), "%s", map.midiFilter.c_str());
@@ -2902,7 +2903,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.3f, 1.0f), "%s", status.midiError.empty() ? "closed" : status.midiError.c_str());
     }
     // ---- feedback + tempo source ----
-    ioChanged |= ImGui::Checkbox("OSC feedback", &map.feedbackEnabled);
+    ioChanged |= kit::check("OSC feedback", &map.feedbackEnabled);
     ImGui::SameLine();
     char host[64];
     std::snprintf(host, sizeof(host), "%s", map.feedbackHost.c_str());
@@ -2963,9 +2964,9 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     ImGui::InputText("signal", learnSignal_, sizeof(learnSignal_));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(200);
-    ImGui::Combo("##learntarget", &learnTarget_, targets.data(), static_cast<int>(targets.size()));
+    kit::combo("##learntarget", &learnTarget_, targets.data(), static_cast<int>(targets.size()));
     ImGui::SameLine();
-    ImGui::Checkbox("event", &learnAsEvent_);
+    kit::check("event", &learnAsEvent_);
     const std::string parameter = learnTarget_ > 0 ? targets[static_cast<std::size_t>(learnTarget_)] : "";
     if (ImGui::Button("Bind last OSC")) {
         if (!hub.bindLastOsc(learnSignal_, parameter, learnAsEvent_)) {
@@ -2991,7 +2992,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
             }
         }
         ImGui::SetNextItemWidth(170);
-        if (ImGui::Combo("param", &current, targets.data(), static_cast<int>(targets.size()))) {
+        if (kit::combo("param", &current, targets.data(), static_cast<int>(targets.size()))) {
             t.parameter = current > 0 ? targets[static_cast<std::size_t>(current)] : "";
         }
         if (!t.parameter.empty()) {
@@ -3023,7 +3024,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
         ImGui::InputInt("arg", &b.argIndex, 0, 0);
         b.argIndex = std::clamp(b.argIndex, 0, 15);
         ImGui::SameLine();
-        ImGui::Checkbox("event", &b.event);
+        kit::check("event", &b.event);
         ImGui::SameLine();
         float in[2] = {b.inMin, b.inMax};
         ImGui::SetNextItemWidth(110);

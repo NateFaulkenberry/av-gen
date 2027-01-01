@@ -135,7 +135,7 @@ bool check(const char* label, bool* on);
 // One of several, in the same look.
 bool radio(const char* label, bool on);
 // ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
-bool beginCombo(const char* id, std::string_view preview);
+bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags = 0);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
 bool slider(const char* id, float* value, float low, float high, const char* format, ImGuiSliderFlags flags = 0);
 // A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.

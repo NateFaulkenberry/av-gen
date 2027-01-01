@@ -3,6 +3,7 @@
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -63,7 +64,7 @@ bool ProjectFields::checkbox(const std::string& id, const char* label, bool& val
     const bool enabled = gate.enabled();
     ImGui::BeginDisabled(!enabled);
     bool next = value;
-    const bool clicked = ImGui::Checkbox((std::string(label) + "##" + id).c_str(), &next);
+    const bool clicked = kit::check((std::string(label) + "##" + id).c_str(), &next);
     ImGui::EndDisabled();
     if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         kit::gateTooltip(gate);

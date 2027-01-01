@@ -29,6 +29,7 @@
 #include "ui/ui_logic.hpp"
 #include "ui/world_edit.hpp"
 #include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
@@ -396,7 +397,7 @@ void InspectEditor::drawNodeSections(const std::string& node, kit::PropertyRowEn
     int current = static_cast<int>(store_->authoringLayer);
     const char* items[] = {ui::layerLabel(ui::AuthoringLayer::Beginner), ui::layerLabel(ui::AuthoringLayer::Intermediate),
                            ui::layerLabel(ui::AuthoringLayer::Advanced)};
-    if (ImGui::Combo("##layer", &current, items, 3)) {
+    if (kit::combo("##layer", &current, items, 3)) {
         store_->authoringLayer = ui::layerFromIndex(current);
     }
     if (ImGui::IsItemHovered()) {
@@ -570,7 +571,7 @@ void InspectEditor::drawRigView(const std::string& name) {
         }
     }
     bool offered = rig->value("autoDirector", false);
-    if (ImGui::Checkbox("Available to the Auto-director", &offered)) {
+    if (kit::check("Available to the Auto-director", &offered)) {
         if (!session::callOnce(*client_, (offered ? "Offer " : "Withhold ") + name + (offered ? " to the Auto-director" : " from the Auto-director"),
                       tool::camera_set_rig, json{{"name", name}, {"autoDirector", offered}}, why)) {
             rigNote_ = "That was not changed: " + why;

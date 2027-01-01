@@ -15,6 +15,7 @@
 #include "ui/effects_panel_logic.hpp"
 #include "ui/style.hpp"
 #include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 #include "world/atmospherics.hpp"
 #include "world/effects/effect_params.hpp"
 #include "world/effects/effect_registry.hpp"
@@ -308,7 +309,7 @@ void EffectsSection::drawCard(app::Engine& engine, const world::EffectInstance& 
     if (badge.severity == BadgeSeverity::Warning) {
         ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
     }
-    const bool open = ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen |
+    const bool open = kit::sectionBar(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen |
                                                                   ImGuiTreeNodeFlags_AllowOverlap);
     if (badge.severity == BadgeSeverity::Warning) {
         ImGui::PopStyleColor();
@@ -425,7 +426,7 @@ void EffectsSection::drawEnableBox(app::Engine& engine, const world::EffectInsta
     }
     std::vector<float> before = baseComponents(engine, path);
     bool on = p->baseComponent(0) >= 0.5f;
-    if (ImGui::Checkbox("##on", &on)) {
+    if (kit::check("##on", &on)) {
         p->setBaseComponent(0, on ? 1.0f : 0.0f);
         noteParamEdit(engine, path, std::move(before), (on ? "Enable " : "Disable ") + effect.name);
     }
@@ -466,7 +467,7 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
         }
         rowLabel("Preset");
         const char* preview = current >= 0 ? schema->styles[static_cast<std::size_t>(current)].name : "custom";
-        if (ImGui::BeginCombo("##preset", preview)) {
+        if (kit::beginCombo("##preset", preview)) {
             for (std::size_t s = 0; s < schema->styles.size(); ++s) {
                 const world::EffectStyle& st = schema->styles[s];
                 if (ImGui::Selectable(st.name, static_cast<int>(s) == current)) {
@@ -499,7 +500,7 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
     if (schema->groundGlow) {
         int ground = static_cast<int>(effect.ground.mode);
         rowLabel("Ground glow");
-        if (ImGui::Combo("##ground", &ground, kGroundGlowNames, 3)) {
+        if (kit::combo("##ground", &ground, kGroundGlowNames, 3)) {
             const auto mode = static_cast<world::GroundGlow>(std::clamp(ground, 0, 2));
             queueInstance("Ground glow on " + effect.name, effect.id,
                           [mode](world::EffectInstance& e) { e.ground.mode = mode; });
@@ -563,7 +564,7 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
             ImGui::SeparatorText(schema->anchorSection);
             int anchor = static_cast<int>(schema->getAnchor(effect));
             rowLabel("Anchored to");
-            if (ImGui::Combo("##anchor", &anchor, kSkyAnchorNames, 2)) {
+            if (kit::combo("##anchor", &anchor, kSkyAnchorNames, 2)) {
                 const auto setAnchor = schema->setAnchor;
                 const auto value = static_cast<world::SkyAnchor>(std::clamp(anchor, 0, 1));
                 queueInstance("Anchor " + effect.name, effect.id,
@@ -589,7 +590,7 @@ void EffectsSection::drawCardBody(app::Engine& engine, const world::EffectInstan
         const std::span<const char* const> labels = activationLabels();
         int activation = static_cast<int>(effect.activation);
         rowLabel("Activation");
-        if (ImGui::Combo("##activation", &activation, labels.data(), static_cast<int>(labels.size()))) {
+        if (kit::combo("##activation", &activation, labels.data(), static_cast<int>(labels.size()))) {
             const auto value =
                 static_cast<world::Activation>(std::clamp(activation, 0, static_cast<int>(labels.size()) - 1));
             queueInstance("Activation of " + effect.name, effect.id,
@@ -645,7 +646,7 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
         }
         int index = std::clamp(static_cast<int>(p->baseComponent(0) + 0.5f), 0, field.choiceCount - 1);
         rowLabel(field.label);
-        if (ImGui::Combo("##v", &index, field.choices, field.choiceCount)) {
+        if (kit::combo("##v", &index, field.choices, field.choiceCount)) {
             p->setBaseComponent(0, static_cast<float>(index));
             changed = true;
         }
@@ -665,7 +666,7 @@ void EffectsSection::drawField(app::Engine& engine, const world::EffectInstance&
     }
     case world::FieldType::Bool: {
         bool b = p->baseComponent(0) >= 0.5f;
-        if (ImGui::Checkbox(field.label, &b)) {
+        if (kit::check(field.label, &b)) {
             p->setBaseComponent(0, b ? 1.0f : 0.0f);
             changed = true;
         }
@@ -773,7 +774,7 @@ void EffectsSection::drawTextRows(app::Engine& engine, const world::EffectInstan
             current = static_cast<int>(labels.size()) - 1;
         }
         rowLabel(row.label);
-        if (ImGui::Combo("##text", &current, labels.data(), static_cast<int>(labels.size()))) {
+        if (kit::combo("##text", &current, labels.data(), static_cast<int>(labels.size()))) {
             std::string chosen;
             if (current > 0 && current <= static_cast<int>(names.size())) {
                 chosen = names[static_cast<std::size_t>(current) - 1];
@@ -821,7 +822,7 @@ void EffectsSection::drawFlowPicker(app::Engine& engine, const world::EffectInst
         current = static_cast<int>(labels.size()) - 1;
     }
     rowLabel("Follows");
-    if (ImGui::Combo("##flowfield", &current, labels.data(), static_cast<int>(labels.size()))) {
+    if (kit::combo("##flowfield", &current, labels.data(), static_cast<int>(labels.size()))) {
         std::string chosen;
         if (current > 0 && current <= static_cast<int>(storage.size())) {
             chosen = storage[static_cast<std::size_t>(current) - 1];
@@ -864,7 +865,7 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
 
     if (target) {
         bool want = has;
-        if (ImGui::Checkbox("Aims at a target", &want)) {
+        if (kit::check("Aims at a target", &want)) {
             commit("Target", want, ep);
         }
         if (ImGui::IsItemHovered()) {
@@ -888,7 +889,7 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
         }
     }
     rowLabel(target ? "Target" : "Source");
-    if (ImGui::Combo("##kind", &current, kindLabels.data(), static_cast<int>(kindLabels.size()))) {
+    if (kit::combo("##kind", &current, kindLabels.data(), static_cast<int>(kindLabels.size()))) {
         world::EffectEndpoint next = ep;
         next.kind = kinds[static_cast<std::size_t>(current)];
         commit(target ? "Target" : "Source", true, next);
@@ -917,7 +918,7 @@ void EffectsSection::drawEndpoint(app::Engine& engine, const world::EffectInstan
                                     : missing       ? ep.name + "  (not in this scene)"
                                                     : ep.name;
         rowLabel(ep.kind == world::SourceKind::Hero ? "Hero" : "Node");
-        if (ImGui::BeginCombo("##name", preview.c_str())) {
+        if (kit::beginCombo("##name", preview.c_str())) {
             for (const std::string& n : names) {
                 if (ImGui::Selectable(n.c_str(), n == ep.name) && n != ep.name) {
                     world::EffectEndpoint next = ep;

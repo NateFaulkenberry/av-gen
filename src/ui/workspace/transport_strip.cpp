@@ -5,6 +5,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 
@@ -168,7 +169,7 @@ void TransportStrip::draw(const TransportHooks& host) {
     }
     ImGui::SameLine(0.0f, 10.0f);
     ImGui::SetNextItemWidth(62.0f);
-    if (ImGui::BeginCombo("##rate", edit::rateLabel(facts.rate).c_str())) {
+    if (kit::beginCombo("##rate", edit::rateLabel(facts.rate).c_str())) {
         for (const double rate : edit::kRates) {
             if (ImGui::Selectable(edit::rateLabel(rate).c_str(), std::abs(rate - facts.rate) < 1e-6) && host.setRate) {
                 host.setRate(rate);

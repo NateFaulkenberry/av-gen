@@ -3,6 +3,7 @@
 #include "app/control_hub.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/page.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 
@@ -70,7 +71,7 @@ void drawTempoSource(app::Engine& engine, std::uint64_t clockMessages, TempoSour
         int tempo = engine.tempoSource() == app::TempoSource::MidiClock ? 1 : 0;
         static const char* tempoNames[] = {"analysis", "MIDI clock"};
         ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("tempo source", &tempo, tempoNames, 2)) {
+        if (kit::combo("tempo source", &tempo, tempoNames, 2)) {
             engine.setTempoSource(tempo == 1 ? app::TempoSource::MidiClock : app::TempoSource::Analysis);
         }
         drawn.source = lastItem();
@@ -79,7 +80,7 @@ void drawTempoSource(app::Engine& engine, std::uint64_t clockMessages, TempoSour
                             messages);
     }
     ImGui::BeginDisabled(engine.liveTempo());
-    ImGui::Checkbox("MIDI Start and Stop control playback", &engine.control().map().midiTransport);
+    kit::check("MIDI Start and Stop control playback", &engine.control().map().midiTransport);
     drawn.transport = lastItem();
     ImGui::EndDisabled();
     if (rects != nullptr) {
@@ -105,7 +106,7 @@ void drawClockDevice(app::Engine& engine, const std::function<void(const std::st
         }
     };
     ImGui::SetNextItemWidth(260.0f);
-    const bool open = ImGui::BeginCombo("Clock from", shown.c_str());
+    const bool open = kit::beginCombo("Clock from", shown.c_str());
     if (rect != nullptr) {
         *rect = lastItem();
     }

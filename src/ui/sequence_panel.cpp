@@ -32,6 +32,7 @@
 #include "ui/session/availability.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <glm/trigonometric.hpp> // degrees/radians for the drift control
 
@@ -173,6 +174,7 @@ ImU32 sectionColour(avgen::song::SectionCategory c, bool selected, bool hovered)
 } // namespace
 
 void SequencePanel::draw(app::Engine& engine) {
+    const kit::LowControls low;
     // Before anything is drawn, so a finished analysis is on screen in the frame it finished in
     // rather than the one after.
     pollStructureAnalysis(engine);
@@ -479,10 +481,10 @@ void SequencePanel::drawStripControls(app::Engine& engine) {
     // the next control fits before committing to the same line.
     ImGui::SetCursorPosX(columnX);
     ImGui::SetNextItemWidth(110);
-    ImGui::Combo("snap", &snapMode_, kSnapNames, IM_ARRAYSIZE(kSnapNames));
+    kit::combo("snap", &snapMode_, kSnapNames, IM_ARRAYSIZE(kSnapNames));
     sameLineOrWrap(labelledItemWidth(90.0f, "sections"), columnX);
     ImGui::SetNextItemWidth(90);
-    ImGui::Combo("sections", &sectionSnap_, kSectionSnapNames, IM_ARRAYSIZE(kSectionSnapNames));
+    kit::combo("sections", &sectionSnap_, kSectionSnapNames, IM_ARRAYSIZE(kSectionSnapNames));
     if (ImGui::IsItemHovered()) {
         tooltip("What a section boundary snaps to while you drag it.\n"
                           "`free` keeps whatever you land on, to the millisecond.\n"
@@ -687,7 +689,7 @@ void SequencePanel::drawStripStatus(app::Engine& engine) {
 void SequencePanel::drawImportPopup(app::Engine& engine) {
     ImGui::TextUnformatted("Import audio");
     ImGui::Separator();
-    ImGui::Checkbox("Analyze song structure", &analyzeOnImport_);
+    kit::check("Analyze song structure", &analyzeOnImport_);
     if (ImGui::IsItemHovered()) {
         tooltip("Find the sections -- intro, verse, chorus -- and lay them on the\n"
                           "timeline, where you can move and rename them.");
@@ -706,7 +708,7 @@ void SequencePanel::drawImportPopup(app::Engine& engine) {
 
     const std::size_t performerRows = engine.sequence().sectionPerformance.entries.size();
     ImGui::BeginDisabled(performerRows == 0);
-    ImGui::Checkbox("Generate performer actions", &generateOnImport_);
+    kit::check("Generate performer actions", &generateOnImport_);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         if (performerRows == 0) {
@@ -3506,7 +3508,7 @@ void SequencePanel::drawSectionInspector(app::Engine& engine, std::size_t index)
         }
         ImGui::SetNextItemWidth(200);
         if (!names.empty() &&
-            ImGui::Combo("type", &current, names.data(), static_cast<int>(names.size()))) {
+            kit::combo("type", &current, names.data(), static_cast<int>(names.size()))) {
             if (song::setSectionType(piece.sectionTimeline, index,
                                      types[static_cast<std::size_t>(current)]->id,
                                      piece.shotLanguage)) {
@@ -3543,7 +3545,7 @@ void SequencePanel::drawSectionInspector(app::Engine& engine, std::size_t index)
             names.push_back(n.c_str());
         }
         ImGui::SetNextItemWidth(200);
-        if (ImGui::Combo("shot", &current, names.data(), static_cast<int>(names.size()))) {
+        if (kit::combo("shot", &current, names.data(), static_cast<int>(names.size()))) {
             const bool ok =
                 current == 0
                     ? song::clearSectionShotIntent(piece.sectionTimeline, index)
@@ -3643,7 +3645,7 @@ void SequencePanel::drawSectionInspector(app::Engine& engine, std::size_t index)
         }
         ImGui::SetNextItemWidth(220);
         if (!intentNames.empty()) {
-            ImGui::Combo("default shot", &newTypeIntent_, intentNames.data(),
+            kit::combo("default shot", &newTypeIntent_, intentNames.data(),
                          static_cast<int>(intentNames.size()));
         }
 
@@ -3765,7 +3767,7 @@ void SequencePanel::drawPerformerRules(app::Engine& engine) {
     // place those rules are visible.
     const ImGuiTreeNodeFlags flags =
         piece.sectionPerformance.empty() ? 0 : ImGuiTreeNodeFlags_DefaultOpen;
-    if (!ImGui::CollapsingHeader("Performers", flags)) {
+    if (!kit::sectionBar("Performers", flags)) {
         return;
     }
     ImGui::TextDisabled("What the CAST does on a section boundary -- walk, turn, pose, react.\n"
@@ -3812,7 +3814,7 @@ void SequencePanel::drawPerformerRules(app::Engine& engine) {
 
         int section = indexOf(sectionNames, signals::musicalSectionName(entry.kind));
         ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("##section", &section, sectionNames.data(),
+        if (kit::combo("##section", &section, sectionNames.data(),
                          static_cast<int>(sectionNames.size()))) {
             entry.kind = sections[static_cast<std::size_t>(section)];
             touch();
@@ -3821,7 +3823,7 @@ void SequencePanel::drawPerformerRules(app::Engine& engine) {
 
         int subject = indexOf(entityNames, entry.direction.subject);
         ImGui::SetNextItemWidth(110);
-        if (ImGui::Combo("##subject", &subject, entityNames.data(),
+        if (kit::combo("##subject", &subject, entityNames.data(),
                          static_cast<int>(entityNames.size()))) {
             entry.direction.subject = entityNames[static_cast<std::size_t>(subject)];
             touch();
@@ -3830,7 +3832,7 @@ void SequencePanel::drawPerformerRules(app::Engine& engine) {
 
         int verb = indexOf({std::begin(kVerbs), std::end(kVerbs)}, entry.direction.verb);
         ImGui::SetNextItemWidth(90);
-        if (ImGui::Combo("##verb", &verb, kVerbs, IM_ARRAYSIZE(kVerbs))) {
+        if (kit::combo("##verb", &verb, kVerbs, IM_ARRAYSIZE(kVerbs))) {
             entry.direction.verb = kVerbs[verb];
             // The argument means something different for the new verb, so keeping the old one would
             // produce a rule that reads sensibly and does nothing -- an activity name in a target
@@ -3847,7 +3849,7 @@ void SequencePanel::drawPerformerRules(app::Engine& engine) {
         if (v == "move" || v == "face") {
             int target = indexOf(entityNames, entry.direction.argument);
             ImGui::SetNextItemWidth(110);
-            if (ImGui::Combo("##argument", &target, entityNames.data(),
+            if (kit::combo("##argument", &target, entityNames.data(),
                              static_cast<int>(entityNames.size()))) {
                 entry.direction.argument = entityNames[static_cast<std::size_t>(target)];
                 touch();
@@ -3867,7 +3869,7 @@ void SequencePanel::drawPerformerRules(app::Engine& engine) {
             } else {
                 int activity = indexOf(activities, entry.direction.argument);
                 ImGui::SetNextItemWidth(110);
-                if (ImGui::Combo("##argument", &activity, activities.data(),
+                if (kit::combo("##argument", &activity, activities.data(),
                                  static_cast<int>(activities.size()))) {
                     entry.direction.argument = activities[static_cast<std::size_t>(activity)];
                     touch();
@@ -4014,7 +4016,7 @@ void SequencePanel::drawTreatmentSettings(app::Engine& engine, std::size_t index
         case ui::TreatmentDialKind::Focus: {
             const std::span<const song::SubjectFocus> all = song::allSubjectFocuses();
             bool changed = false;
-            if (ImGui::BeginCombo(dial.label, ui::focusLabel(draft.focus))) {
+            if (kit::beginCombo(dial.label, ui::focusLabel(draft.focus))) {
                 for (const song::SubjectFocus f : all) {
                     if (ImGui::Selectable(ui::focusLabel(f), f == draft.focus) && f != draft.focus) {
                         draft.focus = f;
@@ -4030,7 +4032,7 @@ void SequencePanel::drawTreatmentSettings(app::Engine& engine, std::size_t index
             // Two pickers, each offering only the sizes that keep tightest <= widest, so the pair can
             // never be made into one the treatment would refuse.
             bool changed = false;
-            if (ImGui::BeginCombo("tightest shot", ui::framingLabel(draft.framing.tightest))) {
+            if (kit::beginCombo("tightest shot", ui::framingLabel(draft.framing.tightest))) {
                 for (const song::Framing f : song::allFramings()) {
                     if (f <= draft.framing.widest &&
                         ImGui::Selectable(ui::framingLabel(f), f == draft.framing.tightest) &&
@@ -4045,7 +4047,7 @@ void SequencePanel::drawTreatmentSettings(app::Engine& engine, std::size_t index
                 tooltip("%s", dial.tip);
             }
             ImGui::SetNextItemWidth(200);
-            if (ImGui::BeginCombo("widest shot", ui::framingLabel(draft.framing.widest))) {
+            if (kit::beginCombo("widest shot", ui::framingLabel(draft.framing.widest))) {
                 for (const song::Framing f : song::allFramings()) {
                     if (f >= draft.framing.tightest &&
                         ImGui::Selectable(ui::framingLabel(f), f == draft.framing.widest) &&
@@ -4081,7 +4083,7 @@ void SequencePanel::drawTreatmentSettings(app::Engine& engine, std::size_t index
         }
         case ui::TreatmentDialKind::Arc: {
             bool changed = false;
-            if (ImGui::BeginCombo(dial.label, ui::arcLabel(draft.arc))) {
+            if (kit::beginCombo(dial.label, ui::arcLabel(draft.arc))) {
                 for (const song::Arc arc : song::allArcs()) {
                     if (ImGui::Selectable(ui::arcLabel(arc), arc == draft.arc) && arc != draft.arc) {
                         draft.arc = arc;
@@ -4105,7 +4107,7 @@ void SequencePanel::drawTreatmentSettings(app::Engine& engine, std::size_t index
 
 void SequencePanel::drawSceneSlots(app::Engine& engine) {
     seq::Sequence& piece = engine.sequence();
-    if (!ImGui::CollapsingHeader("Scenes")) {
+    if (!kit::sectionBar("Scenes")) {
         return;
     }
     ImGui::TextDisabled("A slot is a node a shot can cut to. Switching is visibility, so every\n"
@@ -4167,7 +4169,7 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
     {
         int kind = static_cast<int>(b.kind);
         const char* kinds[] = {"chase", "orbit", "pov"};
-        if (ImGui::Combo("behavior", &kind, kinds, IM_ARRAYSIZE(kinds))) {
+        if (kit::combo("behavior", &kind, kinds, IM_ARRAYSIZE(kinds))) {
             b.kind = static_cast<seq::CameraBehaviorKind>(kind);
             touch();
         }
@@ -4185,7 +4187,7 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
                 current = static_cast<int>(i) + 1;
             }
         }
-        if (ImGui::Combo("performer", &current, names.data(), static_cast<int>(names.size()))) {
+        if (kit::combo("performer", &current, names.data(), static_cast<int>(names.size()))) {
             b.actor = current == 0 ? std::string{}
                                    : piece.actors[static_cast<std::size_t>(current - 1)].id;
             touch();
@@ -4217,7 +4219,7 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
         if (ImGui::IsItemHovered()) {
             tooltip("Positive is the performer's right.");
         }
-        if (ImGui::Checkbox("offset turns with the performer", &b.actorSpace)) {
+        if (kit::check("offset turns with the performer", &b.actorSpace)) {
             touch();
         }
         if (ImGui::IsItemHovered()) {
@@ -4256,7 +4258,7 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
                               "further than the start; the direction is the sign.\n"
                               "Evaluated from shot time, so the same frame is the same pose.");
         }
-        if (ImGui::Checkbox("ease the arc", &b.easeInOut)) {
+        if (kit::check("ease the arc", &b.easeInOut)) {
             touch();
         }
         break;
@@ -4277,7 +4279,7 @@ void SequencePanel::drawBehaviorInspector(app::Engine& engine, seq::Shot& shot) 
     {
         int aim = static_cast<int>(b.aim);
         const char* aims[] = {"the performer", "where they are going", "a fixed point"};
-        if (ImGui::Combo("aim at", &aim, aims, IM_ARRAYSIZE(aims))) {
+        if (kit::combo("aim at", &aim, aims, IM_ARRAYSIZE(aims))) {
             b.aim = static_cast<seq::CameraAim>(aim);
             touch();
         }
@@ -4322,7 +4324,7 @@ void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
     const char* transitions[] = {"cut", "fade in", "fade out"};
     int in = static_cast<int>(shot.in.kind);
     ImGui::SetNextItemWidth(100);
-    if (ImGui::Combo("in", &in, transitions, IM_ARRAYSIZE(transitions))) {
+    if (kit::combo("in", &in, transitions, IM_ARRAYSIZE(transitions))) {
         shot.in.kind = static_cast<seq::TransitionKind>(in);
         touch();
     }
@@ -4337,7 +4339,7 @@ void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
     }
     int out = static_cast<int>(shot.out.kind);
     ImGui::SetNextItemWidth(100);
-    if (ImGui::Combo("out", &out, transitions, IM_ARRAYSIZE(transitions))) {
+    if (kit::combo("out", &out, transitions, IM_ARRAYSIZE(transitions))) {
         shot.out.kind = static_cast<seq::TransitionKind>(out);
         touch();
     }
@@ -4383,7 +4385,7 @@ void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
                 current = static_cast<int>(i) + 1;
             }
         }
-        if (ImGui::Combo("scene", &current, names.data(), static_cast<int>(names.size()))) {
+        if (kit::combo("scene", &current, names.data(), static_cast<int>(names.size()))) {
             shot.scene = current == 0 ? std::string{} : piece.scenes[static_cast<std::size_t>(current - 1)].id;
             touch();
         }
@@ -4393,7 +4395,7 @@ void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
     ImGui::SeparatorText("Camera");
     int kind = static_cast<int>(shot.camera.kind);
     const char* kinds[] = {"inherit", "move", "keys", "behavior"};
-    if (ImGui::Combo("kind", &kind, kinds, IM_ARRAYSIZE(kinds))) {
+    if (kit::combo("kind", &kind, kinds, IM_ARRAYSIZE(kinds))) {
         shot.camera.kind = static_cast<seq::CameraKind>(kind);
         touch();
     }
@@ -4524,7 +4526,7 @@ void SequencePanel::drawShotInspector(app::Engine& engine, seq::Shot& shot) {
                 current = static_cast<int>(i) + 1;
             }
         }
-        if (ImGui::Combo("look at", &current, actors.data(), static_cast<int>(actors.size()))) {
+        if (kit::combo("look at", &current, actors.data(), static_cast<int>(actors.size()))) {
             shot.camera.lookAtActor =
                 current == 0 ? std::string{} : piece.actors[static_cast<std::size_t>(current - 1)].id;
             touch();
@@ -4644,7 +4646,7 @@ void SequencePanel::drawActorInspector(app::Engine& engine, seq::Actor& actor) {
                     current = static_cast<int>(s);
                 }
             }
-            if (ImGui::Combo("clip", &current, names.data(), static_cast<int>(names.size()))) {
+            if (kit::combo("clip", &current, names.data(), static_cast<int>(names.size()))) {
                 cue.clip = states[static_cast<std::size_t>(current)];
                 touch();
             }
@@ -4658,7 +4660,7 @@ void SequencePanel::drawActorInspector(app::Engine& engine, seq::Actor& actor) {
         ImGui::SetNextItemWidth(90);
         const char* const adjusts[] = {"Fit", "Height", "Final"};
         auto adjust = static_cast<int>(cue.adjust);
-        if (ImGui::Combo("adjust", &adjust, adjusts, 3)) {
+        if (kit::combo("adjust", &adjust, adjusts, 3)) {
             cue.adjust = static_cast<seq::PoseAdjust>(adjust);
             touch();
         }
@@ -4727,7 +4729,7 @@ void SequencePanel::drawOverlayInspector(app::Engine& engine, seq::OverlayCue& c
                 current = static_cast<int>(i);
             }
         }
-        if (ImGui::Combo("style", &current, styles.data(), static_cast<int>(styles.size()))) {
+        if (kit::combo("style", &current, styles.data(), static_cast<int>(styles.size()))) {
             cue.style = names[static_cast<std::size_t>(current)];
             touch();
         }
@@ -4744,7 +4746,7 @@ void SequencePanel::drawOverlayInspector(app::Engine& engine, seq::OverlayCue& c
     int preset = static_cast<int>(cue.preset);
     const char* presets[] = {"none", "fade in", "fade out", "fade in/out", "scale pop", "slide up",
                              "slide down"};
-    if (ImGui::Combo("preset", &preset, presets, IM_ARRAYSIZE(presets))) {
+    if (kit::combo("preset", &preset, presets, IM_ARRAYSIZE(presets))) {
         cue.preset = static_cast<seq::OverlayPreset>(preset);
         touch();
     }
@@ -5030,7 +5032,7 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
         }
         if (chosen) {
             ImGui::Indent();
-            changed |= ImGui::Checkbox("Play", &clip.enabled);
+            changed |= kit::check("Play", &clip.enabled);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(70.0f);
             auto gain = clip.gain;
@@ -5575,7 +5577,7 @@ void SequencePanel::drawLayoutControls(app::Engine& engine) {
     ImGui::SameLine();
     const TrackDensity current = density(engine);
     ImGui::SetNextItemWidth(100.0f);
-    if (ImGui::BeginCombo("##track-height", densityLabel(current))) {
+    if (kit::beginCombo("##track-height", densityLabel(current))) {
         for (const TrackDensity d : kTrackDensities) {
             if (ImGui::Selectable(densityLabel(d), d == current)) {
                 setDensity(engine, d);

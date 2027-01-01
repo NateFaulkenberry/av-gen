@@ -11,6 +11,7 @@
 #include "ui/projection_button.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
@@ -697,12 +698,12 @@ void PerformWorkspace::drawProjectControls() {
             ImGui::SetNextItemWidth(-1.0f);
             if (c.kind == params::PerformControlKind::Switch) {
                 bool on = v >= 0.5f;
-                if (ImGui::Checkbox("##v", &on)) {
+                if (kit::check("##v", &on)) {
                     write(on ? 1.0f : 0.0f);
                 }
             } else if (c.kind == params::PerformControlKind::Choices) {
                 const int chosen = c.choiceAt(v);
-                if (ImGui::BeginCombo("##v", now ? c.text(v).c_str() : "not in this project")) {
+                if (kit::beginCombo("##v", now ? c.text(v).c_str() : "not in this project")) {
                     for (int i = 0; i < static_cast<int>(c.choices.size()); ++i) {
                         ImGui::PushID(i);
                         const params::PerformChoice& choice = c.choices[static_cast<std::size_t>(i)];

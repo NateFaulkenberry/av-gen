@@ -5,6 +5,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -119,7 +120,7 @@ void TimelineTab::drawAdd(Clock::time_point now) {
     ImGui::InputTextWithHint("##marker", edit::defaultMarkerName(view_, markerKind_ == 1).c_str(), markerName_, sizeof(markerName_));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(80.0f);
-    ImGui::Combo("##kind", &markerKind_, "Section\0Cue\0");
+    kit::combo("##kind", &markerKind_, "Section\0Cue\0");
     ImGui::SameLine();
     if (kit::gatedButton("+ Marker", av.gate(tool::sequence_add_marker))) {
         const std::string name = markerName_[0] != '\0' ? std::string(markerName_) : edit::defaultMarkerName(view_, markerKind_ == 1);
@@ -411,6 +412,7 @@ void TimelineTab::drawKeys(Clock::time_point now) {
 }
 
 void TimelineTab::draw(Clock::time_point now, double pieceDuration) {
+    const kit::LowControls low;
     duration_ = pieceDuration;
     playhead_ = env_.playhead ? env_.playhead() : 0.0;
     readAll();

@@ -1,6 +1,7 @@
 #include "ui/graph_editor.hpp"
 
 #include "ui/style.hpp"
+#include "ui/kit/controls.hpp"
 
 #include "core/log.hpp"
 
@@ -64,6 +65,7 @@ ImVec2 toIm(const glm::vec2& v) {
 } // namespace
 
 void GraphEditor::draw(graph::Graph* graph) {
+    const kit::LowControls low;
     if (graph == nullptr) {
         ImGui::TextDisabled("No graph in this scene.");
         ImGui::TextWrapped("Add a \"graph\" key naming a .graph.json file to the scene file, or load one from the "
@@ -353,7 +355,7 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
     }
     ImGui::Text("%s", node->name.c_str());
     ImGui::TextDisabled("%s", node->type.c_str());
-    if (ImGui::Checkbox("enabled", &node->enabled) && onChanged) {
+    if (kit::check("enabled", &node->enabled) && onChanged) {
         onChanged();
     }
     ImGui::SameLine();
@@ -381,7 +383,7 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
         switch (param.type) {
         case graph::PinType::Bool: {
             bool b = value.is_boolean() ? value.get<bool>() : false;
-            if (ImGui::Checkbox(param.name.c_str(), &b)) {
+            if (kit::check(param.name.c_str(), &b)) {
                 value = b;
                 changed = true;
             }
@@ -396,7 +398,7 @@ void GraphEditor::drawNodeInspector(graph::Graph& graph) {
                     items.push_back(c.c_str());
                 }
                 v = std::clamp(v, 0, static_cast<int>(items.size()) - 1);
-                if (ImGui::Combo(param.name.c_str(), &v, items.data(), static_cast<int>(items.size()))) {
+                if (kit::combo(param.name.c_str(), &v, items.data(), static_cast<int>(items.size()))) {
                     value = v;
                     changed = true;
                 }

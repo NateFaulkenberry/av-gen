@@ -14,6 +14,7 @@
 #include "ui/theme.hpp"
 #include "ui/workspace/inspect_editor.hpp"
 #include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 
@@ -77,7 +78,7 @@ void InspectEditor::drawEffectTextRows(const world::EffectInstance& effect, kit:
                                                      : row.value + "  (not a grid in this scene)";
         ImGui::SetNextItemWidth(env.left + c.controlEnd - control);
         ImGui::BeginDisabled(!gate.enabled());
-        if (ImGui::BeginCombo("##grid", shown.c_str())) {
+        if (kit::beginCombo("##grid", shown.c_str())) {
             if (ImGui::Selectable("(none)", row.value.empty()) && !row.value.empty()) {
                 applyEffectPatch(edit::setEffectTextPatch(effects_, effect.id, row.leaf, std::string()));
             }

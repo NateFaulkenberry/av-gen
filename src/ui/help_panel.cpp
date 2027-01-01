@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "help/markdown.hpp"
 #include "ui/editor_layout.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <SDL3/SDL_filesystem.h>
 #include <algorithm>
@@ -492,7 +493,7 @@ void HelpPanel::drawSidebar() {
         // headers that ever shared a label would collide for the same reason the rows did.
         ImGui::PushID(group.scope.c_str());
         const ImGuiTreeNodeFlags flags = group.defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0;
-        if (ImGui::CollapsingHeader(group.title.c_str(), flags)) {
+        if (kit::sectionBar(group.title.c_str(), flags)) {
             if (group.indented) {
                 ImGui::Indent(indent);
             }

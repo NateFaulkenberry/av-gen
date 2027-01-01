@@ -9,6 +9,7 @@
 #include "ui/kit/layout.hpp"
 #include "ui/kit/page.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 #include <implot.h>
@@ -52,17 +53,17 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
     }
 
     // ---- the graph: one series at a time, with the budget, spikes and missed deadlines ----
-    ImGui::RadioButton("Frame", &perfGraphSeries_, 0);
+    kit::radio("Frame", &perfGraphSeries_, 0);
     if (ImGui::IsItemHovered()) {
         tooltip("The time between presented frames: what the audience sees.");
     }
     ImGui::SameLine();
-    ImGui::RadioButton("GPU", &perfGraphSeries_, 1);
+    kit::radio("GPU", &perfGraphSeries_, 1);
     if (ImGui::IsItemHovered()) {
         tooltip("The GPU's time per frame (the timestamp span).");
     }
     ImGui::SameLine();
-    ImGui::RadioButton("CPU", &perfGraphSeries_, 2);
+    kit::radio("CPU", &perfGraphSeries_, 2);
     if (ImGui::IsItemHovered()) {
         tooltip("The main thread's work per frame, waits excluded.");
     }

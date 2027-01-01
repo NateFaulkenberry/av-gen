@@ -9,6 +9,7 @@
 #include "app/engine.hpp"
 #include "directing/plan.hpp"
 #include "ui/director_panel_logic.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 #include <fmt/format.h>
@@ -231,7 +232,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
             bool changed = false;
             // What kind of event: the template.
             static constexpr const char* kTemplates[] = {"abduction", "survey", "flyby"};
-            if (ImGui::BeginCombo("event", row.templateName.c_str())) {
+            if (kit::beginCombo("event", row.templateName.c_str())) {
                 for (const char* t : kTemplates) {
                     if (ImGui::Selectable(t, row.templateName == t) && row.templateName != t) {
                         edit.templateName = t;
@@ -241,7 +242,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 ImGui::EndCombo();
             }
             // When: the moment the time places, and the time.
-            if (ImGui::BeginCombo("placed moment", row.moment.c_str())) {
+            if (kit::beginCombo("placed moment", row.moment.c_str())) {
                 for (const std::string& m : row.moments) {
                     if (ImGui::Selectable(m.c_str(), row.moment == m) && row.moment != m) {
                         edit.moment = m;
@@ -302,7 +303,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
             }
             if (!flyby) {
                 bool coloured = row.beamColor.has_value();
-                if (ImGui::Checkbox("coloured beam", &coloured)) {
+                if (kit::check("coloured beam", &coloured)) {
                     edit.beamColor = coloured ? std::optional<std::array<float, 3>>(std::array<float, 3>{1.0f, 0.3f, 0.2f})
                                               : std::optional<std::array<float, 3>>();
                     changed = true;

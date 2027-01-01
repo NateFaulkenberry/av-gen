@@ -11,6 +11,7 @@
 #include "ui/edit/param_tree.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -53,7 +54,7 @@ void drawFrameEcho(app::Engine& engine) {
     if (params::IParameter* on = engine.params().find(prefix + "enabled"); on != nullptr) {
         bool v = on->baseComponent(0) >= 0.5f;
         ImGui::PushID("echo-enabled");
-        if (ImGui::Checkbox("Enabled", &v)) {
+        if (kit::check("Enabled", &v)) {
             engine.setAuthoredBaseWithoutUndo(*on, 0, v ? 1.0f : 0.0f);
         }
         ImGui::PopID();
@@ -366,7 +367,7 @@ void WorldPanel::drawLayerSelector() {
     const char* items[] = {layerLabel(AuthoringLayer::Beginner), layerLabel(AuthoringLayer::Intermediate),
                            layerLabel(AuthoringLayer::Advanced)};
     ImGui::SetNextItemWidth(160.0f);
-    if (ImGui::Combo("Layer", &current, items, 3)) {
+    if (kit::combo("Layer", &current, items, 3)) {
         setLayer(layerFromIndex(current));
     }
     if (ImGui::IsItemHovered()) {
@@ -869,7 +870,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
                 kindIndex = static_cast<int>(k);
             }
         }
-        if (ImGui::Combo("kind", &kindIndex, kindNames.data(), static_cast<int>(kindNames.size()))) {
+        if (kit::combo("kind", &kindIndex, kindNames.data(), static_cast<int>(kindNames.size()))) {
             std::vector<scene::Deformer> next = object.deformers;
             next[slot].kind = kDeformerKinds[static_cast<std::size_t>(kindIndex)];
             commit(std::move(next));
@@ -879,7 +880,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         }
         static const char* const kSpaceNames[] = {"local (with the object)", "world"};
         int spaceIndex = d.space == scene::DeformSpace::World ? 1 : 0;
-        if (ImGui::Combo("space", &spaceIndex, kSpaceNames, 2)) {
+        if (kit::combo("space", &spaceIndex, kSpaceNames, 2)) {
             std::vector<scene::Deformer> next = object.deformers;
             next[slot].space = spaceIndex == 1 ? scene::DeformSpace::World : scene::DeformSpace::Local;
             commit(std::move(next));
@@ -980,7 +981,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
                 labels.push_back(dead.c_str());
                 current = static_cast<int>(labels.size()) - 1;
             }
-            if (ImGui::Combo("field", &current, labels.data(), static_cast<int>(labels.size()))) {
+            if (kit::combo("field", &current, labels.data(), static_cast<int>(labels.size()))) {
                 std::vector<scene::Deformer> next = object.deformers;
                 next[slot].field = (current > 0 && current <= static_cast<int>(names.size()))
                                        ? names[static_cast<std::size_t>(current) - 1]
@@ -1002,7 +1003,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
                 break;
             }
             bool alongNormal = d.alongNormal;
-            if (ImGui::Checkbox("scalar fields push along the normal", &alongNormal)) {
+            if (kit::check("scalar fields push along the normal", &alongNormal)) {
                 std::vector<scene::Deformer> next = object.deformers;
                 next[slot].alongNormal = alongNormal;
                 commit(std::move(next));
@@ -1031,7 +1032,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
                 labels.push_back(dead.c_str());
                 current = static_cast<int>(labels.size()) - 1;
             }
-            if (ImGui::Combo("spline", &current, labels.data(), static_cast<int>(labels.size()))) {
+            if (kit::combo("spline", &current, labels.data(), static_cast<int>(labels.size()))) {
                 std::vector<scene::Deformer> next = object.deformers;
                 next[slot].spline = (current > 0 && current <= static_cast<int>(names.size()))
                                         ? names[static_cast<std::size_t>(current) - 1]
@@ -1073,7 +1074,7 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         return;
     }
     ImGui::SetNextItemWidth(160.0f);
-    if (ImGui::BeginCombo("##adddeform", "Add deformer")) {
+    if (kit::beginCombo("##adddeform", "Add deformer")) {
         for (const scene::DeformerKind kind : kDeformerKinds) {
             if (!ImGui::Selectable(scene::deformerKindName(kind))) {
                 continue;
@@ -1141,18 +1142,18 @@ void WorldPanel::drawStates(app::Engine& engine) {
             }
             int easing = static_cast<int>(s.transition.easing);
             const char* easings[] = {"linear", "smooth", "easeIn", "easeOut", "easeInOut", "bezier"};
-            if (ImGui::Combo("easing", &easing, easings, 6)) {
+            if (kit::combo("easing", &easing, easings, 6)) {
                 s.transition.easing = static_cast<app::TransitionEasing>(easing);
             }
             int quantize = static_cast<int>(s.transition.quantize);
             const char* quantizes[] = {"none", "beat", "bar"};
-            if (ImGui::Combo("quantize", &quantize, quantizes, 3)) {
+            if (kit::combo("quantize", &quantize, quantizes, 3)) {
                 s.transition.quantize = static_cast<app::TransitionQuantize>(quantize);
             }
             for (std::size_t t = 0; t < s.triggers.size(); ++t) {
                 app::StateTrigger& trig = s.triggers[t];
                 ImGui::PushID(static_cast<int>(t));
-                ImGui::Checkbox("##on", &trig.enabled);
+                kit::check("##on", &trig.enabled);
                 ImGui::SameLine();
                 ImGui::TextUnformatted(app::triggerKindName(trig.kind));
                 if (!trig.signal.empty()) {
@@ -1188,7 +1189,7 @@ void WorldPanel::drawStates(app::Engine& engine) {
     }
     if (!names.empty()) {
         statePreset_ = std::clamp(statePreset_, 0, static_cast<int>(names.size()) - 1);
-        ImGui::Combo("preset", &statePreset_, names.data(), static_cast<int>(names.size()));
+        kit::combo("preset", &statePreset_, names.data(), static_cast<int>(names.size()));
     }
     ImGui::SliderFloat("transition", &stateSeconds_, 0.0f, 30.0f);
     if (ImGui::Button("Add state") && !names.empty() && stateName_[0] != '\0') {
@@ -1390,7 +1391,7 @@ void WorldPanel::drawDirector(app::Engine& engine) {
         }
         selectedLook_ = std::clamp(selectedLook_, 0, static_cast<int>(names.size()) - 1);
         ImGui::SetNextItemWidth(180.0f);
-        ImGui::Combo("look", &selectedLook_, names.data(), static_cast<int>(names.size()));
+        kit::combo("look", &selectedLook_, names.data(), static_cast<int>(names.size()));
         const app::LookPreset& look = looks[static_cast<std::size_t>(selectedLook_)];
         if (!look.description.empty()) {
             ImGui::TextWrapped("%s", look.description.c_str());
@@ -1421,54 +1422,54 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     if (std::string(selectedEntity) != debug.selectedEntity) {
         std::snprintf(selectedEntity, sizeof(selectedEntity), "%s", debug.selectedEntity.c_str());
     }
-    ImGui::Checkbox("Points", &debug.points);
+    kit::check("Points", &debug.points);
     ImGui::SameLine();
-    ImGui::Checkbox("Bounds", &debug.bounds);
+    kit::check("Bounds", &debug.bounds);
     ImGui::SameLine();
-    ImGui::Checkbox("Normals", &debug.normals);
-    ImGui::Checkbox("Fields", &debug.fields);
+    kit::check("Normals", &debug.normals);
+    kit::check("Fields", &debug.fields);
     ImGui::SameLine();
-    ImGui::Checkbox("Field vectors", &debug.fieldVectors);
+    kit::check("Field vectors", &debug.fieldVectors);
     ImGui::SameLine();
-    ImGui::Checkbox("Splines", &debug.splines);
-    ImGui::Checkbox("Density colour", &debug.density);
+    kit::check("Splines", &debug.splines);
+    kit::check("Density colour", &debug.density);
     ImGui::SameLine();
-    ImGui::Checkbox("Instance ids", &debug.instanceIds);
+    kit::check("Instance ids", &debug.instanceIds);
     ImGui::SameLine();
-    ImGui::Checkbox("LOD", &debug.lod);
+    kit::check("LOD", &debug.lod);
     if (ImGui::IsItemHovered()) {
         tooltip("Colour every scattered instance by the LOD rung the cull pass gave it:\n"
                           "green 0 (full mesh), yellow 1, orange 2, red 3, purple culled.\n"
                           "Grey means the pass did not run for that object this frame, so there is\n"
                           "no decision to show. Costs one buffer readback per scattered object.");
     }
-    ImGui::Checkbox("Entity bounds", &debug.entityBounds);
+    kit::check("Entity bounds", &debug.entityBounds);
     ImGui::SameLine();
-    ImGui::Checkbox("Entity origins", &debug.entityOrigins);
+    kit::check("Entity origins", &debug.entityOrigins);
     ImGui::SameLine();
-    ImGui::Checkbox("Entity ids", &debug.entityIds);
+    kit::check("Entity ids", &debug.entityIds);
     if (ImGui::IsItemHovered()) {
         tooltip("Colour each entity's bounds by the pick id the identifier target writes.");
     }
-    ImGui::Checkbox("Submitted only", &debug.submittedOnly);
+    kit::check("Submitted only", &debug.submittedOnly);
     if (ImGui::IsItemHovered()) {
         tooltip("Draw entity diagnostics only for what survived the camera cull.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("World axes", &debug.worldAxes);
+    kit::check("World axes", &debug.worldAxes);
     ImGui::SameLine();
-    ImGui::Checkbox("Frustum", &debug.frustum);
+    kit::check("Frustum", &debug.frustum);
     if (ImGui::IsItemHovered()) {
         tooltip("The camera's own frustum and basis. On a live camera this is the screen edge;\n"
                           "it is worth seeing while the view is frozen, when it is the volume the cull used.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Transform trail", &debug.transformTrail);
+    kit::check("Transform trail", &debug.transformTrail);
     if (ImGui::IsItemHovered()) {
         tooltip("The recorded world path of the selected entity, over the last few seconds.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Skeletons", &debug.skeletons);
+    kit::check("Skeletons", &debug.skeletons);
     if (ImGui::IsItemHovered()) {
         tooltip("Every skinned entity's joints and bones, in world space.");
     }
@@ -1476,56 +1477,56 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     // diagnostics for a reusable engine system, which is where ADR-387 says first-class UI goes,
     // and a person looking for "why is this leg doing that" looks where Skeletons already is.
     ImGui::SameLine();
-    ImGui::Checkbox("IK chains", &debug.motionChains);
+    kit::check("IK chains", &debug.motionChains);
     if (ImGui::IsItemHovered()) {
         tooltip("Every IK chain the layer stack solved this frame, coloured by the solver's result: green solved, "
                 "amber clamped at the limb's reach, red degenerate.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("IK targets", &debug.motionTargets);
+    kit::check("IK targets", &debug.motionTargets);
     if (ImGui::IsItemHovered()) {
         tooltip("What each aim and IK layer was asked to reach, with a line from the thing that was asked to reach it, "
                 "so a hand off the target and a misplaced target look different.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Contacts", &debug.motionContacts);
+    kit::check("Contacts", &debug.motionContacts);
     if (ImGui::IsItemHovered()) {
         tooltip("The ground plane under each foot layer and the gap between it and the foot. Absent when there is no "
                 "ground.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Motion vectors", &debug.motionVectors);
+    kit::check("Motion vectors", &debug.motionVectors);
     if (ImGui::IsItemHovered()) {
         tooltip("Body velocity, acceleration and facing, from the state the layers actually ran\n"
                 "with this frame.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Body comp.", &debug.motionCompensation);
+    kit::check("Body comp.", &debug.motionCompensation);
     if (ImGui::IsItemHovered()) {
         tooltip("The pelvis correction: where the body joint was and where the solve moved it. Red when a limb still "
                 "cannot reach afterwards.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Beam axes", &debug.beams);
+    kit::check("Beam axes", &debug.beams);
     if (ImGui::IsItemHovered()) {
         tooltip("Every particle emitter's disc, the axis its column fires along, and a second ring where the column "
                 "ends, from its own speed and lifetime.");
     }
     // Shadow Lab (§15). Three switches, and the third is the one that answers the question people
     // actually ask: an entity's box coloured by what the shadow passes did with it.
-    ImGui::Checkbox("Cascade volumes", &debug.shadowCascades);
+    kit::check("Cascade volumes", &debug.shadowCascades);
     if (ImGui::IsItemHovered()) {
         tooltip("The orthographic box each cascade rasterises into, drawn from the matrix the renderer uploaded. The "
                 "dot is the texel-snapped centre: it moves in whole texels or not at all.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Cascade slices", &debug.shadowCascadeSlices);
+    kit::check("Cascade slices", &debug.shadowCascadeSlices);
     if (ImGui::IsItemHovered()) {
         tooltip("The part of the camera frustum whose pixels select each cascade, in the same colour as its volume. On "
                 "a live camera this is the screen edge; it is worth seeing from a second view or while frozen.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Shadow casters", &debug.shadowCasters);
+    kit::check("Shadow casters", &debug.shadowCasters);
     if (ImGui::IsItemHovered()) {
         tooltip("Green casts. Amber casts although the camera cannot see it -- the second cull\n"
                           "kept it. Red does not cast: not drawable, castsShadow off, a style the\n"
@@ -1538,25 +1539,25 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     // wind arrow grid in particular has been there since ADR-055 and is the one thing that answers
     // "which way is the air moving here", which is the question every subscriber to the field bus
     // (ADR-420) now raises. A field nobody can see is a field nobody can tune.
-    ImGui::Checkbox("Wind field", &debug.wind);
+    kit::check("Wind field", &debug.wind);
     if (ImGui::IsItemHovered()) {
         tooltip("Arrows on a grid showing which way the air is moving and how hard, sampled from the same function the "
                 "vertex shader and the field bus use, plus each declared wind body's origin, height and radius.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Vortex", &debug.vortex);
-    ImGui::Checkbox("Crowd (navigation)", &debug.crowd); // ADR-2228
+    kit::check("Vortex", &debug.vortex);
+    kit::check("Crowd (navigation)", &debug.crowd); // ADR-2228
     if (ImGui::IsItemHovered()) {
         tooltip("The funnel's mouth, throat, depth and the direction it turns: the geometry the volumetric march "
                 "samples, drawn as lines.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Lights", &debug.lights);
+    kit::check("Lights", &debug.lights);
     if (ImGui::IsItemHovered()) {
         tooltip("Every light's position, type and reach.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Light clusters", &debug.lightClusters);
+    kit::check("Light clusters", &debug.lightClusters);
     if (ImGui::IsItemHovered()) {
         tooltip("The cluster grid the forward pass assigns lights to, and how many landed in each.");
     }
@@ -1568,12 +1569,12 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
         debug.selectedEntity = selectedEntity;
     }
     drawNavigationOptions(editor);
-    ImGui::Checkbox("SDF slice", &debug.sdfSlice);
+    kit::check("SDF slice", &debug.sdfSlice);
     ImGui::SameLine();
     ImGui::SliderFloat("slice y", &debug.sliceHeight, -20.0f, 20.0f);
     ImGui::SliderInt("field grid", &debug.fieldGrid, 2, 24);
     ImGui::SliderFloat("point size", &debug.pointSize, 1.0f, 12.0f);
-    ImGui::Checkbox("Depth test", &debug.depthTest);
+    kit::check("Depth test", &debug.depthTest);
 }
 
 // The navigation overlay's switches (ADR-197).
@@ -1595,13 +1596,13 @@ void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
         ImGui::TextDisabled("This session has no world editor, so there is no navigation overlay.");
         return;
     }
-    ImGui::Checkbox("Route", &editor->showNavRoute);
+    kit::check("Route", &editor->showNavRoute);
     if (ImGui::IsItemHovered()) {
         tooltip("The selected entity's planned waypoints, the leg it is walking, its destination, and its phase and "
                 "path status. Select the node an entity drives to see its route.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Nav grid", &editor->showNavGrid);
+    kit::check("Nav grid", &editor->showNavGrid);
     if (ImGui::IsItemHovered()) {
         tooltip("Walkable / water / steep / blocked cells near the view.\n"
                           "Green is standable, brighter green is a walkable cell against an edge.");
@@ -1611,7 +1612,7 @@ void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
     // grid: leaving them live while nothing draws is a control that responds and does nothing,
     // which is the same defect as one wired to nothing and harder to notice.
     ImGui::BeginDisabled(!editor->showNavGrid);
-    ImGui::Checkbox("Regions", &editor->navGridRegions);
+    kit::check("Regions", &editor->navGridRegions);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered()) {
         tooltip("Colour walkable cells by connected region instead of by flag. Two cells\n"
@@ -1619,7 +1620,7 @@ void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
                           "not, whatever the distance between them. Needs 'Nav grid'.");
     }
     ImGui::SameLine();
-    ImGui::Checkbox("Shore / vista", &editor->showNavPoints);
+    kit::check("Shore / vista", &editor->showNavPoints);
     if (ImGui::IsItemHovered()) {
         tooltip("The interest points the grid extracts while it builds: rings where walkable ground meets water, "
                 "stalks on walkable local maxima. Explore picks destinations from these.");

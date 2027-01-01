@@ -640,7 +640,7 @@ bool mark(const char* label, bool on, bool round) {
     const ImVec2 a(at.x, std::round(at.y + (h - box) * 0.5f));
     const ImVec2 b(a.x + box, a.y + box);
     const ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
-    const float corner = round ? box * 0.5f : metrics().radiusFrame;
+    const float corner = round ? box * 0.5f : metrics().radiusMark;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(a, b, ink(ImGui::IsItemHovered() ? p.hover : p.control), corner);
     dl->AddRect(a, b, ink(p.border), corner);
@@ -671,7 +671,7 @@ bool check(const char* label, bool* on) {
 
 bool radio(const char* label, bool on) { return mark(label, on, true); }
 
-bool beginCombo(const char* id, std::string_view preview) {
+bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::CalcItemWidth();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -680,7 +680,7 @@ bool beginCombo(const char* id, std::string_view preview) {
     const std::string shown = ellipsize(preview, std::max(1.0f, width - ImGui::GetStyle().FramePadding.x - 24.0f), textWidth);
     [[maybe_unused]] ImGuiContext& g = *GImGui;
     [[maybe_unused]] const ImGuiID item = ImGui::GetID(id);
-    const bool open = ImGui::BeginCombo(id, shown.c_str(), ImGuiComboFlags_NoArrowButton);
+    const bool open = ImGui::BeginCombo(id, shown.c_str(), flags | ImGuiComboFlags_NoArrowButton);
     // BeginCombo gives the tests its place and no name.
     IMGUI_TEST_ENGINE_ITEM_INFO(item, id, open ? ImGuiItemStatusFlags_Openable | ImGuiItemStatusFlags_Opened : ImGuiItemStatusFlags_Openable);
     markAt(dl, ImVec2(at.x + width - 13.0f, at.y + h * 0.5f), icon::kChevronDown, mark);
@@ -724,7 +724,7 @@ bool slider(const char* id, float* value, float low, float high, const char* for
         w->DrawList->AddRectFilled(ImVec2(box.Min.x, midY - 2.0f), ImVec2(box.Max.x, midY + 2.0f), ink(p.track), 2.0f);
         const float x = std::round(std::clamp((grab.Min.x + grab.Max.x) * 0.5f, box.Min.x + 4.0f, box.Max.x - 4.0f));
         w->DrawList->AddRectFilled(ImVec2(x - 4.0f, midY - 8.0f), ImVec2(x + 4.0f, midY + 8.0f),
-                                   ink(hot && g.ActiveId != item ? p.focus : p.accent), m.radiusFrame);
+                                   ink(hot && g.ActiveId != item ? p.focus : p.accent), m.radiusMark);
         IMGUI_TEST_ENGINE_ITEM_INFO(item, id, g.LastItemData.StatusFlags);
     }
     ImGui::SameLine(0.0f, spacing);
@@ -751,11 +751,11 @@ void meter(float fraction, std::string_view number, ImU32 colour) {
     ImGui::Dummy(ImVec2(width, h));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float top = at.y + (h - 8.0f) * 0.5f;
-    dl->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + bar, top + 8.0f), ink(p.track), m.radiusFrame);
+    dl->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + bar, top + 8.0f), ink(p.track), m.radiusMark);
     const float filled = std::clamp(fraction, 0.0f, 1.0f) * bar;
     if (filled >= 0.5f) {
         dl->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + filled, top + 8.0f), ink(colour != 0 ? colour : p.accentMuted),
-                          m.radiusFrame);
+                          m.radiusMark);
     }
     if (!number.empty()) {
         MonoScope mono;
@@ -791,7 +791,7 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     }
     if (row.chosen || hot) {
         dl->AddRectFilled(ImVec2(at.x - 6.0f, at.y + 1.0f), ImVec2(at.x + width + 6.0f, at.y + m.listRow),
-                          ink(row.chosen ? p.selected : p.raised), m.radiusFrame);
+                          ink(row.chosen ? p.selected : p.raised), m.radiusMark);
     }
     ImGui::RenderNavCursor(ImRect(at, ImVec2(at.x + body, at.y + m.listRow)), ImGui::GetItemID());
     const float midY = at.y + m.listRow * 0.5f;

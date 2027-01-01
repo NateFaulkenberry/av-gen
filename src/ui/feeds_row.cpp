@@ -3,6 +3,7 @@
 #include "app/engine.hpp"
 #include "ui/kit/page.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 
@@ -75,7 +76,7 @@ bool feedCombo(const char* label, std::string& key, const std::vector<std::strin
         open = kit::beginCombo((std::string("##") + label).c_str(), preview);
     } else {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
-        open = ImGui::BeginCombo(label, preview.c_str());
+        open = kit::beginCombo(label, preview.c_str());
     }
     if (open) {
         if (ImGui::Selectable("Main mix", key.empty() && !custom)) {
@@ -184,8 +185,7 @@ bool feedsOffered(const app::Engine& engine) { return !feedKeys(engine).empty() 
 
 bool roleCombo(const char* label, audio::SourceRole& role) {
     bool changed = false;
-    const bool wordless = std::string_view(label).starts_with("##");
-    if (wordless ? kit::beginCombo(label, audio::sourceRoleName(role)) : ImGui::BeginCombo(label, audio::sourceRoleName(role))) {
+    if (kit::beginCombo(label, audio::sourceRoleName(role))) {
         for (std::size_t i = 0; i < audio::kSourceRoleCount; ++i) {
             const auto r = static_cast<audio::SourceRole>(i);
             if (ImGui::Selectable(audio::sourceRoleName(r), r == role)) {

@@ -2,6 +2,7 @@
 
 #include "ui/style.hpp"
 #include "ui/kit/menu.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 
@@ -38,7 +39,7 @@ bool CompositionPanel::keyDot(app::Engine& engine, const std::string& path) {
     const bool automated = engine.timeline().isAutomated(path);
     ImGui::PushStyleColor(ImGuiCol_CheckMark, kKeyed);
     ImGui::PushStyleColor(ImGuiCol_Text, automated ? kKeyed : kMuted);
-    const bool clicked = ImGui::RadioButton("##key", automated);
+    const bool clicked = kit::radio("##key", automated);
     ImGui::PopStyleColor(2);
     if (ImGui::IsItemHovered()) {
         tooltip("%s\nkey at the playhead (%.2f s)%s", path.c_str(), engine.timelineClock().seconds,
@@ -143,7 +144,7 @@ void CompositionPanel::drawList(app::Engine& engine) {
             }
             ImGui::PushID(static_cast<int>(layer->id));
             // Nothing to do on a change: the stack skips a disabled layer when it builds the frame.
-            ImGui::Checkbox("##on", &layer->enabled);
+            kit::check("##on", &layer->enabled);
             if (ImGui::IsItemHovered()) {
                 tooltip("visible");
             }
@@ -262,7 +263,7 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
         drawPictureInspector(engine, *picture);
     }
 
-    if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
         keyDot(engine, layer.parameterPath("position"));
         rowLabel("position");
         ImGui::DragFloat2("##position", &layer.position.x, 0.002f, -4.0f, 5.0f, "%.3f");
@@ -284,7 +285,7 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
         }
     }
 
-    if (ImGui::CollapsingHeader("Timing", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Timing", ImGuiTreeNodeFlags_DefaultOpen)) {
         auto start = static_cast<float>(layer.startTime);
         auto end = static_cast<float>(layer.endTime);
         rowLabel("in");
@@ -310,7 +311,7 @@ void CompositionPanel::drawInspector(app::Engine& engine, comp::Layer& layer) {
         int blend = static_cast<int>(layer.blend);
         static const char* kBlends[] = {"normal", "add", "screen", "multiply"};
         rowLabel("blend");
-        if (ImGui::Combo("##blend", &blend, kBlends, 4)) {
+        if (kit::combo("##blend", &blend, kBlends, 4)) {
             layer.blend = static_cast<comp::BlendMode>(blend);
         }
     }
@@ -347,7 +348,7 @@ void CompositionPanel::takeChosen(app::Engine& engine) {
 }
 
 void CompositionPanel::drawPictureInspector(app::Engine& engine, comp::PictureLayer& picture) {
-    if (ImGui::CollapsingHeader("Picture", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Picture", ImGuiTreeNodeFlags_DefaultOpen)) {
         rowLabel("file");
         ImGui::TextUnformatted(picture.file().filename().string().c_str());
         ImGui::SameLine();
@@ -377,7 +378,7 @@ void CompositionPanel::drawPictureInspector(app::Engine& engine, comp::PictureLa
 }
 
 void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& text) {
-    if (ImGui::CollapsingHeader("Text", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Text", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::InputTextMultiline("##text", textBuffer_, sizeof(textBuffer_),
                                       ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.2f))) {
             text.setText(textBuffer_);
@@ -397,14 +398,14 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
         }
     }
 
-    if (ImGui::CollapsingHeader("Typography", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Typography", ImGuiTreeNodeFlags_DefaultOpen)) {
         keyDot(engine, text.parameterPath("size"));
         rowLabel("size");
         ImGui::DragFloat("##size", &text.size, 0.001f, 0.001f, 4.0f, "%.3f of frame height");
         int align = static_cast<int>(text.align());
         static const char* kAligns[] = {"left", "center", "right"};
         rowLabel("align");
-        if (ImGui::Combo("##align", &align, kAligns, 3)) {
+        if (kit::combo("##align", &align, kAligns, 3)) {
             text.setAlign(static_cast<comp::TextAlign>(align));
         }
         float tracking = text.tracking();
@@ -419,7 +420,7 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
         }
     }
 
-    if (ImGui::CollapsingHeader("Appearance", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Appearance", ImGuiTreeNodeFlags_DefaultOpen)) {
         keyDot(engine, text.parameterPath("color"));
         rowLabel("colour");
         ImGui::ColorEdit4("##colour", &text.color.x, ImGuiColorEditFlags_Float);
@@ -448,11 +449,11 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
 }
 
 void CompositionPanel::drawShapeInspector(app::Engine& engine, comp::ShapeLayer& shape) {
-    if (ImGui::CollapsingHeader("Shape", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Shape", ImGuiTreeNodeFlags_DefaultOpen)) {
         int kind = static_cast<int>(shape.shape);
         static const char* kShapes[] = {"rectangle", "ellipse", "line"};
         rowLabel("shape");
-        if (ImGui::Combo("##shape", &kind, kShapes, 3)) {
+        if (kit::combo("##shape", &kind, kShapes, 3)) {
             shape.shape = static_cast<comp::ShapeKind>(kind);
         }
         keyDot(engine, shape.parameterPath("size"));
@@ -462,7 +463,7 @@ void CompositionPanel::drawShapeInspector(app::Engine& engine, comp::ShapeLayer&
         rowLabel("corner");
         ImGui::DragFloat("##corner", &shape.cornerRadius, 0.001f, 0.0f, 4.0f, "%.3f");
     }
-    if (ImGui::CollapsingHeader("Appearance", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Appearance", ImGuiTreeNodeFlags_DefaultOpen)) {
         keyDot(engine, shape.parameterPath("color"));
         rowLabel("fill");
         ImGui::ColorEdit4("##fill", &shape.color.x, ImGuiColorEditFlags_Float);
@@ -487,7 +488,7 @@ void CompositionPanel::drawShapeInspector(app::Engine& engine, comp::ShapeLayer&
 void CompositionPanel::drawFontPicker(comp::TextLayer& text) {
     comp::FontDesc font = text.font();
     rowLabel("font");
-    if (ImGui::BeginCombo("##font", font.family.c_str())) {
+    if (kit::beginCombo("##font", font.family.c_str())) {
         // A machine has hundreds of families. A filter at the top of the list is the difference
         // between picking a font and scrolling for one.
         ImGui::SetNextItemWidth(-1.0f);
@@ -521,7 +522,7 @@ void CompositionPanel::drawFontPicker(comp::TextLayer& text) {
     }
     ImGui::SameLine();
     bool italic = font.italic;
-    if (ImGui::Checkbox("italic", &italic)) {
+    if (kit::check("italic", &italic)) {
         font.italic = italic;
         font.postScriptName.clear();
         text.setFont(font);

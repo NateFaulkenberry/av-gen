@@ -3,6 +3,7 @@
 #include "app/engine.hpp"
 #include "ui/kit/kit_logic.hpp"
 #include "ui/kit/property_row_logic.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 
@@ -50,7 +51,7 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
     switch (param.kind()) {
     case ParamKind::Bool: {
         bool b = values[0] >= 0.5f;
-        changed = ImGui::Checkbox(text, &b);
+        changed = kit::check(text, &b);
         values[0] = b ? 1.0f : 0.0f;
         break;
     }
@@ -58,7 +59,7 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
         int v = static_cast<int>(std::lround(values[0]));
         if (const auto& choices = param.choices(); !choices.empty()) {
             const auto now = std::find_if(choices.begin(), choices.end(), [&](const ParamChoice& c) { return c.value == v; });
-            if (ImGui::BeginCombo(text, now != choices.end() ? now->name.c_str() : std::to_string(v).c_str())) {
+            if (kit::beginCombo(text, now != choices.end() ? now->name.c_str() : std::to_string(v).c_str())) {
                 for (const ParamChoice& c : choices) {
                     ImGui::PushID(c.value);
                     if (ImGui::Selectable(c.name.c_str(), c.value == v) && c.value != v) {

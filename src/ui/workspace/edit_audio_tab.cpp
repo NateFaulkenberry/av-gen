@@ -7,6 +7,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -266,7 +267,7 @@ void AudioTab::drawContactSounds(Clock::time_point now) {
     ImGui::PushID("contactSounds");
     bool on = facts.on;
     ImGui::BeginDisabled(!gate.enabled());
-    if (ImGui::Checkbox("Play contact sounds", &on)) {
+    if (kit::check("Play contact sounds", &on)) {
         set(on ? "Contact sounds on" : "Contact sounds off", json{{"on", on}});
     }
     ImGui::EndDisabled();
@@ -355,7 +356,7 @@ void AudioTab::drawStems(Clock::time_point now) {
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(!canEdit);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##role", s.role.c_str())) {
+        if (kit::beginCombo("##role", s.role.c_str())) {
             for (const char* role : edit::kStemRoles) {
                 if (ImGui::Selectable(role, s.role == role) && s.role != role) {
                     patch(fmt::format("Stem {} role: {}", s.key, role), edit::stemFieldPatch(s.index, s.key, "role", role), now);
@@ -435,7 +436,7 @@ void AudioTab::drawFeeds(Clock::time_point now) {
         const std::string current = it == doc_.feeds.end() ? "audio" : it->second;
         ImGui::BeginDisabled(!editGate.enabled());
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##feed", edit::feedLabel(current, stems_).c_str())) {
+        if (kit::beginCombo("##feed", edit::feedLabel(current, stems_).c_str())) {
             for (const edit::FeedChoice& c : choices) {
                 if (ImGui::Selectable(c.label.c_str(), c.value == current) && c.value != current) {
                     patch(fmt::format("{} feed: {}", f.label, c.label), edit::feedPatch(doc_, f.name, c.value), now);

@@ -2,6 +2,7 @@
 #include "ui/world_edit.hpp"
 
 #include "ui/style.hpp"
+#include "ui/kit/controls.hpp"
 #include "app/engine.hpp"
 #include "core/log.hpp"
 
@@ -71,7 +72,7 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
         }
     }
 
-    if (ImGui::CollapsingHeader("Recipe", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (kit::sectionBar("Recipe", ImGuiTreeNodeFlags_DefaultOpen)) {
         drawRecipe();
     }
 
@@ -106,12 +107,12 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
     }
 
     ImGui::Separator();
-    if (lastWorld && ImGui::CollapsingHeader("World contents", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (lastWorld && kit::sectionBar("World contents", ImGuiTreeNodeFlags_DefaultOpen)) {
         drawWorldContents(engine);
     }
 
     ImGui::Separator();
-    if (ImGui::CollapsingHeader("Place assets")) {
+    if (kit::sectionBar("Place assets")) {
         drawPlacement();
     }
 

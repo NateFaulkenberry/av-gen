@@ -2,6 +2,7 @@
 
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include "app/transport.hpp"
 #include "core/log.hpp"
@@ -272,7 +273,7 @@ void TransportBar::draw(app::Engine& engine, bool compact) {
     ImGui::SameLine(0.0f, 10.0f);
     ImGui::SetNextItemWidth(72.0f);
     int rate = rateIndex(snapshot.rate);
-    if (ImGui::Combo("##rate", &rate, kRateNames, IM_ARRAYSIZE(kRateNames))) {
+    if (kit::combo("##rate", &rate, kRateNames, IM_ARRAYSIZE(kRateNames))) {
         engine.transport().setRate(kRates[rate]);
     }
     if (ImGui::IsItemHovered()) {
