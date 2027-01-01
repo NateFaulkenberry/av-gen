@@ -35,6 +35,13 @@ ready. Nothing in it knows what is being loaded.
 **The words.** Text a person or an agent reads says "loading" instead of naming shader compilation. The custom shader
 feature and developer documents keep their words.
 
+## Measured
+
+On an M2 Max that was busy with builds, with an unused bundle identifier and home: `--prepare` took 88 s; the run after
+it took 3.6 s, and the one after that 0.8 s. Without preparing, the same cold run took 89 s. The preparation builds the
+same set of pipelines Studio's start builds. In the virtual machine used for testing, about 18 s of shaders are built
+again on every start, prepared or not, so its times say nothing about this.
+
 ## Still to be shown
 
 The installer route was proved with a stand-in: an unsigned probe package carrying the public signed and notarized AV Gen,
