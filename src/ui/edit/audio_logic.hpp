@@ -64,6 +64,7 @@ struct Meters {
     std::array<float, 5> bands{};
     float rms = 0.0f;
     float peak = 0.0f;
+    double peakHold = 0.0; // ADR-3445: seconds the shown peak stays where it is
     double tempoBpm = 0.0;
     double beatPhase = 0.0;
     double timeSeconds = 0.0;
@@ -79,7 +80,7 @@ struct Meters {
 [[nodiscard]] Meters parseMeters(const nlohmann::json& analysisResult);
 
 // A meter bar: rises at once, falls at `fallPerSecond` (a bar that follows a 10 Hz poll without flicker).
-[[nodiscard]] float meterStep(float shown, float target, double dtSeconds, float fallPerSecond = 2.5f);
+[[nodiscard]] float meterStep(float shown, float target, double dtSeconds);
 [[nodiscard]] Meters meterStep(const Meters& shown, const Meters& target, double dtSeconds);
 
 // ---- the main track, the feeds and the tempo --------------------------------------------------------------------------

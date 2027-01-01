@@ -69,6 +69,7 @@ struct MonitorLive {
     bool audioOpen = false;
     std::string audioDevice;
     bool audioReceiving = false;
+    std::string audioProblem; // ADR-3444: why the saved input is not heard; empty: nothing wrong
     float audioLevelDb = -120.0f;
     std::uint64_t audioDropped = 0;
     // Latency, averaged by the live session (ms); 0 = none measured

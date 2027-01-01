@@ -27,6 +27,8 @@ const char* goLiveActionName(GoLiveAction action) {
     case GoLiveAction::StopUndo: return "Stop and undo";
     case GoLiveAction::Confirm: return "Go live";
     case GoLiveAction::Cancel: return "Cancel";
+    case GoLiveAction::ReactSong: return "The song";
+    case GoLiveAction::ReactInput: return "My live input";
     }
     return "";
 }
@@ -136,6 +138,10 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
         }
         out.push_back(std::move(r));
     }
+    if (f.songAnswer) {
+        out.push_back({GoLiveRowId::React, GoLiveRowState::Ok, "This project has a song. React to:",
+                       {GoLiveAction::ReactSong, GoLiveAction::ReactInput}});
+    }
     if (f.rendersRunning > 0) {
         out.push_back({GoLiveRowId::Renders, GoLiveRowState::Info,
                        fmt::format("{} render{} will pause and resume after the show", f.rendersRunning,
@@ -157,6 +163,13 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
         out.push_back({GoLiveRowId::Show, GoLiveRowState::Warning, std::move(text), {}});
     }
     return out;
+}
+
+std::optional<bool> GoLiveGate::reactsToInput() const {
+    if (!facts_.songAnswer) {
+        return std::nullopt;
+    }
+    return pickedInput_.value_or(*facts_.songAnswer);
 }
 
 bool GoLiveGate::hasBlocker() const {
@@ -290,6 +303,12 @@ GoLiveStep GoLiveGate::choose(GoLiveAction action) {
         s.keepChanges = action == GoLiveAction::StopKeep;
         return s;
     }
+    case GoLiveAction::ReactSong:
+    case GoLiveAction::ReactInput:
+        if (offered(action)) {
+            pickedInput_ = action == GoLiveAction::ReactInput;
+        }
+        return {};
     case GoLiveAction::Confirm:
         if (!canConfirm()) {
             return {};

@@ -707,6 +707,9 @@ private:
     void serviceLiveSonic();
     void writeLiveSonicLog(std::uint64_t presentNs, double gpuMs);
     bool liveSonicWasOn_ = false;
+    // ADR-3444: what a show opens and puts back. Made on first use.
+    [[nodiscard]] LiveShow& liveShow();
+    std::unique_ptr<LiveShow> liveShow_;
     std::unique_ptr<std::ofstream> liveLog_;
     std::vector<std::pair<std::string, signals::SignalId>> liveLogColumns_;
     // ADR-1605, --trace-finals with --sonic-live-log: every route target's final, by path and component (looked up

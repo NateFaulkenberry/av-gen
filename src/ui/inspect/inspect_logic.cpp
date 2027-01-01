@@ -1,5 +1,7 @@
 #include "ui/inspect/inspect_logic.hpp"
 
+#include "ui/kit/meter_logic.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -722,13 +724,8 @@ double meterFromRms(double rms, double gainDb) {
 }
 
 double advanceMeter(double shown, double heard, double dt, bool playing) {
-    const double target = playing ? std::clamp(heard, 0.0, 1.0) : 0.0;
-    if (target >= shown) {
-        return target; // a rise is shown at once
-    }
-    // A fall decays smoothly (about 0.2 s per e-fold) and settles at exactly empty.
-    const double next = shown * std::exp(-std::max(dt, 0.0) / 0.2);
-    return next < 0.004 || target >= next ? target : next;
+    const double target = playing ? std::clamp(heard, 0.0, 1.0) : 0.0; // stopped: down to exactly empty
+    return kit::meterFollow(shown, target, dt, kit::kMeterFallPerSecond);
 }
 
 // ---- Go to Anything --------------------------------------------------------------------------------------------

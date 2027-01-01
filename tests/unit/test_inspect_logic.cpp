@@ -278,7 +278,7 @@ TEST_CASE("Stem meters are truthful: nothing when stopped or silent, something w
     CHECK(meterFromRms(0.3, -12.0) < meterFromRms(0.3, 0.0)); // post-gain
     // Stopped: whatever was shown decays to exactly 0 and stays there.
     double shown = 0.8;
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 200; ++i) {
         shown = advanceMeter(shown, meterFromRms(0.5, 0.0), 1.0 / 60.0, false);
     }
     CHECK(shown == 0.0);
@@ -287,9 +287,11 @@ TEST_CASE("Stem meters are truthful: nothing when stopped or silent, something w
         CHECK(shown == 0.0);
     }
     // Playing a loud section: above 0; a silent one: back to near 0.
-    shown = advanceMeter(shown, meterFromRms(0.3, 0.0), 1.0 / 60.0, true);
+    for (int i = 0; i < 6; ++i) { // a quick rise, not a jump (ADR-3445)
+        shown = advanceMeter(shown, meterFromRms(0.3, 0.0), 1.0 / 60.0, true);
+    }
     CHECK(shown > 0.5);
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 200; ++i) {
         shown = advanceMeter(shown, meterFromRms(0.0, 0.0), 1.0 / 60.0, true);
     }
     CHECK(shown < 0.01);

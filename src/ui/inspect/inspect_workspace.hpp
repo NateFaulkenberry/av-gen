@@ -65,6 +65,7 @@ struct InspectHost {
     std::function<void(const CanvasRect&, float x, float y)> noteHere;
     // Whether the transport is playing (the stem meters show what is heard: nothing while it is stopped or paused).
     std::function<bool()> transportPlaying;
+    std::function<bool()> liveInputOpen; // ADR-3445
     // The clean view's switch (no helpers drawn, no selecting in the picture), kept in the user's preferences.
     std::function<bool*()> cleanView;
     // The editor's gizmo mode (Move, Rotate, Scale): the toolbar's three buttons set it. Null: no gizmo.
