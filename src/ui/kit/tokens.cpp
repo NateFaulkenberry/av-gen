@@ -35,7 +35,8 @@ PaletteTokens darkTokens() {
     p.bar = c(14, 16, 20);
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
-    p.barLine = c(84, 94, 113);
+    p.barLine = p.line; // the strong line is above the bar, under the menus
+    p.menuLine = c(66, 74, 90);
     p.track = c(46, 53, 66);
     p.scroll = p.raised;
     p.dialog = c(25, 29, 37);
@@ -86,6 +87,7 @@ PaletteTokens lightTokens() {
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
     p.barLine = c(206, 212, 221);
+    p.menuLine = c(206, 212, 221, 0);
     p.track = c(215, 220, 228);
     p.scroll = c(178, 185, 197); // a white one would vanish beside the white cards
     p.dialog = c(240, 242, 245);
@@ -142,7 +144,7 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
     // carries meaning as a mark (WCAG 1.4.11), 2:1 for a divider that must be findable.
     std::vector<ContrastRule> r = {
         {"text on panel", p.text, p.panel, 7.0},
-        {"the line under the top bar", p.barLine, p.bar, 1.4},
+        {"the line under the top bar", p.barLine, p.bar, 1.25},
         {"text on lane", p.text, p.lane, 7.0},
         {"text on control", p.text, p.control, 4.5},
         {"text on raised", p.text, p.raised, 4.5},
@@ -176,6 +178,12 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"playhead on lane", p.playhead, p.lane, 3.0},
         {"focus ring on panel", p.focus, p.panel, 3.0},
     };
+    if (p.menuLine.a != 0) { // seen from both sides (the owner chose how strong)
+        r.push_back({"the line under the menus, on the top bar", p.menuLine, p.bar, 2.0});
+        r.push_back({"the line under the menus, on the menus' row", p.menuLine, p.ground, 2.0});
+    } else {
+        r.push_back({"the menus' row beside the top bar", p.ground, p.bar, 1.2});
+    }
     for (const auto& [name, role] : {std::pair{"accent", p.accent}, std::pair{"warning", p.warning},
                                      std::pair{"error", p.error}, std::pair{"success", p.success},
                                      std::pair{"draft", p.draft}, std::pair{"agent", p.agent}, std::pair{"art", p.art},

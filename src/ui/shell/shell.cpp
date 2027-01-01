@@ -272,12 +272,19 @@ bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusSt
 // ---- the menu bar (ADR-2294) ----------------------------------------------------------------------------------------
 
 void StudioShell::drawMenuBar(ShellHost& host) {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f); // the top bar under it has the line
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f); // its line is drawn below
     const bool open = ImGui::BeginMainMenuBar();
     ImGui::PopStyleVar();
     if (!open) {
         return;
     }
+    // The line that parts the menus from the top bar: the row's own last point, drawn first, so a menu's fill is over it.
+    const ImVec2 row = ImGui::GetWindowPos();
+    const float under = row.y + ImGui::GetWindowHeight();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRectFullScreen();
+    dl->AddRectFilled(ImVec2(row.x, under - 1.0f), ImVec2(row.x + ImGui::GetWindowWidth(), under), palette().menuLine);
+    dl->PopClipRect();
     if (modals_.any()) {
         menuWanted_.clear(); // ADR-2664: as for the palette
     }
