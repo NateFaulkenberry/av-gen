@@ -945,8 +945,8 @@ void SequencePanel::drawShotCamera(app::Engine& engine, seq::Shot& shot) {
         if (!shot.camera.keys.empty() &&
             ImGui::BeginTable("##keys", 4, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
             ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, kTime);
-            ImGui::TableSetupColumn("Place", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Looks at", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Place", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("Looks at", ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, kit::metrics().fieldHeight);
             kit::headersRow();
             for (std::size_t i = 0; i < shot.camera.keys.size(); ++i) {

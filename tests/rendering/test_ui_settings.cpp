@@ -97,7 +97,7 @@ struct Settings {
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
             ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-            ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::palette().dialog);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::palette().panel);
             ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
             ImGui::PopStyleColor();
             ImGui::PopStyleVar();

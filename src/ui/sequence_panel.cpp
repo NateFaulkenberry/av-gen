@@ -582,10 +582,10 @@ void SequencePanel::drawTimeScrollbar(double duration, double span) {
     const Palette& pal = palette();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float trackY = origin.y + kTimeScrollbarHeight * 0.5f;
-    draw->AddLine(ImVec2(origin.x, trackY), ImVec2(origin.x + width, trackY), pal.border, 1.0f);
     if (!scrollable) {
-        return;
+        return; // its room stays, so nothing moves when it comes
     }
+    draw->AddLine(ImVec2(origin.x, trackY), ImVec2(origin.x + width, trackY), pal.border, 1.0f);
 
     const float frac = static_cast<float>(std::min(1.0, span / duration));
     // A thumb that vanishes at high zoom cannot be grabbed, so it has a floor in points rather than

@@ -125,6 +125,7 @@ bool DraftControls::drawBadges(const ui::CanvasRect& image, float top) {
         }
         onControl = onControl || ImGui::IsItemHovered();
     }
+    ImGui::Dummy(ImVec2(0.0f, 0.0f)); // the cursor was moved, and there may have been nothing to say
     drawPopover();
     return onControl || ImGui::IsPopupOpen("draft-overrides");
 }

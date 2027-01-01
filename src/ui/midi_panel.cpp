@@ -22,6 +22,7 @@
 #include "ui/kit/controls.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h> // where a row of a table starts
 
 #include <algorithm>
 #include <cctype>
@@ -695,6 +696,7 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                     ImGui::PushStyleColor(ImGuiCol_Text, colour(p.textDisabled));
                 }
                 ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+                ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset = 0.0f; // it is as tall as the box before it, and starts where it does
                 if (ImGui::Selectable(row.device.c_str(), selected,
                                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0.0f, kit::metrics().fieldHeight))) {
                     selected_ = b.id;
@@ -783,7 +785,7 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
                     }
                 }
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(row.destination.c_str());
+                kit::fitText(row.destination, inactive ? p.textDisabled : p.text);
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(b.invalid() ? "" : behaviourLabel(b).c_str());
                 ImGui::TableNextColumn();

@@ -156,7 +156,7 @@ TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
         REQUIRE(p.engine.composition() != nullptr);
         REQUIRE(p.engine.composition()->setGraph(std::move(g)));
         p.page.frames(4);
-        p.page.click("node", 1);
+        p.page.click(ImVec2(110.0f, 293.0f));
         p.page.frames(4);
     };
     const auto aShot = [](Panels& p) { p.page.click(ImVec2(620.0f, 176.0f)); };
