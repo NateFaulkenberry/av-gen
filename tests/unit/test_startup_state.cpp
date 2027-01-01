@@ -72,3 +72,12 @@ TEST_CASE("one preparation at a time, and its progress can be read", "[adr3454][
     }
     CHECK(Lock::tryAcquire(f.path).has_value()); // let go
 }
+
+TEST_CASE("a start that fails is said in plain words, with nothing from inside the program", "[adr3454][startup]") {
+    const std::string missing = failureSentence("shader 'output_map.wgsl' not found in search directories:\n  /Users/x/a");
+    CHECK(missing == "A part of the app is missing. Install AV Gen again.");
+    const std::string graphics = failureSentence("no suitable GPU adapter: /var/x");
+    CHECK(graphics == "This Mac's graphics could not be started. Restart the Mac, then open AV Gen again.");
+    const std::string other = failureSentence("layout.json: parse error at byte 3");
+    CHECK(other == "Something went wrong while it was loading. The log says what.");
+}

@@ -370,6 +370,7 @@ std::unique_ptr<Splash> Splash::create(const SplashDesc& desc) {
         }
         [window orderFrontRegardless];
         [NSApp activate];
+        [window displayIfNeeded];
         [CATransaction flush];
         return std::unique_ptr<Splash>(new Splash(std::move(impl)));
     }

@@ -42,6 +42,10 @@ struct StartKind {
 };
 [[nodiscard]] bool showsSplash(const StartKind& kind);
 
+// What the "could not start" box says for a failure: one plain sentence and what to do. The error itself, with its
+// files and folders, goes to the log only.
+[[nodiscard]] std::string failureSentence(const std::string& error);
+
 // One preparation at a time (flock, so a process that dies lets go by itself).
 class Lock {
 public:

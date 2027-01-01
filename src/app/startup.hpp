@@ -20,6 +20,11 @@ class Splash;
 
 namespace avgen::app {
 
+// Seconds since macOS started this process (0 when it cannot say): what a start's times are counted from.
+[[nodiscard]] double processAge();
+// main() says when it was reached: before that it is macOS loading and checking the program.
+void noteMainReached();
+
 // Where the marks, the lock and the share are kept; empty when there is no caches folder.
 [[nodiscard]] std::filesystem::path startupDirectory();
 // This build on this macOS on this Mac: what a finished preparation is good for.
