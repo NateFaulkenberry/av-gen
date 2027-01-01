@@ -79,7 +79,10 @@ class Window {
 public:
     static Result<std::unique_ptr<Window>> create(const WindowDesc& desc);
     ~Window();
-    // ADR-3454: brings the video system up before any window, for the splash. It stays up until the program ends.
+    // ADR-3454: the least a splash needs: the program registered with macOS as SDL does it (its application object,
+    // menus and delegate), without the rest of the video system, which takes up to seconds at a first start.
+    static bool startApp();
+    // ... and then the video system, before any window. It stays up until the program ends.
     static bool startVideo();
     // Shows a window that was made `concealed`.
     void reveal();

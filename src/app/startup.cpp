@@ -99,11 +99,12 @@ std::unique_ptr<StartSplash> StartSplash::begin(const startup::StartKind& kind) 
     if (!startup::showsSplash(kind)) {
         return nullptr;
     }
+    // Registered with macOS and no more: the splash is the first thing a start does.
     const double asked = processAge();
-    if (!platform::Window::startVideo()) {
+    if (!platform::Window::startApp()) {
         return nullptr;
     }
-    const double videoUp = processAge();
+    const double registered = processAge();
     std::unique_ptr<StartSplash> self(new StartSplash);
     self->logFile_ = startLog();
     if (!self->logFile_.empty()) {
@@ -117,10 +118,14 @@ std::unique_ptr<StartSplash> StartSplash::begin(const startup::StartKind& kind) 
     // A prepared start is often done before the splash would appear: counted from the start of the process.
     desc.delay = std::max(0.0, startup::splashDelay(marks) - processAge());
     self->splash_ = platform::Splash::create(desc);
+    const double up = processAge();
+    if (!platform::Window::startVideo()) {
+        return nullptr;
+    }
     platform::Window::pumpSystemEvents(); // one turn of the run loop, so that it is drawn before the work starts
     log::info("start: splash up {:.2f} s after the process started, to appear {:.2f} s later (main reached {:.2f}, "
-              "splash asked for {:.2f}, screen system up {:.2f})",
-              processAge(), desc.delay, gMainReached, asked, videoUp);
+              "splash asked for {:.2f}, registered {:.2f}; screen system up {:.2f})",
+              up, desc.delay, gMainReached, asked, registered, processAge());
     const bool cold = !marks.doneHere;
     self->progress_.emplace(cold ? std::span<const startup::CurvePoint>(startup::kColdCurve)
                                  : std::span<const startup::CurvePoint>(startup::kWarmCurve),

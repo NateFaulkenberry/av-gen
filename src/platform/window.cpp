@@ -81,6 +81,11 @@ std::vector<Window*>& liveWindows() {
 }
 
 // The video subsystem is reference counted by SDL; windows and displays() share it.
+#ifdef __APPLE__
+// SDL's own first step of Cocoa video (SDL_cocoaevents.m, pinned SDL; safe to call again, which SDL_Init then does).
+extern "C" void Cocoa_RegisterApp(void);
+#endif
+
 bool initVideo() {
     // ADR-3353: SDL blocks the screen saver for as long as video is up unless told not to. A show blocks it
     // (platform::PowerPolicy); editing does not.
@@ -139,6 +144,19 @@ int indexForDisplayId(SDL_DisplayID target) {
     return index;
 }
 } // namespace
+
+bool Window::startApp() {
+#ifdef __APPLE__
+    keepArgumentsFromBeingOpened(); // ADR-3412: before macOS finishes launching the program
+    // The events first: a double-clicked file is handed over while the program is registered.
+    if (!SDL_InitSubSystem(SDL_INIT_EVENTS)) {
+        log::warn("SDL events init failed: {}", SDL_GetError());
+        return false;
+    }
+    Cocoa_RegisterApp();
+#endif
+    return true;
+}
 
 bool Window::startVideo() { return initVideo(); }
 
