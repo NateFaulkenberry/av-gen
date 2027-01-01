@@ -24,7 +24,7 @@ are registered under prefixed names.
 
 ```sh
 tools/gpu-lock.sh ./build/release/src/avgen --headless \
-  --project examples/weather/rain.json --size 1280x720 \
+  --project tests/fixtures/weather/rain.json --size 1280x720 \
   --range 2.91:3 --particle-warmup 240 --render out --format png
 # out/frame_000005.png
 ```
@@ -64,7 +64,7 @@ Measured with the engine's own A/B, which interleaves baseline and arm blocks in
 reports a noise floor (ADR-170's rule -- this is a paired difference, not two separate runs):
 
 ```sh
-tools/gpu-lock.sh ./build/release/src/avgen --project examples/weather/rain.json \
+tools/gpu-lock.sh ./build/release/src/avgen --project tests/fixtures/weather/rain.json \
   --ab particles --size 1920x1080 --frames 160 --particle-warmup 240
 ```
 

@@ -265,7 +265,7 @@ def main(argv):
             if not os.path.exists(path) or open(path, encoding="utf-8").read() != text:
                 stale.append(name)
         if stale:
-            print("stale (run examples/labs/volumetric/build.py): " + ", ".join(stale))
+            print("stale (run tests/fixtures/labs/volumetric/build.py): " + ", ".join(stale))
             return 1
         print(f"ok: {len(files)} files match")
         return 0

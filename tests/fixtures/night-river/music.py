@@ -33,7 +33,7 @@ PARTS = ["cloud", "crash", "moog", "kick", "snare", "toms", "toneblock", "bass"]
 CC = {p: 21 + i for i, p in enumerate(PARTS)}
 UNIT = {"clampEnabled": True, "clampMin": 0.0, "clampMax": 1.0}
 
-STEMS = "../../assets/audio/stems/"
+STEMS = "../../../assets/audio/stems/"
 SONGS = {
     "sabertooth": {
         "mix": STEMS + "sabertooth/Sabertooth.wav",

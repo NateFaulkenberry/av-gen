@@ -2,7 +2,7 @@
  "format": "avgen-lab-cases",
  "version": 1,
  "lab": "shadow",
- "_note": "Every arm here has a control, and the controls are named as controls. Two of the six exist only to say that an arm's measurement can move at all -- without them 'the impostor cast nothing' is a sentence with no scale on it (ADR-182). The fixture is examples/labs/shadow-lab.scene.json and the light is examples/lightrigs/shadow-lab.rig.json; the sun travels exactly +X at 34 degrees, which is what makes 'the caster left the shot before its shadow did' a camera move rather than a coincidence.",
+ "_note": "Every arm here has a control, and the controls are named as controls. Two of the six exist only to say that an arm's measurement can move at all -- without them 'the impostor cast nothing' is a sentence with no scale on it (ADR-182). The fixture is tests/fixtures/labs/shadow-lab.scene.json and the light is tests/fixtures/lightrigs/shadow-lab.rig.json; the sun travels exactly +X at 34 degrees, which is what makes 'the caster left the shot before its shadow did' a camera move rather than a coincidence.",
  "cases": [
   {
    "lab": "shadow",
@@ -130,7 +130,7 @@
    "number": 6,
    "title": "The half-resolution mask, built and consumed at a tier that never builds one",
    "question": "Is the term the mask computes the term the lit pass computes, on a fixture full of thin and sub-texel casters?",
-   "expectation": "Close and not exact, as ADR-258 measured on terrain (0.43% of pixels). This fixture is the harder case for it: `thin-upright` is 4 cm and `small-pebble` is 25 cm against a coarsest texel of 8.5 cm, and a bilateral upsample at half resolution is at its worst on exactly that. `maskconsume` is a diagnostic no tier sets; case 4's shadowatlas1k equivalent in examples/labs/rendering/cases.json is its scale.",
+   "expectation": "Close and not exact, as ADR-258 measured on terrain (0.43% of pixels). This fixture is the harder case for it: `thin-upright` is 4 cm and `small-pebble` is 25 cm against a coarsest texel of 8.5 cm, and a bilateral upsample at half resolution is at its worst on exactly that. `maskconsume` is a diagnostic no tier sets; case 4's shadowatlas1k equivalent in tests/fixtures/labs/rendering/cases.json is its scale.",
    "fixture": "tests/fixtures/labs/shadow-lab.scene.json",
    "timeSeconds": 0.5,
    "size": [

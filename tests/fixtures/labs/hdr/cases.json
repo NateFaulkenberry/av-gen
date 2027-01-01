@@ -2,7 +2,7 @@
  "format": "avgen-lab-cases",
  "version": 1,
  "lab": "hdr",
- "_note": "The fixture is examples/labs/hdr-lab.scene.json: sixteen UNLIT calibrated patches on page 1 and two unlit bright sources on page 2, a hundred metres to the right, which a case's camera selects. Unlit is the whole design -- pbr_shade.wgsl's object.flags.z branch returns baseColor + emissive with fog applied, and the fog is off -- so a patch's scene-linear radiance is the number written in the scene file and this lab measures what the chain DOES with a radiance rather than jointly measuring a BRDF and a tone curve. Every arm here has a control: case 1 controls the fixture, case 7 controls the bloom cases, case 3 controls case 6. What a case CANNOT express is a post parameter: labs::LabCase carries a fixture, a time, a size, a camera, a tier, --disable arms, --quality-arm arms, --aov names and a supersample factor, and nothing else, so every exposure, threshold and hue arm in this lab lives in tests/rendering/test_hdr_lab_gpu.cpp instead. See docs/hdr-lab/README.md.",
+ "_note": "The fixture is tests/fixtures/labs/hdr-lab.scene.json: sixteen UNLIT calibrated patches on page 1 and two unlit bright sources on page 2, a hundred metres to the right, which a case's camera selects. Unlit is the whole design -- pbr_shade.wgsl's object.flags.z branch returns baseColor + emissive with fog applied, and the fog is off -- so a patch's scene-linear radiance is the number written in the scene file and this lab measures what the chain DOES with a radiance rather than jointly measuring a BRDF and a tone curve. Every arm here has a control: case 1 controls the fixture, case 7 controls the bloom cases, case 3 controls case 6. What a case CANNOT express is a post parameter: labs::LabCase carries a fixture, a time, a size, a camera, a tier, --disable arms, --quality-arm arms, --aov names and a supersample factor, and nothing else, so every exposure, threshold and hue arm in this lab lives in tests/rendering/test_hdr_lab_gpu.cpp instead. See docs/hdr-lab/README.md.",
  "cases": [
   {
    "lab": "hdr",
@@ -81,7 +81,7 @@
      0.0
     ]
    },
-   "notes": "avgen --headless --composition examples/labs/hdr-lab.scene.json --size 1280x720 --range 0.5:0.5 --render out --post-stages stages"
+   "notes": "avgen --headless --composition tests/fixtures/labs/hdr-lab.scene.json --size 1280x720 --range 0.5:0.5 --render out --post-stages stages"
   },
   {
    "lab": "hdr",

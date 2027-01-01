@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The Integration / Stress Lab's environments (115, Agent 4; ADR-2230). Stdlib only, deterministic.
 
-    python3 examples/labs/integration/build.py            # write eNN-*.json and eNN-*.scene.json beside this file
-    python3 examples/labs/integration/build.py --check    # compare with the committed files byte for byte (CPU test)
+    python3 tests/fixtures/labs/integration/build.py            # write eNN-*.json and eNN-*.scene.json beside this file
+    python3 tests/fixtures/labs/integration/build.py --check    # compare with the committed files byte for byte (CPU test)
 
 Edit this script, not the JSON. Procedural geometry and the tracked CC0 stylized alien only
 (`assets/imported/alien.gltf` + `.bin` and its Textures/Green: duendeds, itch.io, CC0 1.0, with its own Idle, Walk and
@@ -30,10 +30,10 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ALIEN = "../../../assets/imported/alien.gltf"
-AUDIO = "../../../assets/audio/lab-groove-120.wav"
+ALIEN = "../../../../assets/imported/alien.gltf"
+AUDIO = "../../../../assets/audio/lab-groove-120.wav"
 SCALE = 0.02
-WALK = round(53.12 * SCALE, 4)  # the CC0 alien's walk and run, m/s at SCALE (as examples/labs/crowd/build.py)
+WALK = round(53.12 * SCALE, 4)  # the CC0 alien's walk and run, m/s at SCALE (as tests/fixtures/labs/crowd/build.py)
 RUN = round(114.27 * SCALE, 4)
 
 
@@ -182,7 +182,7 @@ def main(argv):
         if check:
             have = open(path).read() if os.path.exists(path) else None
             if have != text:
-                print("%s is stale: run python3 examples/labs/integration/build.py" % path)
+                print("%s is stale: run python3 tests/fixtures/labs/integration/build.py" % path)
                 bad += 1
         else:
             with open(path, "w") as f:

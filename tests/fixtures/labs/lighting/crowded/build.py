@@ -112,7 +112,7 @@ def main(argv):
         stale = [n for n, t in files.items()
                  if not os.path.exists(os.path.join(HERE, n)) or open(os.path.join(HERE, n), encoding="utf-8").read() != t]
         if stale:
-            print("stale (run examples/labs/lighting/crowded/build.py): " + ", ".join(stale))
+            print("stale (run tests/fixtures/labs/lighting/crowded/build.py): " + ", ".join(stale))
             return 1
         print(f"ok: {len(files)} files match")
         return 0

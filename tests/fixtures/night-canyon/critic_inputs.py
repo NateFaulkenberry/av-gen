@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """THE RIFT: Creative Critic inputs for a render of rift.json.
 
-    python3 examples/bioluminescent/critic_inputs.py <video.mp4> <out_dir> [--start S]
+    python3 tests/fixtures/night-canyon/critic_inputs.py <video.mp4> <out_dir> [--start S]
 
 Traces the arc through the engine (the probe copy build.py writes, `--sonic-trace`, no GPU) and writes `intent.json`
 (the brief's mood, visual language and avoid-list, one segment per stage with its intent and energy) and
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[1]
+REPO = HERE.parents[2]
 STAGE_INTENT = {
     "Dark": ("an alien bioluminescent canyon at night, mostly dark: organisms glow faintly and breathe, plankton "
              "in the river, a slow drift low over the water", 0.1),

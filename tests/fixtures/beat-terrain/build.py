@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Musical Geography: assemble the scene and the project from look.py (art direction) and world.py (the land).
 
-    python3 examples/musical-geography/build.py [--state day|sunset|night|dawn] [--interim]
+    python3 tests/fixtures/beat-terrain/build.py [--state day|sunset|night|dawn] [--interim]
                                                 [--camera low|reveal|land|bay|topdown|overview] [--out DIR]
 
 --state      the palette state: pins DayNight's phase there, and bakes that state's terrain colours into the tile
@@ -135,7 +135,7 @@ FLIGHT_FULL = dict(FLIGHT, startTime=0.0, duration=210.5, route=[
 # ---- the inhabitants (Phase 6, ADR-1954/1955/1957/1958): Glowmere aliens on the hop behaviour, spread along the whole
 # CP-B r2 route -- sea slabs, the shore and path, the crowns, the sweep, the river banks -- so every leg passes some.
 # They are passed, never framed (the camera rule). Referenced from assets/aliens (commercial; never copied).
-ALIENS_DIR = os.path.join(HERE, "..", "..", "assets", "aliens")
+ALIENS_DIR = os.path.join(HERE, "..", "..", "..", "assets", "aliens")
 RELATIVE_TO = None   # --release: asset paths relative to this directory (the scene's), so a checkout can open it
 
 
@@ -418,8 +418,8 @@ def scene_doc(state, interim, camera_name):
     return doc
 
 
-AUDIO_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "assets", "audio"))
-AUDIO = os.path.join(HERE, "..", "..", "assets", "audio", "feline-footwear.wav")
+AUDIO_DIR = os.path.abspath(os.path.join(HERE, "..", "..", "..", "assets", "audio"))
+AUDIO = os.path.join(HERE, "..", "..", "..", "assets", "audio", "feline-footwear.wav")
 
 # ---- CP-D: the arc on the timeline (arc.py) ----------------------------------------------------------------------
 ARC_SIDE_PX = 12   # slabSidePixels is structural (not keyable): the night's 12 for the whole song (day 0, sunset 26)

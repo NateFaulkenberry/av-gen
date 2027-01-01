@@ -2,8 +2,8 @@
 only -- project routes on the response bus, the beat clock and the levels, entity reactions on the aliens, and the
 stems as feeds where a song has them. No drum classifier. Every target is a registered parameter art can retune.
 
-    python3 examples/musical-geography/build.py --state night --flight --out DIR
-    python3 examples/musical-geography/eng/make_audio.py DIR TRACK [--silent]
+    python3 tests/fixtures/beat-terrain/build.py --state night --flight --out DIR
+    python3 tests/fixtures/beat-terrain/eng/make_audio.py DIR TRACK [--silent]
 
 TRACK is a file under assets/audio (feline-footwear, night-shift, glowmere-valley, ...). --silent swaps the audio for
 digital silence of the same length (the calm test). Writes DIR/<track>.json beside the scene.
@@ -11,7 +11,7 @@ digital silence of the same length (the calm test). Writes DIR/<track>.json besi
 import json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 CONTOUR_INTERVAL = 4.0
 
 # ---- the terrain, the contours, the path (project routes) ----------------------------------------------------------

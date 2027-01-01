@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Aurora Borealis: write the live scene's generated files.
 
-    python3 examples/aurora-borealis/build.py
+    python3 tests/fixtures/night-river/build.py
 
 Pure Python (no Blender, no downloads), about a minute. It writes
 
-  examples/aurora-borealis/scene/            the scene file and its faceted GLBs (generated, gitignored)
-  examples/aurora-borealis/aurora-borealis.json   the committed live project (a pure function of these scripts)
+  tests/fixtures/night-river/scene/            the scene file and its faceted GLBs (generated, gitignored)
+  tests/fixtures/night-river/aurora-borealis.json   the committed live project (a pure function of these scripts)
 
 The scene: pass 3's closed-loop river with its seven mild bends, through a valley of faceted mountains at dusk (pass 7
 restored pass 3's landscape and camera), under a sky of ribbon aurora, flown down slowly by a timeline camera (world.py builds the land and the path; look.py holds the art direction --

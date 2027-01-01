@@ -2,14 +2,14 @@
 (ADR-1958) beside the lit path, where the flight passes at 10 m. The aliens are referenced from assets/aliens, never
 copied (commercial assets).
 
-    python3 build.py --state day --flight --out DIR      # in the art worktree's examples/musical-geography
-    python3 examples/musical-geography/eng/make_cpc.py DIR
+    python3 build.py --state day --flight --out DIR      # in the art worktree's tests/fixtures/beat-terrain
+    python3 tests/fixtures/beat-terrain/eng/make_cpc.py DIR
 """
 import json, math, os, sys
 S = sys.argv[1]
 p = S + "/musical-geography.scene.json"
 d = json.load(open(p))
-ALIENS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "assets", "aliens")) + "/"
+ALIENS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "assets", "aliens")) + "/"
 # beside the path (world.py's polyline), alternating sides, where the flight passes at ~10 m
 path = [(40, -610), (-40, -690), (-150, -745), (-260, -800), (-360, -880)]
 spots = [(0, 0.45, 9), (1, 0.15, -11), (1, 0.6, 13), (2, 0.25, -8), (2, 0.7, 12), (3, 0.4, -14)]

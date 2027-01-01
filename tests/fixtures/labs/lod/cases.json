@@ -147,7 +147,7 @@
    "fps": 60.0,
    "seed": 0,
    "tier": "realtime",
-   "notes": "Reproduced headless: avgen --project examples/world/glowmere-valley-2-multicam.json --headless --frames 360 --tier realtime, and read the 'instances=' line at frame 30."
+   "notes": "Reproduced headless: avgen --project tests/fixtures/landscape/glowmere-valley-2-multicam.json --headless --frames 360 --tier realtime, and read the 'instances=' line at frame 30."
   }
  ]
 }

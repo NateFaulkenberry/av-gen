@@ -7,7 +7,7 @@ Same world, organisms, cameras and audio fields as CP1 (cp1.py). The difference:
     river plankton (900 per 8 m patch);
   - `--lights pools` keeps CP1's 139 light pools; `--lights none` drops them (the glow field replaces them later).
 
-  python3 examples/bioluminescent/cp2.py [--lights pools|none]
+  python3 tests/fixtures/night-canyon/cp2.py [--lights pools|none]
 """
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ def main():
         (OUT / f"{name}.scene.json").write_text(json.dumps(sc, separators=(",", ":")))
         proj = {"format": "avgen-project", "version": 4, "app": {"name": f"Rift CP2 {name}"},
                 "assets": {"scene": {"kind": "composition", "path": f"{name}.scene.json"},
-                           "audio": {"path": "../../../assets/audio/trench.wav"}},
+                           "audio": {"path": "../../../../assets/audio/trench.wav"}},
                 "parameters": dict(post), "routes": routes, "_t": t}
         (OUT / f"{name}.json").write_text(json.dumps(proj, indent=1))
     print("wrote", OUT)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The Crowd Navigation Lab's environments (115, Agent 3; ADR-2229). Stdlib only, deterministic.
 
-    python3 examples/labs/crowd/build.py            # write eNN-*.json and eNN-*.scene.json beside this file
-    python3 examples/labs/crowd/build.py --check    # compare with the committed files byte for byte (a CPU test runs this)
+    python3 tests/fixtures/labs/crowd/build.py            # write eNN-*.json and eNN-*.scene.json beside this file
+    python3 tests/fixtures/labs/crowd/build.py --check    # compare with the committed files byte for byte (a CPU test runs this)
 
 Edit this script, not the JSON. Every environment is a flat procedural terrain (the navigation grid's
 heightfield world), authored walls from the scene's `crowd` block, and the CC0 stylized alien by duendeds
@@ -22,7 +22,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ALIEN = "../../../assets/imported/alien.gltf"
+ALIEN = "../../../../assets/imported/alien.gltf"
 SCALE = 0.02
 # The CC0 alien's walk and run, in metres per second at SCALE: 53.12 and 114.27 model units a second
 # (measured off the clip's toes, tests/unit/test_stylized_wanderer.cpp) x 0.02.

@@ -1,7 +1,7 @@
 """Aurora Borealis: the art direction -- the palette states, the land's painter's program, the sky, the aurora, the
 water and the post. Everything that decides how the scene looks, in one place; build.py assembles it.
 
-The method is Glass Caldera's (examples/sonic-abstract/digital-alpine): no lights, no shadows, no fog volume. The land
+The method is Glass Caldera's (tests/fixtures/live-stages/digital-alpine): no lights, no shadows, no fog volume. The land
 is unlit and coloured by a short program from its facet normals; distance haze is painted in the program in the sky's
 own colour. What is new is that the light comes from the aurora: facets that face the aurora's side of the sky take
 the aurora's low colour, scaled by the same value that drives the aurora's brightness, so the land brightens with it.
@@ -15,7 +15,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 from sonic_vfx.kit import hexrgb  # noqa: E402
 
