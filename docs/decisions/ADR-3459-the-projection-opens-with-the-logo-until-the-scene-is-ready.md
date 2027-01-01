@@ -27,7 +27,12 @@ compiles and other work; with it, none of 3,600. It is kept from harming the aud
 asked for, a machine that needs more gets every second picture, above 5K the blocks are drawn at half size and shown
 twice as large, and the thread ends with the layer.
 
-**Ready** (`app::ShowOpening`): nothing the scene waits for is missing, no build has begun for 60 frames, and the frames'
+What it costs the audio, measured with a stand-in (a real-time thread with 2.7 ms blocks, beside compiles and heavy GPU
+passes at 4K): on a Mac, none of 11,257 blocks missed with the logo and none of 11,252 without. In a virtual Mac on a
+busy host, 50 and 51 % missed with it and 45 and 46 % without: that machine cannot hold such a thread either way, and two
+noisy pairs do not settle whether the logo adds to it.
+
+**Ready** (`app::ShowOpening`): nothing the scene waits for is missing, and the frames'
 cost is steady by the live profile's rule (the median of 20 frames within 5 %, twice; anything under 8 ms counts as 8).
 A heavy, steady scene is ready. The logo is never cut short of its 4 s.
 
