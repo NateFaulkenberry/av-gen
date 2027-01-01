@@ -175,13 +175,18 @@ TEST_CASE("Create: the message box scrolls by the wheel and by its bar, right of
     s.frames(8);
     const float wheeled = textWindow()->Scroll.y;
     CHECK(wheeled < bottom);
-    // The bar: held at its bottom end and drawn to the top.
+    // The bar: a press under its grab is a page down; then the grab is held and drawn to the top.
     const float x = send.x1 + 6.0f;
     io.AddMousePosEvent(x, send.y1 - 4.0f);
     s.frames(2);
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
     s.frames(2);
     CHECK(textWindow()->Scroll.y > wheeled);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    s.frames(30); // long enough not to be a double click
+    REQUIRE(textWindow()->Scroll.y == bottom);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    s.frames(2);
     io.AddMousePosEvent(x, text.midY());
     s.frames(2);
     const float middle = textWindow()->Scroll.y;

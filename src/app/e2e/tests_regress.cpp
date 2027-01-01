@@ -585,8 +585,8 @@ void addChatTests(std::vector<TestDef>& out) {
         T("regress.chat-large-paste", "regress", "a 24,000-character spec pasted into the message box is sent whole")
             .screen("Create > composer")
             .component("message box, paste, Send")
-            .expect("Cmd+V puts the whole text in the box (nothing cut at a few thousand bytes), the box grows taller than "
-                    "three lines but stays within 40% of the panel, and Send hands the same text to Claude Code")
+            .expect("Cmd+V puts the whole text in the box (nothing cut at a few thousand bytes), the box grows from "
+                    "one line to more than three but stays within 40% of the panel, and Send hands the same text to Claude Code")
             .tag("regress")
             .step("project", needProject, 20.0)
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
@@ -595,7 +595,7 @@ void addChatTests(std::vector<TestDef>& out) {
                 ImGui::SetClipboardText(pasteSpec().c_str());
                 return StepResult::done();
             })
-            .step("three lines to start", [](Driver& d) {
+            .step("as it starts", [](Driver& d) {
                 d.setNum("box0", d.create()->composerBoxHeightNow());
                 return StepResult::done();
             })
@@ -612,7 +612,7 @@ void addChatTests(std::vector<TestDef>& out) {
                        const float h = d.create()->composerBoxHeightNow();
                        const float line = ImGui::GetTextLineHeight();
                        if (h < line * 3.0f + 40.0f) {
-                           return fmt::format("the box is {:.0f} points tall: still about three lines ({:.0f} each)", h, line);
+                           return fmt::format("the box is {:.0f} points tall: not more than three lines ({:.0f} each)", h, line);
                        }
                        if (h > d.windowHeight() * 0.4f + 1.0f) {
                            return fmt::format("the box is {:.0f} points tall: more than 40% of the window", h);
