@@ -10081,8 +10081,8 @@ int Application::runLive() {
             if (viewportPolicy.drawWorld == viewportWasUnwatched_ && !viewportSuspended_) {
                 viewportWasUnwatched_ = !viewportPolicy.drawWorld;
                 if (viewportWasUnwatched_) {
-                    log::info("viewport: {}", watched ? "the world is not ready; drawing it once it is (ADR-3452)"
-                                                      : "nothing shows the world; not drawing it (ADR-3063)");
+                    log::info("viewport: {}", watched ? "the world is not ready; drawing it once it is"
+                                                      : "nothing shows the world; not drawing it");
                 } else {
                     log::info("viewport: the world is shown again after {} frame(s) not drawn", viewportFramesUnwatched_);
                     viewportFramesUnwatched_ = 0;

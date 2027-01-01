@@ -229,7 +229,7 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
 // ADR-3452: over a canvas whose world is not ready. It covers the picture, which would be another scene's.
 void ControlPanel::drawWorldPreparing(const CanvasRect& image) {
     ImDrawList* list = ImGui::GetWindowDrawList();
-    const char* note = "Preparing the picture\xe2\x80\xa6";
+    const char* note = "Loading";
     const ImVec2 size = ImGui::CalcTextSize(note);
     list->AddRectFilled(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height),
                         IM_COL32(0, 0, 0, 255));

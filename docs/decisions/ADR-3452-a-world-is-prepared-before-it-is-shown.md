@@ -24,7 +24,7 @@ with 1,800 files in `renders/`).
 2. The window prepares an unwatched world after it is opened, about 4 ms a frame, and not while the person types, clicks
    or scrolls, a render job or an agent's task runs, a render has the GPU, or a show or output is on. It does not draw it
    (ADR-3063 stands).
-3. A viewport over a world that is not ready is not drawn: the tab appears at once, says "Preparing the picture", and the
+3. A viewport over a world that is not ready is not drawn: the tab appears at once, says "Loading", and the
    preparation goes on from where it stood (about 8 ms a frame). This holds for a first view and a return, not for an
    edit made while the world is on screen.
 4. `planWorldPrepare` (`app/world_prepare.hpp`) is the whole rule.
