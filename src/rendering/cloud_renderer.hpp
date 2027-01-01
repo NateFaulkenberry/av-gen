@@ -141,6 +141,8 @@ private:
     wgpu::BindGroupLayout compositeLayout_;
     wgpu::BindGroupLayout compositeSeeLayout_; // ADR-3446
     wgpu::RenderPipeline compositeSee_;        // ADR-3446: the composite over see-through surfaces
+    wgpu::BindGroupLayout seeOverLayout_;      // ADR-3446: that layer over the frame by itself, for a frame
+    wgpu::RenderPipeline seeOver_;             // whose clouds were left undrawn
     wgpu::RenderPipeline march_;
     wgpu::RenderPipeline standIn_; // ADR-2202: the flat layer (fs_clouds_standin), built with the march
     DraftTreatment lastTreatment_ = DraftTreatment::Full;
@@ -194,6 +196,8 @@ private:
     int lastRounds_ = 1;                 // ADR-3441
     int parkedSteps_ = 0;                // ADR-3441: live frames drawn at one instant, so their jitter still moves
     std::uint64_t seenScene_ = ~0ull;    // ADR-3441: the last scene drawn, so a window converges only a new one
+    void encodeClouds(const EnvironmentFrame& frame);
+    void layOverSeeThrough(const EnvironmentFrame& frame);
     bool drawn_ = false;                 // ADR-2581
     wgpu::TextureView airColourView_;    // the colour the last composite read
 };

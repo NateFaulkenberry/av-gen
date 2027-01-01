@@ -6462,6 +6462,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             });
             draws.clear();
         };
+        // ADR-3446: with clouds in view the blended meshes get a layer of their own (below)
+        const bool seeThrough = !blended.empty() && needsDepthPrepass && clouds_->ready() && clouds_->wants(scene) &&
+                                clouds_->draftTreatment() != DraftTreatment::Hidden &&
+                                std::getenv("AVGEN_NO_CLOUD_SEETHROUGH") == nullptr;
         auto drawItems = [&](wgpu::RenderPassEncoder& rp, const std::vector<DrawItem>& items, bool lit) {
             bool skinnedBound = false;
             for (const auto& item : items) {
@@ -6890,16 +6894,18 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (particlesBoundGroup0 && !blended.empty()) {
             rp.SetBindGroup(0, frameBindGroup_);
         }
-        drawItems(rp, blended, true);
+        if (!seeThrough) {
+            drawItems(rp, blended, true);
+        }
         });
         endScenePass();
-        // ---- ADR-3446: the see-through meshes again, alone, for the clouds ----
-        // They write no depth, so the clouds are marched and composited as if they were not there. Their nearest
-        // distance (depth-only, into a buffer of its own) and their own colour and coverage (the same draws as above,
-        // over nothing, against the opaque depth) let the composite put them back in front of the cloud behind them.
-        // Nothing at all without clouds or without a blended mesh in view. AVGEN_NO_CLOUD_SEETHROUGH=1: the arm.
-        if (!blended.empty() && needsDepthPrepass && clouds_->wants(scene) &&
-            clouds_->draftTreatment() != DraftTreatment::Hidden && std::getenv("AVGEN_NO_CLOUD_SEETHROUGH") == nullptr) {
+        // ---- ADR-3446: the see-through meshes on their own, for the clouds ----
+        // They write no depth, so the clouds are marched and composited as if they were not there. With clouds in view
+        // they are therefore not drawn into the frame above: they are shaded once, over nothing, against the opaque
+        // depth, and the cloud composite lays them over the frame on the right side of the cloud at each pixel. Their
+        // nearest distance is a depth-only draw into a buffer of its own. Nothing at all without clouds or without a
+        // blended mesh in view. AVGEN_NO_CLOUD_SEETHROUGH=1: the arm.
+        if (seeThrough) {
             const std::uint32_t w = hdr_.width();
             const std::uint32_t h = hdr_.height();
             const auto make = [&](AuxTarget& target, wgpu::TextureFormat format, const char* label) {
@@ -6917,6 +6923,13 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
             };
             make(seeColour_, kHdrFormat, "see-through-colour");
             make(seeLinear_, kLinearDepthFormat, "see-through-linear-depth");
+            // the lit pipelines write five targets; for a blended one the four auxiliary writes are masked (ADR-035).
+            // These stand in, cleared and thrown away, so the pass neither loads nor stores the frame's own.
+            const std::array<wgpu::TextureFormat, kAuxTargetCount> auxFormats = {kNormalFormat, kVelocityFormat,
+                                                                                kEmissionFormat, kIdFormat};
+            for (std::uint32_t i = 0; i < kAuxTargetCount; ++i) {
+                make(seeAux_[i], auxFormats[i], "see-through-unused");
+            }
             if (make(seeRawDepth_, kDepthFormat, "see-through-depth")) {
                 wgpu::BindGroupEntry entry{};
                 entry.binding = 0;
@@ -6973,16 +6986,17 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                 rp.SetBindGroup(1, seeLinearGroup_);
                 rp.Draw(3);
             });
-            // the lit draws: the aux targets are masked for a blended pipeline (ADR-035), so the frame's own are bound
             std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> alone = attachments;
-            for (auto& attachment : alone) {
-                attachment.loadOp = wgpu::LoadOp::Load;
+            for (std::uint32_t i = 0; i < kSceneTargetCount; ++i) {
+                alone[i].view = i == 0 ? seeColour_.view : seeAux_[i - 1].view;
+                alone[i].loadOp = wgpu::LoadOp::Clear;
+                alone[i].clearValue = {0.0, 0.0, 0.0, 0.0};
+                alone[i].storeOp = i == 0 ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
             }
-            alone[0].view = seeColour_.view;
-            alone[0].loadOp = wgpu::LoadOp::Clear;
-            alone[0].clearValue = {0.0, 0.0, 0.0, 0.0};
             wgpu::RenderPassDepthStencilAttachment against = depth;
-            against.depthLoadOp = wgpu::LoadOp::Load;
+            against.depthReadOnly = true;
+            against.depthLoadOp = wgpu::LoadOp::Undefined;
+            against.depthStoreOp = wgpu::StoreOp::Undefined;
             wgpu::RenderPassDescriptor colour = pass;
             colour.label = "see-through-colour";
             colour.colorAttachments = alone.data();
