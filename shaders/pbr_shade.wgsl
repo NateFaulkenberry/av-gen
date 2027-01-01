@@ -1481,7 +1481,7 @@ fn shadeSurface(worldPos: vec3<f32>, normalIn: vec3<f32>, uv: vec2<f32>, frontFa
         }
     }
     // ADR-3461: a lightning flash lights the surroundings from the sky, more on what faces up. Zero with no flash.
-    ambient += albedo * (1.0 - metallic) * frame.flashSky.rgb * (0.1 + 0.08 * bentNormal.y) * visibility;
+    ambient += albedo * (1.0 - metallic) * frame.flashSky.rgb * (0.04 + 0.035 * bentNormal.y) * visibility;
     // ADR-1151: the reflection-only bands. Specular only (a band lights no diffuse term), with the
     // analytic split-sum scale and bias, the same specular occlusion as the IBL, and the anisotropic bend.
     // ADR-1152: across an engraved groove the reflection is smeared (five taps across the lines, the

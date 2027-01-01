@@ -49,6 +49,7 @@ struct EffectLight {
     float range = 1.0f;           // metres; the light's influence ends here (clustered culling)
     float volumetric = 0.0f;      // 0..1: how much it lights the fog (`PunctualLight::volumetricStrength`)
     bool castsShadow = false;     // ADR-3461
+    std::uint8_t unused[3] = {};  // no padding: played and scrubbed lights are compared byte for byte
     float skyFlash = 0.0f;        // ADR-3461: how much this light flashes the sky, now (0 = not at all)
 };
 
