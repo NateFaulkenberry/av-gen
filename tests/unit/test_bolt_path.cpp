@@ -25,6 +25,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -680,4 +683,24 @@ TEST_CASE("only lightning asks for flash shadows and a sky flash", "[bolt][adr34
     CHECK(off.fx.lights.skyFlash == glm::vec3(0.0f));
     REQUIRE(off.fx.lights.count == 1);
     CHECK_FALSE(off.fx.lights.lights[0].castsShadow);
+}
+
+// The recipe the assistants are given for adding Lightning must be one the project reader takes.
+TEST_CASE("the scene-authoring skill's lightning recipe reads as an effect", "[bolt][adr3461]") {
+    std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) /
+                     "resources/studio-plugin/skills/scene-authoring/SKILL.md");
+    REQUIRE(in.good());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t section = text.find("## Lightning");
+    REQUIRE(section != std::string::npos);
+    const std::size_t open = text.find("```json", section);
+    REQUIRE(open != std::string::npos);
+    const std::size_t close = text.find("```", open + 7);
+    REQUIRE(close != std::string::npos);
+    const auto op = nlohmann::json::parse(text.substr(open + 7, close - open - 7));
+    const auto effect = world::EffectInstance::fromJson(op.at("value"));
+    INFO((effect ? std::string() : effect.error().message));
+    REQUIRE(effect.has_value());
+    CHECK(effect->kind == world::EffectKind::Lightning);
+    CHECK(effect->timing.trigger.source == world::TriggerSource::Repeat);
 }

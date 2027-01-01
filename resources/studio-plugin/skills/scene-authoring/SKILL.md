@@ -160,12 +160,21 @@ or two before calling the move done.
 
 ## Lightning
 
-The `Lightning` effect is a strike on a thing or a place, fired by a beat, a drop, a marker or a schedule. While a strike lasts it
-lights the world, throws shadows and brightens the sky, clouds and haze. No tool of yours adds, removes or re-triggers an effect:
-ask the person to add it (select the World's environment or an object, then **+ Add Effect**, Lightning). An existing one's
-settings are parameters under `fx/<effect id>/`: among them `lightning/castsShadows` (on) and `lightning/skyFlash` (1; 0 keeps the
-sky dark). A sky painted by a shader layer does not brighten. Do not have it strike more than three times in any second:
-flashing that fast can harm people.
+A strike you add with `document.patch {document: project}`, dry run first. It lights the world while it lasts, throws shadows
+(`castsShadows`, on) and brightens the sky, clouds and haze (`skyFlash`, 1; 0 keeps the sky dark). A sky painted by a shader
+layer does not brighten.
+
+```json
+{"op": "add", "path": "/effects/-", "value": {"id": "storm", "name": "Storm", "type": "lightning", "owner": {"kind": "world"},
+  "enabled": true, "activation": "trigger", "trigger": {"source": "repeat", "period": 2.7, "phase": 0.4},
+  "parameters": {"source": {"kind": "world", "position": [0, 0, -40]}, "height": 90, "flashIntensity": 25000}}}
+```
+
+`source.position` is what is struck; `height` is how far above it the bolt starts. To strike a thing, make the `owner`
+`{"kind": "entity", "name": "<node>"}` and the `source` `{"kind": "owner"}`. Other triggers: `beat` (`everyN`), `onset`,
+`musicEvent` (`name`, such as "drop"), `marker` (`name`), `signal` (`name`, `threshold`). Its settings are then parameters,
+`fx/<id>/castsShadows`, `fx/<id>/skyFlash` and the rest; `director.inspect_capabilities` with part `/effects/types` lists every
+kind of effect and its fields. Do not have it strike more than three times in any second: flashing that fast can harm people.
 
 ## Keep the timeline organised
 

@@ -97,7 +97,7 @@ Right-click a row for **Reset to default** and **Key at current time**. Structur
 remove, move, duplicate, preset, reset, activation, source — are one undo step each, and so is each
 slider gesture.
 
-**Lightning** (on the World or an object) is a strike that lights what is around it. While it lasts it also throws shadows
+**Lightning** (on the World or an object; an assistant can add one too) is a strike that lights what is around it. While it lasts it also throws shadows
 (**Casts shadows**, for the two strongest flashes at once) and brightens the sky, clouds and haze (**Sky flash**; 0 leaves
 them dark). Both are on unless you turn them off. A sky painted by a shader layer does not brighten. A trigger that fires
 often can flash more than three times in a second, which can harm people who watch: keep it slower than that.
