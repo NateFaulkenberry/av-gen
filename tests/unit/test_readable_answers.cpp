@@ -88,7 +88,7 @@ public:
         return envelope;
     }
     std::size_t characters = 0;
-    std::string line; // the last reply, as sent
+    std::string received; // the last reply, as sent
 
 private:
     json request(const std::string& method, json params) {
@@ -99,8 +99,8 @@ private:
         while (true) {
             session_.pump();
             if (const auto nl = buffer_.find('\n'); nl != std::string::npos) {
-                line = buffer_.substr(0, nl);
-                const json m = json::parse(line, nullptr, false);
+                received = buffer_.substr(0, nl);
+                const json m = json::parse(received, nullptr, false);
                 buffer_.erase(0, nl + 1);
                 REQUIRE_FALSE(m.is_discarded());
                 if (m.value("id", -1) == id) {
@@ -590,7 +590,7 @@ TEST_CASE("A rehearsal's answer starts with what was found in the playing, and t
     // As sent: the verdict, what was found, then the job's own details, in both places an agent may read.
     (void)agent.call("job.wait", json{{"id", id}});
     for (const std::string quote : {"\"", "\\\""}) {
-        const auto at = [&](const std::string& key) { return agent.line.find(quote + key + quote + ":"); };
+        const auto at = [&](const std::string& key) { return agent.received.find(quote + key + quote + ":"); };
         INFO(quote);
         REQUIRE(at("verdict") != std::string::npos);
         CHECK(at("summary") < at("verdict"));

@@ -9,6 +9,7 @@
 #include "assets/image.hpp"
 #include "audio/audio_file.hpp"
 #include "control/control_map.hpp"
+#include "signals/source.hpp"
 #include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -86,6 +87,13 @@ struct Rig {
                                     {"parameter", "macros/" + names[i].get<std::string>()},
                                     {"curve", "logarithmic"}});
         }
+    }
+    // A calculated source, which a project file holds and no tool makes.
+    void source(const std::string& kind, const std::string& name, const json& settings) {
+        auto made = signals::SourceRack::create(kind, name);
+        REQUIRE(made != nullptr);
+        REQUIRE(made->settingsFromJson(settings).has_value());
+        engine.sources().add(std::move(made));
     }
     void route(const std::string& source, const std::string& target, const json& chain = json::object()) {
         json r{{"source", source}, {"target", target}, {"amount", 4.0}};
@@ -238,7 +246,7 @@ TEST_CASE("a control is judged by what it moves through other signals; one that 
         on[name] = key++;
     };
     const auto signal = [&](const std::string& name, const json& inputs) {
-        rig.ok("signal.create_source", {{"kind", "signal"}, {"name", name}, {"settings", {{"combine", "sum"}, {"inputs", inputs}}}});
+        rig.source("signal", name, {{"combine", "sum"}, {"inputs", inputs}});
     };
     const auto gated = [&](const std::string& source, const std::string& depth, const std::string& target) {
         rig.ok("modulation.create", {{"source", source}, {"target", target}, {"amount", 4.0}, {"depthSource", depth}});
@@ -252,9 +260,8 @@ TEST_CASE("a control is judged by what it moves through other signals; one that 
     rig.route("signal.made", kFocal);
     // A route's depth, straight and through an interpret mapping.
     gated("lfo.wobble", "control.gate", kHaze);
-    rig.ok("signal.create_source",
-           {{"kind", "interpret"}, {"name", "view"},
-            {"settings", {{"mappings", json::array({{{"name", "open"}, {"inputs", json::array({{{"signal", "control.mapping"}}})}}})}}}});
+    rig.source("interpret", "view",
+               {{"mappings", json::array({{{"name", "open"}, {"inputs", json::array({{{"signal", "control.mapping"}}})}}})}});
     gated("lfo.wobble", "visual.open", kFov);
     // A macro that a route moves, read by a calculated signal.
     rig.ok("signal.create_source",
