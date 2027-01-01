@@ -112,6 +112,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
         return EffectStatus::Dormant;
     }
     static thread_local std::vector<RibbonPoint> scratch;
+    static thread_local std::vector<RibbonLight> light;
     static thread_local std::vector<BoltStreak> sparks;
     const std::uint64_t seed = instanceSeed(e, kRows.f(e, "seed"));
     const glm::vec3 color = glm::max(kRows.rgb(e, "color"), glm::vec3(0.0f));
@@ -163,7 +164,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
         look.hasEye = true;
                 // The bolts leap out over the first 40 ms.
                 look.reveal = path.maxS * std::clamp(age / 0.04f, 0.02f, 1.0f) + (age >= 0.04f ? 1e29f : 0.0f);
-                drawBolt(sink, p, seed, (event * 8u) + kk, placement, look, scratch, drawn, reduced, refused);
+                drawBolt(sink, p, params.depth, seed, (event * 8u) + kk, placement, look, light, drawn, reduced, refused);
             }
         }
         // ---- the sparks ----

@@ -3,17 +3,17 @@
 // BOLT: seeded fractal electric paths (Effect Library Wave 3, shared-infrastructure.md "BOLT";
 // catalog-energy.md). The CPU generator behind Lightning, Arc, Electric Field and Discharge.
 //
-// **The shape.** Midpoint displacement with branches [R13]: the main channel runs between its two
-// endpoints and is refined `depth` times, each refinement pushing every midpoint sideways -- across
-// the path's CHORD, never along it -- by up to `jaggedness` times the chord at the top level and
-// 0.55 of that per level below, which is the scale hierarchy "random segments" lack. Two rules make
-// it read as lightning rather than a random walk: every vertex's position along the chord is fixed
-// by its grid index, so a path always advances towards its end (no backtracking, no loops); and no
-// segment leans more than 35 degrees off the chord, so consecutive segments turn by at most 70.
-// Branches leave the channel at its coarse vertices with a probability that falls towards the far
-// end, at a shallow 15-45 degrees off a heading between the parent's direction and the target's,
-// and are themselves smaller bolts under the same rules: their length and intensity fall by
-// `branchDecay` per generation.
+// **The shape** (ADR-3462). The main channel runs between its two endpoints and is refined `depth`
+// times. Each refinement splits every stretch near its middle and pushes the split sideways -- across
+// the path's CHORD, never along it -- by an amount measured against the stretch's own length, so the
+// channel turns by about as much at every scale, as measured lightning does, and unevenly: mostly slight
+// kinks, now and then a hard elbow. Three rules make it read as lightning rather than a random walk: a
+// path always advances towards its end (no backtracking, no loops); no segment leans more than 37
+// degrees off the chord, so consecutive segments turn by at most 74; and a coarse refinement may use
+// only part of that lean, so however jagged the path, the next one still has room to kink it.
+// Branches leave the channel 25-65 degrees wide, on the outside of its elbows as often as not, and then
+// turn to follow it. A few are long; between them are many fine twigs, and all have branches of their
+// own. Their length and strength fall by `branchDecay` per generation, and each tapers to nothing.
 //
 // **Canonical space.** A path is generated ONCE per key in a canonical frame -- the main channel from
 // (0,0,0) to (0,0,1) -- and placed in the world by a similarity transform (`BoltPlacement`). So an
@@ -25,22 +25,23 @@
 // implementation-defined -- and there is no sequential generator state. Two consequences:
 //   * the same key gives the same path bit for bit, however often and in whatever order it is asked;
 //   * lowering `depth` (level of detail) is a PREFIX of the full refinement: the coarse vertices of a
-//     depth-4 bolt are exactly those of the depth-8 bolt with the same key, and branches spawn only at
-//     those coarse vertices, so a bolt that shrinks on screen loses detail, not its shape. (While the
+//     depth-4 bolt are exactly those of the depth-8 bolt with the same key, and its branches are among
+//     those of the finer one, which adds only twigs, so a bolt that shrinks on screen loses detail, not
+//     its shape. (While the
 //     vertex cap is not what limits the branches: when it binds, a finer bolt fits fewer of them.)
 // The arithmetic is plain IEEE float (+, *, /, sqrt); no libm transcendental is on the path.
 //
-// **Limits.** At most `kBoltMaxVertices` (512) vertices and `kBoltMaxBranches` branches per path; a
-// branch that would not fit is not generated (the main channel always fits: 2^8 + 1 = 257).
+// **Limits.** At most `kBoltMaxVertices` (3072) vertices and `kBoltMaxBranches` branches per path; a
+// branch that would not fit is not generated (the main channel always fits: 2^10 + 1 = 1025).
 //
 // **Cache.** `BoltCache` is a small LRU keyed by (seed, index, the shape parameters). Its slots keep
 // their storage, so once warm a frame allocates nothing. It is a memo, not state: a miss regenerates
 // exactly what a hit returns.
 //
-// **Drawing.** `appendBoltStrips` writes a placed path into RIBBON as TWO strips -- a wide Gaussian
-// glow and a narrow hot core, each clamped to at least 1.5 px on screen by the ribbon's vertex stage
-// -- with every branch in the same strip, joined by zero-opacity bridges, so a whole bolt is two
-// draws however many branches it has.
+// **Drawing.** `appendBoltStrips` writes a placed path into RIBBON as TWO strips of lines of light
+// (`RibbonSink::appendLight`): the hot core, and the glow round it -- a strong part close in, fainter
+// parts further out -- with any lamps at its ends. Every branch is in the same two strips, so a whole
+// bolt is two draws however many branches it has.
 
 #include "world/effects/ribbon_frame.hpp"
 
@@ -54,14 +55,18 @@
 
 namespace avgen::world {
 
-inline constexpr std::uint32_t kBoltMaxVertices = 512;
-inline constexpr int kBoltMaxDepth = 8;
-inline constexpr std::uint32_t kBoltMaxBranches = 24;
+inline constexpr std::uint32_t kBoltMaxVertices = 3072;
+inline constexpr int kBoltMaxDepth = 10;
+// The finest Detail a bolt type offers. A bolt large on screen is refined `kBoltCloseLevels` past what
+// was asked (boltLodDepth), so its channel is still crooked where the camera is close to it.
+inline constexpr int kBoltAuthoredDepth = 8;
+inline constexpr int kBoltCloseLevels = 3;
+inline constexpr std::uint32_t kBoltMaxBranches = 120;
 inline constexpr int kBoltMaxGenerations = 3;
 
 struct BoltParams {
-    int depth = 6;                  // main-channel refinements: 2^depth segments (clamped 1..8)
-    float jaggedness = 0.22f;       // sideways offset of a midpoint, as a fraction of its segment
+    int depth = 6;                  // main-channel refinements: 2^depth segments (clamped 1..10)
+    float jaggedness = 0.22f;       // how hard each refinement kinks a stretch, against its own length
     float branchProbability = 0.4f; // chance a coarse vertex of the channel throws a branch (0..1)
     float branchDecay = 0.5f;       // a branch's length and intensity relative to its parent's
     int generations = 2;            // how many levels of branches of branches (0 = none, max 3)
@@ -71,8 +76,8 @@ struct BoltParams {
 struct BoltVertex {
     glm::vec3 position{0.0f}; // canonical space: the main channel runs (0,0,0) -> (0,0,1)
     float s = 0.0f;           // arc length from the root of the bolt, canonical units
-    float intensity = 1.0f;   // 1 on the main channel, falling per generation and along a branch
-    float width = 1.0f;       // 1 on the main channel, thinner on branches, tapering to the tip
+    float intensity = 1.0f;   // about 1 on the main channel, uneven; less per generation, to nothing at a tip
+    float width = 1.0f;       // about 1 on the main channel, uneven; thinner on branches, to a point at a tip
 };
 
 struct BoltBranch {
@@ -149,10 +154,20 @@ struct BoltPlacement {
     [[nodiscard]] glm::vec3 place(const glm::vec3& canonical) const { return place(canonical, rotation()); }
 };
 
-// A world-space depth that keeps the finest segments of a bolt `length` metres long, seen from
-// `distance` metres, at a few pixels or more on screen: the authored depth, lowered for a bolt that
-// is small in the frame (never below 2).
+// The depth to draw a bolt `length` metres long at, seen from `distance` metres: its finest segments a
+// few pixels long. Lowered from the authored depth for a bolt small in the frame (never below 2), and
+// raised by up to `kBoltCloseLevels` for one close enough to show that its segments are straight.
 [[nodiscard]] int boltLodDepth(int authored, float length, float distance);
+
+// Light with no channel in it: the glow where a strike leaves the cloud, or meets the ground. Brightest
+// at `at` and gone at `a` and `b`, either side of it: a lens of light `radius` metres thick.
+struct BoltLamp {
+    glm::vec3 at{0.0f};
+    glm::vec3 a{0.0f};
+    glm::vec3 b{0.0f};
+    float radius = 1.0f;
+    glm::vec3 color{0.0f}; // HDR radiance at `at`
+};
 
 struct BoltLook {
     glm::vec3 core{0.0f};  // HDR radiance of the hot core (the white-hot channel)
@@ -162,13 +177,13 @@ struct BoltLook {
     float opacity = 1.0f;   // the envelope: everything scales with it
     float branchGain = 1.0f; // extra scale on every branch (restrikes follow the main channel only)
     float reveal = 1e30f;   // arc-length cutoff, canonical units: only s <= reveal is drawn (a leader)
-    // The glow follows every n-th vertex: soft light has no business kinking, and a camera-facing
-    // strip wider than its segments folds over itself at every sharp turn. 0 (the default) picks n
-    // so the glow's segments are about as long as it is wide.
-    int glowStride = 0;
-    // Where the camera is. A camera-facing strip seen down its own length is a flat slab as wide as
-    // the glow, not a line, so the glow fades where the channel runs towards the eye (the core, a
-    // hair wide, does not need to), and is held to about 55 px across. Without an eye, neither.
+    float tip = 0.0f;       // how much brighter than the rest a growing channel's last stretch is
+    float fadeIn = 0.0f;    // the fraction of the chord over which the channel comes out of nothing (cloud)
+    float beads = 0.0f;     // 0 = an even channel, 1 = broken into beads (a channel going cold)
+    std::uint64_t beadSeed = 0;
+    std::span<const BoltLamp> lamps; // drawn with the glow
+    // Where the camera is: the glow is held to a fraction of the view, so it stays a halo round a line
+    // and never a wall of light in front of the lens. Without an eye, no such limit.
     glm::vec3 eye{0.0f};
     bool hasEye = false;
 };
@@ -180,14 +195,11 @@ enum class BoltFit : std::uint8_t {
     Nothing, // nothing to draw (the reveal has not started, zero opacity, degenerate placement)
 };
 
-// How many ribbon vertices `appendBoltStrips` would write for `path` (both strips, bridges included).
-[[nodiscard]] std::uint32_t boltStripVertices(const BoltPath& path, int glowStride);
-
 // Writes `path`, placed, as the core strip then the glow strip (additive). When the vertex budget
 // has no room for both, nothing is written; the core goes first so that a strip budget running out
 // between the two loses the glow, not the bolt. `scratch` is the caller's, kept across frames.
 BoltFit appendBoltStrips(RibbonSink& sink, const BoltPath& path, const BoltPlacement& placement,
-                         const BoltLook& look, std::vector<RibbonPoint>& scratch);
+                         const BoltLook& look, std::vector<RibbonLight>& scratch);
 
 // Short straight streaks (sparks) as ONE additive strip, bridged like a bolt's branches. Each streak
 // is `tail -> head` with its own radiance and opacity. Returns false (writing nothing) when there is

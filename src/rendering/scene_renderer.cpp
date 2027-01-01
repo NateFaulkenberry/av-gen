@@ -5944,6 +5944,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                    shadowMask_->encoded() || closeCasters_->encoded() || !scene.waters.empty() || shardsWantDepth ||
                                    std::any_of(environments_.begin(), environments_.end(), // ADR-1200: the seam
                                                [&](const EnvironmentRenderer* e) { return e->wants(scene); });
+    const bool lightOverClouds =
+        needsDepthPrepass && clouds_->wants(scene) && RibbonRenderer::hasLight(scene.ribbons); // ADR-3462
     bool seeThroughDrawn = false; // ADR-3446: this frame's see-through layer was made, for the environments
     // ---- water surfaces (ADR-099) ----
     // One uniform slot per authored surface, uploaded once a frame. `flowTime` is the timeline
@@ -6896,7 +6898,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         // ADR-703: the camera-facing strips, beside the particles and before the blended meshes.
         // Nothing at all -- no bind, no upload -- when the frame has no strip (the gate).
-        ribbons_->draw(rp, frameBindGroup_, scene.ribbons);
+        // ADR-3462: under clouds, its lines of light (lightning) wait for the cloud composite, which would paint
+        // over them whatever the cloud's distance.
+        ribbons_->draw(rp, frameBindGroup_, scene.ribbons, lightOverClouds);
         stats_.drawCalls += ribbons_->stats().draws;
         // ADR-3238: the specks contacts throw. It binds a group 1 of its own.
         if (contactAnswers_->draw(rp, frameBindGroup_, scene.answers.bursts, scene.camera.position, static_cast<float>(time.deltaTime))) {
@@ -7102,6 +7106,39 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
             (void)particles_->draw(rp, scene, true); // nothing is drawn after it in this pass
         });
+    }
+
+    // ---- ADR-3462: lightning, over the clouds behind it and under the clouds in front ----
+    if (lightOverClouds) {
+        std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> attachments{};
+        attachments[0].view = hdr_.colorView();
+        const std::array<wgpu::TextureView, kAuxTargetCount> auxViews = {normalRough_.view, velocity_.view,
+                                                                         emission_.view, ids_.view};
+        for (std::uint32_t i = 0; i < kAuxTargetCount; ++i) {
+            attachments[i + 1].view = auxViews[i];
+        }
+        for (auto& a : attachments) {
+            a.loadOp = wgpu::LoadOp::Load;
+            a.storeOp = wgpu::StoreOp::Store;
+        }
+        wgpu::RenderPassDepthStencilAttachment depth{};
+        depth.view = hdr_.depthView();
+        depth.depthLoadOp = wgpu::LoadOp::Load;
+        depth.depthStoreOp = wgpu::StoreOp::Store;
+        wgpu::RenderPassDescriptor pass{};
+        pass.label = "light-over-clouds";
+        pass.timestampWrites = timeline_->mark("light.overclouds", gpu::FrameTimeline::PassKind::Render);
+        pass.colorAttachmentCount = kSceneTargetCount;
+        pass.colorAttachments = attachments.data();
+        pass.depthStencilAttachment = &depth;
+        const bool drawn = clouds_->drawn();
+        const std::uint32_t before = ribbons_->stats().draws;
+        gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+            ribbons_->drawLightOverClouds(rp, frameBindGroup_, scene.ribbons,
+                                          drawn ? clouds_->airColourView() : wgpu::TextureView{},
+                                          drawn ? clouds_->airDepthView() : wgpu::TextureView{});
+        });
+        stats_.drawCalls += ribbons_->stats().draws - before;
     }
 
     splitSubmission(encoder, "environment"); // ADR-2445

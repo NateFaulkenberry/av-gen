@@ -238,15 +238,17 @@ inline EffectStatus ribbonStatus(std::size_t drawn, std::size_t reduced, std::si
     return earlierLoss ? EffectStatus::Partial : EffectStatus::Drawn;
 }
 
-// Writes one placed bolt, lowering its depth until it fits. Counts it into drawn / reduced / refused.
-inline void drawBolt(RibbonSink& sink, BoltParams params, std::uint64_t seed, std::uint32_t index,
-                     const BoltPlacement& placement, const BoltLook& look, std::vector<RibbonPoint>& scratch,
+// Writes one placed bolt, lowering its depth until it fits. Counts it into drawn / reduced / refused:
+// reduced only when it ends below the Detail the scene asked for, not when a close strike gives up some
+// of the extra detail it was given for being close.
+inline void drawBolt(RibbonSink& sink, BoltParams params, int authored, std::uint64_t seed, std::uint32_t index,
+                     const BoltPlacement& placement, const BoltLook& look, std::vector<RibbonLight>& scratch,
                      std::size_t& drawn, std::size_t& reduced, std::size_t& refused) {
-    const int asked = params.depth;
+    const int asked = std::min(params.depth, authored);
     for (;;) {
         const BoltPath& path = boltCache().get(params, seed, index);
         switch (appendBoltStrips(sink, path, placement, look, scratch)) {
-        case BoltFit::Written: (params.depth == asked ? drawn : reduced) += 1; return;
+        case BoltFit::Written: (params.depth >= asked ? drawn : reduced) += 1; return;
         case BoltFit::CoreOnly: ++reduced; return;
         case BoltFit::Nothing: return;
         case BoltFit::NoRoom: break;

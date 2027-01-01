@@ -3,12 +3,11 @@
 // RIBBON: camera-facing strips, built on the CPU, drawn in pass 1's blended section (Effect Library
 // Wave 1, docs/design/effect-library/shared-infrastructure.md "RIBBON").
 //
-// A strip is a point list -- a Trail's history samples today; a BOLT polyline or a two-anchor
-// sweep later -- subdivided with Catmull-Rom and written as TWO vertices per point, one either side
+// A strip is a point list -- a Trail's history samples, a Discharge's sparks -- subdivided with Catmull-Rom and written as TWO vertices per point, one either side
 // of the centre line. The vertex stage (shaders/ribbon.wgsl) does the camera-facing expansion,
 // `normalize(cross(tangent, toCamera)) * halfWidth`, and clamps the width to a minimum on screen so a
 // thin trail fades rather than aliasing away; the fragment stage shapes a hard CORE and/or a
-// Gaussian GLOW across the strip. Every vertex is plain GPU-ready data, so the renderer uploads the
+// Gaussian GLOW across the strip. A BOLT is drawn instead as a LINE OF LIGHT (`appendLight`). Every vertex is plain GPU-ready data, so the renderer uploads the
 // block with one `WriteBuffer` and never evaluates an effect.
 //
 // **Budget.** One frame holds at most `kRibbonVertexBudget` vertices. A strip that does not fit is
@@ -55,6 +54,9 @@ struct RibbonVertex {
     glm::vec4 color{0.0f};        // rgb = HDR radiance, a = opacity (fade and envelope included)
     glm::vec4 profile{0.0f};      // x = core fraction of the half-width, y = glow amount,
                                   // z = core brightness boost, w = 1 for a soft edge ramp, 0 hard
+    // A LINE OF LIGHT (`appendLight`) is w = 2, one quad per segment: positionSide.xyz is this end of
+    // the segment, tangentWidth = (the whole segment from its first end to its second, the radius),
+    // and profile.x = 0 at the first end, 1 at the second.
 };
 static_assert(sizeof(RibbonVertex) == 64);
 
@@ -62,10 +64,13 @@ struct RibbonStrip {
     std::uint32_t firstVertex = 0;
     std::uint32_t vertexCount = 0; // a triangle strip: 2 per point
     RibbonBlend blend = RibbonBlend::Additive;
-    // ADR-940: the three bytes after `blend`, named and zeroed. As padding they were written by no
+    // 1 for lines of light (`appendLight`): over clouds they are drawn after the cloud composite, dimmed by
+    // the cloud in front of them, where a strip drawn before it is covered by cloud far behind (ADR-3462).
+    std::uint8_t light = 0;
+    // ADR-940: the bytes after it, named and zeroed. As padding they were written by no
     // one, so a strip's bytes carried whatever its memory held before -- the stack or a reused heap
     // block, depending on the compiler -- and two identical frames compared unequal byte for byte.
-    std::array<std::uint8_t, 3> reserved{};
+    std::array<std::uint8_t, 2> reserved{};
 };
 // A strip's bytes are its value: no padding, so equal strips are equal byte for byte (the play = scrub
 // proofs memcmp whole frames). A field that brings padding back must name and zero it, as `reserved` does.
@@ -106,6 +111,17 @@ enum class RibbonFit : std::uint8_t {
 };
 
 // What a producer writes into. Owns no storage: it appends to the frame, keeping the budget.
+// One straight piece of a line of light: the light of everything between `a` and `b`, spread `radius`
+// metres round it by a kernel that is exactly zero beyond that.
+struct RibbonLight {
+    glm::vec3 a{0.0f};
+    glm::vec3 b{0.0f};
+    float radius = 0.0f;
+    glm::vec3 colorA{0.0f}; // HDR radiance on the line's centre, at each end
+    glm::vec3 colorB{0.0f};
+    float opacity = 1.0f;
+};
+
 class RibbonSink {
 public:
     // `filtered` and `dense` are the caller's scratch, kept across frames so building allocates
@@ -116,6 +132,14 @@ public:
     // Appends one strip through `points` (head first), each segment Catmull-Rom subdivided into
     // `subdivisions` + 1 pieces. Reduces detail to fit before it refuses.
     RibbonFit appendStrip(std::span<const RibbonPoint> points, int subdivisions, const RibbonStyle& style);
+    // Appends `pieces` as one additive strip (ADR-3462). Each piece is its own quad and the shader
+    // integrates the kernel along it, so pieces that share an end add up to one even line whatever the
+    // angle between them: no seam, no bead and no fold at an elbow, which a strip wider than its
+    // segments cannot avoid. All or nothing: no reduced version.
+    RibbonFit appendLight(std::span<const RibbonLight> pieces);
+    [[nodiscard]] static std::uint32_t lightVerticesFor(std::size_t pieces) {
+        return pieces == 0 ? 0u : static_cast<std::uint32_t>(pieces * 6 - 2);
+    }
     [[nodiscard]] static std::uint32_t verticesFor(std::size_t points, int subdivisions);
 
 private:
