@@ -2334,12 +2334,16 @@ bool Application::serviceWorldPrepare(bool watched, bool suspended) {
     // The picture of another scene is not this one's.
     panel_->worldPreparing = !f.prepared && !f.drawn && !f.live && !f.capture;
     const WorldPreparePlan plan = planWorldPrepare(f);
+    // Nothing draws, so nothing else swaps compressed versions in for the RGBA8 an early click left behind.
+    if (f.prepared && !watched && !f.live && !f.suspended && !f.input && !f.working) {
+        renderer_->pollCompressedTextures(std::chrono::steady_clock::now() + kWorldPrepareAhead);
+    }
     if (!plan.prepare) {
         return plan.holdWorld;
     }
     const auto start = std::chrono::steady_clock::now();
     const rendering::WorldPrep* const before = worldPrep_.get();
-    const bool ready = renderer_->prepareWorld(scene, worldPrep_, start + plan.budget);
+    const bool ready = renderer_->prepareWorld(scene, worldPrep_, start + plan.budget, plan.holdWorld);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (worldPrep_.get() != before) {
         if (run.starts++ == 0) {

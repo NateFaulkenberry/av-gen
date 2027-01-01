@@ -85,6 +85,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <limits>
 #include <span>
 #include <string>
@@ -718,9 +719,14 @@ public:
     // ADR-3452: what the first `render` of `scene` would do before drawing that can be done ahead of it, a piece at a
     // time on the window's thread: the texture upload (the same chains, the same bytes) and the cloud noise. Safe over
     // a scene that changes or goes away between calls: the workers read copies, and a changed scene starts again. Works
-    // for about until `deadline`, at least one piece a call, and never waits for a worker. True when nothing is left.
+    // for about until `deadline`, at least one piece a call. `waiting` (a viewport is on screen without the world): it
+    // waits for its workers inside the budget and does not wait for an encode. Otherwise it never waits, and a texture
+    // that can be compressed is uploaded only compressed. True when nothing is left.
     [[nodiscard]] bool prepareWorld(const scene::Scene& scene, std::shared_ptr<WorldPrep>& prep,
-                                    std::chrono::steady_clock::time_point deadline);
+                                    std::chrono::steady_clock::time_point deadline, bool waiting = false);
+    // Swaps in whatever the compressor finished since the last call (one atomic read when nothing did), stopping at
+    // `deadline`; the rest is swapped by a later call. Every draw does this; a window with no viewport calls it itself.
+    void pollCompressedTextures(std::optional<std::chrono::steady_clock::time_point> deadline = std::nullopt);
     // True when a `render` of `scene` would upload no texture.
     [[nodiscard]] bool worldPrepared(const scene::Scene& scene) const { return texturesUploaded(scene); }
     [[nodiscard]] static WorldPrepStats worldPrepStats(const WorldPrep& prep);
@@ -1364,7 +1370,14 @@ private:
     void uploadTextures(const scene::Scene& scene);
     [[nodiscard]] bool texturesUploaded(const scene::Scene& scene) const;
     void beginTextureUpload(const scene::Scene& scene);
-    void uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain);
+    // ADR-3452: what a preparation already worked out for a compressible texture.
+    struct PreparedTexture {
+        Hash128 key;
+        assets::TextureRole role;
+        std::shared_ptr<const scene::TextureData> image;
+    };
+    void uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain,
+                           const PreparedTexture* prepared = nullptr);
     void finishTextureUpload(const scene::Scene& scene);
     // ADR-1642: the material programs' images as one array per colour space, rebuilt when the scene's table changes.
     void uploadProgramTextures(const scene::Scene& scene);
@@ -1820,8 +1833,6 @@ private:
     std::unique_ptr<assets::TextureCompressor> compressor_;
     std::uint64_t compressorGeneration_ = ~0ull;
     [[nodiscard]] bool compressionActive() const;
-    // Swaps in whatever the compressor finished since the last call (one atomic read when nothing did).
-    void pollCompressedTextures();
     void retainCompressedKeys();
     std::vector<std::uint8_t> objectStaging_;
     scene::WaterPlungeFinder waterPlunges_; // ADR-3199

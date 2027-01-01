@@ -45,7 +45,7 @@ TEST_CASE("A viewport over an unprepared world waits for it with the interface l
     f.input = true; // in smaller pieces while they use the interface
     plan = planWorldPrepare(f);
     CHECK(plan.prepare);
-    CHECK(plan.budget == kWorldPrepareAhead);
+    CHECK(plan.budget == avgen::app::kWorldPrepareWaitingInput);
 }
 
 TEST_CASE("Nothing is held or prepared for a show, a render, a capture, an edit on screen or a ready world",

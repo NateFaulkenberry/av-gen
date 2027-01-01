@@ -27,7 +27,8 @@ struct WorldPreparePlan {
 };
 
 inline constexpr std::chrono::microseconds kWorldPrepareAhead{4000};   // nobody is waiting for the world
-inline constexpr std::chrono::microseconds kWorldPrepareWaiting{8000}; // the viewport is on screen without it
+inline constexpr std::chrono::microseconds kWorldPrepareWaiting{30000}; // the viewport is on screen without it
+inline constexpr std::chrono::microseconds kWorldPrepareWaitingInput{8000}; // and the person is using the interface
 
 [[nodiscard]] inline WorldPreparePlan planWorldPrepare(const WorldPrepareFacts& f) {
     WorldPreparePlan plan;
@@ -46,7 +47,7 @@ inline constexpr std::chrono::microseconds kWorldPrepareWaiting{8000}; // the vi
     }
     plan.prepare = true;
     plan.holdWorld = true;
-    plan.budget = f.input ? kWorldPrepareAhead : kWorldPrepareWaiting;
+    plan.budget = f.input ? kWorldPrepareWaitingInput : kWorldPrepareWaiting;
     return plan;
 }
 

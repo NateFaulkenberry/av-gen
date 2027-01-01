@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <thread>
 
 using namespace avgen;
@@ -54,9 +56,9 @@ scene::Scene wallScene(std::uint32_t salt) {
 
 // One frame of the window: a slice of the preparation, then the rest of the frame's time.
 bool slice(rendering::SceneRenderer& r, const scene::Scene& s, std::shared_ptr<rendering::WorldPrep>& prep,
-           double* longestMs = nullptr) {
+           double* longestMs = nullptr, bool waiting = false) {
     const auto began = std::chrono::steady_clock::now();
-    const bool done = r.prepareWorld(s, prep, began + std::chrono::milliseconds(4));
+    const bool done = r.prepareWorld(s, prep, began + std::chrono::milliseconds(waiting ? 30 : 4), waiting);
     if (longestMs != nullptr) {
         *longestMs = std::max(
             *longestMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
@@ -120,4 +122,83 @@ TEST_CASE("A world prepared in the window's slices draws the same first picture,
     const auto got = pieces.renderToImage(second, t, 256, 160);
     REQUIRE(got.has_value());
     CHECK(got->rgba == expected->rgba);
+}
+
+TEST_CASE("A prepared world holds compressed textures only, and draws what a first view draws once they are in",
+          "[gpu][world-prepare]") {
+    auto created = gpu::Context::create(gpu::ContextDesc{});
+    if (!created) {
+        SKIP("no GPU adapter available: " << created.error().message);
+    }
+    gpu::Context& ctx = **created;
+    if (!ctx.capabilities().textureCompressionAstc) {
+        SKIP("the adapter has no ASTC");
+    }
+    gpu::ShaderLibrary shaders(ctx, {std::filesystem::path(AVGEN_SHADER_SOURCE_DIR)});
+    const std::filesystem::path cache =
+        std::filesystem::temp_directory_path() /
+        ("avgen-world-prepare-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    rendering::TextureCompressionSettings tc;
+    tc.enabled = true;
+    tc.cacheDir = cache;
+    FrameTime t{};
+    t.renderTime = 1.0;
+    const scene::Scene s = wallScene(7);
+
+    // Today's way: the first frame asks for the encodes, and a later one draws them.
+    rendering::SceneRenderer whole(ctx, shaders);
+    REQUIRE(whole.init().has_value());
+    whole.setTextureCompression(tc);
+    REQUIRE(whole.renderToImage(s, t, 256, 160).has_value());
+    whole.waitForTextureCompression();
+    const auto expected = whole.renderToImage(s, t, 256, 160);
+    REQUIRE(expected.has_value());
+    REQUIRE(whole.textureCompressionStats().compressedTextures == kTextures);
+
+    // Prepared with nobody waiting: first from an empty cache (it waits for the encoder), then from the files.
+    for (const char* from : {"an empty cache", "the cache files"}) {
+        INFO(from);
+        const bool empty = std::string_view(from) == "an empty cache";
+        rendering::TextureCompressionSettings own = tc;
+        if (empty) {
+            own.cacheDir = cache / "second";
+        }
+        rendering::SceneRenderer pieces(ctx, shaders);
+        REQUIRE(pieces.init().has_value());
+        pieces.setTextureCompression(own);
+        std::shared_ptr<rendering::WorldPrep> prep;
+        bool done = false;
+        for (int calls = 0; !done && calls < 200000; ++calls) {
+            done = slice(pieces, s, prep);
+        }
+        REQUIRE(done);
+        const auto held = pieces.textureCompressionStats();
+        CHECK(held.compressedTextures == kTextures);
+        CHECK(held.materialTextureBytes < whole.textureCompressionStats().materialTextureBytes + (1U << 20U));
+        CHECK(rendering::SceneRenderer::worldPrepStats(*prep).chainsBuilt == 0);
+        const auto got = pieces.renderToImage(s, t, 256, 160);
+        REQUIRE(got.has_value());
+        CHECK(got->rgba == expected->rgba);
+    }
+
+    // Somebody waiting, and nothing cached: it does not wait for the encoder.
+    rendering::TextureCompressionSettings none = tc;
+    none.cacheDir = cache / "third";
+    rendering::SceneRenderer clicked(ctx, shaders);
+    REQUIRE(clicked.init().has_value());
+    clicked.setTextureCompression(none);
+    std::shared_ptr<rendering::WorldPrep> prep;
+    bool done = false;
+    for (int calls = 0; !done && calls < 200000; ++calls) {
+        done = slice(clicked, s, prep, nullptr, true);
+    }
+    REQUIRE(done);
+    clicked.waitForTextureCompression();
+    clicked.pollCompressedTextures();
+    CHECK(clicked.textureCompressionStats().compressedTextures == kTextures);
+    const auto got = clicked.renderToImage(s, t, 256, 160);
+    REQUIRE(got.has_value());
+    CHECK(got->rgba == expected->rgba);
+    std::error_code ec;
+    std::filesystem::remove_all(cache, ec);
 }
