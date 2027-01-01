@@ -449,6 +449,7 @@ void InspectEditor::drawCameraSection(kit::PropertyRowEnv& env) {
     const session::ReadCache::Read cam = inspect_->model().cache().read(tool::camera_get, json::object(), session::Refetch::OnProject);
     if (cam.value != nullptr) {
         if (const auto it = cam.value->find("effective"); it != cam.value->end() && it->is_object()) {
+            ImGui::Dummy(ImVec2(0.0f, kit::metrics().grid)); // off the heading above
             muted(fmt::format("Looking from {} toward {}, field of view {:.1f} degrees.", vec3Text(it->value("position", json())),
                               vec3Text(it->value("target", json())), it->value("fovDegrees", 0.0)),
                   true);
@@ -482,6 +483,7 @@ void InspectEditor::drawEnvironmentSection(kit::PropertyRowEnv& env) {
             line += fmt::format("Exposure compensation {:+.1f} EV.", it->get<double>());
         }
         if (!line.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, kit::metrics().grid)); // off the heading above
             muted(line);
         }
     }

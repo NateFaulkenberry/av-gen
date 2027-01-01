@@ -4989,7 +4989,7 @@ void Application::serviceClaudeAccounts() {
         } else if (what == "new-project-settings" && shellFrames_ == 30) {
             projectSurfaceHost().openSettings(); // the sheet's "Choose..." / settings link, as a click would
         } else if (what == "save-as" && shellFrames_ == 2) {
-            ui::studio::openSaveAsSheet(projectSurfaces_, "Untitled");
+            (void)commands_.invoke(ui::shell::cmd::kSaveProjectAs, shellHost().gates); // with the name the menu would suggest
         } else if (what == "account-menu" && shellFrames_ == menuFrame) {
             shell_.openAccountMenu();
         } else if (what.starts_with("create-") && shellFrames_ == 1 && create_ != nullptr) {
