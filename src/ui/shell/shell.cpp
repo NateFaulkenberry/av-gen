@@ -2,6 +2,7 @@
 
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/shell/command_table.hpp"
@@ -66,7 +67,8 @@ const char* severityIcon(studio::Severity s) {
     return kit::icon::kInfo;
 }
 
-constexpr float kUsageBarWidth = 56.0f; // the project bar's usage meter (C0.3)
+constexpr float kBetween = 16.0f;       // between two things the footer says
+constexpr float kUsageBarWidth = 64.0f; // the project bar's usage meter (C0.3)
 
 ImU32 toneColour(AccountTone t) {
     const Palette& p = palette();
@@ -80,9 +82,14 @@ ImU32 toneColour(AccountTone t) {
     return p.textMuted;
 }
 
-std::string accountButtonText(const AccountMenu& m) {
-    return std::string(kit::icon::kDot) + " " + m.label + "  " + m.state + "  " + kit::icon::kChevronDown;
+// The account's button: its name and a dot; how it stands is said in words when it is not simply signed in.
+std::string accountButtonLabel(const AccountMenu& m) {
+    return m.label + (m.tone == AccountTone::Good || m.state.empty() ? std::string() : ": " + m.state) + "###account-menu-button";
 }
+kit::ButtonLook accountButtonLook(const AccountMenu& m, bool open) {
+    return {.size = kit::ButtonSize::Bar, .after = kit::icon::kChevronDown, .on = open, .dot = toneColour(m.tone)};
+}
+float accountButtonWidth(const AccountMenu& m) { return kit::buttonSize(accountButtonLabel(m).c_str(), accountButtonLook(m, false)).x; }
 
 // A bar's single line, vertically centred, its text on the controls' baseline (polish audit R1: a line that starts
 // with text sat 3 pt above the buttons after it).
@@ -305,102 +312,154 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const kit::Metrics& m = kit::metrics();
     const Palette& p = palette();
     studio::StudioStore& store = *host.store;
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.ground);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(m.windowPadX * 1.5f, 0.0f));
+    const float margin = 16.0f;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.bar);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(margin, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     const bool open = ImGui::BeginViewportSideBar("##studio-project-bar", ImGui::GetMainViewport(), ImGuiDir_Up,
                                                   m.projectBarHeight, kBarFlags);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     if (!open) {
         ImGui::End();
         return;
     }
-    // Left: the project, and the unsaved dot (revisions.dirty, nothing else).
-    centreLine(m.projectBarHeight);
-    {
-        kit::StrongScope strong;
-        ImGui::TextUnformatted(projectTitle(store.session, store.workspace.scratch).c_str());
-    }
-    if (ImGui::IsItemHovered() && !store.session.project.file.empty()) {
-        ImGui::SetTooltip("%s", store.session.project.file.c_str());
-    }
-    if (store.session.projectOpen() && store.session.dirty()) {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, p.dirty);
-        ImGui::TextUnformatted(kit::icon::kDot);
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Unsaved changes");
-        }
-    }
+    const ImVec2 bar = ImGui::GetWindowPos();
+    const float barRight = bar.x + ImGui::GetWindowWidth();
+    const float midY = std::round(bar.y + m.projectBarHeight * 0.5f);
+    const float top = midY - m.barButton * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddLine(ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), ImVec2(barRight, bar.y + m.projectBarHeight - 1.0f), p.line);
 
-    // Centre: the workspace switcher.
+    // What is in the bar, measured first: the tabs are in the middle when there is room, and lose their words when not.
     const WorkspaceContext ctx = contextOf(store);
-    std::vector<WorkspaceId> ids;
-    std::vector<std::string> labels;
-    std::vector<std::string> reasons;
-    std::vector<kit::Segment> segments;
-    int selected = -1;
+    struct Tab {
+        WorkspaceId id;
+        std::string label;
+        std::string tip;
+        session::Gate gate;
+    };
+    std::vector<Tab> tabs;
     for (const WorkspaceDef& w : workspaces()) {
-        if (w.kind != WorkspaceKind::Workspace) {
+        const WorkspaceAvailability a = workspaceAvailability(w.id, ctx);
+        if (w.kind != WorkspaceKind::Workspace || !a.visible) {
             continue;
         }
-        const WorkspaceAvailability a = workspaceAvailability(w.id, ctx);
-        ids.push_back(w.id);
-        labels.push_back(std::string(workspaceIcon(w.id)) + " " + std::string(w.label));
-        reasons.push_back(a.reason);
+        tabs.push_back({w.id, std::string(w.label), std::string(w.purpose),
+                        a.enabled ? session::Gate::ok() : session::Gate{session::GateState::Disabled, a.reason, {}}});
     }
-    for (std::size_t i = 0; i < ids.size(); ++i) {
-        const WorkspaceAvailability a = workspaceAvailability(ids[i], ctx);
-        segments.push_back(kit::Segment{labels[i].c_str(), a.enabled, a.visible, reasons[i].c_str(),
-                                        workspace(ids[i]).purpose.data()});
-        if (ids[i] == store.workspace.current) {
-            selected = static_cast<int>(i);
+    const auto tabLook = [&](const Tab& t, bool words) {
+        return kit::ButtonLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Bar, .icon = workspaceIcon(t.id),
+                               .tooltip = t.tip.c_str(), .wordless = !words, .on = t.id == store.workspace.current,
+                               .width = words ? 0.0f : 44.0f};
+    };
+    const float tabGap = 4.0f;
+    const auto tabsWidth = [&](bool words) {
+        float w = -tabGap;
+        for (const Tab& t : tabs) {
+            w += kit::buttonSize(t.label.c_str(), tabLook(t, words)).x + tabGap;
         }
-    }
-    float switcherWidth = 0.0f;
-    for (std::size_t i = 0; i < segments.size(); ++i) {
-        if (segments[i].visible) {
-            switcherWidth += ImGui::CalcTextSize(labels[i].c_str()).x + m.framePadX * 2.0f + 2.0f;
+        return std::max(w, 0.0f);
+    };
+    const float gap = 12.0f;
+    const AccountMenu& account = host.accountMenu;
+    const std::string show = showChipText(store.show);
+    const kit::ButtonLook performLook{.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Bar, .icon = kit::icon::kPerform,
+                                      .join = kit::Join::Left};
+    const auto goToLook = [](bool words) {
+        return kit::ButtonLook{.size = kit::ButtonSize::Bar, .icon = kit::icon::kSearch, .after = words ? "\xe2\x8c\x98K" : nullptr,
+                               .tooltip = words ? nullptr : "Go to... (Cmd+K)", .wordless = !words};
+    };
+    const float performWidth = kit::buttonSize("Perform", performLook).x;
+    const float arrowWidth = 31.0f;
+    const auto rightWidth = [&](bool words) {
+        float w = performWidth + arrowWidth + gap + kit::buttonSize("Go to...", goToLook(words)).x;
+        if (account.shown) {
+            w += accountButtonWidth(account) + gap;
         }
+        if (host.usageMeter.shown) {
+            w += kUsageBarWidth + 9.0f + ImGui::CalcTextSize(host.usageMeter.text.c_str()).x + gap;
+        }
+        if (!show.empty()) {
+            w += ImGui::CalcTextSize(show.c_str()).x + 20.0f + gap;
+        }
+        return w;
+    };
+    const bool dirty = store.session.projectOpen() && store.session.dirty();
+    const std::string title = projectTitle(store.session, store.workspace.scratch);
+    float titleWidth = 0.0f;
+    {
+        kit::StrongScope strong;
+        titleWidth = ImGui::CalcTextSize(title.c_str()).x;
     }
-    const float barWidth = ImGui::GetWindowWidth();
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 24.0f, (barWidth - switcherWidth) * 0.5f));
-    if (const int clicked = kit::segmented("workspaces", segments.data(), static_cast<int>(segments.size()), selected);
-        clicked >= 0) {
-        switchTo(host, ids[static_cast<std::size_t>(clicked)]);
+    const float mark = dirty ? 16.0f : 0.0f;
+    const float whole = barRight - bar.x - 2.0f * margin;
+    const bool words = std::min(titleWidth, 220.0f) + mark + 24.0f + tabsWidth(true) + 24.0f + rightWidth(true) <= whole;
+    const float right = barRight - margin - rightWidth(words);
+    const float tabsW = tabsWidth(words);
+    const float tabsX = std::max(bar.x + margin + 60.0f, std::min((bar.x + barRight - tabsW) * 0.5f, right - 24.0f - tabsW));
+
+    // Left: the project, and a dot while it has unsaved changes (revisions.dirty, nothing else).
+    {
+        kit::StrongScope strong;
+        const float room = std::max(20.0f, tabsX - 24.0f - mark - (bar.x + margin));
+        const std::string shown = kit::ellipsize(title, room, [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; });
+        const float w = ImGui::CalcTextSize(shown.c_str()).x;
+        kit::textAt(dl, bar.x + margin, midY, shown, p.text);
+        ImGui::SetCursorScreenPos(ImVec2(bar.x + margin, top));
+        ImGui::Dummy(ImVec2(std::max(w, 1.0f), m.barButton));
+        if (ImGui::IsItemHovered()) {
+            const std::string& file = store.session.project.file;
+            if (!file.empty()) {
+                ImGui::SetTooltip("%s", file.c_str());
+            } else if (shown != title) {
+                ImGui::SetTooltip("%s", title.c_str());
+            }
+        }
+        if (dirty) {
+            dl->AddCircleFilled(ImVec2(bar.x + margin + w + 12.5f, midY), 3.5f, p.dirty, 16);
+            ImGui::SetCursorScreenPos(ImVec2(bar.x + margin + w + 5.0f, top));
+            ImGui::Dummy(ImVec2(15.0f, m.barButton));
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Unsaved changes");
+            }
+        }
     }
 
-    // Right: Go to Anything, the show chip, Perform.
-    const std::string goTo = std::string(kit::icon::kSearch) + "  Go to...  Cmd+K";
-    const std::string show = showChipText(store.show);
-    const std::string perform = std::string(kit::icon::kPerform) + " Perform";
-    float right = ImGui::CalcTextSize(goTo.c_str()).x + ImGui::CalcTextSize(perform.c_str()).x + m.framePadX * 4.0f +
-                  m.itemSpacingX * 2.0f + ImGui::CalcTextSize(kit::icon::kChevronDown).x + m.framePadX * 2.0f +
-                  m.itemSpacingX;
-    if (host.accountMenu.shown) {
-        right += ImGui::CalcTextSize(accountButtonText(host.accountMenu).c_str()).x + m.framePadX * 2.0f + m.itemSpacingX;
+    // Centre: the workspaces.
+    float x = tabsX;
+    ImGui::PushID("workspaces");
+    for (const Tab& t : tabs) {
+        ImGui::SetCursorScreenPos(ImVec2(x, top));
+        const kit::ButtonLook look = tabLook(t, words);
+        if (kit::button(t.label.c_str(), look, t.gate)) {
+            switchTo(host, t.id);
+        }
+        x += kit::buttonSize(t.label.c_str(), look).x + tabGap;
     }
+    ImGui::PopID();
+
+    // Right: what Claude has left, the account, Go to Anything, the show, Perform.
+    x = right;
+    const auto next = [&](float width) {
+        ImGui::SetCursorScreenPos(ImVec2(x, top));
+        x += width + gap;
+    };
     if (host.usageMeter.shown) {
-        right += kUsageBarWidth + 6.0f + ImGui::CalcTextSize(host.usageMeter.text.c_str()).x + m.itemSpacingX;
-    }
-    if (!show.empty()) {
-        right += ImGui::CalcTextSize(show.c_str()).x + 12.0f + m.itemSpacingX;
-    }
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f, barWidth - right - m.windowPadX * 1.5f));
-    if (host.usageMeter.shown) {
+        next(kUsageBarWidth + 9.0f + ImGui::CalcTextSize(host.usageMeter.text.c_str()).x);
         drawUsageMeter(host.usageMeter);
-        ImGui::SameLine();
     }
-    if (host.accountMenu.shown) {
+    if (account.shown) {
+        next(accountButtonWidth(account));
         drawAccountMenu(host);
-        ImGui::SameLine();
     }
-    if (ImGui::Button(goTo.c_str())) {
+    next(kit::buttonSize("Go to...", goToLook(words)).x);
+    if (kit::button("Go to...", goToLook(words))) {
         openPalette();
     }
     if (!show.empty()) {
-        ImGui::SameLine();
+        next(ImGui::CalcTextSize(show.c_str()).x + 20.0f);
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, midY - (ImGui::GetTextLineHeight() + 8.0f) * 0.5f));
         std::string tip = "A show is running (" + show + "): an audience may be watching.";
         if (store.show.remainingSeconds) {
             char buf[64];
@@ -412,20 +471,19 @@ void StudioShell::drawProjectBar(ShellHost& host) {
         }
         kit::chip("show", show, p.live, IM_COL32_WHITE, tip.c_str());
     }
-    ImGui::SameLine();
+    next(performWidth);
     const session::Gate performGate =
         host.commands->find(cmd::kPerform) != nullptr ? host.commands->gateOf(*host.commands->find(cmd::kPerform), host.gates)
                                                       : session::Gate{session::GateState::Disabled, "Not available", {}};
-    if (kit::gatedButton(perform.c_str(), performGate)) {
+    if (kit::button("Perform", performLook, performGate)) {
         (void)host.commands->invoke(cmd::kPerform, host.gates);
     }
     // ADR-2426 (F-8): the Perform button's menu: Go live, and the Show setup page before it.
-    ImGui::SameLine(0.0f, 2.0f);
-    if (ImGui::Button((std::string(kit::icon::kChevronDown) + "##perform-menu").c_str())) {
+    ImGui::SetCursorScreenPos(ImVec2(barRight - margin - arrowWidth, top));
+    if (kit::button("##perform-menu", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Bar,
+                                       .after = kit::icon::kChevronDown, .tooltip = "Perform: go live, or set the show up first",
+                                       .width = arrowWidth, .join = kit::Join::Right})) {
         ImGui::OpenPopup("##perform-menu-popup");
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Perform: go live, or set the show up first");
     }
     if (ImGui::BeginPopup("##perform-menu-popup")) {
         for (const char* id : {cmd::kPerform, cmd::kShowSetup}) {
@@ -451,23 +509,21 @@ void StudioShell::drawProjectBar(ShellHost& host) {
 
 void StudioShell::drawUsageMeter(const UsageMeter& meter) {
     const Palette& p = palette();
-    ImGui::AlignTextToFramePadding();
+    const float height = kit::metrics().barButton;
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float h = 6.0f;
-    const float y = at.y + (ImGui::GetFrameHeight() - h) * 0.5f;
+    const float midY = at.y + height * 0.5f;
+    const float h = 5.0f;
+    const float words = at.x + kUsageBarWidth + 9.0f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImGui::Dummy(ImVec2(kUsageBarWidth, ImGui::GetFrameHeight()));
-    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
-    dl->AddRectFilled(ImVec2(at.x, y), ImVec2(at.x + kUsageBarWidth, y + h), p.lane, h * 0.5f);
+    ImGui::Dummy(ImVec2(words - at.x + ImGui::CalcTextSize(meter.text.c_str()).x, height));
+    dl->AddRectFilled(ImVec2(at.x, midY - h * 0.5f), ImVec2(at.x + kUsageBarWidth, midY + h * 0.5f), p.track, h * 0.5f);
     if (meter.fraction >= 0.0f) {
-        dl->AddRectFilled(ImVec2(at.x, y), ImVec2(at.x + kUsageBarWidth * meter.fraction, y + h),
-                          toneColour(meter.tone), h * 0.5f);
+        dl->AddRectFilled(ImVec2(at.x, midY - h * 0.5f),
+                          ImVec2(at.x + std::max(h, kUsageBarWidth * std::min(meter.fraction, 1.0f)), midY + h * 0.5f),
+                          meter.tone == AccountTone::Good ? p.accent : toneColour(meter.tone), h * 0.5f);
     }
-    ImGui::SameLine(0.0f, 6.0f);
-    ImGui::PushStyleColor(ImGuiCol_Text, meter.tone == AccountTone::Good ? p.textMuted : toneColour(meter.tone));
-    ImGui::TextUnformatted(meter.text.c_str());
-    ImGui::PopStyleColor();
-    if ((hovered || ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) && !meter.tooltip.empty()) {
+    kit::textAt(dl, words, midY, meter.text, meter.tone == AccountTone::Good ? p.textMuted : toneColour(meter.tone));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !meter.tooltip.empty()) {
         ImGui::SetTooltip("%s", meter.tooltip.c_str());
     }
 }
@@ -477,32 +533,15 @@ void StudioShell::drawUsageMeter(const UsageMeter& meter) {
 void StudioShell::drawAccountMenu(ShellHost& host) {
     const AccountMenu& menu = host.accountMenu;
     const Palette& p = palette();
-    // The button: the tone's dot, then the active account and its state.
     const ImVec2 start = ImGui::GetCursorScreenPos();
-    const std::string text = accountButtonText(menu);
-    ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
-    const bool clicked = ImGui::Button("##account-menu-button",
-                                       ImVec2(ImGui::CalcTextSize(text.c_str()).x + kit::metrics().framePadX * 2.0f,
-                                              ImGui::GetFrameHeight()));
-    ImGui::PopStyleColor();
-    {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImGuiStyle& st = ImGui::GetStyle();
-        ImVec2 at(start.x + st.FramePadding.x, start.y + st.FramePadding.y);
-        const std::string dot = kit::icon::kDot;
-        dl->AddText(at, toneColour(menu.tone), dot.c_str());
-        at.x += ImGui::CalcTextSize((dot + " ").c_str()).x;
-        dl->AddText(at, p.text, menu.label.c_str());
-        at.x += ImGui::CalcTextSize((menu.label + "  ").c_str()).x;
-        const std::string rest = menu.state + "  " + kit::icon::kChevronDown;
-        dl->AddText(at, p.textMuted, rest.c_str());
-    }
+    const std::string label = accountButtonLabel(menu);
+    const bool clicked = kit::button(label.c_str(), accountButtonLook(menu, ImGui::IsPopupOpen("##account-menu")));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsPopupOpen("##account-menu")) {
         ImGui::SetTooltip("%s: %s (%s)", menu.what.c_str(), menu.label.c_str(), menu.state.c_str());
     }
     if ((clicked || accountMenuWanted_) && !modals_.any()) {
         accountMenuWanted_ = false;
-        ImGui::SetNextWindowPos(ImVec2(start.x, start.y + ImGui::GetFrameHeight() + 4.0f));
+        ImGui::SetNextWindowPos(ImVec2(start.x, start.y + kit::metrics().barButton + 4.0f));
         ImGui::OpenPopup("##account-menu");
         if (menu.opened) {
             menu.opened();
@@ -684,13 +723,16 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         left.push_back({frame.message, p.textMuted, 0, 7});
     }
 
-    // Right: the bell and the frame rate.
+    // Right: the bell with its count, and the performance details. Part of the footer's line until the pointer is on them.
     const std::size_t unread = store.notifications.unread();
-    const std::string bell = std::string(unread > 0 ? kit::icon::kBellDot : kit::icon::kBell) +
-                             (unread > 0 ? " " + std::to_string(unread) : std::string());
-    char fps[32];
-    std::snprintf(fps, sizeof(fps), "%.0f fps", static_cast<double>(frame.fps));
-    const float rightWidth = ImGui::CalcTextSize(bell.c_str()).x + ImGui::CalcTextSize(fps).x + 40.0f;
+    const std::string bell = (unread > 0 ? std::to_string(unread) : std::string()) + "###studio-bell";
+    const kit::ButtonLook bellLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Foot, .icon = kit::icon::kBell,
+                                   .tooltip = "Notifications", .on = notificationsOpen_};
+    const kit::ButtonLook infoLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Foot, .icon = kit::icon::kInfo,
+                                   .tooltip = "Performance", .on = ImGui::IsPopupOpen("##fps-popover"),
+                                   .ink = frame.fps >= 30.0f ? 0 : p.warning};
+    const float infoWidth = kit::buttonSize("###studio-fps", infoLook).x;
+    const float rightWidth = kit::buttonSize(bell.c_str(), bellLook).x + 4.0f + infoWidth + 8.0f;
     const float available = ImGui::GetContentRegionAvail().x - rightWidth;
 
     std::vector<kit::StatusItemSize> sizes;
@@ -704,16 +746,14 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         sizes.push_back({it.priority, w + (it.fill != 0 ? 12.0f : 0.0f), !it.text.empty()});
     }
-    const std::vector<bool> shown = kit::fitStatusItems(sizes, available, 21.0f);
+    const std::vector<bool> shown = kit::fitStatusItems(sizes, available, kBetween);
     bool first = true;
     for (std::size_t i = 0; i < left.size(); ++i) {
         if (!shown[i]) {
             continue;
         }
         if (!first) {
-            ImGui::SameLine(0.0f, 8.0f);
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(p.border), "|");
-            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::SameLine(0.0f, kBetween);
         }
         first = false;
         const Item& it = left[i];
@@ -744,27 +784,18 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
     }
 
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f, ImGui::GetWindowWidth() - rightWidth));
-    ImGui::PushStyleColor(ImGuiCol_Button, static_cast<ImU32>(0)); // the bar shows through: text, not a block
-    // Narrow, but the frame's own vertical padding: the text then sits on the bar's baseline (it sat 3 pt high).
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, kit::metrics().framePadY));
-    // A stable id under a changing label ("###"): the unread count and the frame rate change while the button is
-    // pressed, and a press and release on two different ids is no click (ADR-2695).
-    if (ImGui::Button((bell + "###studio-bell").c_str())) {
+    const float footTop = ImGui::GetWindowPos().y + std::round((m.statusBarHeight - m.footButton) * 0.5f);
+    const float footRight = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - 8.0f;
+    ImGui::SetCursorScreenPos(ImVec2(footRight - infoWidth - 4.0f - kit::buttonSize(bell.c_str(), bellLook).x, footTop));
+    // A stable id under a changing label ("###"): the count changes while the button is pressed, and a press and release on
+    // two different ids is no click (ADR-2695).
+    if (kit::button(bell.c_str(), bellLook)) {
         toggleNotifications();
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Notifications");
-    }
-    ImGui::SameLine();
-    const bool fpsHealthy = frame.fps >= 30.0f;
-    ImGui::PushStyleColor(ImGuiCol_Text, fpsHealthy ? p.textMuted : p.warning);
-    if (ImGui::Button((std::string(fps) + "###studio-fps").c_str())) {
+    ImGui::SetCursorScreenPos(ImVec2(footRight - infoWidth, footTop));
+    if (kit::button("###studio-fps", infoLook)) {
         ImGui::OpenPopup("##fps-popover");
     }
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
     if (ImGui::BeginPopup("##fps-popover")) {
         {
             kit::StrongScope strong;
@@ -772,10 +803,12 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
         }
         const auto row = [](const char* label, const std::string& value) {
             ImGui::TextUnformatted(label);
-            ImGui::SameLine(140.0f);
+            ImGui::SameLine(160.0f);
             kit::monoText(value);
         };
         char buf[96];
+        std::snprintf(buf, sizeof(buf), "%.0f", static_cast<double>(frame.fps));
+        row("Frames per second", buf);
         std::snprintf(buf, sizeof(buf), "%.1f ms", frame.frameMs);
         row("Frame", buf);
         std::snprintf(buf, sizeof(buf), "%.1f ms", frame.cpuMs);
