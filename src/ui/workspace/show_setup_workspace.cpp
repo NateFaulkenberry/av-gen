@@ -149,6 +149,7 @@ void ShowSetupWorkspace::drawSetList(bool locked) {
         if (removed >= 0 && host.removeEntry) {
             host.removeEntry(static_cast<std::size_t>(removed));
         }
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
         if (kit::button("Add the open project") && host.addOpenProject) {
             host.addOpenProject();
         }

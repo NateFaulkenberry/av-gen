@@ -387,7 +387,7 @@ TEST_CASE("Go live: unsaved changes block until saved or accepted", "[ui][perfor
         CHECK(g.state() == st::GoLiveState::Prompting);
         const auto saved = row(g.rows(), st::GoLiveRowId::Saved);
         CHECK(saved->state == st::GoLiveRowState::Blocker);
-        CHECK(saved->text.find("disk full") != std::string::npos);
+        CHECK(saved->under.find("disk full") != std::string::npos);
         // Try again: it works. The poll may still read dirty for a tick; the gate does not ask again.
         REQUIRE(g.choose(st::GoLiveAction::SaveAndGoLive).kind == st::GoLiveStep::Kind::Save);
         g.saveFinished(true);
@@ -428,7 +428,7 @@ TEST_CASE("Go live: an agent task that holds the writer offers Wait, Stop and ke
         auto g = prompting(f);
         const auto agent = row(g.rows(), st::GoLiveRowId::Agent);
         CHECK(agent->state == st::GoLiveRowState::Blocker);
-        CHECK(agent->text.find("add fog to the bridge") != std::string::npos);
+        CHECK(agent->under.find("add fog to the bridge") != std::string::npos);
         CHECK(offers(agent, st::GoLiveAction::Wait));
         CHECK(offers(agent, st::GoLiveAction::StopKeep));
         CHECK(offers(agent, st::GoLiveAction::StopUndo));
@@ -467,7 +467,7 @@ TEST_CASE("Go live: an agent task that holds the writer offers Wait, Stop and ke
         g.taskStopped(false, "Claude Code did not exit");
         const auto agent = row(g.rows(), st::GoLiveRowId::Agent);
         CHECK(agent->state == st::GoLiveRowState::Blocker);
-        CHECK(agent->text.find("Claude Code did not exit") != std::string::npos);
+        CHECK(agent->under.find("Claude Code did not exit") != std::string::npos);
         CHECK(offers(agent, st::GoLiveAction::StopKeep));
     }
 }
@@ -550,7 +550,7 @@ TEST_CASE("Go live: an open edit gesture blocks and offers nothing but time", "[
     const auto gesture = row(g.rows(), st::GoLiveRowId::Gesture);
     CHECK(gesture->state == st::GoLiveRowState::Blocker);
     CHECK(gesture->actions.empty());
-    CHECK(gesture->text.find("Move light") != std::string::npos);
+    CHECK(gesture->under.find("Move light") != std::string::npos);
     CHECK(g.choose(st::GoLiveAction::Confirm).none());
     g.update(clean()); // the gesture ended
     CHECK(g.canConfirm());
@@ -567,7 +567,7 @@ TEST_CASE("Go live: a project with a song asks what to react to and never blocks
     const auto rows = g.rows();
     const auto react = row(rows, st::GoLiveRowId::React);
     REQUIRE(react);
-    CHECK(react->text == "This project has a song. React to:");
+    CHECK(react->text == "This project has a song. React to");
     CHECK(react->actions == std::vector<st::GoLiveAction>{st::GoLiveAction::ReactSong, st::GoLiveAction::ReactInput});
     CHECK(g.reactsToInput() == std::optional<bool>(false));
     CHECK(g.canConfirm());
@@ -584,12 +584,13 @@ TEST_CASE("Go live: renders only inform, and say how many", "[ui][perform][f2][a
         const auto r = row(g.rows(), st::GoLiveRowId::Renders);
         REQUIRE(r != nullptr);
         CHECK(r->state == st::GoLiveRowState::Info);
-        CHECK(r->text == "1 render will pause and resume after the show");
+        CHECK(r->text == "1 render will pause");
+        CHECK(r->under == "It carries on after the show");
         CHECK(g.canConfirm());
     }
     f.rendersRunning = 2;
     auto g = prompting(f);
-    CHECK(row(g.rows(), st::GoLiveRowId::Renders)->text == "2 renders will pause and resume after the show");
+    CHECK(row(g.rows(), st::GoLiveRowId::Renders)->text == "2 renders will pause");
     CHECK(g.canConfirm());
 }
 
@@ -604,8 +605,7 @@ TEST_CASE("Go live: a show that is already active warns, and Stop and undo warns
     const auto show = row(g.rows(), st::GoLiveRowId::Show);
     REQUIRE(show != nullptr);
     CHECK(show->state == st::GoLiveRowState::Warning);
-    CHECK(show->text.find("output") != std::string::npos);
-    CHECK(show->text.find("stall") != std::string::npos);
+    CHECK(show->under.find("stall") != std::string::npos);
     CHECK(g.undoMayStallAudience());
 
     // A show with no audience-facing reason (only performance, which cannot be: the gate ends at once) does not warn
@@ -613,7 +613,7 @@ TEST_CASE("Go live: a show that is already active warns, and Stop and undo warns
     f.showReasons = {"transport"};
     auto h = prompting(f);
     CHECK_FALSE(h.undoMayStallAudience());
-    CHECK(row(h.rows(), st::GoLiveRowId::Show)->text.find("stall") == std::string::npos);
+    CHECK(row(h.rows(), st::GoLiveRowId::Show)->under == "The song is playing");
 }
 
 TEST_CASE("Go live: something that appears while the view switches brings the sheet back", "[ui][perform][f2][adr2407]") {

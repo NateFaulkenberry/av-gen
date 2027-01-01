@@ -178,7 +178,7 @@ bool iconButton(const char* id, const char* glyph, const char* tooltip, const se
         return false;
     }
     return markButton(id, tooltip, gate, size, [&](ImDrawList* dl, ImVec2 mid) {
-        markAt(dl, mid, glyph, !gate.enabled() ? faint() : colour != 0 ? colour : palette().text);
+        markAt(dl, mid, glyph, !gate.enabled() ? faint() : ImGui::GetColorU32(colour != 0 ? colour : palette().text));
     });
 }
 
@@ -297,9 +297,11 @@ int segmented(const char* id, const Segment* segments, int count, int selected) 
                                     : first            ? ImDrawFlags_RoundCornersLeft
                                     : i == last        ? ImDrawFlags_RoundCornersRight
                                                        : ImDrawFlags_RoundCornersNone;
-        const ImU32 fill = on ? p.selected : ImGui::IsItemActive() ? p.active : hot ? p.hover : p.raised;
+        const ImU32 fill = on ? p.primary : ImGui::IsItemActive() ? p.active : hot ? p.hover : p.raised;
         dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(fill), m.radiusButton, corners);
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? p.onPrimary : p.text);
         ImGui::RenderText(ImVec2(at.x + (size.x - words.x) * 0.5f, at.y + (size.y - words.y) * 0.5f), s.label);
+        ImGui::PopStyleColor();
         ImGui::RenderNavCursor(ImRect(at, ImVec2(at.x + size.x, at.y + size.y)), ImGui::GetItemID());
         ImGui::EndDisabled();
         ImGui::PopID();

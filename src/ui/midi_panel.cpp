@@ -590,12 +590,11 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
     }
     // ADR-2663: the kit's dialog: padding, Cancel then Reset on the right, Return and Escape.
     if (kit::beginDialog(nullptr, "", "Reset this scene's MIDI mappings?", false, 440.0f)) {
-        kit::muted("Removes your scene mappings for this scene and switches every default back on. Project mappings "
-                   "and the rig stay. Undo by not saving.",
-                   true);
+        ImGui::TextWrapped("This scene's own mappings are removed and every default is on again. Project mappings and the "
+                           "rig stay. Close the project without saving to get them back.");
         const kit::DialogButton buttons[] = {
             {"Cancel", kit::ButtonRole::Cancel, session::Gate::ok()},
-            {"Reset", kit::ButtonRole::Primary, session::Gate::ok()},
+            {"Reset", kit::ButtonRole::Destructive, session::Gate::ok()},
         };
         const int pressed = kit::dialogFooter(buttons);
         if (pressed == 1) {

@@ -430,6 +430,7 @@ struct CardFrame {
     float workMax = 0.0f;
     float contentMax = 0.0f;
     bool open = false;
+    float closedPart = -1.0f; // where a folded part of it ended
     ImDrawListSplitter split;
 };
 // The cards being drawn now (one UI thread). The splitters are kept from frame to frame: their buffers are reused.
@@ -539,6 +540,7 @@ bool beginCard(const Card& card) {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, (m.fieldHeight - m.fontUi) * 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(m.itemSpacingX, m.itemSpacingY));
     ImGui::SetCursorScreenPos(ImVec2(inside.x, f.at.y + m.cardHead));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // a list that scrolls in it has the card behind it
     ImGui::BeginGroup();
     ImGui::BeginDisabled(card.locked);
     return true;
@@ -553,7 +555,9 @@ void endCard() {
     if (f.open) {
         ImGui::EndDisabled();
         ImGui::EndGroup();
-        bottom = std::max(bottom, ImGui::GetItemRectMax().y + 12.0f);
+        ImGui::PopStyleColor();
+        const float last = ImGui::GetItemRectMax().y;
+        bottom = std::max(bottom, last + (std::abs(last - f.closedPart) < 1.0f ? 2.0f : 12.0f)); // a folded part has room of its own
         ImGui::PopStyleVar(2);
         ImGui::PopID();
         w->WorkRect.Max.x = f.workMax;
@@ -585,7 +589,11 @@ bool cardPart(const char* id, std::string_view title, const Heading& state, bool
     }
     // Its rows start right under it: the heading has room of its own.
     ImGui::SetCursorScreenPos(at);
-    ImGui::Dummy(ImVec2(width, y - at.y + m.partHead - ImGui::GetStyle().ItemSpacing.y));
+    const float high = y - at.y + m.partHead - ImGui::GetStyle().ItemSpacing.y;
+    ImGui::Dummy(ImVec2(width, high));
+    if (!open && g_cardDepth > 0) {
+        cards()[g_cardDepth - 1].closedPart = at.y + high;
+    }
     return open;
 }
 
@@ -617,7 +625,10 @@ void textRow(std::string_view label, std::string_view value, Tone tone) {
     fitText(value, toneColour(tone));
 }
 
-bool check(const char* label, bool* on) {
+namespace {
+
+// A tick box, or a round mark, with its words after it. True when it was pressed.
+bool mark(const char* label, bool on, bool round) {
     const Palette& p = palette();
     const float box = 16.0f;
     const float h = ImGui::GetFrameHeight();
@@ -625,26 +636,40 @@ bool check(const char* label, bool* on) {
     const float w = box + (words.empty() ? 0.0f : kInner + textWidth(words));
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h), ImGuiButtonFlags_EnableNav);
-    if (pressed) {
-        *on = !*on;
-        ImGui::MarkItemEdited(ImGui::GetItemID());
-    }
+    const bool shown = pressed && !round ? !on : on || pressed;
     const ImVec2 a(at.x, std::round(at.y + (h - box) * 0.5f));
     const ImVec2 b(a.x + box, a.y + box);
+    const ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    const float corner = round ? box * 0.5f : metrics().radiusFrame;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, ink(ImGui::IsItemHovered() ? p.hover : p.control), metrics().radiusFrame);
-    dl->AddRect(a, b, ink(p.border), metrics().radiusFrame);
+    dl->AddRectFilled(a, b, ink(ImGui::IsItemHovered() ? p.hover : p.control), corner);
+    dl->AddRect(a, b, ink(p.border), corner);
     ImGui::RenderNavCursor(ImRect(a, b), ImGui::GetItemID());
-    if (*on) {
-        markAt(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), icon::kCheck, ink(p.accent));
+    if (shown && round) {
+        dl->AddCircleFilled(mid, 4.0f, ink(p.accent));
+    } else if (shown) {
+        markAt(dl, mid, icon::kCheck, ink(p.accent));
     }
     textAt(dl, b.x + kInner, at.y + h * 0.5f, words, ink(p.text));
     [[maybe_unused]] ImGuiContext& g = *GImGui;
     IMGUI_TEST_ENGINE_ITEM_INFO(ImGui::GetItemID(), label,
                                 g.LastItemData.StatusFlags | ImGuiItemStatusFlags_Checkable |
-                                    (*on ? ImGuiItemStatusFlags_Checked : 0));
+                                    (shown ? ImGuiItemStatusFlags_Checked : 0));
     return pressed;
 }
+
+} // namespace
+
+bool check(const char* label, bool* on) {
+    const bool pressed = mark(label, *on, false);
+    if (pressed) {
+        *on = !*on;
+        ImGui::MarkItemEdited(ImGui::GetItemID());
+    }
+    return pressed;
+}
+
+bool radio(const char* label, bool on) { return mark(label, on, true); }
 
 bool beginCombo(const char* id, std::string_view preview) {
     const ImVec2 at = ImGui::GetCursorScreenPos();

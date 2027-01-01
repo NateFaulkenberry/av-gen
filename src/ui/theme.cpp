@@ -179,6 +179,8 @@ void applyTheme(app::AppearanceTheme preference) {
     c[ImGuiCol_WindowBg] = solid(p.panel);
     c[ImGuiCol_ChildBg] = solid(p.lane);
     c[ImGuiCol_PopupBg] = solid(p.raised);
+    c[ImGuiCol_ModalWindowDimBg] = v(p.penOutline); // the page behind a dialog, darker in both themes
+    c[ImGuiCol_ModalWindowDimBg].w = 0.5f;
     c[ImGuiCol_Border] = v(p.border);
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_Text] = solid(p.text);

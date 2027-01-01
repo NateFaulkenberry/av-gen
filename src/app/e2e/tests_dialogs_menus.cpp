@@ -340,7 +340,7 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .waitFor("About is shown", [](Driver& d) { return d.windowOpen("About AV Gen##about"); }, "About", 3.0)
                       .check("it fits", [](Driver& d) { return insideWindow(d, ImGui::FindWindowByName("About AV Gen##about"), "About"); })
                       .capture("dialogs-about")
-                      .click("Copy Details", exactly("About AV Gen##about", "Copy Details"))
+                      .click("Copy details", exactly("About AV Gen##about", "Copy details"))
                       .check("the clipboard holds the version",
                              [](Driver&) -> std::optional<std::string> {
                                  const char* text = ImGui::GetClipboardText();

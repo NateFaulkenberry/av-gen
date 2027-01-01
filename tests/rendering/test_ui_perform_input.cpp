@@ -4,6 +4,7 @@
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
 #include "core/time.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/perform_rides.hpp"
@@ -266,21 +267,20 @@ struct ShowPage : Page {
         return controller.active() && perform->live() && store.workspace.current == ui::shell::WorkspaceId::Perform;
     }
     bool open() const { return !ctx->OpenPopupStack.empty(); }
-    // Anywhere in the window, by pointing across it: a list has no fixed place.
+    // By its label, the part after "###" when it has one, wherever it is.
     std::optional<ImVec2> look(const std::string& id) {
-        ImGuiIO& io = ImGui::GetIO();
-        for (float y = 4.0f; y < io.DisplaySize.y; y += 9.0f) {
-            for (float x = 4.0f; x < io.DisplaySize.x; x += 14.0f) {
-                io.AddMousePosEvent(x, y);
-                frame();
-                ImGuiWindow* over = ctx->HoveredWindow;
-                if (over != nullptr && ctx->HoveredIdPreviousFrame != 0 &&
-                    ctx->HoveredIdPreviousFrame == over->GetID(id.c_str())) {
-                    return ImVec2(x, y);
-                }
-            }
-        }
-        return std::nullopt;
+        auto& items = ui::e2e::ItemRegistry::get();
+        items.enable(true);
+        frame();
+        frame();
+        ui::e2e::Query q;
+        q.fullLabel = true;
+        const std::size_t name = id.find("###");
+        q.label = name == std::string::npos ? id : id.substr(name);
+        const ui::e2e::Item* item = items.find(q);
+        const auto at = item != nullptr ? std::optional(item->centre()) : std::nullopt;
+        items.enable(false);
+        return at;
     }
     void press(const std::string& id) {
         INFO(id);
@@ -507,26 +507,15 @@ TEST_CASE("Go live asks a song project what to react to, and a click on the answ
     page.frame();
     page.frame();
 
-    // The sheet's controls, by the row they are under: point over the whole window.
-    const auto find = [&](int row, const char* label) -> std::optional<ImVec2> {
-        ImGuiIO& io = ImGui::GetIO();
-        for (float y = 0.0f; y < io.DisplaySize.y; y += 6.0f) {
-            for (float x = 0.0f; x < io.DisplaySize.x; x += 8.0f) {
-                io.AddMousePosEvent(x, y);
-                page.frame();
-                const ImGuiWindow* over = page.ctx->HoveredWindow;
-                if (over == nullptr || page.ctx->HoveredIdPreviousFrame == 0) {
-                    continue;
-                }
-                const ImGuiID seed = ImHashData(&row, sizeof(row), over->ID);
-                if (page.ctx->HoveredIdPreviousFrame == ImHashStr(label, 0, seed)) {
-                    return ImVec2(x, y);
-                }
-            }
-        }
-        return std::nullopt;
-    };
-    const auto input = find(static_cast<int>(st::GoLiveRowId::React), "My live input");
+    auto& items = ui::e2e::ItemRegistry::get();
+    items.enable(true);
+    page.frame();
+    page.frame();
+    ui::e2e::Query q;
+    q.label = "My live input";
+    const ui::e2e::Item* answer = items.find(q);
+    const std::optional<ImVec2> input = answer != nullptr ? std::optional(answer->centre()) : std::nullopt;
+    items.enable(false);
     REQUIRE(input.has_value());
     page.click(*input);
     CHECK_FALSE(answered.has_value()); // nothing until the show starts

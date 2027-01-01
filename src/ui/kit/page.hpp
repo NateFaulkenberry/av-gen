@@ -132,6 +132,8 @@ void cardNote(Tone tone, std::string_view text);
 
 // A box to tick, in the height of a row.
 bool check(const char* label, bool* on);
+// One of several, in the same look.
+bool radio(const char* label, bool on);
 // ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
 bool beginCombo(const char* id, std::string_view preview);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.

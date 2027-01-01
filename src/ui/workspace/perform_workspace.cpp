@@ -6,6 +6,7 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/projection_button.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -16,7 +17,9 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -229,7 +232,7 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
     }
     if (!gate_.finished() && gate_.state() != studio::GoLiveState::Idle) {
         perform(gate_.update(goLiveFacts()));
-    } else if (gate_.finished()) {
+    } else if (gate_.finished() && gate_.state() != studio::GoLiveState::Refused) { // why it cannot stays up until it is read
         sheetWanted_ = false;
     }
     // Perform with no show behind it: Studio landed here by itself (the command line's --workspace perform). It goes
@@ -732,87 +735,72 @@ void PerformWorkspace::drawSheets() {
 }
 
 void PerformWorkspace::drawGoLiveSheet() {
-    const bool up = sheetWanted_ && !gate_.finished() && gate_.state() != studio::GoLiveState::Idle;
-    // ADR-2663: the kit's dialog (padding, the button row in macOS order, Return and Escape).
-    if (!kit::beginDialog(host.modals, kGoLiveModal, kGoLiveSheet, up, 520.0f)) {
+    const bool refused = gate_.state() == studio::GoLiveState::Refused; // stays up to say why
+    const bool up = sheetWanted_ && gate_.state() != studio::GoLiveState::Idle && (refused || !gate_.finished());
+    if (!kit::beginDialog(host.modals, kGoLiveModal, kGoLiveSheet, up, 560.0f)) {
         return;
     }
     studio::GoLiveAction chosen = studio::GoLiveAction::Cancel;
     bool any = false;
-    const Palette& p = palette();
     const bool busy = gate_.busy();
+    const auto button = [&](studio::GoLiveAction a) {
+        kit::ButtonLook look{.size = kit::ButtonSize::Page};
+        if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience()) {
+            look.tooltip = "A show is on an output: undoing changes the world, and the audience may see a stall.";
+        }
+        if (kit::button(actionLabel(a), look)) {
+            chosen = a;
+            any = true;
+        }
+    };
+    kit::beginDialogCard();
+    if (refused) {
+        kit::beginAnswer(kit::Answer::Stops, gate_.refusal());
+        kit::endAnswer();
+    }
     ImGui::BeginDisabled(busy);
     for (const studio::GoLiveRow& row : gate_.rows()) {
         ImGui::PushID(static_cast<int>(row.id));
-        const ImU32 colour = row.state == studio::GoLiveRowState::Blocker   ? p.error
-                             : row.state == studio::GoLiveRowState::Warning ? p.warning
-                             : row.state == studio::GoLiveRowState::Info    ? p.accent
-                                                                           : p.success;
-        ImGui::PushStyleColor(ImGuiCol_Text, colour);
-        ImGui::TextUnformatted(row.state == studio::GoLiveRowState::Ok ? kit::icon::kSuccess : kit::icon::kWarning);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
-        ImGui::TextUnformatted(row.text.c_str());
-        ImGui::PopTextWrapPos();
-        if (row.id == studio::GoLiveRowId::React) {
-            const bool input = gate_.reactsToInput().value_or(false);
-            ImGui::Indent(20.0f);
+        const bool react = row.id == studio::GoLiveRowId::React;
+        const kit::Answer kind = react || row.state == studio::GoLiveRowState::Info ? kit::Answer::Says
+                                 : row.state == studio::GoLiveRowState::Ok          ? kit::Answer::Good
+                                                                                    : kit::Answer::Asks;
+        kit::beginAnswer(kind, row.text, row.under);
+        if (react) {
+            const std::array<kit::Segment, 2> sides{{{actionLabel(studio::GoLiveAction::ReactSong)},
+                                                    {actionLabel(studio::GoLiveAction::ReactInput)}}};
+            if (const int side = kit::segmented("##react", sides.data(), 2, gate_.reactsToInput().value_or(false) ? 1 : 0); side >= 0) {
+                chosen = side == 1 ? studio::GoLiveAction::ReactInput : studio::GoLiveAction::ReactSong;
+                any = true;
+            }
+        } else {
             for (const studio::GoLiveAction a : row.actions) {
                 if (a != row.actions.front()) {
                     ImGui::SameLine();
                 }
-                if (ImGui::RadioButton(studio::goLiveActionName(a), (a == studio::GoLiveAction::ReactInput) == input)) {
-                    chosen = a;
-                    any = true;
-                }
+                button(a);
             }
-            ImGui::Unindent(20.0f);
-        } else if (!row.actions.empty()) {
-            ImGui::Indent(20.0f);
-            bool first = true;
-            for (const studio::GoLiveAction a : row.actions) {
-                if (!first) {
-                    ImGui::SameLine(); // a row's actions side by side, not stacked
-                }
-                first = false;
-                if (ImGui::Button(actionLabel(a))) {
-                    chosen = a;
-                    any = true;
-                }
-                if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience() && ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("A show is already on an output: undoing changes the world and the audience may see a stall.");
-                }
-            }
-            ImGui::Unindent(20.0f);
         }
+        kit::endAnswer();
         ImGui::PopID();
     }
     ImGui::EndDisabled();
-    if (gate_.state() == studio::GoLiveState::Refused) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.error);
-        ImGui::TextWrapped("%s", gate_.refusal().c_str());
-        ImGui::PopStyleColor();
+    kit::endDialogCard();
+    const session::Gate working = busy ? session::Gate{session::GateState::Disabled, "Wait a moment", {}} : session::Gate::ok();
+    const session::Gate ready = busy || gate_.canConfirm()
+                                    ? working
+                                    : session::Gate{session::GateState::Disabled, "Answer what is marked first", {}};
+    const std::array<kit::DialogButton, 2> buttons{{{refused ? "Close" : "Cancel", kit::ButtonRole::Cancel, working},
+                                                   {"Go live", kit::ButtonRole::Primary, ready}}};
+    const int pressed = kit::dialogFooter(std::span(buttons).first(refused ? 1 : 2));
+    if (pressed >= 0) {
+        chosen = pressed == 0 ? studio::GoLiveAction::Cancel : studio::GoLiveAction::Confirm;
+        any = true;
     }
-    const session::Gate busyGate = busy ? session::Gate{session::GateState::Disabled, "Checking...", {}} : session::Gate::ok();
-    const session::Gate confirmGate =
-        busy ? busyGate
-             : (gate_.canConfirm() ? session::Gate::ok()
-                                   : session::Gate{session::GateState::Disabled, "Resolve the blockers above first", {}});
-    const kit::DialogButton buttons[] = {
-        {"Cancel", kit::ButtonRole::Cancel, busyGate},
-        {"Go Live", kit::ButtonRole::Primary, confirmGate},
-    };
-    switch (kit::dialogFooter(buttons)) {
-    case 0: chosen = studio::GoLiveAction::Cancel; any = true; break;
-    case 1: chosen = studio::GoLiveAction::Confirm; any = true; break;
-    default: break;
-    }
-    const bool done = !up;
-    if (any) {
+    if (any && !refused) {
         perform(gate_.choose(chosen));
     }
-    const bool close = done || gate_.finished();
+    const bool close = !up || (refused ? any : gate_.state() == studio::GoLiveState::Done || gate_.state() == studio::GoLiveState::Cancelled);
     if (close) {
         sheetWanted_ = false;
     }
@@ -820,28 +808,26 @@ void PerformWorkspace::drawGoLiveSheet() {
 }
 
 void PerformWorkspace::drawQuestion() {
-    if (!question_) {
+    if (!question_ || !kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 480.0f, question_->title)) {
         return;
     }
-    if (!kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 460.0f)) {
-        return;
-    }
-    kit::title(question_->title);
-    kit::muted("You moved these while the show ran. They did not mark the project unsaved.", true);
+    ImGui::TextWrapped("You moved these while the show ran. They did not mark the project unsaved.");
+    kit::beginDialogCard();
     for (const std::string& line : question_->lines) {
-        ImGui::BulletText("%s", line.c_str());
+        kit::fitText(line);
     }
-    bool close = false;
+    kit::endDialogCard();
     const kit::DialogButton buttons[] = {
-        {"Put Them Back", kit::ButtonRole::Secondary, session::Gate::ok()},
-        {"Keep These Values", kit::ButtonRole::Primary, session::Gate::ok()},
+        {"Put them back", kit::ButtonRole::Secondary, session::Gate::ok()},
+        {"Keep these values", kit::ButtonRole::Primary, session::Gate::ok()},
     };
-    switch (kit::dialogFooter(buttons)) {
-    case 0: putRidesBack(); close = true; break;
-    case 1: keepRides(); close = true; break;
-    default: break;
+    const int pressed = kit::dialogFooter(buttons);
+    if (pressed == 0) {
+        putRidesBack();
+    } else if (pressed == 1) {
+        keepRides();
     }
-    kit::endDialog(host.modals, kQuestionModal, close);
+    kit::endDialog(host.modals, kQuestionModal, pressed >= 0);
 }
 
 } // namespace avgen::ui::workspace

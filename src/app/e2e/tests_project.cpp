@@ -203,10 +203,10 @@ void backHome(T& t) {
         .cleanup("let it ask", [](Driver& d) { return d.wait(6); })
         .cleanup("Don't Save if asked",
                  [](Driver& d) {
-                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't Save"))) {
+                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't save"))) {
                          return StepResult::done();
                      }
-                     return d.click(exactly(kAsk, "Don't Save"));
+                     return d.click(exactly(kAsk, "Don't save"));
                  })
         .cleanup("Home", [](Driver& d) { return d.wait(10); });
 }
@@ -836,7 +836,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .check("the file was not written", [](Driver& d) -> std::optional<std::string> {
                 if (!fileHas(d.vars["file"], "52.75")) {
@@ -1270,7 +1270,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                      "the undo to leave the project different from the file", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
@@ -1349,7 +1349,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the question or Home",
                      [](Driver& d) { return d.windowOpen(kAsk) || !d.projectOpen(); }, "the project to close", 10.0)
             .step("Don't Save, if asked", [](Driver& d) {
-                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't Save")) : StepResult::done();
+                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't save")) : StepResult::done();
             })
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
@@ -1454,7 +1454,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   })
             .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "which version to open", 10.0)
-            .click("Open the Recovered Version", exactly(kAsk, "Open the Recovered Version"))
+            .click("Open the recovered version", exactly(kAsk, "Open the recovered version"))
             .waitFor("the node is back and the project is unsaved",
                      [](Driver& d) {
                          return d.projectOpen() && d.sceneHasNode("e2e_boulder") && d.store().session.dirty();
@@ -1462,7 +1462,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                      "the recovered scene", 30.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question again", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
                 d.autosaveEvery(0.0);

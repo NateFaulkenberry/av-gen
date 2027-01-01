@@ -381,6 +381,7 @@ void beginDialogCard() {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(9.0f, (m.pageButton - m.fontUi) * 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, m.radiusButton);
     ImGui::SetCursorScreenPos(ImVec2(c.at.x + m.cardPad, c.at.y + m.cardPad));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
     ImGui::BeginGroup();
 }
 
@@ -390,6 +391,7 @@ void endDialogCard() {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     DialogCard& c = g_dialogCard;
     ImGui::EndGroup();
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
     const float bottom = ImGui::GetItemRectMax().y + m.cardPad;
     w->WorkRect.Max.x = c.workMax;

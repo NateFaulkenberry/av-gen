@@ -36,7 +36,7 @@ std::vector<StepFn> confirmGoLiveParts() {
     return {[](Driver& x) {
                 // The sheet takes a few frames to appear after the chord; until its Go Live button is drawn there is
                 // nothing to decide.
-                if (x.workspace() != "perform" && x.find(in(kGoLive, "Go Live")) == nullptr) {
+                if (x.workspace() != "perform" && x.find(exactly(kGoLive, "Go live")) == nullptr) {
                     return StepResult::running("waiting for the sheet");
                 }
                 return StepResult::done();
@@ -49,7 +49,7 @@ std::vector<StepFn> confirmGoLiveParts() {
             },
             [](Driver& x) { return x.wait(6); },
             [](Driver& x) {
-                return x.workspace() == "perform" ? StepResult::done("live") : x.click(in(kGoLive, "Go Live"));
+                return x.workspace() == "perform" ? StepResult::done("live") : x.click(exactly(kGoLive, "Go live"));
             }};
 }
 // A show plays the film, and leaving it does not stop the transport (the person chooses). The next test in a full run
@@ -196,7 +196,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                      "the toast", 5.0)
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .cleanup("leave the show", [](Driver& d) {
                 d.store().clearNotifications();
@@ -236,7 +236,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .frames("the show runs", 30)
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .waitFor("out of Perform", [](Driver& d) { return d.workspace() != "perform"; }, "the workspace", 10.0)
             .key("Cmd+S", "Cmd+S")
@@ -309,7 +309,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .capture("midi-sync-perform")
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .cleanup("leave the show", [](Driver& d) {
                 return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
@@ -379,7 +379,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .capture("perform-output")
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .step("back in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .frames("settle", 30)
@@ -423,7 +423,7 @@ void addPerformTests(std::vector<TestDef>& out) {
     };
     const auto leaveShow = [](Driver& d) {
         if (d.anyModal()) {
-            return d.click(in("###perform.rides", "Keep These Values"));
+            return d.click(in("###perform.rides", "Keep these values"));
         }
         return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
     };
@@ -436,7 +436,7 @@ void addPerformTests(std::vector<TestDef>& out) {
 
     // Leaving a show stops playback and returns the playhead to the start, by the button and by the held chord.
     const auto rides = [](Driver& d) {
-        return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+        return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
     };
     const auto atTheStart = [](Driver& d) -> std::optional<std::string> {
         const Driver::TransportNow now = d.transportNow();
@@ -558,7 +558,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return d.workspace() == "perform" ? std::optional<std::string>("still in Perform") : std::nullopt;
             })
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .check("still projecting", [](Driver& d) -> std::optional<std::string> {
                 return d.projecting() ? std::nullopt : std::optional<std::string>("leaving closed the projection");

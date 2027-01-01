@@ -44,7 +44,7 @@ std::string textOf(const fs::path& file) {
 }
 
 StepResult answerRides(Driver& d) {
-    return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+    return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
 }
 
 StepResult leaveShow(Driver& d) {

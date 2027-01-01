@@ -5,6 +5,8 @@
 //
 // Headless ImGui (docking on, no window, no GPU). Fixtures are tiny generated WAV files.
 
+#include "rendering/project_rig.hpp"
+
 #include "api/asset_root.hpp"
 #include "api/session.hpp"
 #include "app/examples.hpp"
@@ -36,85 +38,14 @@
 #include <unistd.h>
 
 using namespace avgen;
+using testui::Rig;
+using testui::writeWav;
 using namespace avgen::ui::studio;
 using nlohmann::json;
 namespace us = avgen::ui::session;
 namespace fs = std::filesystem;
 
 namespace {
-
-void writeWav(const fs::path& file, double hz) {
-    fs::create_directories(file.parent_path());
-    std::vector<float> samples(8000);
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-        samples[i] = static_cast<float>(0.3 * std::sin(2.0 * std::numbers::pi * hz * static_cast<double>(i) / 8000.0));
-    }
-    REQUIRE(audio::AudioFile::fromInterleaved(std::move(samples), 1, 8000).writeWav(file).has_value());
-}
-
-struct Rig {
-    fs::path root = fs::temp_directory_path() / ("avgen-selfc-input-" + std::to_string(::getpid()));
-    fs::path projects = root / "Shows";
-    fs::path songs = root / "songs"; // outside every project
-    app::Engine engine{app::EngineMode::Offline};
-    app::EditSystem edits;
-    std::unique_ptr<api::LocalHost> host;
-    std::unique_ptr<us::OperatorSession> op;
-    std::unique_ptr<us::SessionClient> client;
-    StudioStore store;
-    app::RecentFiles recent{root / "prefs" / "recent.json"};
-    std::unique_ptr<ProjectController> controller;
-
-    explicit Rig(std::vector<fs::path> bundled = {}) {
-        fs::remove_all(root);
-        edits.attach(&engine);
-        host = std::make_unique<api::LocalHost>(engine);
-        fs::create_directories(projects);
-        fs::create_directories(songs);
-        us::OperatorRoots roots;
-        roots.readRoots = {root};
-        auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions(roots));
-        REQUIRE(made.has_value());
-        op = std::move(*made);
-        op->session().pump();
-        client = std::make_unique<us::SessionClient>(op->session());
-        ProjectHooks hooks;
-        hooks.allowFolder = [this](const fs::path& folder) {
-            const auto r = op->session().grantWriteRoot(folder);
-            return r ? std::string() : r.error().message;
-        };
-        controller = std::make_unique<ProjectController>(*client, store, recent, std::move(bundled),
-                                                         ProjectSettings{root, false}, std::move(hooks));
-        service();
-    }
-    ~Rig() {
-        controller.reset();
-        client.reset();
-        op.reset();
-        fs::remove_all(root);
-    }
-    Rig(const Rig&) = delete;
-    Rig& operator=(const Rig&) = delete;
-
-    void service() {
-        op->session().pump();
-        client->beginFrame();
-        const api::CallResult info = op->session().call("session.info", json::object());
-        REQUIRE(info.success);
-        (void)store.applyInfo(us::parseSessionInfo(info.result));
-        controller->service();
-    }
-    template <typename Pred>
-    bool until(Pred done, int maxMs = 20'000) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{maxMs};
-        while (!done() && std::chrono::steady_clock::now() < deadline) {
-            service();
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
-        }
-        service();
-        return done();
-    }
-};
 
 // A headless ImGui context with docking, drawing Overview each frame.
 class Screen {

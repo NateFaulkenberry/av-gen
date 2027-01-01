@@ -184,7 +184,8 @@ bool feedsOffered(const app::Engine& engine) { return !feedKeys(engine).empty() 
 
 bool roleCombo(const char* label, audio::SourceRole& role) {
     bool changed = false;
-    if (ImGui::BeginCombo(label, audio::sourceRoleName(role))) {
+    const bool wordless = std::string_view(label).starts_with("##");
+    if (wordless ? kit::beginCombo(label, audio::sourceRoleName(role)) : ImGui::BeginCombo(label, audio::sourceRoleName(role))) {
         for (std::size_t i = 0; i < audio::kSourceRoleCount; ++i) {
             const auto r = static_cast<audio::SourceRole>(i);
             if (ImGui::Selectable(audio::sourceRoleName(r), r == role)) {

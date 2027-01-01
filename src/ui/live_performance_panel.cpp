@@ -6,12 +6,16 @@
 
 #include "ui/control_panel.hpp"
 
+#include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/style.hpp"
 
 #include <imgui.h>
 #include <implot.h>
 
 #include <algorithm>
+#include <array>
+#include <cfloat>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -146,13 +150,12 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
         for (std::size_t k = 0; k < optimizeRows_.size(); ++k) {
             optimizeTicks_[k] = optimizeRows_[k].applicable && optimizeRows_[k].risk == "low" ? 1 : 0;
         }
-        optimizeOpen_ = true;
         ImGui::OpenPopup("Optimization review");
     }
     if (ImGui::IsItemHovered()) {
         tooltip("Suggests changes from what the last two seconds cost, with an estimated saving each. Nothing changes "
                 "until you tick and apply. Applying writes the project's live quality limits, never the scene, and "
-                "Edit > Undo puts them back. To measure a saving, use avgen --live-profile --verify-candidates.");
+                "Edit > Undo puts them back.");
     }
     if (!optimizationStatus.empty()) {
         ImGui::TextWrapped("%s", optimizationStatus.c_str());
@@ -161,59 +164,75 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
 }
 
 void ControlPanel::drawOptimizeReview() {
-    if (!ImGui::BeginPopupModal("Optimization review", &optimizeOpen_, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (!kit::beginDialog(nullptr, "", "Optimization review", false, 600.0f, "Make it faster")) {
         return;
     }
     const PerformanceInsight& in = perfInsight;
-    double potential = 0.0;
+    double saved = 0.0;
+    std::vector<std::string> levers;
     for (std::size_t k = 0; k < optimizeRows_.size(); ++k) {
-        if (optimizeTicks_[k] != 0) {
-            potential += optimizeRows_[k].lowMs;
+        if (optimizeTicks_[k] != 0 && optimizeRows_[k].applicable) {
+            saved += optimizeRows_[k].lowMs;
+            levers.push_back(optimizeRows_[k].lever);
         }
     }
-    ImGui::Text("Current: %.2f ms GPU   budget %.2f ms", in.medianGpuMs, in.budgetMs);
-    ImGui::Text("Ticked, estimated: at least %.2f ms less (the low end of each estimate; savings overlap)", potential);
-    ImGui::TextDisabled("Every saving here is ESTIMATED. avgen --live-profile --verify-candidates measures them.");
-    ImGui::Separator();
+    const auto said = [](const char* format, auto... values) {
+        std::array<char, 160> line{};
+        std::snprintf(line.data(), line.size(), format, values...);
+        return std::string(line.data());
+    };
+    kit::beginDialogCard();
+    kit::textRow("GPU now", said("%.2f ms of %.2f ms", in.medianGpuMs, in.budgetMs));
+    kit::textRow("Saves", levers.empty() ? std::string("Nothing chosen") : said("About %.2f ms or more", saved),
+                 levers.empty() ? kit::Tone::Muted : kit::Tone::Plain);
+    if (ImGui::IsItemHovered()) {
+        tooltip("An estimate, from the low end of each. Savings can overlap.");
+    }
+    kit::endDialogCard();
+    kit::beginDialogCard();
     if (optimizeRows_.empty()) {
-        ImGui::TextUnformatted("Nothing to suggest above 0.1 ms.");
+        kit::muted("There is nothing to suggest.");
     }
-    for (std::size_t k = 0; k < optimizeRows_.size(); ++k) {
-        const OptimizeCandidateView& c = optimizeRows_[k];
-        ImGui::PushID(static_cast<int>(k));
-        bool ticked = optimizeTicks_[k] != 0;
-        ImGui::BeginDisabled(!c.applicable);
-        if (ImGui::Checkbox("##tick", &ticked)) {
-            optimizeTicks_[k] = ticked ? 1 : 0;
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::Text("%s: %s", c.title.c_str(), c.suggestion.c_str());
-        ImGui::TextDisabled("    costs %.2f ms; estimated saving %.2f-%.2f ms; visual risk %s%s", c.costMs, c.lowMs,
-                            c.highMs, c.risk.c_str(), c.applicable ? "" : " (measurement only; cannot be applied)");
-        if (ImGui::IsItemHovered()) {
-            tooltipUnformatted(("How it was estimated: " + c.basis).c_str());
-        }
-        ImGui::PopID();
-    }
-    ImGui::Separator();
-    if (ImGui::Button("Apply selected") && onApplyOptimization) {
-        std::vector<std::string> levers;
+    const float most = std::max(120.0f, ImGui::GetMainViewport()->WorkSize.y * 0.45f);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, most));
+    if (!optimizeRows_.empty() && ImGui::BeginChild("##changes", ImVec2(ImGui::GetContentRegionAvail().x, 0.0f), ImGuiChildFlags_AutoResizeY)) {
         for (std::size_t k = 0; k < optimizeRows_.size(); ++k) {
-            if (optimizeTicks_[k] != 0 && optimizeRows_[k].applicable) {
-                levers.push_back(optimizeRows_[k].lever);
+            const OptimizeCandidateView& c = optimizeRows_[k];
+            ImGui::PushID(static_cast<int>(k));
+            bool ticked = optimizeTicks_[k] != 0;
+            ImGui::BeginDisabled(!c.applicable);
+            if (kit::check("##tick", &ticked)) {
+                optimizeTicks_[k] = ticked ? 1 : 0;
             }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextWrapped("%s: %s", c.title.c_str(), c.suggestion.c_str());
+            kit::muted(said("Costs %.2f ms, saves about %.2f to %.2f ms. ", c.costMs, c.lowMs, c.highMs) +
+                           (c.applicable ? "Risk to the look: " + c.risk : std::string("It can't be changed from here")),
+                       true);
+            ImGui::EndGroup();
+            if (ImGui::IsItemHovered()) {
+                tooltipUnformatted(("How it was estimated: " + c.basis).c_str());
+            }
+            ImGui::PopID();
         }
+    }
+    if (!optimizeRows_.empty()) {
+        ImGui::EndChild();
+    }
+    kit::endDialogCard();
+    const std::array<kit::DialogButton, 2> buttons{{
+        {"Cancel", kit::ButtonRole::Cancel},
+        {"Apply", kit::ButtonRole::Primary,
+         levers.empty() ? session::Gate{session::GateState::Disabled, "Choose a change first", {}} : session::Gate::ok()},
+    }};
+    const int pressed = kit::dialogFooter(buttons);
+    if (pressed == 1 && onApplyOptimization) {
         onApplyOptimization(levers);
-        optimizeOpen_ = false;
-        ImGui::CloseCurrentPopup();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        optimizeOpen_ = false;
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::EndPopup();
+    kit::endDialog(nullptr, "", pressed >= 0);
 }
 
 } // namespace avgen::ui

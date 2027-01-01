@@ -293,7 +293,6 @@ public:
     FrameRing perfRing_; // ui/frame_graph.hpp: the history and its classification, shared with Perform's monitor
     int perfGraphSeries_ = 0; // 0 frame, 1 gpu, 2 cpu
     float perfGraphSeconds_ = 10.0f;
-    bool optimizeOpen_ = false;
     std::vector<OptimizeCandidateView> optimizeRows_;
     std::vector<char> optimizeTicks_;
     void drawLivePerformance(const FrameStats& stats);

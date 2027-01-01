@@ -36,6 +36,12 @@ void tip(const std::string& words) {
     }
 }
 
+// Several numbers on one row, in the figures' face.
+bool dragRow(int count, const char* id, float* values, float speed, float low, float high) {
+    const kit::MonoScope mono;
+    return ImGui::DragScalarN(id, ImGuiDataType_Float, values, count, speed, &low, &high, "%.3f");
+}
+
 int percent(float share) { return static_cast<int>(share * 100.0f + 0.5f); }
 
 // A short list as a combo. True when `index` changed.
@@ -312,10 +318,9 @@ bool ControlPanel::drawOutput(app::Output& out, const std::vector<platform::Disp
         // Crop, corners, blending and colour apply at once: the window stays open.
         auto& m = d.mapping;
         if (kit::cardPart("mapping", "Crop, corners and blending", {.text = m.isIdentity() ? "As it comes" : "Changed"})) {
-            kit::MonoScope mono;
             std::array<float, 4> crop{m.crop.x, m.crop.y, m.crop.w, m.crop.h};
             kit::fieldRow("Crop");
-            if (ImGui::DragFloat4("##crop", crop.data(), 0.002f, 0.0f, 1.0f)) {
+            if (dragRow(4, "##crop", crop.data(), 0.002f, 0.0f, 1.0f)) {
                 m.crop = {crop[0], crop[1], std::max(0.001f, crop[2]), std::max(0.001f, crop[3])};
             }
             tip("Left, top, width and height");
@@ -324,14 +329,14 @@ bool ControlPanel::drawOutput(app::Output& out, const std::vector<platform::Disp
                 std::array<float, 2> xy{m.corners[c].x, m.corners[c].y};
                 ImGui::PushID(static_cast<int>(c));
                 kit::fieldRow(corners[c]);
-                if (ImGui::DragFloat2("##corner", xy.data(), 0.002f, -0.5f, 1.5f)) {
+                if (dragRow(2, "##corner", xy.data(), 0.002f, -0.5f, 1.5f)) {
                     m.corners[c] = {xy[0], xy[1]};
                 }
                 ImGui::PopID();
             }
             std::array<float, 4> blend{m.blend.left, m.blend.right, m.blend.top, m.blend.bottom};
             kit::fieldRow("Blend edges");
-            if (ImGui::DragFloat4("##blend", blend.data(), 0.002f, 0.0f, 0.5f)) {
+            if (dragRow(4, "##blend", blend.data(), 0.002f, 0.0f, 0.5f)) {
                 m.blend = {blend[0], blend[1], blend[2], blend[3]};
             }
             tip("Left, right, top and bottom");
@@ -341,7 +346,6 @@ bool ControlPanel::drawOutput(app::Output& out, const std::vector<platform::Disp
             kit::slider("##brightness", &m.brightness, 0.0f, 4.0f, "%.2f");
             kit::fieldRow("Gamma");
             kit::slider("##gamma", &m.gamma, 0.2f, 4.0f, "%.2f");
-            ImGui::PushFont(kit::uiFont(), kit::metrics().fontUi);
             kit::fieldRow("Flip");
             kit::check("Across", &m.flipX);
             ImGui::SameLine(0.0f, 12.0f);
@@ -350,7 +354,6 @@ bool ControlPanel::drawOutput(app::Output& out, const std::vector<platform::Disp
             if (kit::button("Reset", {.icon = kit::icon::kReset})) {
                 m = rendering::OutputMapping::identity();
             }
-            ImGui::PopFont();
         }
     }
     ImGui::PopID();
@@ -554,7 +557,8 @@ void ControlPanel::drawQualityLimits(app::AppSettings* machine) {
     if (!q.lastDrop.empty()) {
         tip(fmt::format("{}\n{} this session.", q.lastDrop, q.drops));
     }
-    kit::textRow("Gives up first", q.priority.empty() ? q.strategy : q.priority);
+    const std::string usual = q.strategy == "resolution first" ? "Resolution" : q.strategy == "effects first" ? "Effects" : "A little of each";
+    kit::textRow("Gives up first", q.priority.empty() ? usual : q.priority);
     tip(q.strategyStated || !q.priority.empty() ? "Chosen by this project." : "The usual order. A project can choose its own.");
     if (!q.overrides.empty()) {
         kit::textRow("Project limits", q.overrides);

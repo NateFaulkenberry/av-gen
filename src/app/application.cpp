@@ -27,7 +27,9 @@
 #include "ui/shell/command_table.hpp"
 #include "ui/shell/keys.hpp"
 #include "ui/workspace/create_claude.hpp"
+#include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/text_flow.hpp"
 #include "ui/kit/tokens.hpp"
 #include "control/midi_rig.hpp"
@@ -3118,12 +3120,11 @@ void Application::drawCameraModals() {
     }
     // ADR-2663: the kit's dialog: Keep It (Cancel) then Discard on the right; Escape keeps it.
     if (ui::kit::beginDialog(nullptr, "", "Discard the director's cut?", false, 460.0f)) {
-        ui::kit::muted("This deletes the cut: the camera moves, and the timing that world effects such as the hero pulse "
-                       "follow. Enable Auto-director makes a new cut, but not the same one.",
-                       true);
+        ImGui::TextWrapped("The camera moves are deleted, and the timing that world effects such as the hero pulse follow. "
+                           "You can't undo this. Enable Auto-director makes a new cut, but not the same one.");
         const ui::kit::DialogButton buttons[] = {
-            {"Keep It", ui::kit::ButtonRole::Cancel, ui::session::Gate::ok()},
-            {"Discard", ui::kit::ButtonRole::Primary, ui::session::Gate::ok()},
+            {"Keep it", ui::kit::ButtonRole::Cancel, ui::session::Gate::ok()},
+            {"Discard", ui::kit::ButtonRole::Destructive, ui::session::Gate::ok()},
         };
         const int pressed = ui::kit::dialogFooter(buttons);
         if (pressed == 1 && panel_ != nullptr && panel_->onDiscardDirectorsCut) {
@@ -12212,13 +12213,17 @@ void Application::drawTakePlayback() {
         ImGui::OpenPopup(kTitle);
     }
     const ImGuiViewport* view = ImGui::GetMainViewport();
+    ui::kit::pushDialogLook(0.0f);
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x * 0.5f, view->WorkPos.y + 48.0f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ui::kit::metrics().cardPad, ui::kit::metrics().cardPad)); // a bar
     ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // the picture is what is watched
     bool stopped = false;
-    if (ImGui::BeginPopupModal(kTitle, nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
-                                   ImGuiWindowFlags_NoMove)) {
+    const bool open = ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
+                                                                  ImGuiWindowFlags_NoMove);
+    ImGui::PopStyleVar();
+    ui::kit::popDialogLook();
+    if (open) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(fmt::format("Playing {}  {} / {}{}", watching_->name(),
                                            take::takeTimeText(watching_->seconds()),
@@ -12226,7 +12231,7 @@ void Application::drawTakePlayback() {
                                            watching_->hasSound() ? "" : "  No sound")
                                    .c_str());
         ImGui::SameLine();
-        stopped = ImGui::Button("Stop###take.stop");
+        stopped = ui::kit::button("Stop###take.stop", {.icon = ui::kit::icon::kStop});
         if (stopped) {
             ImGui::CloseCurrentPopup();
         }
