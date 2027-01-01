@@ -43,6 +43,7 @@ TabFit fitTabs(const std::vector<TabNeed>& tabs, int open, float room, float men
         }
     }
     // With the menu beside them, they fill the bar: the last one is as far from the menu as the menu is from the close mark.
+    left += out.menu ? static_cast<float>(shown) : 0.0f; // the point kept for each that turned out to be shown
     if (out.menu && shown > 0 && left > 0.0f) {
         const float more = std::floor(left / static_cast<float>(shown));
         float rest = std::floor(left - more * static_cast<float>(shown));

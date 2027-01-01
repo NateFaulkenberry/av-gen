@@ -33,7 +33,7 @@ Every call through a session returns the same envelope: `{success, result, summa
 - [parameter](#parameter) (5)
 - [performance](#performance) (7)
 - [picture](#picture) (1)
-- [project](#project) (24)
+- [project](#project) (23)
 - [reference](#reference) (4)
 - [rehearsal](#rehearsal) (1)
 - [render](#render) (5)
@@ -2106,35 +2106,22 @@ Stop holding the open project: the session gets a new, empty, untitled project (
 
 Output schema: `{"additionalProperties":false,"properties":{"closed":{"description":"The project file that was open, or null (nothing was)"},"discarded":{"description":"Unsaved changes were dropped (ifDirty: discard)","type":"boolean"},"released":{"description":"Decoded assets the cache let go","type":"integer"},"revisions":{"description":"The new document's revisions {project, scene, savedAt, dirty}"}},"required":["discarded","released","revisions"],"type":"object"}`
 
-### `project.set_creative_direction`: Draft the creative direction
+### `project.set_creative_direction`: Write the creative direction
 
 MCP name `project_set_creative_direction`. Class `instant`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
 
-Draft text for the project's creative direction: world, mood (the mood and story), look, movement and avoid, each a few sentences at most (1000 characters). It fills a field that is empty or replaces your own earlier draft, and what you write is shown to the person as a draft they can keep, edit or ignore. A field holding the person's own text is never changed: it is refused, by field, with the reason, and the other fields you named are still drafted (the answer lists both). The creative direction is read from project.get_state.
+Write the project's creative direction: world, mood (the mood and story), look, movement and avoid, each a few sentences at most (1000 characters). Keep it up to date from what the person says; what you write is a draft, and you may replace it later. A text marked yours is the person's own, from an older project: it is refused, by field, with the reason, unless they asked for a change that goes against it and you give their words in `personAsked`. The other fields you named are still written (the answer lists both). The creative direction is read from project.get_state.
 
 | Input | Type | Required | Range | Description |
 |---|---|---|---|---|
-| `avoid` | string |  |  | A short draft for "Avoid" (at most 1000 characters). An empty text clears your own draft. |
-| `look` | string |  |  | A short draft for "Look" (at most 1000 characters). An empty text clears your own draft. |
-| `mood` | string |  |  | A short draft for "Mood and story" (at most 1000 characters). An empty text clears your own draft. |
-| `movement` | string |  |  | A short draft for "Movement" (at most 1000 characters). An empty text clears your own draft. |
-| `world` | string |  |  | A short draft for "World" (at most 1000 characters). An empty text clears your own draft. |
+| `avoid` | string |  |  | A short text for "Avoid" (at most 1000 characters). An empty text clears it. |
+| `look` | string |  |  | A short text for "Look" (at most 1000 characters). An empty text clears it. |
+| `mood` | string |  |  | A short text for "Mood and story" (at most 1000 characters). An empty text clears it. |
+| `movement` | string |  |  | A short text for "Movement" (at most 1000 characters). An empty text clears it. |
+| `personAsked` | string |  |  | Only when the person asked for a change that goes against a text marked yours: their words. Without it such a text is refused. |
+| `world` | string |  |  | A short text for "World" (at most 1000 characters). An empty text clears it. |
 
-Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The fields written as drafts","items":{"description":"field","type":"string"},"type":"array"},"changed":{"description":"false when every applied draft was already what the field held","type":"boolean"},"direction":{"description":"Every field: {status: yours|draft|empty, text}","type":"object"},"refused":{"description":"{field, reason} for each field not changed","items":{"type":"object"},"type":"array"}},"required":["applied","refused","changed","direction"],"type":"object"}`
-
-### `project.write_creative_direction`: Change the creative direction
-
-MCP name `project_write_creative_direction`. Class `instant`. Permissions: none. Requires: nothing. Since API 4. Flags: mutatesProject, idempotent, undoable.
-
-The person's own writing of the creative direction: text they typed into a field, or Keep on a draft. Only Studio's own session may call it; an assistant drafts with project.set_creative_direction.
-
-| Input | Type | Required | Range | Description |
-|---|---|---|---|---|
-| `field` | string, one of `world`, `mood`, `look`, `movement`, `avoid` | yes |  | Which field |
-| `keep` | boolean |  |  | true keeps the field's draft as the person's own text |
-| `text` | string |  |  | What the person typed (at most 1000 characters); empty clears the field |
-
-Output schema: `{"additionalProperties":true,"properties":{"changed":{"description":"whether anything changed","type":"boolean"},"direction":{"description":"Every field: {status, text}","type":"object"}},"required":["changed","direction"],"type":"object"}`
+Output schema: `{"additionalProperties":true,"properties":{"applied":{"description":"The fields written","items":{"description":"field","type":"string"},"type":"array"},"changed":{"description":"false when every applied text was already what the field held","type":"boolean"},"direction":{"description":"Every field: {status: yours|draft|empty, text}","type":"object"},"refused":{"description":"{field, reason} for each field not changed","items":{"type":"object"},"type":"array"},"replacedYours":{"description":"Those of them that held the person's own text","items":{"description":"field","type":"string"},"type":"array"}},"required":["applied","refused","replacedYours","changed","direction"],"type":"object"}`
 
 ### `project.approve`: Record what the person approved
 

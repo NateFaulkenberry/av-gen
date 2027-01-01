@@ -54,7 +54,7 @@ TEST_CASE("Tabs that do not fit are in the menu, and the open one is whole", "[u
             const kit::TabFit fit = kit::fitTabs(tabs, open, 273.0f, 20.0f, 4.0f);
             INFO("open " << open);
             CHECK(fit.menu);
-            CHECK(fit.widths[static_cast<std::size_t>(open)] == tabs[static_cast<std::size_t>(open)].withClose);
+            CHECK(fit.widths[static_cast<std::size_t>(open)] >= tabs[static_cast<std::size_t>(open)].withClose);
             float all = 20.0f + 4.0f * 4.0f;
             for (std::size_t i = 0; i < 5; ++i) {
                 CHECK((fit.widths[i] == 0.0f || fit.widths[i] >= tabs[i].alone));
