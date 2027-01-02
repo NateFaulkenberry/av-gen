@@ -785,14 +785,16 @@ void SettingsPanel::drawLivePicture() {
         row(Item::LowestSize);
         row(Item::SmoothEdges);
         kit::endCard();
-        (void)kit::beginCard({.id = "Projection", .title = "Projection", .folds = false}); // ADR-3459
-        row(Item::ProjectionLogo);
-        kit::endCard();
     }
     (void)kit::beginCard({.id = "Viewport", .title = "Viewport", .folds = false});
     row(Item::PictureSize);
     row(Item::PauseWhileRendering);
     kit::endCard();
+    if (settings != nullptr) {
+        (void)kit::beginCard({.id = "Projection", .title = "Projection", .folds = false}); // ADR-3459
+        row(Item::ProjectionLogo);
+        kit::endCard();
+    }
 }
 
 // ADR-1080/1083: the same two choices Perform shows, kept in the same settings.
