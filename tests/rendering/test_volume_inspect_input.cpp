@@ -6,6 +6,7 @@
 // Headless ImGui (docking on, no window, no GPU); the items are found by the label the widget was drawn with, through the
 // Studio E2E item registry.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "api/show_state.hpp"
 #include "api/view_host.hpp"
@@ -129,8 +130,9 @@ class Screen {
 public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1600.0f, 1000.0f);
+        io.DisplaySize = ImVec2(1600.0f, 1200.0f);
         io.IniFilename = nullptr;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
@@ -228,7 +230,7 @@ public:
         }
         return centreOf(window, label, index, exact, fullLabel).x >= 0.0f;
     }
-    // The first bare widget (one that reports no label, as a combo does) under a card's head, right of its label column.
+    // The first list of the scene's grids under a card's head, right of its label column.
     // Returns its centre, or (-1,-1) while it is not reachable.
     ImVec2 comboUnder(const std::string& window, const std::string& headLabel) {
         e2e::Query q;
@@ -240,7 +242,7 @@ public:
             return ImVec2(-1.0f, -1.0f);
         }
         for (const e2e::Item& it : e2e::ItemRegistry::get().items()) {
-            if (it.order > head->order && it.window == head->window && !it.labelled && !it.disabled && it.reachable() &&
+            if (it.order > head->order && it.window == head->window && it.label == "##grid" && !it.disabled && it.reachable() &&
                 it.rect.y0 >= head->rect.y1 - 1.0f && it.rect.x0 > head->rect.x0 + 60.0f) {
                 return it.centre();
             }
@@ -326,14 +328,14 @@ TEST_CASE("Inspect: a person adds a volume and picks its grid with the mouse, an
     CHECK(rig.edits.history().undoSize() == before + 1);
 
     // Open the card, and pick the scene's grid in its Grid row.
-    // The card opens by its head, `<name>  (<type>)`; a looser match would find the Environment's own "Volumetric" rows.
-    REQUIRE(screen.until([&] { return screen.leftOf(kInspector, "Volume  (Volume)", true).x >= 0.0f; }));
+    // It opens by its heading, the name; a looser match would find the Environment's own "Volumetric" rows.
+    REQUIRE(screen.until([&] { return screen.leftOf(kInspector, "Volume", true).x >= 0.0f; }));
     // Click the head until the card is open (a click that lands on one of its Up, Down or Remove buttons does not open it);
     // the head says whether it is open, so a click is never made on an open card.
     const auto headOpen = [&] {
         e2e::Query q;
         q.window = kInspector;
-        q.label = "Volume  (Volume)";
+        q.label = "Volume";
         q.exact = true;
         const e2e::Item* it = e2e::ItemRegistry::get().find(q);
         return it != nullptr && it->opened;
@@ -342,22 +344,22 @@ TEST_CASE("Inspect: a person adds a volume and picks its grid with the mouse, an
         if (headOpen()) {
             break;
         }
-        ImVec2 at = screen.leftOf(kInspector, "Volume  (Volume)", true);
+        ImVec2 at = screen.leftOf(kInspector, "Volume", true);
         at.x += offset - 24.0f;
         screen.click(at);
         screen.frames(3);
     }
-    INFO("the card head is " << (headOpen() ? "open" : "closed") << " after the clicks");
-    const ImVec2 over = screen.centreOf(kInspector, "Enabled", 0, true);
+    INFO("the heading is " << (headOpen() ? "open" : "closed") << " after the clicks");
+    const ImVec2 over = screen.centreOf(kInspector, "Volume", 0, true);
     REQUIRE(over.x >= 0.0f);
-    const bool rowDrawn = screen.scrollToComboUnder(kInspector, "Volume  (Volume)", over);
+    const bool rowDrawn = screen.scrollToComboUnder(kInspector, "Volume", over);
     INFO("the inspector has: " << e2e::ItemRegistry::get().near(kInspector, 120));
     REQUIRE(rowDrawn);
     {
         std::string dump;
         e2e::Query hq;
         hq.window = kInspector;
-        hq.label = "Volume  (Volume)";
+        hq.label = "Volume";
         hq.exact = true;
         const e2e::Item* h = e2e::ItemRegistry::get().find(hq);
         for (const e2e::Item& it : e2e::ItemRegistry::get().items()) {
@@ -367,7 +369,7 @@ TEST_CASE("Inspect: a person adds a volume and picks its grid with the mouse, an
                         std::to_string(static_cast<int>(it.rect.y1)) + (it.labelled ? "" : " bare") + "\n";
             }
         }
-        const ImVec2 at = screen.comboUnder(kInspector, "Volume  (Volume)");
+        const ImVec2 at = screen.comboUnder(kInspector, "Volume");
         INFO("clicking " << at.x << "," << at.y << "\n" << dump);
         screen.click(at);
         screen.frames(3);

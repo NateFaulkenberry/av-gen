@@ -13,7 +13,7 @@ parameters: audio/inputGain, post/bloom/intensity, scene/brightness
 
 # Parameters
 
-**For a beginner:** a parameter is a value you can change — a brightness, a colour, a radius — that
+**For a beginner:** a parameter is a value you can change — a brightness, a color, a radius — that
 can also be changed over time or controlled by something else.
 
 **For reference:** a parameter is a typed value with a unique path, a default, a hard range, a soft
@@ -22,8 +22,9 @@ components.
 
 ## The path
 
-A path is slash-separated, like `post/bloom/intensity`. By convention the first segment is the
-**group** Edit's **Browse every value by group** files it under, and the last is the **label** it shows.
+A path is slash-separated, like `post/bloom/intensity`. The tree of values in Inspect follows the path: open
+**Post-processing**, then **Bloom**, for **Intensity**. The tooltip of a value shows its path, and its right-click menu
+copies the path.
 
 Real paths, to show the shape of the space:
 
@@ -55,7 +56,7 @@ them are per-node and per-material and are created when the scene loads.
 | Int | integer slider |
 | Bool | checkbox |
 | Vec2, Vec3, Vec4 | multi-component slider |
-| Color | colour picker (a vec3 or vec4 flagged as a colour) |
+| Color | color picker (a vec3 or vec4 flagged as a color) |
 
 ## Base and final
 
@@ -90,13 +91,13 @@ are; the project file can still hold 12.
 
 ## Why a parameter might not be visible
 
-The World panel's Inspector and Edit's Exposed parameters filter by **authoring layer**, selected in either one (it is a single
-choice; Edit's search lists every exposed value):
+The World panel's **Values** page and Inspect's **Other values** filter by **authoring layer**, selected in
+either one (the choice is shared; **All values** and the search always list everything):
 
-- **Beginner** shows `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
-- **Intermediate** adds `procedural/`, `field/`, `spline/`, `sdf/`, `material/`, `particles/`,
+- **Basics** shows `macros/`, `scene/`, `env/`, `post/`, `camera/`, `root/`, `shader/`
+- **More** adds `procedural/`, `field/`, `spline/`, `sdf/`, `material/`, `particles/`,
   `nodes/`
-- **Advanced** shows everything
+- **Everything** shows all of them
 
 This is the control that hides parameters in practice. Raise the layer to see more.
 

@@ -37,11 +37,20 @@ std::optional<ViewMode> modeFromName(std::string_view name) {
 
 // ---- the transform -----------------------------------------------------------------------------------------------
 
+PictureSize layoutSize(PictureSize own, PictureSize other) {
+    if (!own.known()) {
+        return kUnknownPicture;
+    }
+    // One shape: the aspects within a percent of each other (854 x 480 is 1920 x 1080).
+    const bool sameShape = other.known() && std::abs(own.w * other.h - other.w * own.h) <= 0.01f * own.w * other.h;
+    return sameShape && other.w > own.w ? other : own;
+}
+
 ViewRect fitRect(const ViewRect& pane, float imageW, float imageH) {
     if (imageW <= 0.0f || imageH <= 0.0f || pane.w <= 0.0f || pane.h <= 0.0f) {
         return {pane.x, pane.y, 0.0f, 0.0f};
     }
-    const float scale = std::min(pane.w / imageW, pane.h / imageH);
+    const float scale = std::min({1.0f, pane.w / imageW, pane.h / imageH});
     const float w = imageW * scale;
     const float h = imageH * scale;
     return {pane.x + (pane.w - w) * 0.5f, pane.y + (pane.h - h) * 0.5f, w, h};
@@ -56,8 +65,9 @@ ViewRect imageRect(const ViewRect& pane, float imageW, float imageH, const ViewT
 
 namespace {
 
-ViewTransform clamped(ViewTransform t) {
-    t.zoom = std::clamp(t.zoom, 1.0f, kMaxZoom);
+// `floor`: the least zoom, under 1 only for a small picture at 1:1.
+ViewTransform clamped(ViewTransform t, float floor) {
+    t.zoom = std::clamp(t.zoom, std::min(floor, 1.0f), kMaxZoom);
     t.cx = std::clamp(t.cx, 0.0f, 1.0f);
     t.cy = std::clamp(t.cy, 0.0f, 1.0f);
     if (t.zoom <= 1.0f) {
@@ -77,14 +87,14 @@ ViewTransform zoomAt(const ViewTransform& t, const ViewRect& pane, float imageW,
     const float u = (px - before.x) / before.w; // the image point under the cursor
     const float v = (py - before.y) / before.h;
     ViewTransform next = t;
-    next.zoom = std::clamp(t.zoom * factor, 1.0f, kMaxZoom);
+    next.zoom = std::clamp(t.zoom * factor, std::min(t.zoom, 1.0f), kMaxZoom);
     const ViewRect fit = fitRect(pane, imageW, imageH);
     const float w = fit.w * next.zoom;
     const float h = fit.h * next.zoom;
     // Choose the centre so that (u, v) lands on (px, py): px = pane.centre - cx*w + u*w.
     next.cx = u - (px - (pane.x + pane.w * 0.5f)) / w;
     next.cy = v - (py - (pane.y + pane.h * 0.5f)) / h;
-    return clamped(next);
+    return clamped(next, t.zoom);
 }
 
 ViewTransform panBy(const ViewTransform& t, const ViewRect& pane, float imageW, float imageH, float dx, float dy) {
@@ -95,17 +105,17 @@ ViewTransform panBy(const ViewTransform& t, const ViewRect& pane, float imageW, 
     ViewTransform next = t;
     next.cx -= dx / r.w;
     next.cy -= dy / r.h;
-    return clamped(next);
+    return clamped(next, t.zoom);
 }
 
-ViewTransform oneToOne(const ViewRect& pane, float imageW, float imageH, float sourceW) {
+ViewTransform oneToOne(const ViewRect& pane, float imageW, float imageH, float sourceW, float pixelScale) {
     const ViewRect fit = fitRect(pane, imageW, imageH);
     ViewTransform t;
-    if (fit.w <= 0.0f || sourceW <= 0.0f) {
+    if (fit.w <= 0.0f || sourceW <= 0.0f || pixelScale <= 0.0f) {
         return t;
     }
-    t.zoom = sourceW / fit.w;
-    return clamped(t);
+    t.zoom = sourceW / pixelScale / fit.w;
+    return clamped(t, t.zoom);
 }
 
 std::pair<float, float> toImagePoint(const ViewRect& image, float px, float py) {
@@ -350,11 +360,8 @@ std::string cardNote(const ResultCard& card) {
     if (!card.present) {
         return "file missing";
     }
-    if (card.small) {
+    if (card.small && !card.isFinal) { // else its label says so
         return "small copy";
-    }
-    if (card.draft) {
-        return card.older ? "Draft view, older version" : "Draft view, not a final";
     }
     if (card.older) {
         return "older version";

@@ -47,7 +47,7 @@ constexpr EffectField kFields[] = {
         .tooltip("Levels of midpoint refinement. Lowered automatically for an arc small on screen."),
     storedFloat("reach", "Reach", 6.0f, 0.1f, 5000.0f, 0.5f, 60.0f).fmt("%.1f m").log().floorAt(0.1f)
         .tooltip("Without a Target: how far straight down from the Source the arc runs."),
-    storedColor("color", "Colour", glm::vec3(0.45f, 0.72f, 1.0f)).main().sec("Light"),
+    storedColor("color", "Color", glm::vec3(0.45f, 0.72f, 1.0f)).main().sec("Light"),
     storedFloat("intensity", "Core brightness", 30.0f, 0.0f, 1000.0f, 0.0f, 120.0f).main().floorAt(0.0f)
         .tooltip("HDR brightness of the core (it blooms above about 1)."),
     storedFloat("coreWidth", "Core width", 0.06f, 0.002f, 10.0f, 0.01f, 0.5f).fmt("%.3f m").log().main().floorAt(0.002f),

@@ -153,7 +153,7 @@ constexpr std::array<LabDescriptor, 17> kLabs{{
      "Does the whole thing still hold up at production scale, and with every new system running at once?",
      "the scenes where every subsystem runs at once, the interactions isolated labs miss (light around a crowd, one "
      "signal driving two systems, their combined budget), and the counters they are certified against",
-     "any single subsystem's behaviour -- isolate it in that subsystem's lab first",
+     "any single subsystem's behavior -- isolate it in that subsystem's lab first",
      "tests/rendering/test_phase_g_certification.cpp", "docs/integration-lab/README.md",
      "examples/labs/integration/e01-crowd-in-light.json", "examples/labs/integration/cases.json"},
 

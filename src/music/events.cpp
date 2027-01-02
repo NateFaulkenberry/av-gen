@@ -223,7 +223,7 @@ EventsResult findEvents(const SongInput& song, const EventsConfig& cfg) {
     for (const StemInput& s : song.stems) {
         spans.push_back(activitySpans(s, cfg.activity));
         if (!s.track) {
-            out.unavailable.push_back({"stems." + s.key, "This stem could not be analysed, so it has no entrances or exits."});
+            out.unavailable.push_back({"stems." + s.key, "This stem could not be analyzed, so it has no entrances or exits."});
         }
     }
     if (!haveMix) {

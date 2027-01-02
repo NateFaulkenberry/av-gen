@@ -22,7 +22,7 @@ It is a native application. Everything here runs on your machine, offline, on th
 
 **Sound drives the picture through *signals*.** AV Gen analyzes the audio continuously and
 publishes the results as named values — `audio.bass`, `audio.onset`, `beat.phase`. You connect
-those to things you can see. That connection is called a **route**, and it is the centre of the
+those to things you can see. That connection is called a **route**, and it is the center of the
 whole application. See [How AV Gen works](help://start/how-it-works).
 
 **Almost everything you can see is a *parameter*.** A parameter has a path (`post/bloom/intensity`),

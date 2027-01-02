@@ -26,7 +26,7 @@ actually does.
 
 **Emission** makes a surface bright. `emissiveColor` and `emissiveIntensity` on a material; the
 intensity defaults to **0**, so a material glows only when you ask it to. There is also a Fresnel
-rim tinted by the emissive colour, which is what gives an emissive object a soft edge.
+rim tinted by the emissive color, which is what gives an emissive object a soft edge.
 
 **Bloom** makes bright pixels spread. It is a post effect: it reads the finished HDR image, keeps
 what is above a threshold, blurs it through a pyramid and adds it back. It does not light anything;
@@ -37,7 +37,7 @@ thing in AV Gen that puts energy onto other surfaces.
 
 ## Making something glow *and* light its surroundings
 
-**Put a light there.** Add a point light at the emissive object's position, with a colour matching
+**Put a light there.** Add a point light at the emissive object's position, with a color matching
 the emissive and a range that covers what you want lit. This is the general answer and it is the
 one that always works.
 

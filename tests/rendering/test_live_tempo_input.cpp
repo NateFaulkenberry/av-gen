@@ -1,5 +1,6 @@
 // ADR-3359: typing a tempo on the transport bar while live, with REAL ImGui mouse and key events (one a frame)
 // through the real TransportBar on a real live engine. Headless ImGui, no window and no device.
+#include "rendering/imgui_errors.hpp"
 #include "app/engine.hpp"
 #include "app/control_hub.hpp"
 #include "core/time.hpp"
@@ -39,6 +40,7 @@ struct Screen {
             REQUIRE(engine.applyProjectBlocks({{"sonic", {{"live", true}}}}).has_value());
         }
         context = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 400.0f);
         io.IniFilename = nullptr;
@@ -122,7 +124,7 @@ TEST_CASE("live tempo: Tap and Beat 1 now clicked in the live tempo row", "[ui][
     ui::LiveTempoRects rects;
     s.content = [&] { ui::drawLiveTempo(s.engine, &rects); };
     s.settle();
-    CHECK(s.text.find("from transport") != std::string::npos);
+    CHECK(std::string(ui::liveTempoFrom(s.engine)) == "Set here");
     for (int i = 0; i < 70; ++i) {
         s.frame();
     }
@@ -148,7 +150,7 @@ TEST_CASE("live tempo: the row's tempo and Tap cannot act while a MIDI clock dri
     for (int i = 0; i < 90; ++i) {
         s.frame();
     }
-    CHECK(s.text.find("from MIDI clock") != std::string::npos);
+    CHECK(std::string(ui::liveTempoFrom(s.engine)) == "From MIDI clock");
     s.click(rects.tap);
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     s.click(rects.tap);
@@ -186,15 +188,15 @@ TEST_CASE("the Modulation tab says what drives the tempo, and its Start and Stop
         Screen live;
         live.content = [&] { ui::drawTempoSource(live.engine, 0, &rects); };
         live.settle();
-        CHECK(live.text.find("tempo source: transport") != std::string::npos);
-        CHECK(live.text.find("120.0 BPM") != std::string::npos);
+        CHECK(live.text.find("The transport") != std::string::npos);
+        CHECK(live.text.find("120.0 bpm") != std::string::npos);
         live.click(rects.transport);
         CHECK_FALSE(live.engine.control().map().midiTransport); // never on live input
     }
     Screen file(false);
     file.content = [&] { ui::drawTempoSource(file.engine, 0, &rects); };
     file.settle();
-    CHECK(file.text.find("analyzer tempo") != std::string::npos);
+    CHECK(file.text.find("The song") != std::string::npos);
     file.click(rects.transport);
     CHECK(file.engine.control().map().midiTransport);
 }

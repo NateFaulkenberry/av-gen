@@ -108,7 +108,7 @@ std::expected<Resolved, ai::ToolError> resolveAsset(const std::string& given, ai
 }
 
 ai::ToolError cancelledError() {
-    return ai::ToolError{ToolErrorCode::Cancelled, "the job was cancelled", "submit it again", nullptr};
+    return ai::ToolError{ToolErrorCode::Cancelled, "the job was canceled", "submit it again", nullptr};
 }
 
 json jobStartedSchema() {
@@ -283,7 +283,7 @@ void registerAssetTools(ai::ToolRegistry& registry) {
         "source's content hash (<project>/.avgen/previews/<sha256>-thumb-<w>x<h>-v<n>.png, or the session's scratch "
         "folder when the project cannot be written), so a second call for the same content is a lookup and a changed "
         "file never shows a stale picture. Images are downscaled (an HDR one tone-mapped); a model is drawn by a CPU "
-        "software rasteriser over the engine's load of it (flat shading, base colours, one three-quarter view): no "
+        "software rasterizer over the engine's load of it (flat shading, base colors, one three-quarter view): no "
         "GPU, no device. asset.get's `preview` says whether a thumbnail is already cached.",
         schema::object({{"id", schema::string("An asset://project/ id, or the path of a file in the project or in a folder "
                                               "this session may read")},

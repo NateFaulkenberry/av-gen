@@ -85,6 +85,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <limits>
 #include <span>
 #include <string>
@@ -672,6 +673,17 @@ struct TextureCompressionStats {
 // The mip chains of one state of a scene's textures, built on worker threads (ADR-3374).
 struct SceneMips;
 
+// ADR-3452: a window's preparation of a scene it has not drawn yet.
+struct WorldPrep;
+
+// ADR-3452: how far a preparation stands. Counts only; the log and the tests read them.
+struct WorldPrepStats {
+    std::size_t textures = 0;   // of the scene
+    std::size_t uploaded = 0;   // on the GPU so far
+    std::size_t chainsBuilt = 0; // mip chains handed to the workers, over the whole preparation
+    std::uint64_t bytes = 0;    // GPU memory of the uploaded textures
+};
+
 class SceneRenderer;
 
 // The pipelines a renderer of `shaders` will need, compiled before one is made, without the calling thread waiting for
@@ -703,6 +715,21 @@ public:
     // while `mips` is being built.
     [[nodiscard]] bool prepareTextures(const scene::Scene& scene, std::shared_ptr<SceneMips>& mips,
                                        std::chrono::steady_clock::time_point deadline);
+
+    // ADR-3452: what the first `render` of `scene` would do before drawing that can be done ahead of it, a piece at a
+    // time on the window's thread: the texture upload (the same chains, the same bytes) and the cloud noise. Safe over
+    // a scene that changes or goes away between calls: the workers read copies, and a changed scene starts again. Works
+    // for about until `deadline`, at least one piece a call. `waiting` (a viewport is on screen without the world): it
+    // waits for its workers inside the budget and does not wait for an encode. Otherwise it never waits, and a texture
+    // that can be compressed is uploaded only compressed. True when nothing is left.
+    [[nodiscard]] bool prepareWorld(const scene::Scene& scene, std::shared_ptr<WorldPrep>& prep,
+                                    std::chrono::steady_clock::time_point deadline, bool waiting = false);
+    // Swaps in whatever the compressor finished since the last call (one atomic read when nothing did), stopping at
+    // `deadline`; the rest is swapped by a later call. Every draw does this; a window with no viewport calls it itself.
+    void pollCompressedTextures(std::optional<std::chrono::steady_clock::time_point> deadline = std::nullopt);
+    // True when a `render` of `scene` would upload no texture.
+    [[nodiscard]] bool worldPrepared(const scene::Scene& scene) const { return texturesUploaded(scene); }
+    [[nodiscard]] static WorldPrepStats worldPrepStats(const WorldPrep& prep);
 
     SceneRenderer(gpu::Context& context, gpu::ShaderLibrary& shaders);
     ~SceneRenderer();
@@ -1131,6 +1158,9 @@ public:
     // audio ring), the spline table, the ADR-032 grid simulation's step, the particle frame context and the particle
     // emit / simulate / compact / glow passes -- and returns before the depth prepass, any raster, the clouds, the
     // volumes, post and the portal view. A render job's particle-only pre-roll frames; nothing is drawn.
+    // ADR-3441: off while this renderer draws a frame whose missing cloud history is not the film's own (the first
+    // drawn frame of a mid-film pre-roll, a warm-up): that frame marches once, as before.
+    void setHistoryConvergence(bool on) { historyConvergence_ = on; }
     void setSimulateOnly(bool on) { simulateOnly_ = on; }
     [[nodiscard]] bool simulateOnly() const { return simulateOnly_; }
     [[nodiscard]] bool offlineDeliverable() const { return offlineDeliverable_; }
@@ -1289,7 +1319,7 @@ private:
     Result<void> createLightResources();
     // ADR-1813: `withNormal` builds the prepass variant that also writes `prepassNormal_` (fs_depth_normal).
     Result<wgpu::RenderPipeline> createDepthOnlyPipeline(const wgpu::ShaderModule& module, bool withNormal = false,
-                                                         bool cullBack = false);
+                                                         bool cullBack = false, bool everyFragment = false);
     Result<wgpu::RenderPipeline> createLinearDepthPipeline(const wgpu::ShaderModule& module);
     Result<void> createAuxDebugResources(const wgpu::ShaderModule& module);
     [[nodiscard]] Result<wgpu::RenderPipeline> auxDebugPipelineFor(wgpu::TextureFormat format);
@@ -1343,7 +1373,14 @@ private:
     void uploadTextures(const scene::Scene& scene);
     [[nodiscard]] bool texturesUploaded(const scene::Scene& scene) const;
     void beginTextureUpload(const scene::Scene& scene);
-    void uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain);
+    // ADR-3452: what a preparation already worked out for a compressible texture.
+    struct PreparedTexture {
+        Hash128 key;
+        assets::TextureRole role;
+        std::shared_ptr<const scene::TextureData> image;
+    };
+    void uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain,
+                           const PreparedTexture* prepared = nullptr);
     void finishTextureUpload(const scene::Scene& scene);
     // ADR-1642: the material programs' images as one array per colour space, rebuilt when the scene's table changes.
     void uploadProgramTextures(const scene::Scene& scene);
@@ -1369,6 +1406,7 @@ private:
     std::unique_ptr<gpu::FrameTimeline> timeline_;
     WorkContext workContext_;
     bool liveWindow_ = false; // setLiveMarchTiming
+    bool historyConvergence_ = true; // ADR-3441
     std::unique_ptr<gpu::WorkSlicer> slicer_; // ADR-3274: cuts the frame's passes; the timeline carries it to them
     // ADR-3274: a pass drawn in bands encodes its draws once per band; only the first band's are counted.
     class DrawCounters {
@@ -1551,6 +1589,13 @@ private:
     AuxTarget ids_;
     AuxTarget linearDepth_;
     AuxTarget prepassNormal_; // ADR-1813
+    // ADR-3446: the see-through meshes alone, for the clouds' composite. Made the first frame that needs them.
+    AuxTarget seeColour_;
+    AuxTarget seeRawDepth_;
+    AuxTarget seeLinear_;
+    std::array<AuxTarget, kAuxTargetCount> seeAux_; // the masked auxiliary writes of that pass, thrown away
+    wgpu::BindGroup seeLinearGroup_;
+    wgpu::RenderPipeline seeDepthPipeline_; // every covering fragment of a blended mesh, undithered
     wgpu::Texture hdrOutput_;
     wgpu::BindGroupLayout frameLayout_;
     wgpu::BindGroupLayout objectLayout_;
@@ -1778,7 +1823,7 @@ private:
     std::vector<gpu::GpuTexture> textures_;
     const scene::Scene* textureScene_ = nullptr;
     std::vector<bool> textureIsNormal_;             // of the upload under way
-    const SceneMips* textureUploadFor_ = nullptr;   // the prep a piecewise upload is taking its chains from
+    const void* textureUploadFor_ = nullptr;        // the prep a piecewise upload is taking its chains from
     std::uint64_t textureIdentity_ = 0;
     std::uint64_t textureVersion_ = ~0ull;
     std::unordered_map<std::uint64_t, wgpu::BindGroup> materialBindGroups_;
@@ -1799,8 +1844,6 @@ private:
     std::unique_ptr<assets::TextureCompressor> compressor_;
     std::uint64_t compressorGeneration_ = ~0ull;
     [[nodiscard]] bool compressionActive() const;
-    // Swaps in whatever the compressor finished since the last call (one atomic read when nothing did).
-    void pollCompressedTextures();
     void retainCompressedKeys();
     std::vector<std::uint8_t> objectStaging_;
     scene::WaterPlungeFinder waterPlunges_; // ADR-3199

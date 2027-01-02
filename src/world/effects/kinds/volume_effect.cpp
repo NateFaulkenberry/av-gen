@@ -44,9 +44,9 @@ float storedOf(const E& e, const char* leaf, float fallback) {
 
 constexpr EffectField kFields[] = {
     // ---- Placement. The box the density lives in.
-    storedFloat("centerX", "Centre X", 0.0f, -1e5f, 1e5f, -2000.0f, 2000.0f).fmt("%.1f m").main().sec("Placement"),
-    storedFloat("centerY", "Centre Y", 10.0f, -1e5f, 1e5f, -500.0f, 1000.0f).fmt("%.1f m").main(),
-    storedFloat("centerZ", "Centre Z", 0.0f, -1e5f, 1e5f, -2000.0f, 2000.0f).fmt("%.1f m").main(),
+    storedFloat("centerX", "Center X", 0.0f, -1e5f, 1e5f, -2000.0f, 2000.0f).fmt("%.1f m").main().sec("Placement"),
+    storedFloat("centerY", "Center Y", 10.0f, -1e5f, 1e5f, -500.0f, 1000.0f).fmt("%.1f m").main(),
+    storedFloat("centerZ", "Center Z", 0.0f, -1e5f, 1e5f, -2000.0f, 2000.0f).fmt("%.1f m").main(),
     storedFloat("sizeX", "Width", 20.0f, 0.1f, 20000.0f, 1.0f, 400.0f).fmt("%.1f m").main()
         .tooltip("How wide the box is, along its own X. The grid's data is stretched over the whole box."),
     storedFloat("sizeY", "Height", 20.0f, 0.1f, 20000.0f, 1.0f, 400.0f).fmt("%.1f m").main(),
@@ -58,15 +58,15 @@ constexpr EffectField kFields[] = {
     storedFloat("density", "Density", 1.0f, 0.0f, 32.0f, 0.0f, 8.0f).main().sec("Smoke")
         .tooltip("How much of what is behind it the volume hides, looking through its longest side where the grid reads\n"
                  "1. It means the same at any box size. A grid whose values run higher than 1 is denser than this says."),
-    storedColor("color", "Colour", glm::vec3(0.78f, 0.78f, 0.80f)).main()
-        .tooltip("The colour the volume scatters light with. It tints the light the scene's lights give it, so a dark\n"
-                 "colour is a dark smoke and a saturated one is a coloured smoke."),
+    storedColor("color", "Color", glm::vec3(0.78f, 0.78f, 0.80f)).main()
+        .tooltip("The color the volume scatters light with. It tints the light the scene's lights give it, so a dark\n"
+                 "color is a dark smoke and a saturated one is a colored smoke."),
     storedFloat("scatter", "Lit by the scene", 1.0f, 0.0f, 4.0f, 0.0f, 2.0f).main()
         .tooltip("How much of the scene's light the volume takes. 0 is a volume that only glows."),
 
     // ---- Emission.
-    storedColor("emissionColor", "Glow colour", glm::vec3(1.0f, 0.45f, 0.12f)).main().sec("Glow")
-        .tooltip("The colour the volume gives off by itself, with no light on it."),
+    storedColor("emissionColor", "Glow color", glm::vec3(1.0f, 0.45f, 0.12f)).main().sec("Glow")
+        .tooltip("The color the volume gives off by itself, with no light on it."),
     storedFloat("emission", "Glow", 0.0f, 0.0f, 64.0f, 0.0f, 8.0f).main()
         .tooltip("How brightly the volume glows. 0 is none. It lights nothing else; it is only seen."),
     storedFloat("heat", "Glow follows temperature", 1.0f, 0.0f, 1.0f, 0.0f, 1.0f).main()
@@ -210,12 +210,12 @@ EffectSchema buildSchema() {
     s.key = "volume";
     s.enumName = "Volume";
     s.displayName = "Volume";
-    s.description = "A placed volume with its own colour: a box holding a density grid (a Houdini smoke or pyro, still or "
-                    "moving) drawn with its own colour, glow and self-shadow, beside the scene's ordinary fog.";
+    s.description = "A placed volume with its own color: a box holding a density grid (a Houdini smoke or pyro, still or "
+                    "moving) drawn with its own color, glow and self-shadow, beside the scene's ordinary fog.";
     s.performance = PerformanceClass::High;
     s.primaryCost = CostFragment | CostExtraPass;
     s.addLabel = "Add volume";
-    s.addTip = "A box holding a density grid from the scene: smoke, steam or a cloud with its own colour and glow,\n"
+    s.addTip = "A box holding a density grid from the scene: smoke, steam or a cloud with its own color and glow,\n"
                "standing beside the ordinary fog. Name the grid in the Grid row.";
     s.fields = kFields;
     s.texts = kTexts;

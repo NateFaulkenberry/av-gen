@@ -73,14 +73,14 @@ TEST_CASE("Usage rows come from byAgent in the plan's order with each role's mod
     CHECK(agentUsage(json(nullptr)).empty());
     CHECK(agentUsage(json::array()).empty());
 
-    const UsageSummary s = usageSummary(3, threeAgents(), 720.0, "Studio", {0.604, 0.619}, "opus");
-    CHECK(s.heading == "Usage  #3  12 min  Account: Studio");
+    const UsageSummary s = usageSummary(threeAgents(), 720.0, "Studio", {0.604, 0.619}, "opus");
+    CHECK(s.heading == "12 min, Studio");
     REQUIRE(s.rows.size() == 3);
     CHECK(s.rows[0].tokens == "6.1k in \xc2\xb7 1.2k out");
     CHECK(s.rows[0].cache == "(cache 40.0k)");
     CHECK(s.weekly == "Weekly limit: 60.4% -> 61.9% across this iteration (from Claude Code's reports)");
-    const UsageSummary none = usageSummary(1, json(nullptr), -1.0, "", {}, "");
-    CHECK(none.heading == "Usage  #1");
+    const UsageSummary none = usageSummary(json(nullptr), -1.0, "", {}, "");
+    CHECK(none.heading.empty());
     CHECK(none.rows.empty());
     CHECK_FALSE(none.note.empty());
     CHECK(none.weekly.empty());
@@ -154,7 +154,7 @@ TEST_CASE("The change list's chips count what each agent named and filter the ro
     for (const ChangeGroup& g : art) {
         rows += g.rows.size();
         for (const ChangeRow& r : g.rows) {
-            CHECK(actorWords(r.actors) == "ART");
+            CHECK(actorWords(r.actors) == "Art");
         }
     }
     CHECK(rows == 3);
@@ -181,7 +181,7 @@ TEST_CASE("The change list's chips count what each agent named and filter the ro
     const std::vector<AgentChip> withUnknown = agentChips(groupAffected(unknown));
     CHECK(withUnknown.back().label == "Unattributed");
     CHECK(withUnknown.back().count == 1);
-    CHECK(actorWords({"art", "engine"}) == "ART + ENGINE");
+    CHECK(actorWords({"art", "engine"}) == "Art + Engine");
 }
 
 TEST_CASE("An iteration only the orchestrator changed shows no chips, yet every change is named (ADR-2620)",
@@ -322,7 +322,7 @@ TEST_CASE("What was new to the model is counted as in, its cache apart; a share 
     // The first real live chat request (Claude Code 2.1.357, Haiku), as its transcript counts it.
     const json by{{"avgen", {{"toolCalls", 1}, {"tokens", {{"in", 16}, {"out", 1828}, {"cached", 95126}, {"cacheWrite", 22102}}}}},
                   {"engine", {{"toolCalls", 12}, {"tokens", {{"in", 26}, {"out", 1307}, {"cached", 924954}, {"cacheWrite", 78803}, {"outShared", true}}}}}};
-    const UsageSummary s = usageSummary(1, by, 23.0, "", {});
+    const UsageSummary s = usageSummary(by, 23.0, "", {});
     REQUIRE(s.rows.size() == 2);
     CHECK(s.rows[0].tokens == "22.1k in \xc2\xb7 1.8k out");
     CHECK(s.rows[0].cache == "(cache 95.1k)");

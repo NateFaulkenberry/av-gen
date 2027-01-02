@@ -743,7 +743,7 @@ PlanParse parsePlan(const json& document) {
                     return std::nullopt;
                 }
                 if (!v->is_array() || v->size() != 2 || !(*v)[0].is_number() || !(*v)[1].is_number()) {
-                    where.fail(key, "must be two numbers, [x, z] in metres");
+                    where.fail(key, "must be two numbers, [x, z] in meters");
                     return std::nullopt;
                 }
                 return std::make_pair((*v)[0].get<float>(), (*v)[1].get<float>());
@@ -1003,9 +1003,9 @@ json planSchema() {
                          {"at", time},
                          {"moment", "which moment `at` places: abduction approach|beam|lift|depart (default beam); "
                                     "survey approach|beam|sweep|depart (default beam); flyby cross|depart (default cross)"},
-                         {"place", json::array({json{{"point", "[x, z] metres"}},
+                         {"place", json::array({json{{"point", "[x, z] meters"}},
                                                 json{{"near", "a subject alias with a place"}, {"offset", "[dx, dz], optional"}},
-                                                json{{"region", {{"center", "[x, z]"}, {"near", "or an alias"}, {"radius", "metres"}}}}})},
+                                                json{{"region", {{"center", "[x, z]"}, {"near", "or an alias"}, {"radius", "meters"}}}}})},
                          {"tag", "what the animal query looks for; default animal"},
                          {"animals", "aliases of named animals, 1-3, in lift order (abduction)"},
                          {"set", "template slots, e.g. {\"animals\": 2, \"hoverHeight\": 30, \"approachBearing\": 90}; "
@@ -1021,9 +1021,9 @@ json planSchema() {
           "warns when two share a place or a framing distance",
           "never ask for a capability the subject does not list; the validator refuses it and says what exists",
           "a baked plan may not depend on directed or goal performances",
-          "a route's target must be live (the reactive catalogue lists live targets); dead targets are refused",
+          "a route's target must be live (the reactive catalog lists live targets); dead targets are refused",
           "give each hero its own source, delay and amount; never put everything on one signal or one instant",
-          "key a colour (hue) by section through a timeline source; never drive a hue from audio"}}};
+          "key a color (hue) by section through a timeline source; never drive a hue from audio"}}};
 }
 
 std::string mintPlanId(std::string_view title, const std::vector<std::string>& taken) {

@@ -7,9 +7,9 @@
 //                            material fill applied, the maps exported under the shared names into art/work/<asset>/maps/
 //                            and the editable project saved as art/src/painter/<asset>.spp
 //
-// The owner's decision after the supervised probe (128-substance, report 2): Painter runs UNSANDBOXED, as a normal
-// launch does, because its licence, its own folders and its preferences cannot be reached from the art sandbox. What
-// keeps it safe instead:
+// Painter runs as a normal launch does, not in the art sandbox, from which its licence, its own folders and its preferences
+// cannot be reached (the supervised probe, 128-substance, report 2). What keeps it safe instead:
+//   - A looser wall: the person's files are closed to it (ai/art_sandbox personalWallProfile, ADR-3457).
 //   - Fixed actions only. Studio drives Painter through Adobe's remote scripting (`--enable-remote-scripting`, an HTTP
 //     JSON server on 127.0.0.1:60041) with Python Studio wrote. Every step is one of a few fixed scripts; the tool's
 //     arguments reach them as data (JSON, base64), never as code. No agent-written code ever runs inside Painter.
@@ -19,6 +19,9 @@
 //   - A start that does not open the port within the ready deadline (a recovery, licence or update prompt) is killed and
 //     reported; Studio never answers a dialog.
 //   - One Painter at a time; none while the person's own Painter is open; never during a show (a show or Stop kills it).
+//   - Painter opens only files of Studio's (ADR-3457): the model rewritten with nothing but its shape and material names
+//     (ai/painter_mesh), a copy of a library material. It saves into the job's folder, and Studio takes the results from
+//     there; a job whose reported files lie anywhere else is refused.
 //   - Windowed: offscreen crashes even unsandboxed (measured).
 //
 // Painter updates its own preferences and folders as it does when the person opens it. Nothing here reads a credential.
@@ -90,6 +93,7 @@ struct PainterToolSpec {
 
 struct PainterConfig {
     std::filesystem::path app;        // the Painter `.app` bundle; empty: not found
+    std::filesystem::path home;       // the person's home folder, closed to Painter; empty: the account's
     std::filesystem::path tempParent; // where the lane's scratch folder is made
     int vramBudgetMb = 2048;          // --vram-budget
     std::filesystem::path materialLibrary; // the person's own folder of .sbsar and .spsm files, read in place; empty: none
@@ -100,7 +104,7 @@ struct PainterConfig {
     // that this lane did not start).
     std::function<bool()> personsPainterOpen;
     bool operator==(const PainterConfig& o) const {
-        return app == o.app && tempParent == o.tempParent && vramBudgetMb == o.vramBudgetMb &&
+        return app == o.app && home == o.home && tempParent == o.tempParent && vramBudgetMb == o.vramBudgetMb &&
                materialLibrary == o.materialLibrary && port == o.port &&
                readyTimeout == o.readyTimeout && stepTimeout == o.stepTimeout;
     }
@@ -128,7 +132,7 @@ public:
     void configure(PainterConfig config);
     [[nodiscard]] PainterConfig config() const;
     [[nodiscard]] PainterStatus status() const;
-    // One `painter.*` tool for the open project. `mesh` for painter.texture is an OBJ or FBX (the art lane converts a GLB
+    // One `painter.*` tool for the open project. `mesh` for painter.texture is an OBJ (the art lane converts a GLB or FBX
     // with Blender first). `cancelled` is polled: when it turns true Painter's process group is killed and the call ends
     // Cancelled with nothing half-written in the art folder.
     [[nodiscard]] api::CallResult call(const std::string& tool, const nlohmann::json& arguments,

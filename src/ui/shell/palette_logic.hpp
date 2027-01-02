@@ -8,7 +8,7 @@
 //   >       commands only
 //   ?       help topics only
 //   @       scene nodes (`scene.find_nodes`, debounced; ADR-2368): choosing one selects it and opens Inspect
-//   #       assets (`asset.search`, debounced): choosing one opens its detail in Inspect, never loads it
+//   #       the project's assets (`asset.list`, debounced): choosing one opens its detail in Inspect, never loads it
 //   /       parameters: not in this build yet; the palette says so in one disabled row rather than showing nothing
 //   The @ and # rows are found by Inspect (`PaletteFound`); with no finder (no project, no Inspect) they are the
 //   same disabled "not in this build" row.

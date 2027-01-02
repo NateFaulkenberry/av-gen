@@ -96,7 +96,7 @@ const char* toolErrorCodeMeaning(ToolErrorCode code) {
         return "The change would be overwritten by automation or a route, or a name collides. Resolve the conflict the "
                "message names.";
     case ToolErrorCode::Cancelled:
-        return "The call was cancelled, or the host did not service it in time. Nothing further was applied.";
+        return "The call was canceled, or the host did not service it in time. Nothing further was applied.";
     case ToolErrorCode::Internal:
         return "An engine fault. Report it with the message; the project was not necessarily modified.";
     case ToolErrorCode::PermissionDenied:

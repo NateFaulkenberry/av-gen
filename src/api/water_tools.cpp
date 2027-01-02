@@ -157,7 +157,7 @@ std::optional<ai::ToolResult> mergeWater(json& into, const json& given) {
             }
             return refuse(ai::ToolErrorCode::InvalidArguments,
                           fmt::format("'{}' is not a water setting{}", key, near.empty() ? "" : "; did you mean " + list + "?"),
-                          "the keys are listed under water in the tool description; a misspelt one would be ignored by the scene",
+                          "the keys are listed under water in the tool description; a misspelled one would be ignored by the scene",
                           json{{"field", "water." + key}, {"didYouMean", near}});
         }
         into[key] = value;
@@ -295,37 +295,37 @@ void registerWaterTools(ai::ToolRegistry& registry) {
         tool.definition.description =
             "Put the engine's real water in the scene: a pond, a lake, or a stream that flows. Use this, "
             "never a flat box or plane with a glossy material: it has ripples, a shoreline that fades out where the "
-            "surface meets the ground, colour that deepens with depth, and it reflects the trees and sky around it. "
-            "Give the shape one of three ways. `outline`: the bank as [x, z] points in metres, in order round the "
+            "surface meets the ground, color that deepens with depth, and it reflects the trees and sky around it. "
+            "Give the shape one of three ways. `outline`: the bank as [x, z] points in meters, in order round the "
             "water (3 to 500, a simple loop that does not cross itself; a natural pond is an irregular loop of 8 to 20 "
-            "points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centreline of "
-            "[x, z] or [x, y, z] points with a `width` in metres, for a stream or river, given from upstream to "
+            "points). `ellipse`: {center: [x, z], size: [width, depth]} for a round pool. `path`: a centerline of "
+            "[x, z] or [x, y, z] points with a `width` in meters, for a stream or river, given from upstream to "
             "downstream: it is smoothed into a bending channel and a bend tighter than the width is refused. A point "
             "may carry its own width as [x, y, z, width] for a stream that narrows and widens. y per point lets the "
             "surface step down along the run, and the height between points never rises before a drop. A path's water "
-            "flows: ripples and foam travel down the channel at `flow` metres per second (default 0.5; 0.2 a lazy "
+            "flows: ripples and foam travel down the channel at `flow` meters per second (default 0.5; 0.2 a lazy "
             "brook, 1 to 1.5 a lively stream, 2 and up a torrent; 0 still), faster where the path is steeper or the "
-            "channel narrower, slower at the banks. `level` is the water's height in world metres (y), for an outline or an ellipse and for a path whose "
+            "channel narrower, slower at the banks. `level` is the water's height in world meters (y), for an outline or an ellipse and for a path whose "
             "points have no y. Set it a little above the lowest part of the ground you want it to fill (0.1 to 0.4 m "
             "over the bed), and below the banks: where the ground rises through the surface the water ends, softly, "
             "so the outline only has to be roughly right and may run under the bank (make it wider than the visible "
-            "pool by a metre or two). The ground must dip below the level there, or no water shows: shape the "
-            "terrain or the model first, then lay the water in the hollow. An outline or an ellipse is still water. `look` picks the starting colours and ripples (pond: green-brown and calm; lake: "
+            "pool by a meter or two). The ground must dip below the level there, or no water shows: shape the "
+            "terrain or the model first, then lay the water in the hollow. An outline or an ellipse is still water. `look` picks the starting colors and ripples (pond: green-brown and calm; lake: "
             "clear and open; stream: clear, shallow, busy ripples), `reflections` how much of the world it mirrors "
             "(scene: the surrounding objects and sky, the default, about 2-3 ms a frame at 1080p for half a frame of "
             "water; sky: the sky alone, the cheapest). `water` overrides any of these settings: " +
             keyList() +
-            ". Colours are linear [r, g, b]; clarity is metres of water the bed shows through; ripple and rippleScale "
-            "(cycles per metre) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. "
+            ". Colors are linear [r, g, b]; clarity is meters of water the bed shows through; ripple and rippleScale "
+            "(cycles per meter) are the surface's movement; fresnel 0.05-0.15 in daylight, 0.25-0.35 at night. "
             "Moving water makes its own foam (the stream look has it on): `whitewater` (0 none, 1 the stream look, up "
             "to 4) is the foam a current piles against rocks, posts and banks standing in it and trails behind them for "
-            "`wakeLength` metres, and the froth on fast water; `cascade` whitens any reach steeper than about 20 "
+            "`wakeLength` meters, and the froth on fast water; `cascade` whitens any reach steeper than about 20 "
             "degrees; `splash` (0 none, 1 the stream look, up to 4) is what a falls does where it lands: foam and rings "
-            "spreading on the water at its foot, and spray, bigger for a taller drop. For a small falls, give the path two points close together (half a metre to a metre apart) "
+            "spreading on the water at its foot, and spray, bigger for a taller drop. For a small falls, give the path two points close together (half a meter to a meter apart) "
             "with the second lower by the drop, over ground that steps down there too: the water pours down the "
             "face white, boils at its foot and throws up spray. Still water has no whitewater whatever it is set to. A scene "
             "draws at most 8 water surfaces in all. The tool writes the sheet into the project (assets/water/) as a "
-            "model and adds a node for it at the surface's centre; change it later with scene.set_water, move it "
+            "model and adds a node for it at the surface's center; change it later with scene.set_water, move it "
             "with scene.set_node_transform (its y is the level), delete it with scene.delete_node. The edit is one "
             "undo step and saves with the project. `dryRun` checks and reports and changes nothing.";
         tool.definition.inputSchema = schema::object(
@@ -334,11 +334,11 @@ void registerWaterTools(ai::ToolRegistry& registry) {
              {"ellipse", schema::object({{"center", schema::array(schema::number("metres"), "[x, z]", 2, 2)},
                                          {"size", schema::array(schema::number("metres"), "[width, depth]", 2, 2)}},
                                         {"center", "size"})},
-             {"path", schema::array(anything("[x, z], [x, y, z] or [x, y, z, width]"), "The stream's centreline, upstream first", 2, 120)},
-             {"width", schema::number("For a path: the channel's width in metres (a point given as [x, y, z, width] has its own)", 0.1, 2000)},
-             {"flow", schema::number("For a path: the current's ordinary speed, metres per second (default 0.5; 0 = still)", 0, 20)},
-             {"level", schema::number("The surface's height in world metres (y)", -10000, 10000)},
-             {"look", schema::string("Starting colours and ripples (default pond)", {"pond", "lake", "stream"})},
+             {"path", schema::array(anything("[x, z], [x, y, z] or [x, y, z, width]"), "The stream's centerline, upstream first", 2, 120)},
+             {"width", schema::number("For a path: the channel's width in meters (a point given as [x, y, z, width] has its own)", 0.1, 2000)},
+             {"flow", schema::number("For a path: the current's ordinary speed, meters per second (default 0.5; 0 = still)", 0, 20)},
+             {"level", schema::number("The surface's height in world meters (y)", -10000, 10000)},
+             {"look", schema::string("Starting colors and ripples (default pond)", {"pond", "lake", "stream"})},
              {"reflections", schema::string("scene (default) or sky", {"scene", "sky"})},
              {"water", anything("Water settings that override the look (see the description for the keys)")},
              {"dryRun", schema::boolean("Check only; write nothing and change nothing")}},
@@ -348,10 +348,10 @@ void registerWaterTools(ai::ToolRegistry& registry) {
              {"level", schema::number("The surface's height (world y); the lowest point, when a path steps down")},
              {"areaSquareMetres", schema::number("The surface's area")},
              {"triangles", schema::integer("Triangles in the sheet")},
-             {"bounds", anything("{min, max}: the sheet's world extent in metres")},
+             {"bounds", anything("{min, max}: the sheet's world extent in meters")},
              {"look", schema::string("The look used")},
-             {"flow", schema::number("The current's ordinary speed, metres per second (0 = still)")},
-             {"speeds", anything("For a path: {ordinary, fastest, slowest} midstream speeds in metres per second along the run")},
+             {"flow", schema::number("The current's ordinary speed, meters per second (0 = still)")},
+             {"speeds", anything("For a path: {ordinary, fastest, slowest} midstream speeds in meters per second along the run")},
              {"asset", schema::string("The sheet's model in the project, when written")},
              {"waterSurfaces", schema::integer("Water surfaces the scene now draws (at most 8)")},
              {"warnings", schema::array(schema::string("warning"), "Things worth a look; the call still went ahead")},
@@ -396,7 +396,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             }
             const bool hasLevel = args.contains("level") && args.at("level").is_number();
             if (args.contains("level") && !hasLevel) {
-                return refuse(ToolErrorCode::InvalidArguments, "level must be a number (world y, metres)", "e.g. -0.5",
+                return refuse(ToolErrorCode::InvalidArguments, "level must be a number (world y, meters)", "e.g. -0.5",
                               json{{"field", "level"}});
             }
             const float level = hasLevel ? args.at("level").get<float>() : 0.0f;
@@ -405,7 +405,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             float flow = 0.0f;
             if (args.contains("flow")) {
                 if (!args.at("flow").is_number() || !(args.at("flow").get<float>() >= 0.0f) || args.at("flow").get<float>() > 20.0f) {
-                    return refuse(ToolErrorCode::InvalidArguments, "flow must be a speed in metres per second, 0 to 20",
+                    return refuse(ToolErrorCode::InvalidArguments, "flow must be a speed in meters per second, 0 to 20",
                                   "0.2 a lazy brook, 0.5 a stream, 1 to 1.5 a lively one, 2 and up a torrent; 0 is still",
                                   json{{"field", "flow"}});
                 }
@@ -435,7 +435,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
                     const auto p = xz(o[i]);
                     if (!p) {
                         return refuse(ToolErrorCode::InvalidArguments, fmt::format("outline point {} is not [x, z]", i),
-                                      "each point is two numbers, metres", json{{"field", "outline"}});
+                                      "each point is two numbers, meters", json{{"field", "outline"}});
                     }
                     ring.emplace_back(p->x, level, p->y);
                 }
@@ -457,7 +457,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
                 }
                 auto made = scene::waterEllipseRing(*c, *s, level, 48);
                 if (!made) {
-                    return refuse(ToolErrorCode::InvalidArguments, made.error().message, "sizes are metres, above 0", json{{"field", "ellipse"}});
+                    return refuse(ToolErrorCode::InvalidArguments, made.error().message, "sizes are meters, above 0", json{{"field", "ellipse"}});
                 }
                 ring = std::move(*made);
             } else {
@@ -491,7 +491,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
                     } else if (hasWidth) {
                         point.width = width;
                     } else {
-                        return refuse(ToolErrorCode::InvalidArguments, "a path needs a width (metres)",
+                        return refuse(ToolErrorCode::InvalidArguments, "a path needs a width (meters)",
                                       "pass `width`, such as 3, or give each point its own as [x, y, z, width]",
                                       json{{"field", "width"}});
                     }
@@ -641,12 +641,12 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             "Change the look of water made by scene.create_water, or of any glTF node's water material "
             "(scene.get_node shows a `water` entry on a material that is drawn as water). To turn an imported model's own "
             "water into the engine's, pass the node and `material`, the name of the model's water material: it starts "
-            "from `look` (pond by default) in the model's own colour, roughness and clearness where the material states "
+            "from `look` (pond by default) in the model's own color, roughness and clearness where the material states "
             "them (`fromModel` in the answer lists which), and anything you give goes over that. Then, only what you give changes: "
-            "`flow` sets how fast the current runs, metres per second (0 still; a stream made from a path keeps its "
+            "`flow` sets how fast the current runs, meters per second (0 still; a stream made from a path keeps its "
             "direction and its faster and slower reaches, all scaled together; a model's sheet runs downhill where it slopes; "
             "level water with no path drifts one way), "
-            "`water` overrides settings one by one (a misspelt key is refused, with the near names), `look` starts over from "
+            "`water` overrides settings one by one (a misspelled key is refused, with the near names), `look` starts over from "
             "pond, lake or stream, and `reflections` sets how much of the world it mirrors (scene or sky). `level` moves "
             "the whole surface to a new world height; the shape does not change (to reshape it, delete the node and "
             "create it again). `material` names the glTF material when the node has more than one water material (the "
@@ -659,7 +659,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
              {"look", schema::string("Start over from this look", {"pond", "lake", "stream"})},
              {"reflections", schema::string("scene or sky", {"scene", "sky"})},
              {"water", anything("Water settings to change (the keys scene.create_water lists)")},
-             {"flow", schema::number("The current's ordinary speed, metres per second (0 = still)", 0, 20)},
+             {"flow", schema::number("The current's ordinary speed, meters per second (0 = still)", 0, 20)},
              {"level", schema::number("Move the surface to this world height (y)", -10000, 10000)},
              {"dryRun", schema::boolean("Check only; change nothing")}},
             {"name"});
@@ -752,7 +752,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             }
             if (args.contains("flow")) {
                 if (!args.at("flow").is_number() || !(args.at("flow").get<float>() >= 0.0f) || args.at("flow").get<float>() > 20.0f) {
-                    return refuse(ToolErrorCode::InvalidArguments, "flow must be a speed in metres per second, 0 to 20",
+                    return refuse(ToolErrorCode::InvalidArguments, "flow must be a speed in meters per second, 0 to 20",
                                   "0.2 a lazy brook, 0.5 a stream, 1 to 1.5 a lively one, 2 and up a torrent; 0 is still",
                                   json{{"field", "flow"}});
                 }
@@ -788,7 +788,7 @@ void registerWaterTools(ai::ToolRegistry& registry) {
             }
             if (args.contains("level")) {
                 if (!args.at("level").is_number()) {
-                    return refuse(ToolErrorCode::InvalidArguments, "level must be a number (world y, metres)", "e.g. -0.5", json{{"field", "level"}});
+                    return refuse(ToolErrorCode::InvalidArguments, "level must be a number (world y, meters)", "e.g. -0.5", json{{"field", "level"}});
                 }
                 if (!node->parent.empty()) {
                     return refuse(ToolErrorCode::InvalidArguments, "this water sits under a parent, so its y is relative to it",

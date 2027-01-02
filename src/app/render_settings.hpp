@@ -157,7 +157,8 @@ struct RenderSettings {
     // second of a field that should have been running for minutes.
     std::uint32_t particleWarmUpFrames = 0;
     // ADR-2235: the seek path's pre-roll -- the frames before a mid-film range that give it the history a render from
-    // 0 has (ADR-1932's ring, the clouds' resolve, the particles alive at the start). On by default; false is the
+    // 0 has (ADR-1932's ring, the clouds' resolve, the particles alive at the start). On by default; false (the clouds
+    // converge without it, ADR-3441) is the
     // quick-preview opt-out (`--no-pre-roll`, `preRoll: false` on render.start and render.capture), recorded in the
     // job's result as skipped. A run setting, not saved with the project.
     bool preRoll = true;

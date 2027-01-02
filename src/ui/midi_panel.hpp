@@ -10,6 +10,7 @@
 #include "control/control_map.hpp"
 #include "control/midi_learn.hpp"
 #include "ui/transport_bar.hpp"
+#include "ui/param_picker.hpp"
 
 #include <functional>
 #include <string>
@@ -66,7 +67,6 @@ private:
 
     // Assignments.
     std::string selected_; // a mapping id, never a row index
-    bool editorBeside_ = false;
     char search_[96] = "";
     int scopeFilter_ = 0;  // 0 all, 1 default, 2 rig, 3 project, 4 scene
     bool showInactive_ = true;
@@ -80,10 +80,11 @@ private:
     int monitorSelected_ = -1;
 
     // Picker.
-    char pickerSearch_[96] = "";
+    ParamPicker picker_;
     char newChannel_[48] = "";
     bool pickerForRig_ = false; // ADR-1705: the picker is choosing for a rig mapping (common parameters first)
 
+    int page_ = 0; // a Tab
     int requestedTab_ = -1;
 };
 

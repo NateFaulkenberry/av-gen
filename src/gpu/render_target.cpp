@@ -19,7 +19,7 @@ Result<RenderTarget> RenderTarget::create(Context& context, const RenderTargetDe
     colorDesc.format = desc.colorFormat;
     target.color_ = context.device().CreateTexture(&colorDesc);
     if (!target.color_) {
-        return fail("failed to create colour texture {}x{}", desc.width, desc.height);
+        return fail("failed to create color texture {}x{}", desc.width, desc.height);
     }
     target.colorView_ = target.color_.CreateView();
 

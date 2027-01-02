@@ -2,15 +2,15 @@
 
 // The Edit inspector's sections, the logic half (ADR-2422; plan Phase E, E-3). ImGui-free.
 //
-// The inspector is a column of SECTIONS for what is selected: a node has Node (placement), Material and Exposed
-// parameters; a light has Light; the environment has Environment; the camera has Camera. A section is groups of
+// The inspector is a column of SECTIONS for what is selected: a node has Placement and Material (the
+// rest of its values are the tree's, ui/edit/param_tree.*); a light has Light; the environment has Environment; the camera has Camera. A section is groups of
 // ROWS, and a row is one parameter path drawn by the kit's property row (base, modulated, key dot, route badge, reset),
 // so every value edit is one `GestureTransaction` and one undo entry. This file decides WHICH rows, in WHAT order,
 // under WHICH heading and with WHAT note, from three kinds of input:
 //
 //   - curated tables, taken from the legacy Environment, Lights and Parameters panels so that nothing they offered is
 //     lost (the parity checklists in docs/studio/parity-*.md list each control and where it lives now);
-//   - what the engine reported: `parameter.search` hits for the owner, `material.list` for a node, the paths
+//   - what the engine reported: the owner's paths (ui/edit/param_index.*), `material.list` for a node, the paths
 //     `parameter.get` said this scene does not register;
 //   - the camera's mode, which decides which of its rows the picture ignores.
 //
@@ -29,7 +29,7 @@
 
 namespace avgen::ui::edit {
 
-enum class SectionId : std::uint8_t { Node, Material, Parameters, Light, Environment, Camera };
+enum class SectionId : std::uint8_t { Node, Material, Light, Environment, Camera };
 [[nodiscard]] const char* sectionName(SectionId id);
 
 // What switching would fix, for a row the current state ignores (the camera's orbit rows in free mode).
@@ -42,7 +42,7 @@ struct RowFix {
 struct RowSpec {
     std::string path;
     std::string label;      // "" = the engine's own
-    std::string note;       // a muted line under the row; "" = none
+    std::string note;       // a line of the label's tooltip; "" = none
     bool logarithmic = false;
     bool ignored = false;   // the current state does not use it (a marker, not a lock: the value is real and saved)
     std::string ignoredWhy; // set on the FIRST row of a cause only; later rows are just marked. "the camera is in free mode, and this belongs to the orbit camera"
@@ -59,7 +59,6 @@ struct Group {
 struct InspectorSection {
     SectionId id = SectionId::Node;
     std::string title;
-    std::string hint;      // one muted line under the title
     std::string empty;     // what to say when there are no rows
     std::vector<Group> groups;
 
@@ -79,6 +78,13 @@ struct Owner {
 // "scene/..." -> Environment. A path with a different root has no owner.
 [[nodiscard]] Owner ownerOf(std::string_view path);
 
+// The one name of a value that the engine's own label says badly or not at all, whole enough to stand alone ("Fog height
+// (m)", "Wind speed"): what a selection's sections call it, less what their headings say, and what the tree of every value
+// calls it. "" = the engine's label is the name.
+[[nodiscard]] std::string curatedName(std::string_view path);
+// Words a section adds to that name for some of the values it stands for (a light's unit), for a search; "" = none.
+[[nodiscard]] std::string_view curatedExtraWords(std::string_view path);
+
 // ---- the node ------------------------------------------------------------------------------------------------------
 
 [[nodiscard]] std::string nodePrefix(const std::string& node); // "nodes/<node>/"
@@ -86,10 +92,6 @@ struct Owner {
 [[nodiscard]] InspectorSection nodeSection(const std::string& node);
 // `material.list {node}`'s paths, grouped: Emission, Surface, Thin film, Anisotropy, Other.
 [[nodiscard]] InspectorSection materialSection(const std::string& node, const std::vector<std::string>& materialPaths);
-// Everything else the node exposes, in sub-groups by the first path segment after the node's prefix ("wind", "energy");
-// `skip` is what the Node and Material sections already show.
-[[nodiscard]] InspectorSection parametersSection(const std::string& node, const std::vector<std::string>& hits,
-                                        const std::set<std::string>& skip);
 
 // ---- a light -------------------------------------------------------------------------------------------------------
 

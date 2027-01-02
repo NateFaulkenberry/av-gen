@@ -56,7 +56,7 @@ Result<void> FloatSpec::validate() const {
         return fail("float: clusters must be in [1, 4096]");
     }
     if (bob < 0.0f || bob > 100.0f) {
-        return fail("float: bob must be in [0, 100] metres");
+        return fail("float: bob must be in [0, 100] meters");
     }
     if (tilt < 0.0f || tilt > 1.5f) {
         return fail("float: tilt must be in [0, 1.5] radians");

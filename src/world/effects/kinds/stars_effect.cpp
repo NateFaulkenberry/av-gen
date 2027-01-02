@@ -24,7 +24,7 @@ constexpr EffectField kFields[] = {
     storedFloat("magnitudeSlope", "Magnitude spread", kDefault.magnitudeSlope, 1.0f, 12.0f, 1.0f, 8.0f)
         .tooltip("1 makes every star equally bright. Higher leaves a few bright stars among many\n"
                  "faint ones, as a real sky is."),
-    storedFloat("colorSpread", "Colour spread", kDefault.colorSpread, 0.0f, 1.0f, 0.0f, 1.0f)
+    storedFloat("colorSpread", "Color spread", kDefault.colorSpread, 0.0f, 1.0f, 0.0f, 1.0f)
         .tooltip("0: every star blue-white. 1: from blue-white to orange, by each star's temperature."),
     storedFloat("twinkle", "Twinkle", kDefault.twinkle, 0.0f, 1.0f, 0.0f, 1.0f)
         .tooltip("Scintillation depth. Strongest near the horizon, where the light crosses the most air."),
@@ -40,7 +40,7 @@ constexpr EffectField kFields[] = {
                  "passing overhead (1.57)."),
     storedFloat("daylight", "Hide in daylight", kDefault.daylight, 0.0f, 1.0f, 0.0f, 1.0f)
         .tooltip("How far a bright sky behind a star hides it. 1: stars vanish in daylight, as real\n"
-                 "ones do. 0: they show through any sky (a stylised choice)."),
+                 "ones do. 0: they show through any sky (a stylized choice)."),
     storedBool("wholeSky", "Whole sky (space)", false)
         .tooltip("Stars on the whole sphere, below the horizon too, with no horizon fade: open space,\n"
                  "where there is no ground. Off: the sky above a horizon (ADR-1350)."),
@@ -108,7 +108,7 @@ EffectSchema buildSchema() {
     s.key = "stars";
     s.enumName = "Stars";
     s.displayName = "Stars";
-    s.description = "The sky's star field: density, a realistic spread of magnitudes and colours, "
+    s.description = "The sky's star field: density, a realistic spread of magnitudes and colors, "
                     "twinkle strongest near the horizon, and an optional galactic band. Replaces the "
                     "sky's fixed stars, on any sky.";
     s.performance = PerformanceClass::VeryLow;

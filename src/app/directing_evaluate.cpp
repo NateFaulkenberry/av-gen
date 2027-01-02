@@ -382,7 +382,7 @@ Result<directing::EvaluationReport> readCriticOutcome(const ProcessOutcome& outc
     const std::string where = criticUrl.empty() ? std::string("its default address ($CRITIC_URL, else http://127.0.0.1:8765)")
                                                 : criticUrl;
     if (outcome.cancelled) {
-        return fail("the evaluation was cancelled");
+        return fail("the evaluation was canceled");
     }
     if (outcome.timedOut) {
         return fail("the Critic did not answer in time{}", tail(outcome.err));
@@ -394,7 +394,7 @@ Result<directing::EvaluationReport> readCriticOutcome(const ProcessOutcome& outc
         return fail("the Creative Critic is not reachable at {} (exit 4): start it with `critic start --daemon`{}", where,
                     tail(outcome.err));
     case 2: return fail("the Critic's job failed (exit 2){}", tail(outcome.err));
-    case 3: return fail("the Critic's job was cancelled (exit 3){}", tail(outcome.err));
+    case 3: return fail("the Critic's job was canceled (exit 3){}", tail(outcome.err));
     default: return fail("the Critic exited {}{}", outcome.exitCode, tail(outcome.err));
     }
     const json submitted = json::parse(strictJson(outcome.out), nullptr, false);
@@ -481,14 +481,14 @@ Result<directing::EvaluationReport> evaluateFromCopy(const fs::path& copy, const
     const std::string range = fmt::format("{}:{}", seconds(request.from), seconds(request.until));
     const auto run = [&](const std::vector<std::string>& argv) -> Result<ProcessOutcome> {
         if (cancelled()) {
-            return fail("the evaluation was cancelled");
+            return fail("the evaluation was canceled");
         }
         auto r = runProcess(argv, dir, cancel, options.timeoutSeconds);
         if (!r) {
             return std::unexpected(r.error());
         }
         if (r->cancelled) {
-            return fail("the evaluation was cancelled");
+            return fail("the evaluation was canceled");
         }
         return r;
     };

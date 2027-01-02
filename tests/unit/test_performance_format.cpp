@@ -58,6 +58,8 @@ TEST_CASE("every bad field is refused with its place", "[ai][performance][adr328
     bad("seconds", [](json& p) { p["seconds"] = "4"; });
     bad("poses", [](json& p) { p["poses"] = json::array(); for (int i = 0; i < 200; ++i) p["poses"].push_back({{"at", i * 0.01}}); });
     bad("poses[0].at", [](json& p) { p["poses"][0]["at"] = 0.5; });
+    bad("poses[1].body", [](json& p) { p["poses"][1]["body"] = 2; });
+    bad("style.body", [](json& p) { p["style"]["body"] = false; });
     bad("poses[1].at", [](json& p) { p["poses"][1]["at"] = 0.0; });
     bad("poses[1].at", [](json& p) { p["poses"][1]["at"] = 9; });
     bad("poses[1].hips", [](json& p) { p["poses"][1]["hips"] = {0, 0}; });
@@ -83,6 +85,18 @@ TEST_CASE("every bad field is refused with its place", "[ai][performance][adr328
     bad("layers[0]", [](json& p) { p["layers"][0]["laugh"] = {0, 1}; });
     bad("layers[0].breath", [](json& p) { p["layers"][0]["breath"] = {2, 1}; });
     bad("loose[0].bones", [](json& p) { p["loose"][0]["bones"] = {"tail1", "head"}; });
+}
+
+TEST_CASE("how much of a part the body has in what the hands do is said for a pose or for all of it", "[ai][performance][adr3387]") {
+    json p = good();
+    p["style"]["body"] = 0;
+    p["poses"][1]["body"] = 0.5;
+    const auto r = ai::checkPerformance(p, kRules);
+    INFO(fmt::format("{}", fmt::join(r.problems, "\n")));
+    REQUIRE(r.problems.empty());
+    CHECK(r.value.at("style").at("body") == 0.0);
+    CHECK(r.value.at("poses").at(1).at("body") == 0.5);
+    CHECK_FALSE(r.value.at("poses").at(0).contains("body")); // it has its part unless somebody says otherwise
 }
 
 TEST_CASE("a clip from a film takes its clean-up, and one that repeats says what it ends on", "[ai][performance][adr3297]") {
@@ -230,4 +244,21 @@ TEST_CASE("many problems are told, but not without end", "[ai][performance][adr3
         p[fmt::format("field{}", i)] = i;
     }
     CHECK(ai::checkPerformance(p, kRules).problems.size() == 21);
+}
+
+TEST_CASE("a hand that rests can be told not to lie flat, and how far up the leg", "[ai][performance][adr3422]") {
+    json p = good();
+    p["poses"][0]["hands"]["L"] = {{"on", "thigh"}, {"along", 0.5}, {"flat", false}};
+    p["poses"][0]["hands"]["R"]["flat"] = false;
+    const auto r = ai::checkPerformance(p, kRules);
+    INFO(fmt::format("{}", fmt::join(r.problems, "\n")));
+    REQUIRE(r.problems.empty());
+    const json& hands = r.value.at("poses").at(0).at("hands");
+    CHECK(hands.at("L").at("along") == 0.5);
+    CHECK(hands.at("L").at("flat") == false);
+    CHECK(hands.at("R").at("flat") == false);
+    for (const json& hand : {json{{"on", "thigh"}, {"along", 2}}, json{{"on", "belly"}, {"along", 0.5}}, json{{"on", "thigh"}, {"flat", 0}}}) {
+        p["poses"][0]["hands"]["L"] = hand;
+        CHECK_FALSE(ai::checkPerformance(p, kRules).problems.empty());
+    }
 }

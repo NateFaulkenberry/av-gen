@@ -31,8 +31,7 @@ json summaryWith(const std::vector<std::pair<std::string, std::string>>& nodes) 
 std::vector<std::string> names(const OutlineTree& tree, const std::vector<OutlineTree::Row>& rows) {
     std::vector<std::string> out;
     for (const auto& r : rows) {
-        out.push_back(r.type == OutlineTree::Row::Type::More ? "+" + std::to_string(r.remaining)
-                                                              : tree.node(r.node).name);
+        out.push_back(tree.node(r.node).name);
     }
     return out;
 }
@@ -66,7 +65,7 @@ TEST_CASE("The outline is built from the summary's parent fields, collapsed, wit
     CHECK(tree.rows(view).empty());
 }
 
-TEST_CASE("A parent with more than 50 children opens a page at a time, and reveal pages far enough",
+TEST_CASE("A parent with many children opens on all of them, and reveal opens its parents",
           "[ui][inspect][outline]") {
     std::vector<std::pair<std::string, std::string>> nodes{{"crowd", ""}};
     for (int i = 0; i < 130; ++i) {
@@ -77,10 +76,8 @@ TEST_CASE("A parent with more than 50 children opens a page at a time, and revea
     OutlineView view;
     view.open.insert("crowd");
     auto rows = tree.rows(view);
-    REQUIRE(rows.size() == 1 + kLazyChildren + 1); // the parent, a page, and "80 more"
+    REQUIRE(rows.size() == 1 + 130);
     CHECK(rows.front().childCount == 130);
-    CHECK(rows.back().type == OutlineTree::Row::Type::More);
-    CHECK(rows.back().remaining == 80);
 
     OutlineView fresh;
     tree.reveal("member_117", fresh);
@@ -88,7 +85,7 @@ TEST_CASE("A parent with more than 50 children opens a page at a time, and revea
     rows = tree.rows(fresh);
     bool shown = false;
     for (const auto& r : rows) {
-        shown = shown || (r.type == OutlineTree::Row::Type::Node && tree.node(r.node).name == "member_117");
+        shown = shown || (tree.node(r.node).name == "member_117");
     }
     CHECK(shown);
 }
@@ -281,7 +278,7 @@ TEST_CASE("Stem meters are truthful: nothing when stopped or silent, something w
     CHECK(meterFromRms(0.3, -12.0) < meterFromRms(0.3, 0.0)); // post-gain
     // Stopped: whatever was shown decays to exactly 0 and stays there.
     double shown = 0.8;
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 200; ++i) {
         shown = advanceMeter(shown, meterFromRms(0.5, 0.0), 1.0 / 60.0, false);
     }
     CHECK(shown == 0.0);
@@ -290,15 +287,17 @@ TEST_CASE("Stem meters are truthful: nothing when stopped or silent, something w
         CHECK(shown == 0.0);
     }
     // Playing a loud section: above 0; a silent one: back to near 0.
-    shown = advanceMeter(shown, meterFromRms(0.3, 0.0), 1.0 / 60.0, true);
+    for (int i = 0; i < 6; ++i) { // a quick rise, not a jump (ADR-3445)
+        shown = advanceMeter(shown, meterFromRms(0.3, 0.0), 1.0 / 60.0, true);
+    }
     CHECK(shown > 0.5);
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 200; ++i) {
         shown = advanceMeter(shown, meterFromRms(0.0, 0.0), 1.0 / 60.0, true);
     }
     CHECK(shown < 0.01);
 }
 
-TEST_CASE("Go to's @ and # rows come from find_nodes and asset.search", "[ui][inspect][goto]") {
+TEST_CASE("Go to's @ and # rows come from find_nodes and asset.list", "[ui][inspect][goto]") {
     const auto nodes = foundNodes(json{{"nodes", {{{"name", "m1"}, {"kind", "gltf"}, {"parent", "band"}}}},
                                        {"matched", 1}});
     REQUIRE(nodes.size() == 1);

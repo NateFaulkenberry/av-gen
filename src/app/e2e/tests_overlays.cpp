@@ -96,7 +96,7 @@ void popoverTest(std::vector<TestDef>& out, const std::string& id, const std::st
 } // namespace
 
 void addOverlayTests(std::vector<TestDef>& out) {
-    popoverTest(out, "fps-popover", "the frame-rate popover", partOfId(kStatusBar, " fps"), "##fps-popover", false,
+    popoverTest(out, "fps-popover", "the performance popover", partOfId(kStatusBar, "###studio-fps"), "##fps-popover", false,
                 {"smoke"});
     popoverTest(out, "perform-menu", "the Perform button's menu (opened, never used)",
                 partOfId(kProjectBar, "##perform-menu"), "##perform-menu-popup", false, {});

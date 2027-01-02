@@ -1,9 +1,12 @@
 #include "ui/workspace/edit_direction.hpp"
 
+#include "ui/kit/kit_logic.hpp"
+#include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
@@ -69,7 +72,7 @@ void DirectionSection::set(const edit::DirectionRow& row, const json& value, Clo
     fields_.patch(edit::directionLabel(row, value), edit::directionPatch(direction_, row.key, value), now);
 }
 
-void DirectionSection::draw(Clock::time_point now) {
+void DirectionSection::draw(const Panel& panel, Clock::time_point now) {
     session::ReadCache& cache = *env_.cache;
     const session::RevisionKey key = cache.key();
     const session::ReadCache::Read read = cache.read(tool::document_get, json{{"document", "project"}}, session::Refetch::OnProject);
@@ -84,44 +87,49 @@ void DirectionSection::draw(Clock::time_point now) {
     known_ = directionParsed_.has() && read.value != nullptr;
 
     ImGui::PushID("camera.direction");
-    if (ImGui::CollapsingHeader("Direction", ImGuiTreeNodeFlags_DefaultOpen)) {
-        drawDirection(now);
+    if (panel.heading("Direction", "section/direction", 0, true)) {
+        drawDirection(panel, now);
     }
-    if (ImGui::CollapsingHeader("Shot spans", ImGuiTreeNodeFlags_DefaultOpen)) {
-        drawSpans(now);
+    drawLastCut(panel);
+    if (panel.heading("Shot spans", "section/spans", spans_.size(), spans_.size() <= 8)) { // a long cut would push the values away
+        drawSpans(panel, now);
     }
     fields_.drawNote(now);
     ImGui::PopID();
 }
 
-void DirectionSection::drawDirection(Clock::time_point now) {
-    muted("How the Auto-director cuts this film. These are the project's settings; the shots they make are below.");
+void DirectionSection::drawDirection(const Panel& panel, Clock::time_point now) {
     if (!known_) {
+        ImGui::SetCursorPosX(panel.labels);
         muted("Reading the project...");
         return;
     }
     const session::Gate gate = fields_.gate();
-    float labelWidth = 0.0f;
-    for (const edit::DirectionRow& row : edit::directionRows()) {
-        labelWidth = std::max(labelWidth, ImGui::CalcTextSize(row.label.c_str()).x);
-    }
-    labelWidth += 16.0f;
+    const kit::RowColumns c = kit::rowColumns(panel.width);
+    const float control = c.stacked ? panel.labels : panel.left + c.controlX;
+    const float room = panel.left + c.controlEnd - control;
     for (const edit::DirectionRow& row : edit::directionRows()) {
         ImGui::PushID(row.key.c_str());
+        ImGui::SetCursorPosX(panel.labels);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(row.label.c_str());
+        const auto wide = [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+        const std::string label = c.stacked ? row.label : kit::ellipsize(row.label, control - panel.labels - 8.0f, wide);
+        ImGui::TextUnformatted(label.c_str());
         if (ImGui::IsItemHovered() && !row.tip.empty()) {
-            ImGui::SetTooltip("%s", row.tip.c_str());
+            ui::tooltip("%s", (label == row.label ? row.tip : row.label + "\n" + row.tip).c_str());
         }
-        ImGui::SameLine(labelWidth);
+        if (!c.stacked) {
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosX(control);
         const json& value = direction_.contains(row.key) ? direction_.at(row.key) : json();
         if (row.kind == edit::DirectionKind::Choice) {
             const std::string current = value.is_string() ? value.get<std::string>() : std::string{};
             const auto at = std::find(row.choices.begin(), row.choices.end(), current);
             const std::string shown = at == row.choices.end() ? current : row.shown[static_cast<std::size_t>(at - row.choices.begin())];
             ImGui::BeginDisabled(!gate.enabled());
-            ImGui::SetNextItemWidth(160.0f);
-            if (ImGui::BeginCombo("##v", shown.c_str())) {
+            ImGui::SetNextItemWidth(room);
+            if (kit::beginCombo("##v", shown.c_str())) {
                 for (std::size_t i = 0; i < row.choices.size(); ++i) {
                     if (ImGui::Selectable(row.shown[i].c_str(), row.choices[i] == current) && row.choices[i] != current) {
                         set(row, row.choices[i], now);
@@ -136,7 +144,7 @@ void DirectionSection::drawDirection(Clock::time_point now) {
         } else {
             double due = 0.0;
             if (fields_.number("dir." + row.key, formatFor(row.kind), value.is_number() ? value.get<double>() : 0.0,
-                               speedFor(row.kind), row.lo, row.hi, 120.0f, gate, now, due)) {
+                               speedFor(row.kind), row.lo, row.hi, room, gate, now, due)) {
                 const bool whole = row.kind == edit::DirectionKind::Count || row.kind == edit::DirectionKind::Seed;
                 set(row, whole ? json(static_cast<long long>(std::llround(due))) : json(std::round(due * 10.0) / 10.0), now);
             }
@@ -150,29 +158,30 @@ void DirectionSection::drawDirection(Clock::time_point now) {
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
     }
-    drawLastCut(now);
+    drawStale(panel);
 }
 
-// G-9: what the cut this session made actually does, per section, and a Re-cut when the settings moved since. A setting
-// changed while the director steers only edits the saved setting; the film changes when someone asks.
-void DirectionSection::drawLastCut(Clock::time_point) {
+// G-9: the director's state (`camera.get`): what the cut this session made actually does, per section.
+const json* DirectionSection::directorState() {
     const session::ReadCache::Read cam = env_.cache->read(tool::camera_get, json::object(), session::Refetch::OnProject);
     if (cam.value == nullptr) {
-        return;
+        return nullptr;
     }
     const auto it = cam.value->find("director");
-    if (it == cam.value->end() || !it->is_object()) {
+    return it == cam.value->end() || !it->is_object() ? nullptr : &*it;
+}
+
+void DirectionSection::drawLastCut(const Panel& panel) {
+    const json* d = directorState();
+    if (d == nullptr) {
         return;
     }
-    const json& d = *it;
-    const std::string summary = d.value("summary", std::string{});
-    const json sections = d.contains("sections") && d["sections"].is_array() ? d["sections"] : json::array();
-    const bool stale = d.value("stale", false) && d.value("steering", false);
-    if (summary.empty() && sections.empty() && !stale) {
+    const std::string summary = d->value("summary", std::string{});
+    const json sections = d->contains("sections") && (*d)["sections"].is_array() ? (*d)["sections"] : json::array();
+    if ((summary.empty() && sections.empty()) || !panel.heading("Last cut", "section/lastcut", sections.size(), false)) {
         return;
     }
-    ImGui::Spacing();
-    muted("Last cut (this session)");
+    ImGui::Indent(panel.labels - panel.left);
     if (!summary.empty()) {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(summary.c_str());
@@ -182,23 +191,37 @@ void DirectionSection::drawLastCut(Clock::time_point) {
         const std::string label = s.value("label", std::string{});
         const std::string cut = s.value("lastCut", std::string{});
         ImGui::Text("%5.1f  %s  %s%s", s.value("startSeconds", 0.0), label.empty() ? "(unnamed)" : label.c_str(),
-                    s.value("intent", std::string{}).c_str(), cut.empty() ? "" : ("  [" + cut + "]").c_str());
+                    kit::humaniseName(s.value("intent", std::string{})).c_str(), cut.empty() ? "" : ("  [" + cut + "]").c_str());
     }
-    if (stale) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Settings changed since this cut.");
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        const session::Gate gate = env_.recutGate ? env_.recutGate() : session::Gate{session::GateState::Disabled, "Not available", {}};
-        if (kit::gatedButton("Re-cut", gate) && env_.recut) {
-            env_.recut();
-        }
+    ImGui::Unindent(panel.labels - panel.left);
+}
+
+// A Re-cut when the settings moved since the cut. A setting changed while the director steers only edits the saved setting;
+// the film changes when someone asks.
+void DirectionSection::drawStale(const Panel& panel) {
+    const json* d = directorState();
+    if (d == nullptr || !d->value("stale", false) || !d->value("steering", false)) {
+        return;
+    }
+    ImGui::SetCursorPosX(panel.labels);
+    ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Settings changed since this cut.");
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    const session::Gate gate = env_.recutGate ? env_.recutGate() : session::Gate{session::GateState::Disabled, "Not available", {}};
+    if (kit::button("Re-cut", {}, gate) && env_.recut) {
+        env_.recut();
     }
 }
 
-void DirectionSection::drawSpans(Clock::time_point now) {
-    muted("The director's cut as spans of film time. World effects that follow the cut follow these.");
+void DirectionSection::drawSpans(const Panel& panel, Clock::time_point now) {
+    ImGui::Indent(panel.labels - panel.left);
+    drawSpanRows(now);
+    ImGui::Unindent(panel.labels - panel.left);
+}
+
+void DirectionSection::drawSpanRows(Clock::time_point now) {
     if (!known_) {
         muted("Reading the project...");
         return;
@@ -233,7 +256,7 @@ void DirectionSection::drawSpans(Clock::time_point now) {
             fields_.patch(edit::spanLabel(s, spot ? "spotlights its subject" : "no spotlight"), edit::spanFieldPatch(s, "spotlight", spot), now);
         }
         ImGui::SameLine();
-        if (kit::gatedButton("Remove", gate)) {
+        if (kit::button("Remove", {}, gate)) {
             fields_.patch(edit::spanLabel(s, "removed"), edit::spanRemovePatch(s), now);
         }
         if (!s.subject.empty()) {
@@ -242,7 +265,7 @@ void DirectionSection::drawSpans(Clock::time_point now) {
         }
         ImGui::PopID();
     }
-    if (kit::gatedButton("Add a span at the playhead", gate)) {
+    if (kit::button("Add a span at the playhead", {}, gate)) {
         const double at = env_.playhead ? env_.playhead() : 0.0;
         fields_.patch(fmt::format("Add a shot span at {:.2f} s", at), edit::spanAddPatch(at, 4.0), now);
     }

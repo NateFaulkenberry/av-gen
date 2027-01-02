@@ -16,10 +16,10 @@ One small request ("make the lamp pulse with the kick") needs "Choose the signal
 ## 1. Know the scene before the song
 
 - `project.get_state`: the creative direction, when there is one. A text marked yours (the person's) is binding, and
-  *Avoid* outranks everything the music suggests. A text marked draft is an earlier proposal: use it, and say so.
-- If the direction is empty and the job is a whole scene, write a draft with `project.set_creative_direction` from what
-  the scene and the request already say: a sentence or two each, and nothing you had to invent. Leave a box empty rather
-  than fill it with something general. If a box is refused it is the person's: do not try another way.
+  *Avoid* outranks everything the music suggests. A text marked draft is what an agent understood from them: work to it.
+- If the direction is empty and the job is a whole scene, write it with `project.set_creative_direction` from what
+  the scene and the request already say: a sentence or two each, and nothing you had to invent. Leave a field empty rather
+  than fill it with something general. If a field is refused it is the person's own text: it changes only when they ask.
 - `modulation.list` and `signal.list`: what already moves. Those responses are someone's choices. Build round them;
   replace one only when asked or when it breaks the direction, and say which.
 - Before you remove a response, write down the activity it gives the picture: what appears, how many, how large, where

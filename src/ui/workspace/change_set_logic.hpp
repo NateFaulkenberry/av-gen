@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -40,9 +41,11 @@ struct ChangeRow {
     std::vector<std::string> actors;
 };
 
+enum class ChangeOf : std::uint8_t { Objects, Values, Reactions, Files, Renders };
 struct ChangeGroup {
-    std::string name;    // "Scene", "Look", "Reactivity", "Files", "Renders"
-    std::string summary; // "+2 nodes", "19 values", "+1 route", "2 files", "1 job"
+    ChangeOf of = ChangeOf::Objects;
+    std::string name;    // its heading: "Objects", "Values", "Reactions", "Files", "Renders"
+    std::string summary; // "2 added", "19 values", "1 removed", "2 files", "1 render"
     std::vector<ChangeRow> rows;
 };
 

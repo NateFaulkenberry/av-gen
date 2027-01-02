@@ -53,7 +53,7 @@ void RehearsalInput::install(Engine& engine, std::shared_ptr<RehearsalInput> inp
     }
     engine.control().mappingsChanged();
     engine.takeRun_ = &input->run_;
-    if (engine.projectIsLive()) {
+    if (engine.performsLive()) { // ADR-3444
         engine.liveSonic_.beginAt(take::kReplayOriginNs);
         if (input->sound_ != nullptr) {
             // The sound arrives where a replayed take's does: a capture backend that opens no device, stepped by the
@@ -1514,7 +1514,7 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         }
     }
     std::size_t notJudged = 0, onBeat = 0, moving = 0;
-    const bool live = engine->projectIsLive();
+    const bool live = engine->performsLive(); // ADR-3444
     bool chords = false;
     for (std::size_t r = 0; r < engine->modulator().routes().size(); ++r) {
         const params::ModRoute& route = engine->modulator().routes()[r];
@@ -1811,12 +1811,13 @@ Result<RehearsalReport> analyseRehearsal(const std::filesystem::path& project, c
         if (!names.empty()) {
             const std::vector<std::string> first(names.begin(), std::next(names.begin(), static_cast<std::ptrdiff_t>(
                                                                                              std::min(names.size(), kListed))));
-            cannot.push_back(fmt::format("{}{}: nothing was seen to change, but each works through other signals, which may have "
+            cannot.push_back(fmt::format("{}{}: nothing was seen to change, but {} through other signals, which may have "
                                          "had nothing to say then. Not a fault by itself: play it at another moment with "
                                          "`notes` or `knobs` and look at the picture",
                                          fmt::join(first, ", "),
                                          names.size() > first.size() ? fmt::format(" and {} more", names.size() - first.size())
-                                                                     : ""));
+                                                                     : "",
+                                         names.size() == 1 ? "it works" : "each works"));
         }
     }
     if (notJudged > 0) {

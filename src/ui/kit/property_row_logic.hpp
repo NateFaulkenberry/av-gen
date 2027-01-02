@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -37,6 +38,7 @@ struct RowFacts {
     bool modulatable = false;
     bool exposed = true;    // false: an internal value the legacy Parameters list hid (`parameter.get`'s `exposed`)
     bool automated = false; // a timeline track targets it (parameter.get's `automated`)
+    bool keyHere = false;   // and has a key at the playhead (parameter.get's `keyAtPlayhead`)
     int routes = 0;         // modulation routes aimed at it (the caller: `modulation.list`)
     std::vector<std::pair<int, std::string>> choices; // its values' names, when it is a choice (`parameter.get`'s `choices`)
     std::vector<std::string> overridden; // `parameter.get`'s and `parameter.set`'s `overridden` notes
@@ -51,12 +53,14 @@ struct RowFacts {
 
 // What the row draws.
 struct RowView {
-    std::string label;      // the engine's label, or the last path segment made readable
+    std::string label;      // the engine's label, or the last path segment made readable, without its unit
     std::string base;       // "0.42" or "(0.56, 0.66, 0.75)"
     std::string modulated;  // the value in effect, only when it differs from the base
-    bool keyed = false;     // the key dot is filled: a track drives it
-    std::string routeBadge; // "" or "2 routes"
-    std::string routeTip;   // "2 modulation routes target this value"
+    bool keyed = false;     // a track drives it
+    bool keyHere = false;   // the key mark is filled: a key sits at the playhead
+    std::string keyTip;     // what a click on the key mark does now
+    std::string resetTip;   // "Back to the default, 0.3"
+    std::string routeTip;   // "" or "2 modulation routes move this value"
     std::string warning;    // "" or why the base is overwritten every frame
     bool canReset = false;  // the base is not the default
 };
@@ -69,17 +73,37 @@ struct RowView {
 // at its capitals and capitalised. The engine's own label defaults to that segment ("roughnessScale"), which is a name
 // in the file, not a label, so it is humanised too.
 [[nodiscard]] std::string readableLabel(const std::string& label, const std::string& path);
+// "roughnessScale" -> "Roughness scale", "fov" -> "Field of view": a name in a path, as a person reads it.
+[[nodiscard]] std::string humaniseName(const std::string& name);
+
+// Where a row's parts go in a panel `width` wide (ADR-3443). The same for every row whatever its depth, so labels,
+// controls and the buttons at the end line up down the panel. Too narrow for that, the control goes under its label at the
+// full width and the buttons stay at the label's end.
+struct RowColumns {
+    bool stacked = false;
+    float labelEnd = 0.0f; // from the panel's left edge, all of them
+    float controlX = 0.0f;
+    float controlEnd = 0.0f;
+    float actionsX = 0.0f; // reset, then the key
+};
+[[nodiscard]] RowColumns rowColumns(float width);
+
+// Whether a value is a colour: the engine says so, or it is three or four numbers under a colour's name ("lights/key/color",
+// "post/halation/tint"), which many of the engine's are.
+[[nodiscard]] bool isColourValue(std::string_view kind, std::string_view path, std::size_t components);
+
 // The named options of a parameter that is a choice, not a quantity ("camera/mode": Orbit, Free, Spline); empty for
 // every other parameter. The value is the option's index.
 [[nodiscard]] std::vector<std::string> rowChoices(const std::string& path);
 // The same for a row, each with its value: the names it came with, else those above.
 [[nodiscard]] std::vector<std::pair<int, std::string>> rowChoices(const RowFacts& facts);
-// " K" for a colour temperature, "" for a parameter with no unit of its own.
-[[nodiscard]] const char* rowUnitSuffix(const std::string& path);
+// What is written after the number: " K" for a colour temperature, " deg" for "Azimuth (deg)", "" when it has no unit or is
+// several numbers (the name's tooltip says theirs).
+[[nodiscard]] std::string rowUnit(const RowFacts& facts);
 // The printf format a slider or drag shows `values` with: three significant digits, never scientific notation, plus the
 // unit ("%.0f K" for 6500).
-[[nodiscard]] std::string rowValueFormat(const std::string& path, const std::vector<float>& values);
-// The first note, capitalised, and how many more there are: "Modulation route 'a' -> 'b' replaces this value (and 1 more)".
+[[nodiscard]] std::string rowValueFormat(const RowFacts& facts, const std::vector<float>& values);
+// What overwrites the value every frame, in words for a person: the notes name paths, for an agent.
 [[nodiscard]] std::string overrideWarning(const std::vector<std::string>& notes);
 
 // The modulated value is polled at 10 Hz, never per frame (ADR-2366's rule for values that move without a revision).
@@ -97,8 +121,8 @@ private:
 
 // ---- the row menu ---------------------------------------------------------------------------------------------------
 
-enum class RowAction { Reset, AddKey, CopyPath, MidiLearn, ShowInModulation };
-[[nodiscard]] const char* rowActionLabel(RowAction a); // "Reset", "Add key", "Copy path", "MIDI Learn...", "Show in Modulation"
+enum class RowAction { Reset, AddKey, CopyPath, MidiLearn, ShowInModulation, ShowInMidi };
+[[nodiscard]] const char* rowActionLabel(RowAction a); // "Reset to default", "Add key at the playhead", "Copy path", "MIDI Learn...", "Show in Modulation"
 
 // The gates the caller computed for this row: `edit` is `parameter.set`'s and `transaction.begin`'s combined (the show,
 // the writer, a refused call), `addKey` the keyframe tool's.

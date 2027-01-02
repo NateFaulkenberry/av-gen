@@ -42,7 +42,7 @@ enum class Plane : int { Camera = 0, Horizontal = 1, Owner = 2 };
 
 constexpr EffectField kFields[] = {
     storedFloat("amplitude", "Strength", 0.3f, 0.0f, 20.0f, 0.0f, 1.0f).main().fmt("%.3f m").sec("Waves")
-        .tooltip("How far the waves move what is behind the membrane, in metres at the membrane."),
+        .tooltip("How far the waves move what is behind the membrane, in meters at the membrane."),
     storedFloat("radius", "Size", 6.0f, 0.1f, 2000.0f, 0.5f, 60.0f).main().fmt("%.1f m").log().floorAt(0.1f)
         .tooltip("The membrane's radius: the waves die out at its edge."),
     storedFloat("wavelength", "Wavelength", 0.9f, 0.02f, 200.0f, 0.1f, 6.0f).main().fmt("%.2f m").log().floorAt(0.02f),
@@ -50,7 +50,7 @@ constexpr EffectField kFields[] = {
         .tooltip("How fast the rings travel outward."),
     storedChoice("plane", "Membrane faces", 0, kPlanes).main()
         .tooltip("Facing the camera, lying horizontal, or along the owner's forward axis."),
-    storedColor("crestColor", "Crest glow colour", glm::vec3(0.55f, 0.85f, 1.0f)).main().sec("Crest glow"),
+    storedColor("crestColor", "Crest glow color", glm::vec3(0.55f, 0.85f, 1.0f)).main().sec("Crest glow"),
     storedFloat("crestEmission", "Crest glow", 0.0f, 0.0f, 40.0f, 0.0f, 6.0f).main()
         .tooltip("A faint emissive line on each crest, in HDR. 0 is a pure refraction."),
     storedFloat("chroma", "Chroma", 0.1f, 0.0f, 1.0f, 0.0f, 1.0f).main(),
@@ -62,8 +62,8 @@ constexpr EffectField kFields[] = {
         .tooltip("How long one train lives."),
     storedFloat("maxConcurrent", "Overlapping trains", 3.0f, 1.0f, 4.0f, 1.0f, 4.0f).fmt("%.0f"),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the membrane stands. On an entity: an offset from the centre of\n"
-                 "the owner's bounds, in world metres."),
+        .tooltip("On the World: where the membrane stands. On an entity: an offset from the center of\n"
+                 "the owner's bounds, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
 };

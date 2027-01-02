@@ -14,7 +14,7 @@
 //   - writes: the open project's folder (the rule `openProjectFolder`, which follows every open) and each folder the
 //     person chose in a native dialog (New Project's and Save As's location: `api::Session::grantWriteRoot`, ADR-2662).
 //     There is no default projects folder (owner, 2026-12-13): a project lives where the person puts it;
-//   - reads: what the assistant may read (the examples, the shipped assets, Desktop and Downloads) plus the above;
+//   - reads: the examples, the shipped assets, Desktop and Downloads (none of which is an assistant's) plus the above;
 //   - subprocess (the performance tools) and live control as Studio allows them.
 //
 // The person's session is exempt from the engine's live policy; the UI gates the operator's controls during a show

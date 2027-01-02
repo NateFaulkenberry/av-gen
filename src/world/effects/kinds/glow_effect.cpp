@@ -48,20 +48,20 @@ constexpr EffectField kFields[] = {
         .tooltip("Multiplies all of this entity's light: its material's own emission and\n"
                  "the glow added below. 1 leaves the material's emission as it is. Two Glows\n"
                  "on one entity multiply; a Pulse on it multiplies this too."),
-    storedColor("tint", "Colour", kTint).main(),
+    storedColor("tint", "Color", kTint).main(),
     storedFloat("glow", "Self-glow", kSelfGlow, 0.0f, 100.0f, 0.0f, 12.0f).main().floorAt(0.0f)
-        .tooltip("Light added over the whole surface in the glow's colour, so a Glow on\n"
+        .tooltip("Light added over the whole surface in the glow's color, so a Glow on\n"
                  "something with no emissive material still glows. Bloom sees it as a light."),
     storedFloat("rim", "Rim", kRim, 0.0f, 100.0f, 0.0f, 12.0f).main().floorAt(0.0f)
         .tooltip("Extra light where the surface turns away from the camera -- the edge of\n"
                  "a glowing object. 0 is a flat glow."),
     storedBool("spill", "Light the surroundings", false).main(),
-    storedColor("rimColor", "Rim colour", kRimColor).sec("Rim"),
+    storedColor("rimColor", "Rim color", kRimColor).sec("Rim"),
     storedFloat("rimPower", "Rim tightness", kRimPower, 0.5f, 16.0f, 0.5f, 8.0f).floorAt(0.05f)
         .tooltip("How close to the silhouette the rim sits. Low is a wide halo across the\n"
                  "body, high is a thin line on the outline."),
     storedFloat("recolour", "Tint own light", kRecolour, 0.0f, 1.0f, 0.0f, 1.0f).sec("Own emission")
-        .tooltip("How much the entity's own emissive light takes the glow's colour. It\n"
+        .tooltip("How much the entity's own emissive light takes the glow's color. It\n"
                  "multiplies: a red light tinted blue gets darker, not purple."),
     storedFloat("spillIntensity", "Spill brightness", kSpillIntensity, 0.0f, 2000.0f, 0.0f, 150.0f)
         .sec("Spill light").floorAt(0.0f)
@@ -165,7 +165,7 @@ EffectSchema buildSchema() {
     s.enumName = "Glow";
     s.displayName = "Glow";
     s.description = "The entity emits light from its surface: a brightness on its own emission, an added "
-                    "glow in a colour, an optional rim at its silhouette, and an optional spill light "
+                    "glow in a color, an optional rim at its silhouette, and an optional spill light "
                     "that lights what is around it. Blooms as a light source.";
     s.performance = PerformanceClass::VeryLow;
     s.primaryCost = CostFragment;

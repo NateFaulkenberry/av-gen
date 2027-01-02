@@ -5,6 +5,8 @@
 #include "app/project_package.hpp"
 #include "app/autosave.hpp"
 #include "app/engine.hpp"
+
+#include "api/project_places.hpp"
 #include "app/project_prepare.hpp"
 #include "analysis/analysis_cache.hpp"
 #include "audio/feeds.hpp"
@@ -200,22 +202,31 @@ std::optional<std::filesystem::path> findRelinkCandidate(const AssetRef& ref, co
         return std::nullopt;
     }
     std::vector<std::pair<bool, std::filesystem::path>> candidates; // (size matches, path)
-    auto it = std::filesystem::recursive_directory_iterator(
-        root, std::filesystem::directory_options::skip_permission_denied, ec);
-    for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-        if (it.depth() >= kRelinkMaxDepth) {
-            it.disable_recursion_pending();
+    const auto consider = [&](const std::filesystem::path& file) {
+        std::error_code e;
+        const auto candidate = file.lexically_normal();
+        if (candidate == missing || !std::filesystem::is_regular_file(candidate, e)) {
+            return;
         }
-        if (!it->is_regular_file(ec) || it->path().filename() != wanted) {
-            continue;
+        const auto size = std::filesystem::file_size(candidate, e);
+        candidates.emplace_back(!e && (!ref.hasSize || size == ref.size), candidate);
+    };
+    const bool shared = api::sharedPlace(root); // ADR-3457: then only beside the project file and in its own folders
+    if (shared) {
+        consider(root / wanted);
+    }
+    for (const std::filesystem::path& place : api::projectPlaces(root)) {
+        auto it = std::filesystem::recursive_directory_iterator(
+            place, std::filesystem::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            if (it.depth() >= kRelinkMaxDepth) {
+                it.disable_recursion_pending();
+            }
+            if (it->path().filename() == wanted) {
+                consider(it->path());
+            }
         }
-        const auto candidate = it->path().lexically_normal();
-        if (candidate == missing) {
-            continue;
-        }
-        const auto size = it->file_size(ec);
-        const bool sizeMatches = !ec && (!ref.hasSize || size == ref.size);
-        candidates.emplace_back(sizeMatches, candidate);
+        ec.clear();
     }
     std::stable_sort(candidates.begin(), candidates.end(),
                      [](const auto& a, const auto& b) { return a.first && !b.first; });
@@ -2842,10 +2853,6 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
         if (auto r = setSonic(block != doc.end() ? *block : nlohmann::json(), dir); !r) {
             warn("sonic: " + r.error().message);
         }
-        // ADR-1025: a project made to be played turns live input on in the live editor; any other turns it off.
-        if (mode_ == EngineMode::Live && controlHub_.liveIo()) {
-            static_cast<void>(setLiveSonic(sonic_ != nullptr && sonic_->live));
-        }
     }
     stage(2);
     // The audio is the project's too. A document that names none means silence, not whatever was
@@ -3751,6 +3758,11 @@ Result<void> Engine::installProjectDocument(nlohmann::json& doc, const std::file
             }
         }
     }
+    // ADR-3444: whether live input drives is the new document's, not the last one's.
+    if (liveSonic_.running() && showReaction_ == ShowReaction::None) {
+        liveSonicFromEdit_ = !(liveForced_ || projectIsLive());
+    }
+    applyLiveRule();
     resetProjectRevisions(); // ADR-2154
     markProjectSaved();
     log::info("project '{}' loaded: {} parameters, {} routes, {} sources, {} presets, {} timeline tracks, {} cues, {} warning(s)",
@@ -3840,6 +3852,11 @@ void Engine::newProject() {
     // photographs the engine this function has finished resetting rather than the one it started
     // with -- taken at the top it would make File > New produce an immediately-dirty project.
     resetProjectBasis(); // ADR-2132: and every value it holds is the new document's origin
+    // ADR-3444: whether live input drives is the new document's, not the last one's.
+    if (liveSonic_.running() && showReaction_ == ShowReaction::None) {
+        liveSonicFromEdit_ = !(liveForced_ || projectIsLive());
+    }
+    applyLiveRule();
     resetProjectRevisions(); // ADR-2154
     markProjectSaved();
 }

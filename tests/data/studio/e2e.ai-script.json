@@ -306,10 +306,10 @@
       ]
     },
     {
-      "contains": "Colour the dancers teal",
+      "contains": "Color the dancers teal",
       "turns": [
         {
-          "text": "Grouping the dancers and colouring them teal.",
+          "text": "Grouping the dancers and coloring them teal.",
           "toolCalls": [
             {
               "id": "tc1",

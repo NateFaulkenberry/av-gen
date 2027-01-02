@@ -3,26 +3,64 @@
 #include "ui/param_widget.hpp"
 
 #include "ui/style.hpp"
+#include "core/american.hpp"
 #include "params/preset.hpp"
 #include "scene/composition.hpp"
 #include "scene/temporal_settings.hpp"
 #include "stage/staging.hpp"
 #include "ui/world_editor.hpp"
+#include "ui/edit/param_tree.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/property_row_logic.hpp"
+#include "ui/kit/tokens.hpp"
+#include "ui/kit/widgets.hpp"
+#include "ui/theme.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <span>
 #include <unordered_map>
 
 namespace avgen::ui {
 
-// The same red every other panel uses for "this names something that is not there".
-constexpr ImVec4 kPanelWarning(1.0f, 0.45f, 0.35f, 1.0f);
-
 namespace {
+
+// A name as it reads in a list: its first letter is a capital.
+std::string named(std::string_view word) {
+    std::string out(word);
+    if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') {
+        out[0] = static_cast<char>(out[0] - 'a' + 'A');
+    }
+    return out;
+}
+
+// A label and one of a few names.
+bool pickRow(const char* label, int* value, std::span<const char* const> names, const char* tip = nullptr) {
+    (void)kit::fieldRow(label);
+    const bool changed = kit::combo((std::string("##") + label).c_str(), value, names.data(), static_cast<int>(names.size()));
+    kit::rowTip(tip);
+    return changed;
+}
+
+// What a knob moves, one line each.
+void targetRows(const std::vector<app::WorldMacroTarget>& targets) {
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const app::WorldMacroTarget& t = targets[i];
+        kit::listRow(("target" + std::to_string(i)).c_str(),
+                     {.name = t.path, .detail = fmt::format("{:.2f} to {:.2f}", t.min, t.max), .first = i == 0, .tooltip = t.path.c_str()});
+    }
+}
+
+std::string secondsText(double seconds) { return fmt::format("{:.2f} s", seconds); }
 
 // ---- ADR-410: Frame echo --------------------------------------------------------------------------
 //
@@ -31,48 +69,37 @@ namespace {
 // lived in the removed World Effects panel as its "Reality / Temporal / Digital" section; it is
 // drawn here, on the Environment selection, with the same rows and the same history disclosure.
 void drawFrameEcho(app::Engine& engine) {
-    ImGui::SeparatorText("Frame echo");
     const std::string prefix = scene::temporalParameterPrefix(scene::TemporalEffectKind::FrameEcho);
-    if (ImGui::IsItemHovered()) {
-        // The limitation an author needs at the moment of choosing (ADR-410): a mosh or an echo
-        // over fog advecting with the surface behind it looks exactly like a bug.
-        tooltipUnformatted(
-            "Reaches back over previous frames, so a moving object leaves a trail of where it was.\n\n"
-            "Opaque surfaces only. Fog, aurora and the vortex are composited after the scene pass, so an echo over "
-            "them follows the solid surface behind them rather than the effect itself.");
+    params::IParameter* on = engine.params().find(prefix + "enabled");
+    const bool isOn = on != nullptr && on->baseComponent(0) >= 0.5f;
+    if (!kit::beginCard({.id = "Frame echo", .title = "Frame echo", .state = {.text = isOn ? "On" : "Off", .dot = isOn ? 1 : 0}, .startsOpen = isOn})) {
+        kit::endCard();
+        return;
     }
-    const auto rowLabel = [](const char* label) {
-        const float start = ImGui::GetCursorPosX();
-        ImGui::TextUnformatted(label);
-        ImGui::SameLine(start + ImGui::CalcTextSize("Sparkle brightness  ").x + ImGui::GetStyle().ItemSpacing.x);
-        ImGui::SetNextItemWidth(-1.0f);
-    };
-    if (params::IParameter* on = engine.params().find(prefix + "enabled"); on != nullptr) {
-        bool v = on->baseComponent(0) >= 0.5f;
-        ImGui::PushID("echo-enabled");
-        if (ImGui::Checkbox("Enabled", &v)) {
+    if (on != nullptr) {
+        bool v = isOn;
+        // The limit an author needs at the moment of choosing (ADR-410): an echo over fog moving with the surface
+        // behind it looks exactly like a bug.
+        if (kit::checkRow("On", &v,
+                          "A moving object leaves a trail of where it was. Solid things only: over fog, aurora and the vortex it follows what is behind them.")) {
             engine.setAuthoredBaseWithoutUndo(*on, 0, v ? 1.0f : 0.0f);
         }
-        ImGui::PopID();
     }
 
-    // The disclosure ADR-410 turns on, phrased as what to DO: "settling, 3 of 8" says the picture
-    // is on its way; the stuck wording is kept for the case that genuinely is stuck.
+    // ADR-410, phrased as what to do: "3 of 8 frames" says the picture is on its way.
     const scene::TemporalHistoryReport& report = engine.temporalHistoryReport();
     if (report.stalled) {
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "Temporal: cold - this is not the rendered picture");
+        kit::cardNote(kit::Tone::Warning, "The echo has no frames to use, so the render will look different.");
     } else if (report.settling()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Temporal: settling - %u of %u frames",
-                           report.framesValid, report.framesNeeded);
+        kit::textRow("Filling", fmt::format("{} of {} frames", report.framesValid, report.framesNeeded));
     } else if (report.framesNeeded > 0) {
-        ImGui::TextDisabled("Temporal: %u frames, %.1f MB at %ux%u", report.framesValid,
-                            static_cast<double>(report.bytes) / (1024.0 * 1024.0), report.width, report.height);
+        kit::textRow("Keeps", fmt::format("{} frames, {:.1f} MB", report.framesValid, static_cast<double>(report.bytes) / (1024.0 * 1024.0)));
     }
 
     for (const EffectRow& r : temporalEchoRows()) {
         if (!r.section.empty()) {
-            const std::string section(r.section);
-            ImGui::SeparatorText(section.c_str());
+            ImGui::Dummy(ImVec2(0.0f, 2.0f));
+            kit::strong(r.section);
         }
         const std::string path = prefix + std::string(r.leaf);
         params::IParameter* p = engine.params().find(path);
@@ -80,29 +107,29 @@ void drawFrameEcho(app::Engine& engine) {
             continue;
         }
         const std::string label(r.label);
+        const std::string tip(r.tip);
         const std::string format = r.format.empty() ? std::string("%.2f") : std::string(r.format);
         ImGui::PushID(path.c_str());
         if (r.color) {
-            float rgb[3] = {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2)};
-            rowLabel(label.c_str());
-            if (ImGui::ColorEdit3("##c", rgb, ImGuiColorEditFlags_Float)) {
+            float rgb[4] = {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2), 1.0f};
+            (void)kit::fieldRow(label);
+            const bool changed = kit::colour("##c", rgb, false, p->hardMax(0));
+            kit::rowTip(tip.empty() ? nullptr : tip.c_str());
+            if (changed) {
                 for (std::size_t i = 0; i < 3; ++i) {
                     engine.setAuthoredBaseWithoutUndo(*p, i, rgb[i]);
                 }
             }
         } else {
             float v = p->baseComponent(0);
-            rowLabel(label.c_str());
-            if (ImGui::SliderFloat("##v", &v, p->softMin(0), p->softMax(0), format.c_str(),
-                                   r.logarithmic ? ImGuiSliderFlags_Logarithmic : 0)) {
+            if (kit::sliderRow(label.c_str(), &v, p->softMin(0), p->softMax(0), format.c_str(), tip.empty() ? nullptr : tip.c_str(),
+                               r.logarithmic ? ImGuiSliderFlags_Logarithmic : 0, {p->hardMin(0), p->hardMax(0)})) {
                 engine.setAuthoredBaseWithoutUndo(*p, 0, v);
             }
         }
-        if (!r.tip.empty() && ImGui::IsItemHovered()) {
-            tooltipUnformatted(std::string(r.tip).c_str());
-        }
         ImGui::PopID();
     }
+    kit::endCard();
 }
 
 } // namespace
@@ -358,150 +385,185 @@ std::vector<Influence> influencesOf(app::Engine& engine, const std::string& path
     return out;
 }
 
+void WorldPanel::draw(app::Engine& engine, WorldEditor& editor) {
+    drawLayerSelector();
+    static constexpr kit::Segment kPages[] = {{"List"}, {"Values"}, {"States"}, {"Direction"}, {"Scenarios"}, {"Macros"}, {"Debug"}};
+    ImGui::SetNextItemWidth(-1.0f);
+    if (const int pressed = kit::segmented("world-page", kPages, static_cast<int>(std::size(kPages)), static_cast<int>(page), 4); pressed >= 0) {
+        page = static_cast<Page>(pressed);
+    }
+    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    switch (page) {
+    case Page::List: drawOverview(engine); break;
+    case Page::Values: drawInspector(engine, &editor.history()); break;
+    case Page::States: drawStates(engine); break;
+    case Page::Direction: drawDirector(engine); break;
+    case Page::Scenarios: drawScenarios(engine); break;
+    case Page::Macros: drawMacros(engine); break;
+    case Page::Debug: drawDebugOptions(engine, &editor); break;
+    }
+}
+
 void WorldPanel::drawLayerSelector() {
     int current = static_cast<int>(layer());
     const char* items[] = {layerLabel(AuthoringLayer::Beginner), layerLabel(AuthoringLayer::Intermediate),
                            layerLabel(AuthoringLayer::Advanced)};
-    ImGui::SetNextItemWidth(160.0f);
-    if (ImGui::Combo("Layer", &current, items, 3)) {
+    ImGui::SetNextItemWidth(kit::comboWidth(items));
+    if (kit::combo("##layer", &current, items, 3)) {
         setLayer(layerFromIndex(current));
     }
-    if (ImGui::IsItemHovered()) {
-        tooltip("Beginner: world macros, atmosphere, camera.\n"
-                          "Intermediate: + generators, fields, materials, deformers.\n"
-                          "Advanced: every parameter.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+        tooltip("How many of the values are shown, here and in Inspect");
     }
+    ImGui::SameLine();
+    kit::searchBox("##find", "Find in the world", find_, sizeof(find_));
 }
 
 void WorldPanel::drawOverview(app::Engine& engine) {
     const scene::Scene& s = engine.scene();
     const WorldSelection selection = this->selection(); // ADR-2364: the store's, read once a frame
-    const auto select = [&](WorldSelection::Kind kind, const std::string& name, const char* label, std::size_t extra) {
-        const bool selected = selection.kind == kind && selection.name == name;
-        ImGui::PushID(label);
-        if (ImGui::Selectable(label, selected)) {
-            this->select(WorldSelection{kind, name});
-        }
-        if (extra > 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%zu", extra);
-        }
-        ImGui::PopID();
+    struct Row {
+        std::string name;
+        std::string detail;
+        const char* icon = nullptr;
     };
-    // ADR-387: the composition's own nodes -- the things somebody placed and named. This list was
-    // missing, and its absence is half of why the Tree panel was written: every other kind of
-    // object in the scene could be selected here and inspected, and the authored nodes could only
-    // be reached by clicking them in the viewport, which does not work for a group whose children
-    // are what the click lands on. With the list here, "select the tree and open its wind group" is
-    // a thing somebody can do without knowing any parameter path.
+    const auto list = [&](const char* title, WorldSelection::Kind kind, std::vector<Row> rows, bool startsOpen, std::string state = {}) {
+        const std::size_t all = rows.size();
+        std::erase_if(rows, [&](const Row& r) { return !foundIn(r.name, find_); });
+        if (rows.empty() && find_[0] != '\0') {
+            return;
+        }
+        if (kit::beginCard({.id = title,
+                            .title = title,
+                            .state = {.text = !state.empty() ? std::move(state) : rows.size() == all ? std::to_string(all) : fmt::format("{} of {}", rows.size(), all)},
+                            .startsOpen = startsOpen})) {
+            if (rows.empty()) {
+                kit::muted("None");
+            }
+            // Only the rows in view: a large world has thousands.
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(rows.size()), kit::metrics().listRow);
+            while (clip.Step()) {
+                for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                    const Row& r = rows[static_cast<std::size_t>(i)];
+                    const bool chosen = selection.kind == kind && selection.name == (kind == WorldSelection::Kind::Environment || kind == WorldSelection::Kind::Camera ? std::string() : r.name);
+                    if (kit::listRow(r.name.c_str(), {.name = r.name, .detail = r.detail, .chosen = chosen, .first = i == 0, .icon = r.icon}) == kit::kRowPressed) {
+                        const bool nameless = kind == WorldSelection::Kind::Environment || kind == WorldSelection::Kind::Camera;
+                        this->select(WorldSelection{kind, nameless ? std::string() : r.name});
+                    }
+                }
+            }
+        }
+        kit::endCard();
+    };
+    // ADR-387: the composition's own nodes -- the things somebody placed and named. With the list here, "select the tree
+    // and open its wind group" is a thing somebody can do without knowing any parameter path, also for a group whose
+    // children are what a click in the viewport lands on.
     if (scene::Composition* comp = engine.composition(); comp != nullptr) {
-        if (ImGui::TreeNodeEx("Objects", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const auto& nodes = comp->nodes();
-            for (const auto& node : nodes) {
-                const std::string label = node->name + "  (" + scene::nodeKindName(node->kind) + ")";
-                select(WorldSelection::Kind::Node, node->name, label.c_str(), 0);
-            }
-            if (nodes.empty()) {
-                ImGui::TextDisabled("no authored objects");
-            }
-            ImGui::TreePop();
+        std::vector<Row> rows;
+        for (const auto& node : comp->nodes()) {
+            rows.push_back({node->name, scene::nodeKindName(node->kind), kit::icon::kBox});
         }
+        list("Objects", WorldSelection::Kind::Node, std::move(rows), true);
     }
-    if (ImGui::TreeNodeEx("Architecture", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (const scene::ProceduralGeometry& pg : s.procedurals) {
-            select(WorldSelection::Kind::Procedural, pg.name, pg.name.c_str(), pg.instances.size());
-        }
-        if (s.procedurals.empty()) {
-            ImGui::TextDisabled("no procedural objects");
-        }
-        ImGui::TreePop();
+    std::vector<Row> rows;
+    for (const scene::ProceduralGeometry& pg : s.procedurals) {
+        rows.push_back({pg.name, pg.instances.empty() ? std::string() : fmt::format("{} cop{}", pg.instances.size(), pg.instances.size() == 1 ? "y" : "ies")});
     }
-    if (ImGui::TreeNodeEx("Fields", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (const spatial::FieldSpec& f : s.fields.fields) {
-            const std::string label = f.name + "  (" + spatial::fieldKindName(f.kind) + ")";
-            select(WorldSelection::Kind::Field, f.name, label.c_str(), 0);
-        }
-        if (s.fields.fields.empty()) {
-            ImGui::TextDisabled("no fields");
-        }
-        ImGui::TreePop();
+    list("Made by rules", WorldSelection::Kind::Procedural, std::move(rows), true);
+    rows.clear();
+    for (const spatial::FieldSpec& f : s.fields.fields) {
+        rows.push_back({f.name, spatial::fieldKindName(f.kind)});
     }
-    if (!s.splines.splines.empty() && ImGui::TreeNode("Splines")) {
+    list("Fields", WorldSelection::Kind::Field, std::move(rows), true);
+    if (!s.splines.splines.empty()) {
+        rows.clear();
         for (const spatial::Spline& sp : s.splines.splines) {
-            select(WorldSelection::Kind::Spline, sp.name, sp.name.c_str(), 0);
+            rows.push_back({sp.name, {}});
         }
-        ImGui::TreePop();
+        list("Paths", WorldSelection::Kind::Spline, std::move(rows), false);
     }
-    if (!s.sdfs.empty() && ImGui::TreeNode("SDF")) {
+    if (!s.sdfs.empty()) {
+        rows.clear();
         for (const scene::SdfObject& so : s.sdfs) {
-            select(WorldSelection::Kind::Sdf, so.name, so.name.c_str(), static_cast<std::size_t>(so.tree.nodeCount()));
+            rows.push_back({so.name, fmt::format("{} parts", so.tree.nodeCount())});
         }
-        ImGui::TreePop();
+        list("Blended shapes", WorldSelection::Kind::Sdf, std::move(rows), false);
     }
-    if (!s.particles.empty() && ImGui::TreeNode("Particles")) {
+    if (!s.particles.empty()) {
+        rows.clear();
         for (const scene::ParticleSystem& ps : s.particles) {
-            select(WorldSelection::Kind::Particles, ps.name, ps.name.c_str(), ps.capacity);
+            rows.push_back({ps.name, fmt::format("up to {}", ps.capacity)});
         }
-        ImGui::TreePop();
+        list("Particles", WorldSelection::Kind::Particles, std::move(rows), false);
     }
-    if (!s.materialPrograms.empty() && ImGui::TreeNode("Materials")) {
+    if (!s.materialPrograms.empty()) {
+        rows.clear();
         for (const scene::MaterialProgram& mp : s.materialPrograms) {
-            select(WorldSelection::Kind::Material, mp.name, mp.name.c_str(), mp.ops.size());
+            rows.push_back({mp.name, fmt::format("{} step{}", mp.ops.size(), mp.ops.size() == 1 ? "" : "s")});
         }
-        ImGui::TreePop();
+        list("Materials", WorldSelection::Kind::Material, std::move(rows), false);
     }
-    if (ImGui::TreeNode("Atmosphere")) {
-        select(WorldSelection::Kind::Environment, "", "environment", 0);
-        ImGui::TextDisabled("fog %.4f  horizon %.2f  march %.0f m", static_cast<double>(s.environment.volumeDensity),
-                            static_cast<double>(s.environment.horizonDensity),
-                            static_cast<double>(s.environment.volumeMaxDistance));
-        ImGui::TreePop();
-    }
-    if (ImGui::TreeNode("Camera & lighting")) {
-        select(WorldSelection::Kind::Camera, "", "camera", 0);
-        ImGui::TextDisabled("%zu light(s)", s.lights.size());
-        ImGui::TreePop();
-    }
+    const auto& e = s.environment;
+    list("Atmosphere", WorldSelection::Kind::Environment,
+         {{"Environment", fmt::format("Horizon {:.2f}, seen for {:.0f} m", e.horizonDensity, e.volumeMaxDistance)}}, false,
+         fmt::format("Fog {:.4f}", e.volumeDensity));
+    list("Camera and light", WorldSelection::Kind::Camera, {{"Camera", {}, kit::icon::kCamera}}, false,
+         fmt::format("{} light{}", s.lights.size(), s.lights.size() == 1 ? "" : "s"));
 }
 
 void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
     const WorldSelection selection = this->selection(); // ADR-2364: the store's
     if (selection.kind == WorldSelection::Kind::None) {
-        ImGui::TextDisabled("Select an object in the World overview.");
+        kit::muted("Nothing is selected");
         return;
     }
     const std::string prefix = selection.parameterPrefix();
-    ImGui::Text("%s", selection.name.empty() ? prefix.c_str() : selection.name.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("(%s)", prefix.c_str());
+    const char* kind = "";
+    switch (selection.kind) {
+    case WorldSelection::Kind::None: break;
+    case WorldSelection::Kind::Node: kind = "Object"; break;
+    case WorldSelection::Kind::Procedural: kind = "Made by rules"; break;
+    case WorldSelection::Kind::Field: kind = "Field"; break;
+    case WorldSelection::Kind::Spline: kind = "Path"; break;
+    case WorldSelection::Kind::Sdf: kind = "Blended shape"; break;
+    case WorldSelection::Kind::Particles: kind = "Particles"; break;
+    case WorldSelection::Kind::Material: kind = "Material"; break;
+    default: break;
+    }
+    kit::strong(selection.name.empty() ? (selection.kind == WorldSelection::Kind::Camera ? "Camera" : "Environment") : selection.name);
+    if (kind[0] != '\0') {
+        ImGui::SameLine();
+        kit::muted(kind);
+    }
     if (selection.kind == WorldSelection::Kind::Procedural) {
         for (const scene::ProceduralGeometry& pg : engine.scene().procedurals) {
             if (pg.name != selection.name) {
                 continue;
             }
-            ImGui::Text("%zu instances, %zu op(s), %zu effector(s)", pg.instances.size(),
-                        pg.pointOps.size(), pg.effectors.size());
-            ImGui::Text("bounds (%.1f %.1f %.1f) .. (%.1f %.1f %.1f)", static_cast<double>(pg.boundsMin.x),
-                        static_cast<double>(pg.boundsMin.y), static_cast<double>(pg.boundsMin.z),
-                        static_cast<double>(pg.boundsMax.x), static_cast<double>(pg.boundsMax.y),
-                        static_cast<double>(pg.boundsMax.z));
-            if (!pg.effectors.empty() && ImGui::TreeNodeEx("Effectors", ImGuiTreeNodeFlags_DefaultOpen)) {
-                for (const spatial::Effector& e : pg.effectors) {
-                    bulletWrapped("%s -> %s (%s, strength %.2f)%s", e.field.c_str(), spatial::effectorOpName(e.op),
-                                      spatial::effectorBlendName(e.blend), static_cast<double>(e.strength),
-                                      e.enabled ? "" : " [off]");
+            if (kit::beginCard({.id = "About", .title = "About", .state = {.text = fmt::format("{} copies", pg.instances.size())}, .startsOpen = false})) {
+                kit::textRow("Copies", std::to_string(pg.instances.size()));
+                kit::textRow("Steps", std::to_string(pg.pointOps.size()));
+                kit::textRow("From", fmt::format("{:.1f}, {:.1f}, {:.1f}", pg.boundsMin.x, pg.boundsMin.y, pg.boundsMin.z));
+                kit::textRow("To", fmt::format("{:.1f}, {:.1f}, {:.1f}", pg.boundsMax.x, pg.boundsMax.y, pg.boundsMax.z));
+                if (!pg.effectors.empty() && kit::cardPart("Effectors", "Moved by fields", {.text = std::to_string(pg.effectors.size())}, true)) {
+                    for (std::size_t i = 0; i < pg.effectors.size(); ++i) {
+                        const spatial::Effector& e = pg.effectors[i];
+                        const std::string what = fmt::format("{}, {}, {:.2f}{}", spatial::effectorOpName(e.op), spatial::effectorBlendName(e.blend), e.strength, e.enabled ? "" : ", off");
+                        kit::listRow(("effector" + std::to_string(i)).c_str(), {.name = e.field, .detail = what, .first = i == 0, .tone = e.enabled ? kit::Tone::Plain : kit::Tone::Muted});
+                    }
                 }
-                ImGui::TreePop();
-            }
-            if (!pg.cloud.attributes.buffers().empty() && ImGui::TreeNode("Attributes")) {
-                for (const spatial::AttributeBuffer& b : pg.cloud.attributes.buffers()) {
-                    const spatial::AttributeStats st = spatial::attributeStats(b);
-                    bulletWrapped("%s (%s): min %.3f max %.3f mean %.3f", b.name.c_str(),
-                                      spatial::attributeTypeName(b.type), static_cast<double>(st.min.x),
-                                      static_cast<double>(st.max.x), static_cast<double>(st.mean.x));
+                if (!pg.cloud.attributes.buffers().empty() && kit::cardPart("Attributes", "What each copy carries", {.text = std::to_string(pg.cloud.attributes.buffers().size())})) {
+                    bool first = true;
+                    for (const spatial::AttributeBuffer& b : pg.cloud.attributes.buffers()) {
+                        const spatial::AttributeStats st = spatial::attributeStats(b);
+                        kit::listRow(("attribute" + b.name).c_str(), {.name = b.name, .detail = fmt::format("{:.2f} to {:.2f}, {:.2f}", st.min.x, st.max.x, st.mean.x), .first = first,
+                                                                      .tooltip = "Lowest, highest and the middle of them"});
+                        first = false;
+                    }
                 }
-                ImGui::TreePop();
             }
+            kit::endCard();
             drawGeneratorSection(engine, pg);
             drawDeformerStack(engine, pg, history);
             break;
@@ -526,7 +588,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                 if (node->name != selection.name || node->kind != scene::NodeKind::Group || node->windAuthored) {
                     continue;
                 }
-                if (ImGui::Button("Give this group a wind body")) {
+                if (kit::button("Move it in the wind", {.icon = kit::icon::kAdd})) {
                     if (EditCommand given = giveWindBody(engine, node->name); history != nullptr) {
                         history->push(std::move(given));
                     }
@@ -538,13 +600,12 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
     // ADR-387: the selected object's own controls, editable, grouped by the sub-prefix the
     // registration already gives them -- `nodes/<n>/wind/strength` sits under "wind", and every
     // node that declares a wind body gets that group for free. Nothing here knows the name of any
-    // scene, any node or any effect: the grouping is read off the paths, which is what makes this
-    // the answer to the Tree panel rather than a second Tree panel. A node with no sub-groups shows
-    // one flat list, which is what a plain mesh should look like.
+    // scene, any node or any effect: the grouping is read off the paths.
     //
-    // One section per prefix, drawn by one rule (`ui::inspectorPlace`): the selection's own prefix
-    // under "Properties", and -- for a node a character drives -- the character's under a heading of
+    // One card per prefix, drawn by one rule (`ui::inspectorPlace`): the selection's own prefix
+    // under "Values", and -- for a node a character drives -- the character's under a heading of
     // its own (below).
+    bool anyValue = false;
     const auto drawSection = [&](const std::string& sectionPrefix, const std::string& title) {
         std::vector<params::IParameter*> plain;
         std::vector<std::string> groupOrder;
@@ -558,16 +619,17 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                 continue;
             }
             const ui::InspectorPlace place = ui::inspectorPlace(param->path(), sectionPrefix);
+            if (find_[0] != '\0' && !foundIn(param->label(), find_) && !foundIn(std::string_view(param->path()).substr(sectionPrefix.size()), find_)) {
+                continue;
+            }
             cuts[param] = place.cut;
             if (place.heading.empty()) {
                 plain.push_back(param);
                 continue;
             }
             // ADR-421: the deformer stack has its own editor above, which draws these same
-            // parameters labelled by the kind that owns them. Left in the generic list they would
-            // appear a second time as `1/amount`, `2/amount`, with nothing saying that slot 1 is a
-            // Twist -- two controls on one path, one of which explains itself and one of which does
-            // not. Only suppressed for a procedural, because that is the only owner of the prefix.
+            // parameters labelled by the kind that owns them. Only suppressed for a procedural,
+            // because that is the only owner of the prefix.
             if (place.heading == "deform" && selection.kind == WorldSelection::Kind::Procedural) {
                 continue;
             }
@@ -580,7 +642,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
         if (plain.empty() && groupOrder.empty()) {
             return;
         }
-        ImGui::SeparatorText(title.c_str());
+        anyValue = true;
         ImGui::PushID(sectionPrefix.c_str());
         const auto row = [&](params::IParameter* param) {
             ImGui::PushID(param->path().c_str());
@@ -589,7 +651,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
             // `fungi/emissiveFieldAmount`).
             const std::string rel = ui::inspectorRowLabel(param->path(), cuts[param], param->label());
             drawParameterValue(engine, *param, rel.c_str());
-            if (ImGui::BeginPopupContextItem("reset")) {
+            if (const kit::MenuLook look; ImGui::BeginPopupContextItem("reset")) {
                 if (ImGui::MenuItem("Reset to default")) {
                     engine.resetAuthoredToDefaultWithoutUndo(*param);
                 }
@@ -600,21 +662,23 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
             }
             ImGui::PopID();
         };
-        for (params::IParameter* param : plain) {
-            row(param);
-        }
-        for (const std::string& group : groupOrder) {
-            if (!ImGui::TreeNodeEx(group.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                continue;
-            }
-            for (params::IParameter* param : groups[group]) {
+        if (kit::beginCard({.id = "values", .title = title})) {
+            for (params::IParameter* param : plain) {
                 row(param);
             }
-            ImGui::TreePop();
+            for (const std::string& group : groupOrder) {
+                if (!kit::cardPart(group.c_str(), edit::groupTitle(sectionPrefix + group), {.text = std::to_string(groups[group].size())}, true)) {
+                    continue;
+                }
+                for (params::IParameter* param : groups[group]) {
+                    row(param);
+                }
+            }
         }
+        kit::endCard();
         ImGui::PopID();
     };
-    drawSection(prefix, "Properties");
+    drawSection(prefix, "Values");
     // ADR-907: a character's own controls, when the node it drives is the selection. Clicking an
     // alien or a cow selects its node, whose `nodes/<n>/` prefix is a transform; how it walks, turns,
     // pauses and chooses where to go -- its behaviours (`wander`, `decide` and each considerer), its
@@ -629,6 +693,9 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
             }
         }
     }
+    if (!anyValue && find_[0] != '\0') {
+        kit::muted("No value has that in its name");
+    }
 
     // ADR-702: the selected owner's effect stack. The same section for every owner; which owner a
     // selection is, is the only thing decided here. The other selection kinds (a procedural, a
@@ -637,121 +704,100 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
         ImGui::SetScrollHereY(0.0f);
         scrollToEffects = false;
     }
+    const auto effects = [&](const world::EffectOwner& owner) {
+        if (kit::beginCard({.id = "Effects", .folds = false})) {
+            effects_.draw(engine, owner, history);
+        }
+        kit::endCard();
+    };
     switch (selection.kind) {
     case WorldSelection::Kind::Environment:
-        effects_.draw(engine, world::EffectOwner::world(), history);
+        effects(world::EffectOwner::world());
         drawFrameEcho(engine);
         break;
     case WorldSelection::Kind::Node:
-        effects_.draw(engine, world::EffectOwner::entity(selection.name), history);
+        effects(world::EffectOwner::entity(selection.name));
         break;
     case WorldSelection::Kind::Camera:
-        effects_.draw(engine, world::EffectOwner::camera(), history);
+        effects(world::EffectOwner::camera());
         break;
     default:
         break;
     }
 
-    ImGui::SeparatorText("Influences");
-    ImGui::TextDisabled("Why is this moving? Timeline, routes and state changes are listed here,\n"
-                        "including the ones that move this object by moving what it hangs off.");
-    bool any = false;
-    for (params::IParameter* param : engine.params().ordered()) {
-        if (!detail::pathStartsWith(param->path(), prefix)) {
-            continue;
-        }
-        const auto influences = influencesOf(engine, param->path());
-        if (influences.empty()) {
-            continue;
-        }
-        any = true;
-        const std::string rel = param->path().substr(prefix.size());
-        if (ImGui::TreeNodeEx(rel.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-            for (const Influence& i : influences) {
-                const char* kind = "route";
+    // Why is this moving? The timeline, routes and state changes, including the ones that move this object by moving
+    // what it hangs off.
+    if (kit::beginCard({.id = "Moved by", .title = "Moved by"})) {
+        bool any = false;
+        for (params::IParameter* param : engine.params().ordered()) {
+            if (!detail::pathStartsWith(param->path(), prefix)) {
+                continue;
+            }
+            const auto influences = influencesOf(engine, param->path());
+            if (influences.empty()) {
+                continue;
+            }
+            any = true;
+            const std::string rel = param->path().substr(prefix.size());
+            if (!kit::cardPart(param->path().c_str(), kit::readableLabel(rel, param->path()),
+                               {.text = fmt::format("{:.3f}, now {:.3f}", param->baseComponent(0), param->finalComponent(0)), .tooltip = "As set, and as it is now"}, true)) {
+                continue;
+            }
+            ImGui::PushID(param->path().c_str());
+            for (std::size_t n = 0; n < influences.size(); ++n) {
+                const Influence& i = influences[n];
+                const char* what = "";
                 switch (i.kind) {
-                case Influence::Kind::Route: kind = "route"; break;
-                case Influence::Kind::Timeline: kind = "timeline"; break;
-                case Influence::Kind::Cue: kind = "cue"; break;
-                case Influence::Kind::State: kind = "state"; break;
-                case Influence::Kind::Macro: kind = "macro"; break;
-                case Influence::Kind::Entity: kind = "entity"; break;
-                case Influence::Kind::Staging: kind = "staging"; break;
-                case Influence::Kind::Palette: kind = "palette"; break;
-                case Influence::Kind::Crowd: kind = "crowd"; break;
+                case Influence::Kind::Route: what = "Route"; break;
+                case Influence::Kind::Timeline: what = "Timeline"; break;
+                case Influence::Kind::Cue: what = "Cue"; break;
+                case Influence::Kind::State: what = "State"; break;
+                case Influence::Kind::Macro: what = "Macro"; break;
+                case Influence::Kind::Entity: what = "Character"; break;
+                case Influence::Kind::Staging: what = "Scenario"; break;
+                case Influence::Kind::Palette: what = "Palette"; break;
+                case Influence::Kind::Crowd: what = "Crowd"; break;
                 }
-                // Build the trailing value first: a temporary std::string's c_str() must not
-                // outlive the full expression it was created in.
-                std::string value;
-                if (i.kind == Influence::Kind::Route) {
-                    value = fmt::format("= {:.3f}", i.value);
-                }
-                const std::string text =
-                    i.via.empty()
-                        ? fmt::format("{}: {} ({}) {}", kind, i.source, i.detail, value)
-                        // The via clause goes first, because it is the answer to the question the
-                        // user actually asked: this object is moving because something above it is.
-                        : fmt::format("via {} -- {}: {} ({}) {}", i.via, kind, i.source, i.detail,
-                                      value);
-                if (i.kind != Influence::Kind::Route) {
-                    bulletWrapped("%s", text.c_str());
-                    continue;
-                }
-                // A route is clickable: it takes you to the thing you would have gone looking for
-                // (ADR-211). `Selectable` rather than a button, so the row reads as a row and the
-                // whole width is the hit target -- a bullet list you have to hit a five-pixel
-                // widget inside is not clickable in any sense a person cares about.
-                ImGui::Bullet();
-                ImGui::PushID(&i);
-                if (ImGui::Selectable(text.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
+                const bool route = i.kind == Influence::Kind::Route;
+                // What it comes through goes first, because it is the answer: this object is moving because something
+                // above it is.
+                const std::string name = i.via.empty() ? i.source : fmt::format("{}: {}", i.via, i.source);
+                const std::string detail = route ? fmt::format("{} {:+.3f}", what, i.value) : std::string(what);
+                const std::string tip = fmt::format("{}\n{}{}", name, i.detail, route ? "\nOpens it in Modulation" : "");
+                if (kit::listRow(std::to_string(n).c_str(), {.name = name, .detail = detail, .first = n == 0, .tooltip = tip.c_str()}) == kit::kRowPressed && route) {
+                    // It takes you to the thing you would have gone looking for (ADR-211).
                     focusRouteSource = i.routeSource;
                     focusRouteTarget = i.routeTarget;
                 }
-                if (ImGui::IsItemHovered()) {
-                    tooltip("Open this route in the Modulation panel.");
-                }
-                ImGui::PopID();
             }
-            ImGui::Text("base %.3f  final %.3f", static_cast<double>(param->baseComponent(0)),
-                        static_cast<double>(param->finalComponent(0)));
-            ImGui::TreePop();
+            ImGui::PopID();
+        }
+        if (!any) {
+            kit::muted("Nothing");
         }
     }
-    if (!any) {
-        ImGui::TextDisabled("nothing modulates this object; its parameters are static.");
-    }
+    kit::endCard();
 }
 
-// ADR-421. The deformer stack, as a stack.
+// ADR-421. The deformer stack, as a stack: an ordered, eight-slot, GPU-evaluated, serialised list. Each slot is headed
+// by what it is ("1. Twist"), because `1/amount` among the other values says nothing.
 //
-// **What was wrong.** `scene::Deformer` is an ordered, eight-slot, GPU-evaluated, serialised stack
-// with seven kinds, authored in eight shipped scenes -- and the entire user interface for it was
-// the words `"%d deformer(s)"` on the line above this function. Its numbers were *reachable*: the
-// Inspector's generic grouping put every `deform/<n>/<leaf>` under one tree node called "deform",
-// flattened to `1/amount`, `2/axis`, with nothing anywhere saying that slot 1 is a Twist and slot 2
-// is a Bend. That is precisely the owner's distinction -- reachable in principle is not findable --
-// and it is ADR-375's travelling band of light again, on a feature that shipped.
-//
-// **The structure was not reachable at all.** Which kind a slot is, which space it acts in, its
-// order, whether it exists: all of those are read from the file by
-// `registerProceduralParameters` and none of them had a writer outside the scene parser. Nor did
-// the per-kind fields that registration does not cover -- a Sine's `displacementAxis`, which is the
-// direction it actually pushes vertices, a Noise's `axisMask` and `seed`, a Field deformer's field
-// name. Those are visible in the picture and were unreachable in the application.
-//
-// **Two rules shape what is drawn.** Only the leaves the kind's arithmetic reads
-// (`ui::deformerRowsFor`), because registration writes the same nine leaves for every slot and a
-// Bend's registered `speed` moves nothing -- a control that does nothing teaches an artist the
-// system is broken, which is worse than a control that is absent. And every leaf comes from that
-// one table, which `test_deformer_panel.cpp` holds against what the object really registers
-// (ADR-382).
+// Two rules shape what is drawn. Only the leaves the kind's arithmetic reads (`ui::deformerRowsFor`), because
+// registration writes the same nine leaves for every slot and a Bend's registered `speed` moves nothing. And every leaf
+// comes from that one table, which `test_deformer_panel.cpp` holds against what the object really registers (ADR-382).
 void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralGeometry& object, EditHistory* history) {
+    const bool open = kit::beginCard({.id = "Deformers", .title = "Bent and twisted", .state = {.text = std::to_string(object.deformers.size())}});
+    if (open) {
+        drawDeformers(engine, object, history);
+    }
+    kit::endCard();
+}
+
+void WorldPanel::drawDeformers(app::Engine& engine, const scene::ProceduralGeometry& object, EditHistory* history) {
     scene::Composition* composition = engine.composition();
     const std::string prefix = "procedural/" + object.name + "/";
-
-    ImGui::SeparatorText("Deformers");
     if (!deformerStatus_.empty()) {
-        ImGui::TextColored(kPanelWarning, "%s", deformerStatus_.c_str());
+        kit::cardNote(kit::Tone::Bad, deformerStatus_);
     }
 
     // Every structural edit goes through here: it rewrites the authored stack and re-registers, so
@@ -786,65 +832,26 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         }
     };
 
-    if (object.deformers.empty()) {
-        ImGui::TextDisabled("No deformers. Add one to bend, twist, wave or displace this object.");
-    }
-
-    for (std::size_t slot = 0; slot < object.deformers.size(); ++slot) {
+    // True when the stack was replaced: what is being walked is gone.
+    const auto drawSlot = [&](std::size_t slot) -> bool {
         const scene::Deformer& d = object.deformers[slot];
-        ImGui::PushID(static_cast<int>(slot));
-
-        // The header says what the slot IS, which is the whole complaint about `1/amount`.
-        const std::string title =
-            fmt::format("{}. {}{}", slot + 1, scene::deformerKindName(d.kind), d.enabled ? "" : "  [off]");
-        const bool open = ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
-
-        // Reorder and remove, on the header's line: a stack whose order cannot be changed is a list.
-        // Order is load-bearing here -- a twist then a bend is not a bend then a twist -- and until
-        // now it could only be changed by editing the scene file.
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 74.0f);
-        ImGui::BeginDisabled(slot == 0);
-        if (ImGui::SmallButton("up")) {
+        const auto changed = [&](auto&& change) {
             std::vector<scene::Deformer> next = object.deformers;
-            std::swap(next[slot - 1], next[slot]);
+            change(next);
             commit(std::move(next));
-            ImGui::EndDisabled();
-            if (open) {
-                ImGui::TreePop();
-            }
-            ImGui::PopID();
-            return; // the stack we are walking has been replaced
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(slot + 1 >= object.deformers.size());
-        if (ImGui::SmallButton("dn")) {
-            std::vector<scene::Deformer> next = object.deformers;
-            std::swap(next[slot], next[slot + 1]);
-            commit(std::move(next));
-            ImGui::EndDisabled();
-            if (open) {
-                ImGui::TreePop();
-            }
-            ImGui::PopID();
-            return;
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) {
-            std::vector<scene::Deformer> next = object.deformers;
-            next.erase(next.begin() + static_cast<std::ptrdiff_t>(slot));
-            commit(std::move(next));
-            if (open) {
-                ImGui::TreePop();
-            }
-            ImGui::PopID();
-            return;
-        }
+            return true;
+        };
+        const auto with = [&](auto&& change) { return changed([&](std::vector<scene::Deformer>& next) { change(next[slot]); }); };
 
+        const kit::RowMark remove{.id = "Remove", .glyph = kit::icon::kTrash, .tooltip = "Remove"};
+        bool removed = false;
+        const bool open = kit::cardPart("slot", fmt::format("{}. {}", slot + 1, named(scene::deformerKindName(d.kind))),
+                                        {.text = d.enabled ? "" : "Off"}, true, &remove, &removed);
+        if (removed) {
+            return changed([&](std::vector<scene::Deformer>& next) { next.erase(next.begin() + static_cast<std::ptrdiff_t>(slot)); });
+        }
         if (!open) {
-            ImGui::PopID();
-            continue;
+            return false;
         }
 
         // `enabled` is an ordinary registered parameter, so it is keyable and modulatable like
@@ -852,42 +859,40 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         // animation gesture, not a structural one.
         if (params::IParameter* p = engine.params().find(prefix + "deform/" +
                                                          std::to_string(slot + 1) + "/enabled")) {
-            drawParameterValue(engine, *p, "enabled");
+            drawParameterValue(engine, *p, "on");
+        }
+        // A twist then a bend is not a bend then a twist.
+        (void)kit::fieldRow("Order");
+        if (kit::iconButton("up", kit::icon::kUp, "Earlier", slot > 0 ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "It is the first.", {}})) {
+            return changed([&](std::vector<scene::Deformer>& next) { std::swap(next[slot - 1], next[slot]); });
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (kit::iconButton("down", kit::icon::kDown, "Later", slot + 1 < object.deformers.size() ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "It is the last.", {}})) {
+            return changed([&](std::vector<scene::Deformer>& next) { std::swap(next[slot], next[slot + 1]); });
         }
 
         // Kind and space are structural: registration labels every leaf by kind and
         // `applyProceduralParameters` reads both off the rest copy every frame.
         int kindIndex = 0;
-        std::vector<const char*> kindNames;
-        kindNames.reserve(std::size(kDeformerKinds));
+        std::vector<std::string> kindWords;
         for (std::size_t k = 0; k < std::size(kDeformerKinds); ++k) {
-            kindNames.push_back(scene::deformerKindName(kDeformerKinds[k]));
+            kindWords.push_back(named(scene::deformerKindName(kDeformerKinds[k])));
             if (kDeformerKinds[k] == d.kind) {
                 kindIndex = static_cast<int>(k);
             }
         }
-        if (ImGui::Combo("kind", &kindIndex, kindNames.data(), static_cast<int>(kindNames.size()))) {
-            std::vector<scene::Deformer> next = object.deformers;
-            next[slot].kind = kDeformerKinds[static_cast<std::size_t>(kindIndex)];
-            commit(std::move(next));
-            ImGui::TreePop();
-            ImGui::PopID();
-            return;
+        std::vector<const char*> kindNames;
+        for (const std::string& w : kindWords) {
+            kindNames.push_back(w.c_str());
         }
-        static const char* const kSpaceNames[] = {"local (with the object)", "world"};
+        if (pickRow("Kind", &kindIndex, kindNames)) {
+            return with([&](scene::Deformer& n) { n.kind = kDeformerKinds[static_cast<std::size_t>(kindIndex)]; });
+        }
+        static const char* const kSpaceNames[] = {"The object", "The world"};
         int spaceIndex = d.space == scene::DeformSpace::World ? 1 : 0;
-        if (ImGui::Combo("space", &spaceIndex, kSpaceNames, 2)) {
-            std::vector<scene::Deformer> next = object.deformers;
-            next[slot].space = spaceIndex == 1 ? scene::DeformSpace::World : scene::DeformSpace::Local;
-            commit(std::move(next));
-            ImGui::TreePop();
-            ImGui::PopID();
-            return;
-        }
-        if (ImGui::IsItemHovered()) {
-            tooltip("Local deforms the object before it is placed, so it travels with it.\n"
-                    "World deforms the placed position, so the object moves through a\n"
-                    "standing pattern as it travels.");
+        if (pickRow("Stays with", &spaceIndex, kSpaceNames,
+                    "The object: it travels with it.\nThe world: the object moves through it as it travels.")) {
+            return with([&](scene::Deformer& n) { n.space = spaceIndex == 1 ? scene::DeformSpace::World : scene::DeformSpace::Local; });
         }
 
         // The kind's own numbers, from the one table the test also reads.
@@ -896,116 +901,91 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
             if (p == nullptr) {
                 // Never silent. A leaf this table names and registration does not produce is the
                 // empty-box defect, and the panel says so rather than drawing nothing (ADR-375).
-                ImGui::TextColored(kPanelWarning, "%.*s: no such parameter", static_cast<int>(r.leaf.size()),
-                                   r.leaf.data());
+                kit::textRow(named(r.label), "Not there", kit::Tone::Warning);
                 continue;
             }
             drawParameterValue(engine, *p, std::string(r.label).c_str());
-            if (!r.tip.empty() && ImGui::IsItemHovered()) {
+            if (!r.tip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 tooltipUnformatted(std::string(r.tip).c_str());
             }
         }
 
-        // The per-kind fields registration does not cover. These are structural and, before this,
-        // had no writer anywhere in the application -- a Sine deformer's push direction was a
-        // number in a file.
+        // One of the scene's own things by its name, so a typo can't look like something nobody made yet.
+        const auto pickName = [&](const char* label, const std::vector<std::string>& names, const std::string& now, std::string& out) {
+            std::vector<const char*> labels{"None"};
+            int current = 0;
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                labels.push_back(names[i].c_str());
+                if (names[i] == now) {
+                    current = static_cast<int>(i) + 1;
+                }
+            }
+            std::string dead;
+            if (!now.empty() && current == 0) {
+                dead = now + " (not in this scene)";
+                labels.push_back(dead.c_str());
+                current = static_cast<int>(labels.size()) - 1;
+            }
+            if (pickRow(label, &current, labels)) {
+                out = (current > 0 && current <= static_cast<int>(names.size())) ? names[static_cast<std::size_t>(current) - 1] : std::string();
+                return true;
+            }
+            if (!dead.empty()) {
+                kit::cardNote(kit::Tone::Warning, now + " is not in this scene, so this does nothing.");
+            }
+            return false;
+        };
+
+        // The per-kind fields registration does not cover: a wave's push direction, a noise's axes and seed, the field or
+        // the path it follows.
         switch (d.kind) {
         case scene::DeformerKind::Sine: {
             glm::vec3 v = d.displacementAxis;
-            if (ImGui::DragFloat3("pushes along", &v.x, 0.01f, -1.0f, 1.0f, "%.2f")) {
-                std::vector<scene::Deformer> next = object.deformers;
-                next[slot].displacementAxis = v;
+            (void)kit::fieldRow("Pushes along");
+            const bool moved = kit::numbers("##pushes", &v.x, 3, -1.0f, 1.0f, "%.2f", 0.01f);
+            kit::rowTip("Which way it moves things. The axis above is the way the wave travels: across it for a wave, along it for a squeeze.");
+            if (moved) {
                 dragging();
-                commit(std::move(next));
-                ImGui::TreePop();
-                ImGui::PopID();
-                return;
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("The direction vertices are pushed. The axis above is the direction the\n"
-                        "wave TRAVELS; this is the direction it moves things in. Set them\n"
-                        "perpendicular for a wave, parallel for a squeeze.");
+                return with([&](scene::Deformer& n) { n.displacementAxis = v; });
             }
             break;
         }
         case scene::DeformerKind::Noise: {
             glm::vec3 m = d.axisMask;
-            if (ImGui::DragFloat3("axis mask", &m.x, 0.01f, 0.0f, 1.0f, "%.2f")) {
-                std::vector<scene::Deformer> next = object.deformers;
-                next[slot].axisMask = m;
+            (void)kit::fieldRow("Along");
+            const bool moved = kit::numbers("##along", &m.x, 3, 0.0f, 1.0f, "%.2f", 0.01f);
+            kit::rowTip("How far it moves things along x, y and z. 1, 0, 1 leaves the height alone.");
+            if (moved) {
                 dragging();
-                commit(std::move(next));
-                ImGui::TreePop();
-                ImGui::PopID();
-                return;
-            }
-            if (ImGui::IsItemHovered()) {
-                tooltip("Which axes the noise is allowed to move things along. (1,0,1) jitters\n"
-                        "sideways and leaves height alone.");
+                return with([&](scene::Deformer& n) { n.axisMask = m; });
             }
             int seed = static_cast<int>(d.seed);
-            if (ImGui::InputInt("seed", &seed)) {
-                std::vector<scene::Deformer> next = object.deformers;
-                next[slot].seed = static_cast<std::uint32_t>(std::max(seed, 0));
-                commit(std::move(next));
-                ImGui::TreePop();
-                ImGui::PopID();
-                return;
+            (void)kit::fieldRow("Seed");
+            if (kit::number("##seed", &seed, 0, 1000000)) {
+                dragging();
+                return with([&](scene::Deformer& n) { n.seed = static_cast<std::uint32_t>(std::max(seed, 0)); });
             }
             break;
         }
         case scene::DeformerKind::Field:
         case scene::DeformerKind::Streamline: { // ADR-1181: a streamline names its vector field the same way
-            // The field name is a name, so it is a combo over what exists rather than a text box --
-            // the same refusal ADR-420 makes for a subscription. A typo and a field nobody has made
-            // yet look identical in a text box.
             std::vector<std::string> names;
             for (const spatial::FieldSpec& f : engine.scene().fields.fields) {
                 names.push_back(f.name);
             }
-            std::vector<const char*> labels{"(none)"};
-            int current = 0;
-            for (std::size_t i = 0; i < names.size(); ++i) {
-                labels.push_back(names[i].c_str());
-                if (names[i] == d.field) {
-                    current = static_cast<int>(i) + 1;
-                }
-            }
-            std::string dead;
-            if (!d.field.empty() && current == 0) {
-                dead = d.field + "  (no such field)";
-                labels.push_back(dead.c_str());
-                current = static_cast<int>(labels.size()) - 1;
-            }
-            if (ImGui::Combo("field", &current, labels.data(), static_cast<int>(labels.size()))) {
-                std::vector<scene::Deformer> next = object.deformers;
-                next[slot].field = (current > 0 && current <= static_cast<int>(names.size()))
-                                       ? names[static_cast<std::size_t>(current) - 1]
-                                       : std::string();
-                commit(std::move(next));
-                ImGui::TreePop();
-                ImGui::PopID();
-                return;
-            }
-            if (!dead.empty()) {
-                ImGui::TextColored(kPanelWarning, "'%s' is not a field in this scene -- it displaces nothing.",
-                                   d.field.c_str());
+            std::string chosen;
+            if (pickName("Field", names, d.field, chosen)) {
+                return with([&](scene::Deformer& n) { n.field = chosen; });
             }
             if (d.kind == scene::DeformerKind::Streamline) {
                 if (object.source.kind != scene::PrimitiveKind::Fiber) {
-                    ImGui::TextColored(kPanelWarning, "A streamline bends a fiber source; this object's source "
-                                                 "is not one, so it is refused at load.");
+                    kit::cardNote(kit::Tone::Warning, "A streamline bends fibers, and this object is not made of them, so it does nothing.");
                 }
                 break;
             }
             bool alongNormal = d.alongNormal;
-            if (ImGui::Checkbox("scalar fields push along the normal", &alongNormal)) {
-                std::vector<scene::Deformer> next = object.deformers;
-                next[slot].alongNormal = alongNormal;
-                commit(std::move(next));
-                ImGui::TreePop();
-                ImGui::PopID();
-                return;
+            if (kit::checkRow("Push outward", &alongNormal, "A field of single numbers pushes straight out of the surface")) {
+                return with([&](scene::Deformer& n) { n.alongNormal = alongNormal; });
             }
             break;
         }
@@ -1014,40 +994,13 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
             for (const spatial::Spline& sp : engine.scene().splines.splines) {
                 names.push_back(sp.name);
             }
-            std::vector<const char*> labels{"(none)"};
-            int current = 0;
-            for (std::size_t i = 0; i < names.size(); ++i) {
-                labels.push_back(names[i].c_str());
-                if (names[i] == d.spline) {
-                    current = static_cast<int>(i) + 1;
-                }
+            std::string chosen;
+            if (pickName("Path", names, d.spline, chosen)) {
+                return with([&](scene::Deformer& n) { n.spline = chosen; });
             }
-            std::string dead;
-            if (!d.spline.empty() && current == 0) {
-                dead = d.spline + "  (no such spline)";
-                labels.push_back(dead.c_str());
-                current = static_cast<int>(labels.size()) - 1;
-            }
-            if (ImGui::Combo("spline", &current, labels.data(), static_cast<int>(labels.size()))) {
-                std::vector<scene::Deformer> next = object.deformers;
-                next[slot].spline = (current > 0 && current <= static_cast<int>(names.size()))
-                                        ? names[static_cast<std::size_t>(current) - 1]
-                                        : std::string();
-                commit(std::move(next));
-                ImGui::TreePop();
-                ImGui::PopID();
-                return;
-            }
-            if (!dead.empty()) {
-                ImGui::TextColored(kPanelWarning, "'%s' is not a spline in this scene -- the object stays "
-                                             "where it is.", d.spline.c_str());
-            }
-            // World-space Path deformers are skipped by the implementation
-            // (`scene/procedural.hpp`'s note), so say so rather than letting somebody set a
-            // combination that silently does nothing.
+            // World-space Path deformers are skipped by the implementation (`scene/procedural.hpp`'s note).
             if (d.space == scene::DeformSpace::World) {
-                ImGui::TextColored(kPanelWarning, "A path deformer only works in local space; this one is "
-                                             "skipped.");
+                kit::cardNote(kit::Tone::Warning, "A path only works when it stays with the object, so this does nothing.");
             }
             break;
         }
@@ -1058,21 +1011,27 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
         case scene::DeformerKind::Blocks:
             break;
         }
-
-        ImGui::TreePop();
+        return false;
+    };
+    for (std::size_t slot = 0; slot < object.deformers.size(); ++slot) {
+        ImGui::PushID(static_cast<int>(slot));
+        const bool replaced = drawSlot(slot);
         ImGui::PopID();
+        if (replaced) {
+            return;
+        }
     }
 
-    // Adding. Capped at `kMaxDeformers`, and the cap is stated rather than enforced by a button
-    // that quietly stops working.
-    if (object.deformers.size() >= static_cast<std::size_t>(scene::kMaxDeformers)) {
-        ImGui::TextDisabled("%d deformers is the limit.", scene::kMaxDeformers);
-        return;
+    // Adding. Capped at `kMaxDeformers`, and the button says so.
+    const session::Gate can = object.deformers.size() >= static_cast<std::size_t>(scene::kMaxDeformers)
+                                  ? session::Gate{session::GateState::Disabled, fmt::format("{} is the most there can be.", scene::kMaxDeformers), {}}
+                                  : session::Gate::ok();
+    if (kit::button("Add deformer", {.icon = kit::icon::kAdd}, can)) {
+        ImGui::OpenPopup("adddeform");
     }
-    ImGui::SetNextItemWidth(160.0f);
-    if (ImGui::BeginCombo("##adddeform", "Add deformer")) {
+    if (const kit::MenuLook look; ImGui::BeginPopup("adddeform")) {
         for (const scene::DeformerKind kind : kDeformerKinds) {
-            if (!ImGui::Selectable(scene::deformerKindName(kind))) {
+            if (!ImGui::MenuItem(named(scene::deformerKindName(kind)).c_str())) {
                 continue;
             }
             std::vector<scene::Deformer> next = object.deformers;
@@ -1105,250 +1064,256 @@ void WorldPanel::drawDeformerStack(app::Engine& engine, const scene::ProceduralG
             commit(std::move(next));
             break;
         }
-        ImGui::EndCombo();
+        ImGui::EndPopup();
     }
 }
 
 void WorldPanel::drawStates(app::Engine& engine) {
     app::StateMachine& machine = engine.states();
-    ImGui::SeparatorText("Scene state");
-    ImGui::Text("current: %s", machine.current().empty() ? "(none)" : machine.current().c_str());
-    if (machine.transitioning()) {
-        ImGui::SameLine();
-        ImGui::Text("-> %s", machine.pending().c_str());
-        ImGui::ProgressBar(machine.progress(), ImVec2(-1.0f, 0.0f));
+    const std::string now = machine.transitioning() ? "Going to " + machine.pending() : machine.current().empty() ? std::string("None") : "Now: " + machine.current();
+    if (kit::beginCard({.id = "Scene states", .title = "Scene states", .state = {.text = now}})) {
+        if (machine.transitioning()) {
+            kit::meter(machine.progress());
+        }
+        if (machine.states.empty()) {
+            kit::muted("None");
+        }
+        std::optional<std::size_t> removed;
+        for (std::size_t i = 0; i < machine.states.size(); ++i) {
+            const app::SceneState& s = machine.states[i];
+            ImGui::PushID(static_cast<int>(i));
+            const bool armed = stateRemove_ == s.name;
+            const kit::RowMark marks[] = {
+                {.id = "Go", .glyph = kit::icon::kPlay, .tooltip = "Change over to it"},
+                {.id = "Snap", .glyph = kit::icon::kStepForward, .tooltip = "Go to it at once"},
+                {.id = "Edit", .glyph = kit::icon::kEdit, .tooltip = "Change it"},
+                {.id = "Remove", .glyph = kit::icon::kTrash, .tooltip = armed ? "Click again to remove it" : "Remove"},
+            };
+            const int pressed = kit::listRow("state", {.name = s.name, .detail = armed ? "Remove it?" : "", .chosen = machine.current() == s.name, .first = i == 0}, marks);
+            if (pressed >= 0 && pressed != 3) {
+                stateRemove_.clear();
+            }
+            if (pressed == 0) {
+                engine.goToState(s.name);
+            } else if (pressed == 1) {
+                engine.goToState(s.name, true);
+            } else if (pressed == 2 || pressed == kit::kRowPressed) {
+                stateEdited_ = stateEdited_ == s.name ? std::string() : s.name;
+            } else if (pressed == 3) {
+                if (armed) {
+                    removed = i;
+                }
+                stateRemove_ = armed ? std::string() : s.name;
+            }
+            ImGui::PopID();
+        }
+        if (removed) {
+            machine.states.erase(machine.states.begin() + static_cast<std::ptrdiff_t>(*removed));
+        }
     }
-    for (std::size_t i = 0; i < machine.states.size(); ++i) {
-        app::SceneState& s = machine.states[i];
-        ImGui::PushID(static_cast<int>(i));
-        if (ImGui::Button("Go")) {
-            engine.goToState(s.name);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Snap")) {
-            engine.goToState(s.name, true);
-        }
-        ImGui::SameLine();
-        const bool open = ImGui::TreeNodeEx(s.name.c_str(), machine.current() == s.name ? ImGuiTreeNodeFlags_DefaultOpen : 0);
-        if (open) {
-            ImGui::Text("preset: %s", s.preset.c_str());
+    kit::endCard();
+
+    if (app::SceneState* edited = stateEdited_.empty() ? nullptr : machine.find(stateEdited_); edited != nullptr) {
+        app::SceneState& s = *edited;
+        ImGui::PushID(s.name.c_str());
+        if (kit::beginCard({.id = "edited", .title = s.name, .state = {.text = secondsText(s.transition.seconds)}})) {
+            kit::textRow("Preset", s.preset.empty() ? "None" : s.preset);
             float seconds = static_cast<float>(s.transition.seconds);
-            if (ImGui::SliderFloat("seconds", &seconds, 0.0f, 30.0f)) {
+            if (kit::sliderRow("Change over", &seconds, 0.0f, 30.0f, "%.2f s")) {
                 s.transition.seconds = static_cast<double>(seconds);
             }
             int easing = static_cast<int>(s.transition.easing);
-            const char* easings[] = {"linear", "smooth", "easeIn", "easeOut", "easeInOut", "bezier"};
-            if (ImGui::Combo("easing", &easing, easings, 6)) {
+            static const char* const easings[] = {"Even", "Smooth", "Slow start", "Slow end", "Slow at both ends", "Curve"};
+            if (pickRow("How", &easing, easings)) {
                 s.transition.easing = static_cast<app::TransitionEasing>(easing);
             }
             int quantize = static_cast<int>(s.transition.quantize);
-            const char* quantizes[] = {"none", "beat", "bar"};
-            if (ImGui::Combo("quantize", &quantize, quantizes, 3)) {
+            static const char* const quantizes[] = {"At once", "On the beat", "On the bar"};
+            if (pickRow("Starts", &quantize, quantizes)) {
                 s.transition.quantize = static_cast<app::TransitionQuantize>(quantize);
             }
-            for (std::size_t t = 0; t < s.triggers.size(); ++t) {
-                app::StateTrigger& trig = s.triggers[t];
-                ImGui::PushID(static_cast<int>(t));
-                ImGui::Checkbox("##on", &trig.enabled);
-                ImGui::SameLine();
-                ImGui::TextUnformatted(app::triggerKindName(trig.kind));
-                if (!trig.signal.empty()) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("%s %s %.2f%s", trig.signal.c_str(), trig.falling ? "<" : ">=",
-                                        static_cast<double>(trig.threshold), trig.hold ? " (while)" : "");
+            if (!s.triggers.empty() && kit::cardPart("triggers", "Starts by itself", {.text = std::to_string(s.triggers.size())}, true)) {
+                for (std::size_t t = 0; t < s.triggers.size(); ++t) {
+                    app::StateTrigger& trig = s.triggers[t];
+                    std::string detail;
+                    if (!trig.signal.empty()) {
+                        detail = fmt::format("{} {} {:.2f}{}", trig.signal, trig.falling ? "below" : "over", trig.threshold, trig.hold ? ", while it is" : "");
+                    } else if (trig.kind == app::TriggerKind::Elapsed) { // ADR-1164
+                        detail = fmt::format("after {:.1f} s", trig.threshold);
+                    } else if (trig.kind == app::TriggerKind::Beat || trig.kind == app::TriggerKind::Bar) {
+                        detail = "every " + std::to_string(trig.every);
+                    }
+                    if (!trig.fromState.empty()) {
+                        detail += (detail.empty() ? "from " : ", from ") + trig.fromState;
+                    }
+                    kit::listRow(("trigger" + std::to_string(t)).c_str(), {.name = named(app::triggerKindName(trig.kind)), .detail = detail, .first = t == 0, .ticked = &trig.enabled});
                 }
-                if (trig.kind == app::TriggerKind::Elapsed) { // ADR-1164
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("after %.1f s", static_cast<double>(trig.threshold));
-                }
-                if (!trig.fromState.empty()) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("from %s", trig.fromState.c_str());
-                }
-                if (trig.kind == app::TriggerKind::Beat || trig.kind == app::TriggerKind::Bar) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("every %d", trig.every);
-                }
-                ImGui::PopID();
             }
-            ImGui::TreePop();
         }
+        kit::endCard();
         ImGui::PopID();
     }
-    ImGui::Separator();
-    ImGui::InputText("name", stateName_, sizeof(stateName_));
-    const auto& presets = engine.presets().presets();
-    std::vector<const char*> names;
-    names.reserve(presets.size());
-    for (const auto& p : presets) {
-        names.push_back(p.name.c_str());
+
+    if (kit::beginCard({.id = "New state", .title = "New state"})) {
+        (void)kit::fieldRow("Name");
+        ImGui::InputText("##name", stateName_, sizeof(stateName_));
+        const auto& presets = engine.presets().presets();
+        std::vector<const char*> names;
+        names.reserve(presets.size());
+        for (const auto& p : presets) {
+            names.push_back(p.name.c_str());
+        }
+        if (!names.empty()) {
+            statePreset_ = std::clamp(statePreset_, 0, static_cast<int>(names.size()) - 1);
+            (void)pickRow("Preset", &statePreset_, names);
+        } else {
+            kit::textRow("Preset", "None kept yet", kit::Tone::Muted);
+        }
+        kit::sliderRow("Change over", &stateSeconds_, 0.0f, 30.0f, "%.2f s");
+        const auto add = [&](const std::string& preset) {
+            app::SceneState s;
+            s.name = stateName_;
+            s.preset = preset;
+            s.transition.seconds = static_cast<double>(stateSeconds_);
+            machine.states.push_back(std::move(s));
+        };
+        const session::Gate unnamed{session::GateState::Disabled, "It needs a name.", {}};
+        const session::Gate none{session::GateState::Disabled, "There is no preset to use yet.", {}};
+        const bool isNamed = stateName_[0] != '\0';
+        if (kit::button("Add state", {}, !isNamed ? unnamed : names.empty() ? none : session::Gate::ok())) {
+            add(names[static_cast<std::size_t>(statePreset_)]);
+        }
+        ImGui::SameLine();
+        if (kit::button("Keep the look too", {.tooltip = "Keeps every value as it is now as a preset of that name, and makes a state of it"}, isNamed ? session::Gate::ok() : unnamed)) {
+            engine.storePreset(stateName_);
+            add(stateName_);
+        }
     }
-    if (!names.empty()) {
-        statePreset_ = std::clamp(statePreset_, 0, static_cast<int>(names.size()) - 1);
-        ImGui::Combo("preset", &statePreset_, names.data(), static_cast<int>(names.size()));
-    }
-    ImGui::SliderFloat("transition", &stateSeconds_, 0.0f, 30.0f);
-    if (ImGui::Button("Add state") && !names.empty() && stateName_[0] != '\0') {
-        app::SceneState s;
-        s.name = stateName_;
-        s.preset = names[static_cast<std::size_t>(statePreset_)];
-        s.transition.seconds = static_cast<double>(stateSeconds_);
-        machine.states.push_back(std::move(s));
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Capture preset + state") && stateName_[0] != '\0') {
-        engine.storePreset(stateName_);
-        app::SceneState s;
-        s.name = stateName_;
-        s.preset = stateName_;
-        s.transition.seconds = static_cast<double>(stateSeconds_);
-        machine.states.push_back(std::move(s));
-    }
+    kit::endCard();
 }
 
 void WorldPanel::drawMacros(app::Engine& engine) {
     auto& macros = engine.worldMacros();
+    std::string removed;
     for (std::size_t i = 0; i < macros.size(); ++i) {
         app::WorldMacro& m = macros[i];
+        const std::string& title = m.label.empty() ? m.name : m.label;
+        if (!foundIn(title, find_)) {
+            continue;
+        }
         ImGui::PushID(static_cast<int>(i));
         params::IParameter* knob = engine.params().find("macros/" + m.name);
         float value = knob != nullptr ? knob->baseComponent(0) : m.defaultValue;
-        if (ImGui::SliderFloat(m.label.empty() ? m.name.c_str() : m.label.c_str(), &value, 0.0f, 1.0f) && knob != nullptr) {
-            engine.setAuthoredBaseWithoutUndo(*knob, 0, value);
-        }
-        if (ImGui::TreeNode("targets")) {
-            for (const app::WorldMacroTarget& t : m.targets) {
-                bulletWrapped("%s  %.2f .. %.2f", t.path.c_str(), static_cast<double>(t.min),
-                                  static_cast<double>(t.max));
+        if (kit::beginCard({.id = "macro", .title = title, .state = {.text = fmt::format("{:.2f}", value)}})) {
+            if (kit::sliderRow("Amount", &value, 0.0f, 1.0f) && knob != nullptr) {
+                engine.setAuthoredBaseWithoutUndo(*knob, 0, value);
             }
-            ImGui::InputText("path", macroTargetPath_, sizeof(macroTargetPath_));
-            ImGui::SliderFloat("min", &macroTargetMin_, -20.0f, 20.0f);
-            ImGui::SliderFloat("max", &macroTargetMax_, -20.0f, 20.0f);
-            if (ImGui::Button("Add target") && macroTargetPath_[0] != '\0') {
-                app::WorldMacroTarget t;
-                t.path = macroTargetPath_;
-                t.min = macroTargetMin_;
-                t.max = macroTargetMax_;
-                app::WorldMacro updated = m;
-                updated.targets.push_back(std::move(t));
-                engine.setWorldMacro(updated);
+            if (kit::cardPart("targets", "Moves", {.text = std::to_string(m.targets.size())})) {
+                targetRows(m.targets);
+                (void)kit::fieldRow("Value");
+                ImGui::InputText("##path", macroTargetPath_, sizeof(macroTargetPath_));
+                kit::sliderRow("At 0", &macroTargetMin_, -20.0f, 20.0f);
+                kit::sliderRow("At 1", &macroTargetMax_, -20.0f, 20.0f);
+                const session::Gate can = macroTargetPath_[0] == '\0' ? session::Gate{session::GateState::Disabled, "It needs a value to move.", {}}
+                                          : engine.params().find(macroTargetPath_) == nullptr
+                                              ? session::Gate{session::GateState::Disabled, "There is no value of that name.", {}}
+                                              : session::Gate::ok();
+                if (kit::button("Add", {.icon = kit::icon::kAdd}, can)) {
+                    app::WorldMacroTarget t;
+                    t.path = macroTargetPath_;
+                    t.min = macroTargetMin_;
+                    t.max = macroTargetMax_;
+                    app::WorldMacro updated = m;
+                    updated.targets.push_back(std::move(t));
+                    engine.setWorldMacro(updated);
+                }
             }
-            ImGui::TreePop();
+            if (kit::button("Remove", {.icon = kit::icon::kTrash})) {
+                removed = m.name;
+            }
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Remove")) {
-            const std::string name = m.name;
-            engine.removeWorldMacro(name);
-            ImGui::PopID();
-            break;
-        }
+        kit::endCard();
         ImGui::PopID();
     }
-    ImGui::Separator();
-    ImGui::InputText("macro name", macroName_, sizeof(macroName_));
-    if (ImGui::Button("Add macro") && macroName_[0] != '\0') {
-        app::WorldMacro m;
-        m.name = macroName_;
-        m.label = macroName_;
-        engine.setWorldMacro(std::move(m));
+    if (!removed.empty()) {
+        engine.removeWorldMacro(removed);
     }
+    if (kit::beginCard({.id = "New macro", .title = "New macro"})) {
+        (void)kit::fieldRow("Name");
+        ImGui::InputText("##macro-name", macroName_, sizeof(macroName_));
+        if (kit::button("Add macro", {.icon = kit::icon::kAdd},
+                        macroName_[0] != '\0' ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "It needs a name.", {}})) {
+            app::WorldMacro m;
+            m.name = macroName_;
+            m.label = macroName_;
+            engine.setWorldMacro(std::move(m));
+        }
+    }
+    kit::endCard();
 }
 
 // The staging director's own state, as distinct from `app::WorldDirector`'s artistic knobs below
 // (two unrelated things called "director"; see `src/stage/staging.hpp`). ADR-385: the brief asked
 // for an overlay that could diagnose a sequencing bug, and the list it gave -- state, time, world
 // position, velocity, beam state, abduction state, lift and fade progress -- is exactly what
-// `Staging::sequenceStates()` publishes. Read-only: this window reports the frame and never steers
-// it.
+// `Staging::sequenceStates()` publishes. Read-only: this page reports the frame and never steers it.
 void WorldPanel::drawScenarios(app::Engine& engine) {
     scene::Composition* comp = engine.composition();
-    if (comp == nullptr) {
-        ImGui::TextDisabled("No composition.");
+    const auto* states = comp == nullptr ? nullptr : &comp->director().sequenceStates();
+    if (states == nullptr || states->empty()) {
+        kit::muted("No scenarios in this world");
         return;
     }
-    const auto& states = comp->director().sequenceStates();
-    if (states.empty()) {
-        ImGui::TextDisabled("This world has no staging scenarios.");
-        ImGui::TextWrapped("A scenario is a cast of actors and a list of beats, authored in the scene file under "
-                           "`staging`.");
-        return;
-    }
-    for (const stage::Staging::SequenceState& st : states) {
-        ImGui::PushID(st.scenario.c_str());
-        ImGui::Text("%s", st.scenario.c_str());
-        ImGui::SameLine();
-        if (!st.running) {
-            ImGui::TextDisabled("(not running)");
-        } else if (st.gated) {
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "WAITING  %s",
-                               st.gatedOn.c_str());
-        } else {
-            ImGui::TextDisabled("beat '%s' for %.2fs", st.beat.c_str(), st.time - st.beatStart);
+    for (const stage::Staging::SequenceState& st : *states) {
+        if (!foundIn(st.scenario, find_)) {
+            continue;
         }
-        if (st.maxCycles > 0) {
-            ImGui::TextDisabled("cycle %d of %d      t = %.3f s", st.cycle + 1, st.maxCycles,
-                                st.time);
-        } else {
-            ImGui::TextDisabled("cycle %d            t = %.3f s", st.cycle + 1, st.time);
+        kit::Heading state{.text = "Not running"};
+        if (st.running) {
+            state = st.gated ? kit::Heading{.text = "Waiting", .tone = kit::Tone::Warning} : kit::Heading{.text = st.beat, .dot = 1};
         }
-        if (st.running && !st.cues.empty()
-            && ImGui::BeginTable("cues", 6, ImGuiTableFlags_SizingStretchProp
-                                                | ImGuiTableFlags_RowBg)) {
-            ImGui::TableSetupColumn("role");
-            ImGui::TableSetupColumn("entity");
-            ImGui::TableSetupColumn("step");
-            ImGui::TableSetupColumn("progress");
-            ImGui::TableSetupColumn("world position");
-            ImGui::TableSetupColumn("speed");
-            ImGui::TableHeadersRow();
-            for (const stage::Staging::CueState& c : st.cues) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(c.role.empty() ? "-" : c.role.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(c.entity.empty() ? "-" : c.entity.c_str());
-                ImGui::TableNextColumn();
-                if (c.done) {
-                    ImGui::TextDisabled("done");
-                } else {
-                    ImGui::Text("%s (%zu/%zu)", c.step.c_str(), c.index + 1, c.steps);
-                }
-                ImGui::TableNextColumn();
-                if (c.done) {
-                    ImGui::TextDisabled("-");
-                } else if (c.duration > 0.0) {
-                    ImGui::Text("%.0f%%  %.2f/%.2fs", static_cast<double>(c.progress) * 100.0,
-                                c.elapsed, c.duration);
-                } else {
-                    ImGui::Text("%.2fs", c.elapsed);
-                }
-                ImGui::TableNextColumn();
-                ImGui::Text("%.2f, %.2f, %.2f", static_cast<double>(c.position.x),
-                            static_cast<double>(c.position.y), static_cast<double>(c.position.z));
-                ImGui::TableNextColumn();
-                // The number `BeatDesc::stillRoles` gates on, in the place somebody would look to
-                // find out why a beat is waiting.
-                ImGui::Text("%.3f m/s", static_cast<double>(c.speed));
+        if (kit::beginCard({.id = st.scenario.c_str(), .title = st.scenario, .state = state})) {
+            if (st.running) {
+                kit::textRow("Beat", st.beat.empty() ? "None" : fmt::format("{}, for {}", st.beat, secondsText(st.time - st.beatStart)));
             }
-            ImGui::EndTable();
+            if (st.running && st.gated) {
+                kit::textRow("Waits for", st.gatedOn, kit::Tone::Warning);
+            }
+            kit::textRow("Round", st.maxCycles > 0 ? fmt::format("{} of {}", st.cycle + 1, st.maxCycles) : std::to_string(st.cycle + 1));
+            kit::textRow("Time", fmt::format("{:.3f} s", st.time));
+            for (std::size_t i = 0; st.running && i < st.cues.size(); ++i) {
+                const stage::Staging::CueState& c = st.cues[i];
+                ImGui::PushID(static_cast<int>(i));
+                const std::string who = c.role.empty() ? c.entity : c.entity.empty() ? c.role : c.role + ": " + c.entity;
+                if (kit::cardPart("cue", who.empty() ? "Everyone" : who, {.text = c.done ? "Done" : fmt::format("{}, {} of {}", c.step, c.index + 1, c.steps)}, true)) {
+                    if (!c.done) {
+                        (void)kit::fieldRow("Progress");
+                        if (c.duration > 0.0) {
+                            kit::meter(c.progress, fmt::format("{:.2f}/{:.2f} s", c.elapsed, c.duration));
+                        } else {
+                            ImGui::AlignTextToFramePadding();
+                            kit::monoText(secondsText(c.elapsed));
+                        }
+                    }
+                    kit::textRow("Place", fmt::format("{:.2f}, {:.2f}, {:.2f}", c.position.x, c.position.y, c.position.z));
+                    // The number `BeatDesc::stillRoles` waits for, in the place somebody would look to find out why a
+                    // beat is waiting.
+                    kit::textRow("Speed", fmt::format("{:.3f} m/s", c.speed));
+                }
+                ImGui::PopID();
+            }
         }
-        ImGui::Separator();
-        ImGui::PopID();
+        kit::endCard();
     }
-    ImGui::TextDisabled("Read-only.");
 }
 
 void WorldPanel::drawDirector(app::Engine& engine) {
     const app::WorldDirector& director = engine.director();
-    if (director.mappings.empty()) {
-        ImGui::TextDisabled("This world has no director.");
-        ImGui::TextWrapped("A director maps artistic words onto the parameters they should move. "
-                           "Load one from the Assets window, or add world macros by hand in the "
-                           "Macros tab.");
-    } else {
-        ImGui::Text("%s", director.name.c_str());
-        ImGui::TextDisabled("%zu knob(s); each one is an ordinary macro", director.mappings.size());
-        ImGui::Separator();
+    if (kit::beginCard({.id = "Direction", .title = director.mappings.empty() ? std::string_view("Direction") : std::string_view(director.name),
+                        .state = {.text = director.mappings.empty() ? "None" : std::to_string(director.mappings.size())}})) {
+        if (director.mappings.empty()) {
+            kit::muted("This world has none");
+        }
         for (const app::DirectorMapping& mapping : director.mappings) {
             const char* name = app::directorKnobName(mapping.knob);
             params::IParameter* knob = engine.params().find(std::string("macros/") + name);
@@ -1357,279 +1322,206 @@ void WorldPanel::drawDirector(app::Engine& engine) {
             }
             ImGui::PushID(name);
             float value = knob->baseComponent(0);
-            if (ImGui::SliderFloat(name, &value, 0.0f, 1.0f)) {
+            if (kit::sliderRow(named(name).c_str(), &value, 0.0f, 1.0f, "%.2f", app::directorKnobDescription(mapping.knob))) {
                 engine.setAuthoredBaseWithoutUndo(*knob, 0, value);
             }
-            if (ImGui::IsItemHovered()) {
-                tooltip("%s", app::directorKnobDescription(mapping.knob));
-            }
-            if (ImGui::TreeNode("targets")) {
-                for (const app::WorldMacroTarget& t : mapping.targets) {
-                    bulletWrapped("%s  %.2f .. %.2f", t.path.c_str(), static_cast<double>(t.min),
-                                      static_cast<double>(t.max));
-                }
-                ImGui::TreePop();
+            if (!mapping.targets.empty() && kit::cardPart("targets", "What it moves", {.text = std::to_string(mapping.targets.size())})) {
+                targetRows(mapping.targets);
             }
             ImGui::PopID();
         }
     }
+    kit::endCard();
 
-    ImGui::Separator();
-    ImGui::TextDisabled("Looks");
     const auto& looks = engine.looks();
-    if (looks.empty()) {
-        ImGui::TextDisabled("no looks loaded");
-    } else {
-        std::vector<const char*> names;
-        names.reserve(looks.size());
-        for (const app::LookPreset& look : looks) {
-            names.push_back(look.name.c_str());
+    if (kit::beginCard({.id = "Looks", .title = "Looks", .state = {.text = looks.empty() ? "None" : std::to_string(looks.size())}})) {
+        if (!looks.empty()) {
+            std::vector<const char*> names;
+            names.reserve(looks.size());
+            for (const app::LookPreset& look : looks) {
+                names.push_back(look.name.c_str());
+            }
+            selectedLook_ = std::clamp(selectedLook_, 0, static_cast<int>(names.size()) - 1);
+            const app::LookPreset& now = looks[static_cast<std::size_t>(selectedLook_)];
+            (void)pickRow("Look", &selectedLook_, names, now.description.empty() ? nullptr : now.description.c_str());
+            const app::LookPreset& look = looks[static_cast<std::size_t>(selectedLook_)];
+            if (kit::button("Use this look")) {
+                const app::LookApplyResult result = engine.applyLookByName(look.name);
+                lastLookResult_ = result.missing > 0 ? fmt::format("{} values set, {} not in this world", result.applied, result.missing)
+                                                     : fmt::format("{} values set", result.applied);
+            }
+            if (!lastLookResult_.empty()) {
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                kit::fitText(lastLookResult_, palette().textMuted);
+            }
         }
-        selectedLook_ = std::clamp(selectedLook_, 0, static_cast<int>(names.size()) - 1);
-        ImGui::SetNextItemWidth(180.0f);
-        ImGui::Combo("look", &selectedLook_, names.data(), static_cast<int>(names.size()));
-        const app::LookPreset& look = looks[static_cast<std::size_t>(selectedLook_)];
-        if (!look.description.empty()) {
-            ImGui::TextWrapped("%s", look.description.c_str());
-        }
-        if (ImGui::Button("Apply look")) {
-            const app::LookApplyResult result = engine.applyLookByName(look.name);
-            lastLookResult_ = fmt::format("{}: {} applied, {} not in this world", look.name, result.applied,
-                                          result.missing);
-        }
-        if (!lastLookResult_.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", lastLookResult_.c_str());
+        (void)kit::fieldRow("New name");
+        ImGui::InputText("##look-name", lookName_, sizeof(lookName_));
+        if (kit::button("Keep this look", {.tooltip = "Keeps how it looks now"},
+                        lookName_[0] != '\0' ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "It needs a name.", {}})) {
+            std::vector<app::LookPreset> updated = engine.looks();
+            updated.push_back(app::captureLook(engine.params(), lookName_));
+            engine.setLooks(std::move(updated));
+            selectedLook_ = static_cast<int>(engine.looks().size()) - 1;
         }
     }
-    ImGui::InputText("name", lookName_, sizeof(lookName_));
-    ImGui::SameLine();
-    if (ImGui::Button("Capture look") && lookName_[0] != '\0') {
-        std::vector<app::LookPreset> updated = engine.looks();
-        updated.push_back(app::captureLook(engine.params(), lookName_));
-        engine.setLooks(std::move(updated));
-        selectedLook_ = static_cast<int>(engine.looks().size()) - 1;
+    kit::endCard();
+}
+
+namespace {
+
+struct Mark {
+    const char* name;
+    bool* on;
+    const char* tip = nullptr;
+    bool live = true; // false: it belongs to something that is off
+};
+
+// Boxes to tick side by side, as many as fit.
+void ticks(std::span<const Mark> marks) {
+    const float wide = ImGui::GetContentRegionAvail().x;
+    const int perRow = std::max(1, static_cast<int>(wide / 158.0f));
+    const float left = ImGui::GetCursorPosX();
+    int at = 0;
+    for (const Mark& m : marks) {
+        if (at % perRow != 0) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(left + wide * static_cast<float>(at % perRow) / static_cast<float>(perRow));
+        }
+        ImGui::BeginDisabled(!m.live);
+        kit::check(m.name, m.on);
+        ImGui::EndDisabled();
+        if (m.tip != nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled)) {
+            tooltipUnformatted(m.tip);
+        }
+        ++at;
     }
 }
 
+[[nodiscard]] std::string onCount(std::span<const Mark> marks) {
+    const auto n = std::ranges::count_if(marks, [](const Mark& m) { return *m.on; });
+    return n == 0 ? std::string("None on") : fmt::format("{} on", n);
+}
+
+void tickCard(const char* title, std::span<const Mark> marks) {
+    if (kit::beginCard({.id = title, .title = title, .state = {.text = onCount(marks)}})) {
+        ticks(marks);
+    }
+    kit::endCard();
+}
+
+} // namespace
+
+// What is drawn over the picture to see how the world is made. Everything here answers "why is it doing that" about the
+// thing being looked at, which is why it is in World and not with the frame's time.
 void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     (void)engine;
-    static char selectedEntity[128] = {};
-    if (std::string(selectedEntity) != debug.selectedEntity) {
-        std::snprintf(selectedEntity, sizeof(selectedEntity), "%s", debug.selectedEntity.c_str());
+    const Mark shape[] = {
+        {"Points", &debug.points},
+        {"Bounds", &debug.bounds},
+        {"Normals", &debug.normals},
+        {"Density color", &debug.density},
+        {"Instance ids", &debug.instanceIds},
+        {"Detail level", &debug.lod, "The detail each copy is drawn with: green is the whole mesh, then yellow, orange and red. Purple is not drawn, and gray is not "
+                                     "known for this frame."},
+        {"World axes", &debug.worldAxes},
+        {"Camera's view", &debug.frustum, "The space the camera sees. It is the edge of the picture until the view is frozen."},
+    };
+    tickCard("Shapes", shape);
+
+    const Mark things[] = {
+        {"Bounds##entity", &debug.entityBounds},
+        {"Origins", &debug.entityOrigins},
+        {"Ids", &debug.entityIds, "Each character's bounds in the color it is picked by"},
+        {"Only what is drawn", &debug.submittedOnly, "Leaves out what the camera cannot see"},
+        {"Trail", &debug.transformTrail, "Where the chosen character went in the last few seconds"},
+        {"Skeletons", &debug.skeletons, "Every joint and bone"},
+        {"Limb solving", &debug.motionChains, "Green: it reached. Amber: as far as the limb goes. Red: it could not be solved."},
+        {"Limb targets", &debug.motionTargets, "What each limb was asked to reach, with a line to what was asked"},
+        {"Foot contacts", &debug.motionContacts, "The ground under each foot and the gap between them"},
+        {"Motion", &debug.motionVectors, "How fast the body goes, how that changes and which way it faces"},
+        {"Body correction", &debug.motionCompensation, "Where the body was and where it was moved to. Red: a limb still cannot reach."},
+    };
+    if (kit::beginCard({.id = "Characters", .title = "Characters", .state = {.text = onCount(things)}})) {
+        ticks(things);
+        char chosen[128];
+        std::snprintf(chosen, sizeof(chosen), "%s", debug.selectedEntity.c_str());
+        (void)kit::fieldRow("Chosen one");
+        if (ImGui::InputText("##chosen", chosen, sizeof(chosen))) {
+            debug.selectedEntity = chosen;
+        }
     }
-    ImGui::Checkbox("Points", &debug.points);
-    ImGui::SameLine();
-    ImGui::Checkbox("Bounds", &debug.bounds);
-    ImGui::SameLine();
-    ImGui::Checkbox("Normals", &debug.normals);
-    ImGui::Checkbox("Fields", &debug.fields);
-    ImGui::SameLine();
-    ImGui::Checkbox("Field vectors", &debug.fieldVectors);
-    ImGui::SameLine();
-    ImGui::Checkbox("Splines", &debug.splines);
-    ImGui::Checkbox("Density colour", &debug.density);
-    ImGui::SameLine();
-    ImGui::Checkbox("Instance ids", &debug.instanceIds);
-    ImGui::SameLine();
-    ImGui::Checkbox("LOD", &debug.lod);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Colour every scattered instance by the LOD rung the cull pass gave it:\n"
-                          "green 0 (full mesh), yellow 1, orange 2, red 3, purple culled.\n"
-                          "Grey means the pass did not run for that object this frame, so there is\n"
-                          "no decision to show. Costs one buffer readback per scattered object.");
-    }
-    ImGui::Checkbox("Entity bounds", &debug.entityBounds);
-    ImGui::SameLine();
-    ImGui::Checkbox("Entity origins", &debug.entityOrigins);
-    ImGui::SameLine();
-    ImGui::Checkbox("Entity ids", &debug.entityIds);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Colour each entity's bounds by the pick id the identifier target writes.");
-    }
-    ImGui::Checkbox("Submitted only", &debug.submittedOnly);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Draw entity diagnostics only for what survived the camera cull.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("World axes", &debug.worldAxes);
-    ImGui::SameLine();
-    ImGui::Checkbox("Frustum", &debug.frustum);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The camera's own frustum and basis. On a live camera this is the screen edge;\n"
-                          "it is worth seeing while the view is frozen, when it is the volume the cull used.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Transform trail", &debug.transformTrail);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The recorded world path of the selected entity, over the last few seconds.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Skeletons", &debug.skeletons);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Every skinned entity's joints and bones, in world space.");
-    }
-    // Phase B §50. Beside the other debug toggles rather than in a panel of their own: these are
-    // diagnostics for a reusable engine system, which is where ADR-387 says first-class UI goes,
-    // and a person looking for "why is this leg doing that" looks where Skeletons already is.
-    ImGui::SameLine();
-    ImGui::Checkbox("IK chains", &debug.motionChains);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Every IK chain the layer stack solved this frame, coloured by the solver's result: green solved, "
-                "amber clamped at the limb's reach, red degenerate.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("IK targets", &debug.motionTargets);
-    if (ImGui::IsItemHovered()) {
-        tooltip("What each aim and IK layer was asked to reach, with a line from the thing that was asked to reach it, "
-                "so a hand off the target and a misplaced target look different.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Contacts", &debug.motionContacts);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The ground plane under each foot layer and the gap between it and the foot. Absent when there is no "
-                "ground.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Motion vectors", &debug.motionVectors);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Body velocity, acceleration and facing, from the state the layers actually ran\n"
-                "with this frame.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Body comp.", &debug.motionCompensation);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The pelvis correction: where the body joint was and where the solve moved it. Red when a limb still "
-                "cannot reach afterwards.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Beam axes", &debug.beams);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Every particle emitter's disc, the axis its column fires along, and a second ring where the column "
-                "ends, from its own speed and lifetime.");
-    }
-    // Shadow Lab (§15). Three switches, and the third is the one that answers the question people
-    // actually ask: an entity's box coloured by what the shadow passes did with it.
-    ImGui::Checkbox("Cascade volumes", &debug.shadowCascades);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The orthographic box each cascade rasterises into, drawn from the matrix the renderer uploaded. The "
-                "dot is the texel-snapped centre: it moves in whole texels or not at all.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Cascade slices", &debug.shadowCascadeSlices);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The part of the camera frustum whose pixels select each cascade, in the same colour as its volume. On "
-                "a live camera this is the screen edge; it is worth seeing from a second view or while frozen.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Shadow casters", &debug.shadowCasters);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Green casts. Amber casts although the camera cannot see it -- the second cull\n"
-                          "kept it. Red does not cast: not drawable, castsShadow off, a style the\n"
-                          "shadow passes skip, or outside every cascade.");
-    }
-    // ADR-421, §54: do not make the artist guess what an invisible field is doing.
-    //
-    // These four overlays were all fully implemented, all read by `debug_visualizer.cpp`, and all
-    // reachable ONLY from `--debug-draw` -- which is to say, not from the application at all. The
-    // wind arrow grid in particular has been there since ADR-055 and is the one thing that answers
-    // "which way is the air moving here", which is the question every subscriber to the field bus
-    // (ADR-420) now raises. A field nobody can see is a field nobody can tune.
-    ImGui::Checkbox("Wind field", &debug.wind);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Arrows on a grid showing which way the air is moving and how hard, sampled from the same function the "
-                "vertex shader and the field bus use, plus each declared wind body's origin, height and radius.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Vortex", &debug.vortex);
-    ImGui::Checkbox("Crowd (navigation)", &debug.crowd); // ADR-2228
-    if (ImGui::IsItemHovered()) {
-        tooltip("The funnel's mouth, throat, depth and the direction it turns: the geometry the volumetric march "
-                "samples, drawn as lines.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Lights", &debug.lights);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Every light's position, type and reach.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Light clusters", &debug.lightClusters);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The cluster grid the forward pass assigns lights to, and how many landed in each.");
-    }
-    ImGui::SliderInt("Cascade shown", &debug.shadowCascade, -1, 7);
-    if (ImGui::IsItemHovered()) {
-        tooltip("-1 draws every shadow view; 0..7 restricts both cascade overlays to one layer.");
-    }
-    if (ImGui::InputText("Selected entity", selectedEntity, sizeof(selectedEntity))) {
-        debug.selectedEntity = selectedEntity;
-    }
+    kit::endCard();
+
     drawNavigationOptions(editor);
-    ImGui::Checkbox("SDF slice", &debug.sdfSlice);
-    ImGui::SameLine();
-    ImGui::SliderFloat("slice y", &debug.sliceHeight, -20.0f, 20.0f);
-    ImGui::SliderInt("field grid", &debug.fieldGrid, 2, 24);
-    ImGui::SliderFloat("point size", &debug.pointSize, 1.0f, 12.0f);
-    ImGui::Checkbox("Depth test", &debug.depthTest);
+
+    const Mark light[] = {
+        {"Lights", &debug.lights, "Where every light is, its kind and how far it reaches"},
+        {"Light clusters", &debug.lightClusters, "The cells lights are sorted into, and how many are in each"},
+        {"Shadow casters", &debug.shadowCasters, "Green casts a shadow. Amber casts one though the camera cannot see it. Red casts none."},
+        {"Shadow boxes", &debug.shadowCascades, "The space each shadow picture covers"},
+        {"Shadow slices", &debug.shadowCascadeSlices, "The part of the view each shadow picture is for, in the same color"},
+    };
+    if (kit::beginCard({.id = "Light and shadow", .title = "Light and shadow", .state = {.text = onCount(light)}})) {
+        ticks(light);
+        int shown = debug.shadowCascade;
+        static const char* const kShadows[] = {"All", "1", "2", "3", "4", "5", "6", "7", "8"};
+        int pick = shown + 1;
+        if (pickRow("Shadow picture", &pick, kShadows)) {
+            debug.shadowCascade = pick - 1;
+        }
+    }
+    kit::endCard();
+
+    const Mark air[] = {
+        {"Wind", &debug.wind, "Which way the air moves and how hard, and where each thing that bends in it stands"},
+        {"Vortex", &debug.vortex, "The funnel's mouth, throat, depth and the way it turns"},
+        {"Fields", &debug.fields},
+        {"Field arrows", &debug.fieldVectors},
+        {"Paths", &debug.splines},
+        {"Beams", &debug.beams, "Where particles start, the way they go and where they end"},
+        {"Slice of shapes", &debug.sdfSlice, "A cut through the blended shapes"},
+    };
+    if (kit::beginCard({.id = "Air and fields", .title = "Air and fields", .state = {.text = onCount(air)}})) {
+        ticks(air);
+        kit::sliderRow("Slice height", &debug.sliceHeight, -20.0f, 20.0f, "%.1f m");
+        float grid = static_cast<float>(debug.fieldGrid);
+        if (kit::sliderRow("Arrows a side", &grid, 2.0f, 24.0f, "%.0f")) {
+            debug.fieldGrid = static_cast<int>(std::lround(grid));
+        }
+    }
+    kit::endCard();
+
+    if (kit::beginCard({.id = "Drawing", .title = "How it is drawn", .startsOpen = false})) {
+        kit::sliderRow("Point size", &debug.pointSize, 1.0f, 12.0f, "%.1f");
+        kit::checkRow("Behind things", &debug.depthTest, "What is in front hides it");
+    }
+    kit::endCard();
 }
 
-// The navigation overlay's switches (ADR-197).
-//
-// Here, and not in the Performance panel, for one reason: the questions this answers -- "why is my
-// character going that way", "why is it not going anywhere", "can it even get across the river" --
-// are asked while looking at a character in the world, and this is the tab a person is already in
-// when they are looking at entity bounds, the transform trail and the skeletons. Performance is
-// where you go when a frame is too slow; nothing here is about frame time, and filing it there
-// would be filing it by what it is made of rather than by what it is for.
-//
-// The line under the switches is not decoration. Every one of these can legitimately draw nothing
-// -- no entities, no navigation graph, nothing selected, the camera pointing off the grid -- and a
-// checkbox whose effect cannot be seen is indistinguishable from a checkbox wired to nothing, which
-// is the defect this project keeps shipping. So the editor publishes why, and it is printed.
+// The navigation overlay's switches (ADR-197): "why is my character going that way", "why is it not going anywhere",
+// "can it even get across the river". Every one of these can rightly draw nothing -- no characters, no ground to walk on,
+// nothing selected, the camera pointing away -- so the editor says why, and it is printed.
 void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
-    ImGui::SeparatorText("Navigation");
     if (editor == nullptr) {
-        ImGui::TextDisabled("This session has no world editor, so there is no navigation overlay.");
         return;
     }
-    ImGui::Checkbox("Route", &editor->showNavRoute);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The selected entity's planned waypoints, the leg it is walking, its destination, and its phase and "
-                "path status. Select the node an entity drives to see its route.");
+    const Mark ways[] = {
+        {"Route", &editor->showNavRoute, "The chosen character's way: its points, the leg it walks, where it goes and how it stands"},
+        {"Ground", &editor->showNavGrid, "Where can be walked near the view: green can be stood on, and a brighter green is beside an edge"},
+        {"Regions", &editor->navGridRegions, "Ground of one color can be walked from end to end", editor->showNavGrid},
+        {"Shores and views", &editor->showNavPoints, "Rings where the ground meets water, and stalks on high places"},
+        {"Crowd", &debug.crowd, "Where each of a crowd is going"}, // ADR-2228
+    };
+    if (kit::beginCard({.id = "Finding the way", .title = "Finding the way", .state = {.text = onCount(ways)}})) {
+        ticks(ways);
+        ImGui::BeginDisabled(!editor->showNavGrid);
+        kit::sliderRow("Ground around", &editor->navGridRadius, 10.0f, 400.0f, "%.0f m", "How far around the middle of the view the ground is drawn");
+        ImGui::EndDisabled();
+        kit::muted(editor->navStatus(), true);
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Nav grid", &editor->showNavGrid);
-    if (ImGui::IsItemHovered()) {
-        tooltip("Walkable / water / steep / blocked cells near the view.\n"
-                          "Green is standable, brighter green is a walkable cell against an edge.");
-    }
-    ImGui::SameLine();
-    // Greyed rather than merely labelled when the grid is off. Both of these are settings *of* the
-    // grid: leaving them live while nothing draws is a control that responds and does nothing,
-    // which is the same defect as one wired to nothing and harder to notice.
-    ImGui::BeginDisabled(!editor->showNavGrid);
-    ImGui::Checkbox("Regions", &editor->navGridRegions);
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) {
-        tooltip("Colour walkable cells by connected region instead of by flag. Two cells\n"
-                          "the same colour are reachable from each other; two different colours are\n"
-                          "not, whatever the distance between them. Needs 'Nav grid'.");
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Shore / vista", &editor->showNavPoints);
-    if (ImGui::IsItemHovered()) {
-        tooltip("The interest points the grid extracts while it builds: rings where walkable ground meets water, "
-                "stalks on walkable local maxima. Explore picks destinations from these.");
-    }
-    ImGui::SetNextItemWidth(200.0f);
-    ImGui::BeginDisabled(!editor->showNavGrid);
-    ImGui::SliderFloat("grid radius", &editor->navGridRadius, 10.0f, 400.0f, "%.0f m");
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) {
-        tooltip("How far around the aimed-at point the grid is drawn. Every cell is four world points projected on the "
-                "CPU, so this sets the whole cost of the overlay.");
-    }
-    ImGui::TextWrapped("%s", editor->navStatus().c_str());
+    kit::endCard();
 }
 
 void WorldPanel::drawGeneratorSection(app::Engine& engine, const scene::ProceduralGeometry& object) {
@@ -1637,27 +1529,26 @@ void WorldPanel::drawGeneratorSection(app::Engine& engine, const scene::Procedur
         return;
     }
     const scene::GeneratorSpec& g = object.distribution.generator;
-    if (!ImGui::TreeNodeEx("Generator", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (!kit::beginCard({.id = "Generator", .title = "Generator", .state = {.text = g.name}})) {
+        kit::endCard();
         return;
     }
     const scene::GeneratorWindow capacity = scene::generatorCapacity(g);
-    ImGui::Text("'%s' v%u, seed %u, %s", g.name.c_str(), g.version, object.variation.seed,
-                g.bounded ? "bounded" : "unbounded (follows the camera)");
-    ImGui::Text("cells of %.2f m, window +/- %.0f m: %llu cells, %.1f MB on the GPU", static_cast<double>(g.cellSize),
-                static_cast<double>(g.viewDistance), static_cast<unsigned long long>(capacity.cells()),
-                static_cast<double>(capacity.cells()) * 96.0 / (1024.0 * 1024.0));
-    ImGui::TextDisabled("no CPU records: click an element in the viewport to inspect it");
+    kit::textRow("Seed", std::to_string(object.variation.seed));
+    kit::textRow("Goes on", g.bounded ? "To its edges" : "Around the camera");
+    kit::textRow("Cells", fmt::format("{} of {:.2f} m", capacity.cells(), g.cellSize));
+    kit::textRow("Seen for", fmt::format("{:.0f} m", g.viewDistance));
+    kit::textRow("Memory", fmt::format("{:.1f} MB", static_cast<double>(capacity.cells()) * 96.0 / (1024.0 * 1024.0)));
     const glm::mat4 genToWorld = object.distributionTransform.matrix();
-    if (generatorPick && generatorPick->object == object.name) {
+    if (generatorPick && generatorPick->object == object.name &&
+        kit::cardPart("picked", "The one picked", {.text = fmt::format("{}, {}", generatorPick->element.ix, generatorPick->element.iz)}, true)) {
         const scene::GeneratedElement& e = generatorPick->element;
         const glm::vec3 world = glm::vec3(genToWorld * glm::vec4(e.position, 1.0f));
-        ImGui::Separator();
-        ImGui::Text("element: cell (%d, %d)", e.ix, e.iz);
-        ImGui::Text("world (%.2f, %.2f, %.2f), size %.2f", static_cast<double>(world.x), static_cast<double>(world.y),
-                    static_cast<double>(world.z), static_cast<double>(e.size));
-        ImGui::Text("random (%.3f, %.3f, %.3f, %.3f)  value %.2f  emission %.2f", static_cast<double>(e.random.x),
-                    static_cast<double>(e.random.y), static_cast<double>(e.random.z), static_cast<double>(e.random.w),
-                    static_cast<double>(e.value), static_cast<double>(e.emission));
+        kit::textRow("Place", fmt::format("{:.2f}, {:.2f}, {:.2f}", world.x, world.y, world.z));
+        kit::textRow("Size", fmt::format("{:.2f}", e.size));
+        kit::textRow("Its chance", fmt::format("{:.3f}, {:.3f}, {:.3f}, {:.3f}", e.random.x, e.random.y, e.random.z, e.random.w));
+        kit::textRow("Value", fmt::format("{:.2f}", e.value));
+        kit::textRow("Glow", fmt::format("{:.2f}", e.emission));
         // The derived state: every effector's field as the GPU samples it for THIS element (its world
         // position and its own random), from the CPU reference -- the same numbers, no readback.
         const spatial::FieldSet& fields = engine.scene().fields;
@@ -1667,14 +1558,10 @@ void WorldPanel::drawGeneratorSection(app::Engine& engine, const scene::Procedur
                 continue;
             }
             const float s = spatial::sampleScalar(*f, world, engine.positionSeconds(), &fields, e.random.w);
-            bulletWrapped("%s (%s) -> %s: %.3f", f->name.c_str(), spatial::fieldKindName(f->kind),
-                          spatial::effectorOpName(eff.op), static_cast<double>(s));
+            kit::textRow(f->name, fmt::format("{}: {:.3f}", spatial::effectorOpName(eff.op), s));
         }
     }
     // ADR-1118: bake a square of the world around the picked element (or the camera) into points.
-    ImGui::Separator();
-    ImGui::SetNextItemWidth(120.0f);
-    ImGui::DragFloat("bake half side (m)", &bakeRadius, 0.5f, 1.0f, 500.0f, "%.1f");
     glm::vec2 centre(0.0f);
     if (generatorPick && generatorPick->object == object.name) {
         centre = glm::vec2(generatorPick->element.position.x, generatorPick->element.position.z);
@@ -1692,14 +1579,19 @@ void WorldPanel::drawGeneratorSection(app::Engine& engine, const scene::Procedur
             }
         }
     }
-    if (node != nullptr && ImGui::Button("Bake to points")) {
+    (void)kit::fieldRow("Around it");
+    kit::number("##bake", &bakeRadius, 1.0f, 500.0f, "%.1f m", 90.0f, 0.5f);
+    kit::rowTip("How far to each side is turned into copies");
+    ImGui::SameLine();
+    if (kit::button("Turn into copies", {.tooltip = "Makes copies that can be moved one by one, and hides the generator"},
+                    node != nullptr ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "It is not an object of this scene.", {}})) {
         auto baked = composition->bakeGeneratorToPoints(node->name, centre, bakeRadius);
-        bakeStatus_ = baked ? fmt::format("baked into '{}' (the generator is hidden)", *baked) : baked.error().message;
+        bakeStatus_ = baked ? fmt::format("Made {}. The generator is hidden.", *baked) : baked.error().message;
     }
     if (!bakeStatus_.empty()) {
-        ImGui::TextWrapped("%s", bakeStatus_.c_str());
+        kit::muted(bakeStatus_, true);
     }
-    ImGui::TreePop();
+    kit::endCard();
 }
 
 } // namespace avgen::ui

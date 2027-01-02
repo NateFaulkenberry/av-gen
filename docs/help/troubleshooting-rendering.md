@@ -25,7 +25,7 @@ with a spot if the shadow matters. See [Lights](help://rendering/lights).
 ## Metal is black, or reflections are missing
 
 Reflections come entirely from the environment. With no HDR map and the procedural sky's background
-off, there may still be *lighting* but nothing recognisable to reflect. There are no screen-space
+off, there may still be *lighting* but nothing recognizable to reflect. There are no screen-space
 reflections in AV Gen. See [Environment and sky](help://rendering/environment).
 
 ## A wide scene of small objects has almost no shadows
@@ -78,5 +78,5 @@ Three known reasons, all deliberate:
 1. **The quality tier** is whatever the process was started with, not `offline`.
 2. **Temporal passes** — ambient occlusion, exposure adaptation — have seen a different number of
    frames at a different frame rate. Frame 0 is identical; later frames are not.
-3. **Warm-up.** The first frames drawn with freshly compiled pipelines differ by a
+3. **Warm-up.** The first frames drawn after loading differ by a
    least-significant bit. AV Gen renders two throwaway frames first unless `AVGEN_NO_WARMUP` is set.

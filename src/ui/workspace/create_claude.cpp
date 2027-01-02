@@ -20,6 +20,8 @@ Usage fromInfo(const std::string& account, const ai::RateLimitInfo& info, std::s
     u.resetsAt = info.resetsAt;
     u.rateLimitType = info.rateLimitType;
     u.utilization = info.utilization;
+    u.fiveHour = info.fiveHour;
+    u.sevenDay = info.sevenDay;
     u.seenAt = std::move(seenAt);
     return u;
 }

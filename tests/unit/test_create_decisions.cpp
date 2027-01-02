@@ -187,8 +187,8 @@ TEST_CASE("A decision card is the engine's: its prompt, its labels, the destruct
         CHECK((o.isDefault == (o.id == "cancel")));
     }
     // There is no timeout, so nothing on the card counts down; Stop is always offered as keep or undo.
-    CHECK(card->stopKeepLabel == "Keep what it did");
-    CHECK(card->stopUndoLabel == "Undo now");
+    CHECK(card->stopKeepLabel == "Stop and keep");
+    CHECK(card->stopUndoLabel == "Stop and undo");
     CHECK_FALSE(card->showRunning);
     CHECK(card->note.empty());
     CHECK_FALSE(heldCardFor(std::optional<ai::TaskHold>{}));
@@ -206,8 +206,8 @@ TEST_CASE("A show hold reads Held while the show runs, then Show ended: Resume?;
     CHECK(card->title == "Held while the show runs");
     CHECK(card->showRunning);
     CHECK_FALSE(card->canResume);
-    CHECK(card->detail.find("2 changes held back: parameter.set") == 0);
-    CHECK(card->stopUndoLabel == "Undo now (the audience may see a stall)");
+    CHECK(card->detail == "2 changes held back");
+    CHECK(card->stopUndoLabel == "Stop and undo (the audience may see a stall)");
 
     h.showEnded = true;
     card = heldCardFor(h);
@@ -215,7 +215,7 @@ TEST_CASE("A show hold reads Held while the show runs, then Show ended: Resume?;
     CHECK(card->kind == HeldKind::ShowEnded);
     CHECK(card->title == "Show ended: Resume?");
     CHECK(card->canResume);
-    CHECK(card->stopUndoLabel == "Undo now"); // the show is over: no audience to stall
+    CHECK(card->stopUndoLabel == "Stop and undo"); // the show is over: no audience to stall
 
     // Both hold: the decision's card, with the caution that an answer waits for the show.
     card = heldCardFor(decisionHold(true));

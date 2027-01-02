@@ -30,6 +30,7 @@
 #include "app/job_system.hpp"
 #include "app/world_builder.hpp"
 #include "app/recent_files.hpp"
+#include "ui/studio/home_files.hpp"
 #include "app/render_job.hpp"
 #include "app/offline_render.hpp"
 #include "api/engine_host.hpp"
@@ -132,6 +133,10 @@ struct FrameStats;
 namespace avgen::rendering {
 struct RenderStats;
 } // namespace avgen::rendering
+
+namespace avgen::rendering {
+struct WorldPrep; // ADR-3452
+}
 
 namespace avgen::app {
 
@@ -471,10 +476,15 @@ class Driver;
 class TakeControl;
 class TakePlayback;
 
+class StartSplash;
+
 class Application {
 public:
     Application();
     ~Application();
+    // ADR-3454: before init(). The splash this start is behind; and whether the person quit while it was up.
+    void setStartSplash(StartSplash* splash) { startSplash_ = splash; }
+    [[nodiscard]] bool quitDuringStart() const { return bootQuitRequested_; }
     [[nodiscard]] Result<void> init(const AppOptions& options, const std::filesystem::path& executablePath);
     int run();
 
@@ -532,6 +542,7 @@ private:
     [[nodiscard]] ui::workspace::AgentAccess agentAccess();
     std::string accessFolder_; // the folder `accessFolderClosed_` was asked of
     bool accessFolderClosed_ = false;
+    bool accessFolderTooWide_ = false;
     std::string accessOutsideKey_;
     ui::workspace::AgentAccess accessOutside_;
     // ADR-3412: a file handed to the app, by a drop on the window or by Finder. A project goes the way File > Open goes.
@@ -707,6 +718,9 @@ private:
     void serviceLiveSonic();
     void writeLiveSonicLog(std::uint64_t presentNs, double gpuMs);
     bool liveSonicWasOn_ = false;
+    // ADR-3444: what a show opens and puts back. Made on first use.
+    [[nodiscard]] LiveShow& liveShow();
+    std::unique_ptr<LiveShow> liveShow_;
     std::unique_ptr<std::ofstream> liveLog_;
     std::vector<std::pair<std::string, signals::SignalId>> liveLogColumns_;
     // ADR-1605, --trace-finals with --sonic-live-log: every route target's final, by path and component (looked up
@@ -830,7 +844,7 @@ private:
     // worse trap than a slower editor, so it is one checkbox away.
     bool liftViewportLimits_ = false;
     bool viewportSuspended_ = false; // this frame's policy, for the Render workspace's line
-    // ADR-320: the frames the running render writes, the Render workspace's "Show output frames" (its `enabled` is the
+    // ADR-320: the frames the running render writes, Render's "Show each finished frame" (its `enabled` is the
     // switch, remembered in the settings file).
     ui::RenderFramePreview renderPreview_;
     // ADR-320's upload target: ONE 512x512 RGBA8 texture, created on the first frame that needs it
@@ -912,6 +926,8 @@ private:
     void restartToUpdate();
     // ADR-2360: the kit's one image and texture cache (Create's result thumbnails); reset before the device.
     std::unique_ptr<ui::kit::ImageCache> imageCache_;
+    std::unique_ptr<ui::studio::HomeFiles> homeFiles_;         // Home's small pictures, in Studio's own folder
+    std::unique_ptr<ui::kit::ImageCache> homeImageCache_;      // ... as textures, from the first time Home shows
     std::shared_ptr<ui::kit::GpuTexturePool> clipTextures_; // ADR-2730: the clip player's textures
     std::unique_ptr<ui::kit::ImageCache> viewerImageCache_; // C1: large slots for the result viewer's pictures
     // ADR-2278 (A2): the Create workspace; reset before the store and the control plane it points at.
@@ -930,6 +946,9 @@ private:
     void runDraftDemo(const std::string& stage);
     std::uint64_t draftDemoLogged_ = 0;
     [[nodiscard]] bool holdSceneFrame(double renderTime);
+    // ADR-3452: a piece of the world's preparation, when this frame has room for one. True: the world is on screen (or
+    // about to be) and is not ready, so it is not drawn this frame.
+    [[nodiscard]] bool serviceWorldPrepare(bool watched, bool suspended);
     // ADR-2398 (E-11): the Render workspace, on the operator's client. Reset before the client it calls through.
     std::unique_ptr<ui::workspace::RenderWorkspace> render_;
     [[nodiscard]] std::string allowPersonsFolder(const std::filesystem::path& folder);
@@ -1108,6 +1127,17 @@ private:
     std::chrono::steady_clock::time_point lastWorldFrameAt_{}; // ADR-364: the reduced-rate cadence's last drawn frame
     std::uint64_t worldFramesDrawn_ = 0; // frames the world was recorded in (the E2E reads it)
     bool viewportWasUnwatched_ = false;
+    // ADR-3452. The preparation under way (null: none), the scene last drawn, and what the log says when it ends.
+    std::shared_ptr<rendering::WorldPrep> worldPrep_;
+    std::uint64_t worldDrawnIdentity_ = 0;
+    struct WorldPrepRun {
+        std::uint64_t identity = 0;
+        int starts = 0; // a scene that changes every frame is drawn as it always was after a few
+        int slices = 0;
+        double spentMs = 0.0;
+        double longestMs = 0.0;
+        std::chrono::steady_clock::time_point began{};
+    } worldPrepRun_;
     // ADR-1083: the ladder rung last applied to the renderer, and what it was applied under. A
     // change in any of them re-applies; nothing else touches the ladder's fields.
     struct AppliedLiveQuality {
@@ -1292,7 +1322,7 @@ private:
     AppSettings settings_;
     std::filesystem::path settingsPath_;
     void saveSettings();
-    // ADR-2298: the Claude accounts (Settings > Claude and the project bar's menu). After `settings_`, whose `claude`
+    // ADR-2298: the Claude accounts (Settings > Assistant and the project bar's menu). After `settings_`, whose `claude`
     // section it edits, so it goes first; its destructor ends any child it started. Null in a headless run.
     std::unique_ptr<claude::ClaudeAccounts> claudeAccounts_;
     // ADR-3400: the person's Antigravity CLI, and which assistant they chose. After `settings_` for the same reason.
@@ -1359,11 +1389,17 @@ private:
     // ADR-2272: the project experience, once the operator session and the examples exist; drawn in the UI frame.
     void initProjectExperience();
     void drawProjectExperience();
+    void serviceHomeFiles();
     [[nodiscard]] ui::studio::SurfaceHost projectSurfaceHost();
     // ADR-1562: one frame of the startup "compiling shaders" screen (the pipeline wait hook).
-    void drawCompilingScreen(const gpu::PipelineCompileProgress& progress);
+    // ADR-3454: the start, behind the splash main() put up (null: none). The window is concealed until Studio, and a
+    // double-clicked project, have been drawn.
+    void serviceStartWait(const gpu::PipelineCompileProgress& progress);
+    void serviceStartReveal();
+    StartSplash* startSplash_ = nullptr;
+    int startSettledFrames_ = 0;
+    std::chrono::steady_clock::time_point startDrawing_{};
     bool bootQuitRequested_ = false;
-    std::chrono::steady_clock::time_point bootScreenStart_{};
     // Runs `--ai-prompt` / `--ai-script` to completion on this thread, servicing the control
     // plane's queue the way the frame loop would. Returns a process exit code.
     int runAiTask();

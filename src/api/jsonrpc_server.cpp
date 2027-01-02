@@ -38,7 +38,7 @@ constexpr RpcMethod kMethods[] = {
     {"notifications/initialized", "notification", "none", "no reply",
      "Accepted and ignored, for clients that send it after `initialize`."},
     {"tools/list", "request", "none", "`{tools: [...]}`",
-     "The catalogue: each tool as `schemas/tool-catalogue.json` lists it, plus `availability` "
+     "The catalog: each tool as `schemas/tool-catalogue.json` lists it, plus `availability` "
      "`{available, permitted, unavailableReason?, deniedReason?}` for this session at this moment."},
     {"tools/call", "request",
      "`{name, arguments?, transaction?, dryRun?, irreversible?}`",
@@ -56,7 +56,7 @@ constexpr RpcMethod kMethods[] = {
      "framesTotal}`",
      "none",
      "Sent while a `tools/call` runs a tool that reports progress (`requestId` is the call's `id`), and for a render "
-     "job (`job` is its id) on every state or phase change -- waiting for the GPU lock, compiling pipelines, "
+     "job (`job` is its id) on every state or phase change -- waiting for the GPU lock, loading, "
      "playing history, rendering, the end -- and at most every 250 ms between. `progress` is 0 to 1."},
     {"notifications/log", "server notification", "`{level, message}`", "none",
      "A line of the engine's own log at or above the `logLevel` the client chose. The full log is on stderr."},
@@ -84,7 +84,7 @@ constexpr const char* kTranscript = R"(> {"jsonrpc":"2.0","id":1,"method":"initi
 < {"id":3,"jsonrpc":"2.0","result":{"changes":[],"job":null,"result":{"copied":["/work/poc/assets/models/resonator.glb"],"id":"asset://project/models/resonator.glb","path":"/work/poc/assets/models/resonator.glb",...},"success":true,"summary":"asset imported into project","transaction":null,"warnings":[]}}
 > {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"render.capture","arguments":{"frame":24,"fps":24,"width":480,"height":270,"path":"renders/a.png"}}}
 < {"id":4,"jsonrpc":"2.0","result":{"changes":[],"job":"job-1","result":{"frames":1,"history":"play","historyFrames":24,"job":"job-1","path":"/work/poc/renders/a.png","state":"queued",...},"success":true,"summary":"job-1 queued: 1 frame(s) at 480x270 -> /work/poc/renders/a.png","transaction":null,"warnings":[]}}
-< {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"compiling pipelines: 41 of 120 pipeline(s) compiled; waiting for scene-lit","progress":0.0,"state":"preparing","tool":"render.capture"}}
+< {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"loading: 41 of 120","progress":0.0,"state":"preparing","tool":"render.capture"}}
 > {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"job.wait","arguments":{"id":"job-1","timeoutMs":600000}}}
 < {"id":5,"jsonrpc":"2.0","result":{"changes":[],"job":"job-1","result":{"id":"job-1","state":"succeeded","outputs":[{"bytes":201734,"frame":0,"path":"/work/poc/renders/a.png","sha256":"ca97..."}],"result":{"frameHash":"645df906acfb383c","frameHashes":["645df906acfb383c"],"lock":{"heldByAncestor":false,"waited":false,...},"timing":{"deviceCreated":true,"startSeconds":74.06,...},...},"timedOut":false,...},"success":true,"summary":"job-1 succeeded","transaction":null,"warnings":[]}}
 > {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"no.such_tool"}}
@@ -1076,8 +1076,8 @@ std::string protocolMarkdown() {
            "- **preparing**: a fresh offline engine is loaded from the job's snapshot -- the session's in-memory "
            "project, written with `Engine::writeProjectCopy` into the session's scratch directory when the call was "
            "made, so a render right after `parameter.set` shows it and nothing is saved. Then the machine's GPU lock "
-           "(below), the device on the first job, and the pipeline compile (72 s measured on a cold Metal cache; "
-           "`phase` counts the pipelines).\n"
+           "(below), the device on the first job, and loading (72 s measured the first time, with a cold Metal cache; "
+           "`phase` counts it).\n"
            "- **running**: `history: play` renders and discards the frames before the range first; then the range, "
            "each frame hashed as it is read back.\n"
            "- **job.wait** blocks only the caller (the server's reader waits on the job table, not the host), so "
@@ -1099,7 +1099,7 @@ std::string protocolMarkdown() {
            "`details.restartNeeded` when macOS stopped the application's GPU work and it has to be restarted. Neither is "
            "worth sending again unchanged.\n\n";
     out += "## The machine's GPU lock\n\n";
-    out += "GPU work on one machine is serialised by a lock directory that `tools/gpu-lock.sh` and the server share. "
+    out += "GPU work on one machine is serialized by a lock directory that `tools/gpu-lock.sh` and the server share. "
            "The server takes it for each job, after loading the snapshot and before touching the device, and "
            "releases it when the job ends; an idle server holds nothing. The protocol, which a client wrapping its "
            "own GPU work in the script already follows:\n\n"

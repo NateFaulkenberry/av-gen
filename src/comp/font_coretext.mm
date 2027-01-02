@@ -174,7 +174,7 @@ public:
         CGColorSpaceRelease(gray);
         if (ctx == nullptr) {
             CGPathRelease(path);
-            return fail("cannot rasterise glyph {} ({}x{})", glyphId, width, height);
+            return fail("cannot rasterize glyph {} ({}x{})", glyphId, width, height);
         }
         CGContextSetShouldAntialias(ctx, true);
         CGContextSetAllowsAntialiasing(ctx, true);

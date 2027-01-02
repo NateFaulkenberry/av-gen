@@ -1,10 +1,10 @@
-// ADR-2406 (Phase E): parameter search (E-5), the history list (E-9) and the Problems logic (E-10).
+// ADR-2406 (Phase E): the names of every value (ADR-3443), the history list (E-9) and the Problems logic (E-10).
 
 #include "api/session.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
 #include "ui/edit/history_model.hpp"
-#include "ui/edit/param_search.hpp"
+#include "ui/edit/param_index.hpp"
 #include "ui/edit/pointer_editor.hpp"
 #include "ui/edit/problems_model.hpp"
 #include "ui/session/gesture_transaction.hpp"
@@ -47,50 +47,57 @@ struct Rig {
 };
 } // namespace
 
-TEST_CASE("Parameter search is debounced and revision-keyed", "[ui][edit][search]") {
+TEST_CASE("Every value's name is read once, and again only when the scene's structure moves", "[ui][edit][param-tree][adr3443]") {
     Rig r;
     us::ReadCache cache(*r.client);
-    ed::ParamSearch search(cache, 5);
+    ed::ParamIndex index(cache);
     auto t = Clock::now();
     const auto frame = [&](int n) {
         for (int i = 0; i < n; ++i) {
             r.client->beginFrame();
             cache.update(r.key(), t);
-            search.update(t);
+            index.update();
             t += std::chrono::milliseconds{16};
         }
     };
     frame(10);
-    CHECK(cache.fetches() == 0); // an empty box asks nothing
-    search.setQuery("f", t);
-    search.setQuery("fo", t);
-    search.setQuery("fog", t);
-    frame(5); // 80 ms: still inside the debounce
-    CHECK(cache.fetches() == 0);
-    CHECK(search.pending());
-    frame(30);
-    CHECK(cache.fetches() == 1); // one ask for the settled text
-    CHECK(search.answeredQuery() == "fog");
-    const std::size_t hits = search.hits().size();
-    CHECK(hits > 0);
-    CHECK(hits <= 5);
-    for (const auto& h : search.hits()) {
-        CHECK(h.path.find("og") != std::string::npos);
+    REQUIRE(index.ready());
+    CHECK(cache.fetches() == 1);
+    // Every exposed value, in one answer, whatever the page limit of a search is.
+    std::size_t exposed = 0;
+    for (const auto* p : r.engine.params().ordered()) {
+        exposed += p->flags().exposed ? 1 : 0;
     }
-    // A value edit elsewhere never refetches structure.
+    CHECK(exposed > 200);
+    CHECK(index.tree().values().size() == exposed);
+    // A value edit never asks again; a structural change asks once.
+    const std::uint64_t serial = index.serial();
     REQUIRE(r.client->call(tool::parameter_set, json{{"path", "scene/volumeDensity"}, {"value", 0.2}}).result().success);
     frame(100);
     CHECK(cache.fetches() == 1);
-    // A structural move refetches once.
+    CHECK(index.serial() == serial);
     r.engine.bumpProjectRevision(app::RevisionScope::Scene);
     frame(100);
     CHECK(cache.fetches() == 2);
-    // More results: one more page.
-    if (search.more()) {
-        search.loadMore();
-        frame(10);
-        CHECK(search.hits().size() > hits);
+}
+
+TEST_CASE("A key at the playhead is said so, and a key elsewhere is not", "[ui][edit][param-tree][adr3443]") {
+    Rig r;
+    const auto here = [&] {
+        const auto got = r.client->call(tool::parameter_get, json{{"paths", {"scene/volumeDensity"}}}).result();
+        REQUIRE(got.success);
+        const json& p = got.result["parameters"][0];
+        return std::pair{p.value("automated", false), p.value("keyAtPlayhead", false)};
+    };
+    CHECK(here() == std::pair{false, false});
+    REQUIRE(r.engine.recordKey("scene/volumeDensity") != nullptr);
+    CHECK(here() == std::pair{true, true});
+    for (auto& track : r.engine.timeline().tracks()) {
+        if (track.target == "scene/volumeDensity") {
+            track.keys.front().time = 4.0;
+        }
     }
+    CHECK(here() == std::pair{true, false});
 }
 
 TEST_CASE("Every history entry says who made it, and the list marks now and saved", "[ui][edit][history]") {

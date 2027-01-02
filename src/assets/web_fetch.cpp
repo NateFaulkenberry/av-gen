@@ -411,7 +411,7 @@ std::optional<WebFetchError> fetchWeb(const std::string& url, const WebFetchPoli
         curl_slist_free_all(pinned);
 
         if (t.wasCancelled) {
-            return error("cancelled", "the fetch was cancelled");
+            return error("cancelled", "the fetch was canceled");
         }
         if (!t.refusedAddress.empty()) {
             return error("address", fmt::format("{}{}: only public addresses are fetched",

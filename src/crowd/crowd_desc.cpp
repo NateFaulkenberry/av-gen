@@ -293,7 +293,7 @@ Result<CrowdDesc> crowdFromJson(const json& j) {
         }
         if (s.contains("layer")) {
             if (!s.at("layer").is_number()) {
-                return fail("crowd: schedule[].layer at {} s must be a height in metres", e.at);
+                return fail("crowd: schedule[].layer at {} s must be a height in meters", e.at);
             }
             e.layer = s.at("layer").get<float>();
         }

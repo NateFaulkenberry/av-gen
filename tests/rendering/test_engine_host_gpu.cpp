@@ -864,7 +864,7 @@ TEST_CASE("engine host: a job cancelled, closed or quit while its material progr
         const auto began = Clock::now();
         while (!said && !api::jobFinished(rig.session->jobs().get(id)->state)) {
             step();
-            said = rig.session->jobs().get(id)->phase == "preparing: compiling this render's shaders";
+            said = rig.session->jobs().get(id)->phase == "preparing: loading";
             REQUIRE(since(began) < 600'000.0);
         }
         CHECK(said);

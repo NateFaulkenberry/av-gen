@@ -132,9 +132,9 @@ void comboTest(std::vector<TestDef>& out, const Combo& c) {
 
 void addDropdownTests(std::vector<TestDef>& out) {
     comboTest(out, {"asset-kind", "###inspect.assets", "##asset-kind", "Inspect", "inspect", {}, "Assets"});
-    comboTest(out, {"render-tier", "###render.settings", "##tier", "Render", "render", {}});
-    comboTest(out, {"render-camera", "###render.settings", "##camera", "Render", "render", {}});
-    comboTest(out, {"render-codec", "###render.settings", "##codec", "Render", "render", {"Project encoding"}}); // folded since ADR-2672
+    comboTest(out, {"render-tier", "###render.body", "##tier", "Render", "render", {}});
+    comboTest(out, {"render-camera", "###render.body", "##camera", "Render", "render", {}});
+    comboTest(out, {"render-codec", "###render.body", "##codec", "Render", "render", {"Saved with the project"}}); // folded on a small window
 }
 
 } // namespace avgen::app::e2e

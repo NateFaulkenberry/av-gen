@@ -32,7 +32,7 @@ namespace avgen::ui::studio {
 
 // What fills the window.
 enum class AppPhase : std::uint8_t {
-    Booting, // the compiling screen (Studio's own progress), or no session.info yet
+    Booting, // behind the splash (ADR-3454), or no session.info yet
     Home,    // no project: session.info.project.state == "none"
     Opening, // Studio is loading a project: the body is "Opening <name>: <stage>"
     Project, // a project (or a scratch session) is open
@@ -48,6 +48,9 @@ struct AssetItem {
     std::string reason;  // unresolved only: "missing" | "undecodable" | "refused"
     std::string message; // unresolved only: the loader's own words
 };
+
+// One line for it: "audio: song.wav (not found)".
+[[nodiscard]] std::string unresolvedLine(const AssetItem& item);
 
 // True when `warning` is the engine's free-text line for a reference that `unresolved` already lists: it opens with the
 // loader's own prefix for that kind ("audio: ", "scene: ", "environment: ") and names the reference's path. Anything

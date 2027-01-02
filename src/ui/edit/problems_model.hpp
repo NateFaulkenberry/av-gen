@@ -101,7 +101,8 @@ private:
 struct ProblemRow {
     Severity severity = Severity::Error;
     std::string kind;    // "Missing file"
-    std::string message; // the engine's sentence, on its own line, wrapped
+    std::string message; // the sentence, on its own line, wrapped
+    std::string engine;  // the engine's own sentence, when `message` says it in plainer words; the row's tooltip
     std::string detail;  // "asset.missing /nodes/0/asset  (older check)"; empty when there is nothing to add
     bool goTo = false;   // a Go to button follows the kind
     bool stale = false;
@@ -111,7 +112,7 @@ struct ProblemRow {
 // One row per problem, none dropped or merged: the plain list first, then the route audit's verdicts.
 [[nodiscard]] std::vector<ProblemRow> problemRows(const std::vector<Problem>& list);
 
-// What a finding's code means to a person, as the row's kind: "Missing file", "Dead route", "Route may not work".
+// What a finding's code means to a person, as the row's kind: "Missing file", "A reaction does nothing".
 [[nodiscard]] std::string problemKind(const std::string& code);
 // True for the route audit's verdicts (`route.dead`, `route.hazard`): the tab groups them under "Route audit".
 [[nodiscard]] bool isRouteAudit(const std::string& code);

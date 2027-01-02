@@ -17,6 +17,8 @@ TEST_CASE("asset catalog distinguishes built-in and project assets", "[assets][c
     std::ofstream(root / "builtin" / "models" / "tree.glb") << "fixture";
     std::ofstream(root / "project" / "assets" / "models" / "custom.glb") << "fixture";
     std::ofstream(root / "project" / "assets" / "moon.hdr") << "fixture";
+    fs::create_directories(root / "project" / "renders");
+    std::ofstream(root / "project" / "renders" / "a.png.avgen-render.json") << "{}"; // the record of a render: no asset
     std::ofstream(root / "project" / "assets" / "manifest.json")
         << R"({"format":"avgen-project-assets","version":1,"assets":[{"id":"asset://project/models/custom-identity","type":"model","path":"assets/models/custom.glb","sha256":"fixture"}]})";
 

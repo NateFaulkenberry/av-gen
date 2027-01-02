@@ -9,6 +9,7 @@ that they were called. install.sh runs from a copy whose fixed places (/Applicat
 that folder, inside a sandbox that cannot write anywhere else.
 """
 import hashlib
+import html
 import json
 import os
 import pty
@@ -29,9 +30,25 @@ SECRET = "somebody@example.com"  # what `agy login --status` prints: it must nev
 
 STUB_C = """
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "--check-install")) { puts("{}"); return BAD; }
+    // --prepare: says it was run, in the bench's list of calls; `prepare-fails` and `prepare-silent` are its bad days.
+    if (argc > 1 && !strcmp(argv[1], "--prepare")) {
+        char name[4096];
+        const char* bench = getenv("BENCH");
+        snprintf(name, sizeof(name), "%s/calls", bench);
+        FILE* calls = fopen(name, "a");
+        fputs("avgen --prepare\\n", calls);
+        fclose(calls);
+        snprintf(name, sizeof(name), "%s/prepare-silent", bench);
+        if (access(name, F_OK) == 0) { sleep(40); return 0; }
+        puts("preparing AV Gen");
+        snprintf(name, sizeof(name), "%s/prepare-fails", bench);
+        return access(name, F_OK) == 0 ? 9 : 0;
+    }
     puts("avgen " VERSION);
     return 0;
 }
@@ -623,6 +640,37 @@ class FromPackage(Bench):
         _, rc, text = self.agent({}, "update")
         self.assertIn("up to date", text)
 
+    def prepared(self):  # the preparation runs on its own: give it a moment to have written that it was called
+        for _ in range(100):
+            if "avgen --prepare" in self.get("calls"):
+                break
+            time.sleep(0.05)
+        return [c for c in self.calls("avgen") if c == "avgen --prepare"]
+
+    def test_app_only_prepares_the_first_start(self):
+        self.assertEqual(self.once("from-package", "app")[0], 0)
+        self.assertEqual(len(self.prepared()), 1)
+        self.assertEqual(self.get("home/.avgen-install/prepare.log"), "preparing AV Gen\n")
+
+    def test_a_preparation_that_fails_does_not_fail_the_installation(self):
+        self.put("prepare-fails", "")
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(len(self.prepared()), 1)
+
+    def test_a_preparation_that_says_nothing_is_waited_for_only_so_long(self):
+        self.put("prepare-silent", "")
+        began = time.monotonic()
+        rc, text = self.once("from-package", "app")
+        self.assertEqual(rc, 0, text)
+        self.assertGreater(time.monotonic() - began, 19)
+        self.assertLess(time.monotonic() - began, 35)
+
+    def test_a_rehearsal_prepares_nothing(self):
+        self.assertEqual(self.once("--rehearse", "from-package", "app")[0], 0)
+        time.sleep(0.3)
+        self.assertEqual(self.calls("avgen"), [])
+
     def test_app_only_makes_the_projects_folder(self):
         rc, text = self.once("from-package", "app")
         self.assertEqual(rc, 0, text)
@@ -703,6 +751,19 @@ class FromPackage(Bench):
         self.assertTrue(self.installed())
 
 
+class LicencePage(unittest.TestCase):
+    def test_the_page_shows_every_word_of_the_licence(self):
+        page = subprocess.run(["/usr/bin/env", "python3", os.path.join(ROOT, "tools/ci/pkg/licence_page.py"),
+                               os.path.join(ROOT, "LICENSE")], capture_output=True, check=True).stdout.decode("utf-8")
+        with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as f:
+            text = f.read()
+        words = lambda t: re.findall(r"[^\W_]+", t)
+        shown = html.unescape(re.sub(r"</?(p|b|h2|ol|ul|li|hr)>", " ", page))
+        self.assertEqual(words(shown), words(re.sub(r"(?m)^\d+\. ", "", text)))
+        self.assertNotIn("<", shown)
+        self.assertNotIn("**", shown)
+
+
 class Assistant(Bench):
     """The assistant is a choice of its own on both paths. One that was not picked is not mentioned, looked for or installed."""
 
@@ -712,7 +773,7 @@ class Assistant(Bench):
         asked, rc, text = self.agent(answers)
         self.assertEqual((asked, rc), (["setup", "assistant", "accept_prerelease", "accept_claude", "blackhole"], 0), text)
         self.assertTrue(os.path.exists(self.p("home/.local/bin/claude")))
-        self.assertIn("choose Claude, then Accounts", text)
+        self.assertIn("choose Assistant, add an account", text)
         self.assertEqual(self.calls("agy"), [])
         # Gemini is named once, as the other choice, and never again after Claude is picked.
         self.assertNotRegex(text.split("@@ASK accept_prerelease")[1], "Gemini|Google|Antigravity")

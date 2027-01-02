@@ -138,17 +138,6 @@ std::string agentLabel(std::string_view role) {
     return out;
 }
 
-std::string agentChip(std::string_view role) {
-    if (isOrchestratorRole(role)) {
-        return "ORCH";
-    }
-    std::string out(role);
-    for (char& c : out) {
-        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    }
-    return out;
-}
-
 std::string agentAuthor(std::string_view role) {
     if (isOrchestratorRole(role)) {
         return "Orchestrator";
@@ -707,7 +696,17 @@ std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane) {
         return std::nullopt;
     }
     const std::optional<claude::Usage> u = claude::usage(plane, {}, claude::activeAccount(*plane));
-    if (!u || !u->utilization || !u->rateLimitType.starts_with("seven_day")) {
+    if (!u) {
+        return std::nullopt;
+    }
+    if (u->sevenDay) { // the weekly window's own share, whichever window the report names
+        const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        if (u->sevenDay->resetsAt && *u->sevenDay->resetsAt <= now) {
+            return std::nullopt;
+        }
+        return u->sevenDay->utilization;
+    }
+    if (!u->rateLimitType.starts_with("seven_day")) {
         return std::nullopt;
     }
     return u->utilization;
@@ -846,7 +845,7 @@ Gate sendGate(const ComposerFacts& f) {
     }
     switch (f.step) {
     case AssistantStep::Choose: return {GateState::Disabled, "Choose Claude or Gemini first", {}};
-    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Gemini"};
+    case AssistantStep::SetUp: return {GateState::Disabled, f.about.problem, "Settings > Assistant"};
     case AssistantStep::None: break;
     }
     if (!f.configured) {
@@ -886,6 +885,7 @@ AgentAccess agentAccessFor(const ProjectAccessFacts& f) {
     }
     out.blocked = f.gone       ? "The agents can't work here: this project was moved or deleted."
                   : f.closed   ? "The agents can't work here: AV Gen keeps them out of this folder."
+                  : f.tooWide  ? ai::kProjectNeedsFolder
                   : f.readOnly ? "The agents can't work here: this folder can't be changed."
                                : "";
     out.offerSaveCopy = !out.blocked.empty();

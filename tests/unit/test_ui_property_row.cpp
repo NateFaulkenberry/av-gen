@@ -58,10 +58,22 @@ TEST_CASE("A parameter row says base, modulated, key, routes, reset and the over
     CHECK(v.base == "0.42");
     CHECK(v.modulated == "0.51");
     CHECK(v.keyed);
-    CHECK(v.routeBadge == "2 routes");
+    CHECK(v.routeTip.find("2 modulation routes") != std::string::npos);
+    CHECK_FALSE(v.keyHere);
     CHECK(v.canReset);
-    CHECK(v.warning.rfind("Modulation route", 0) == 0);
-    CHECK(v.warning.find("(and 1 more)") != std::string::npos);
+    CHECK(v.warning == "A modulation route sets this on every frame. 1 more changes it too.");
+    // In words for a person: no path, and the unit stands after the number, not in the name.
+    f->overridden = {"the timeline sets 'nodes/downtown/visible' on every frame, over this value"};
+    f->label = "Azimuth (deg)";
+    CHECK(kit::rowView(*f).warning == "The timeline sets this on every frame.");
+    CHECK(kit::rowView(*f).label == "Azimuth");
+    CHECK(kit::rowView(*f).base == "0.42 deg");
+    CHECK(kit::rowValueFormat(*f, f->base) == "%.3g deg");
+    f->label = "Rotation (deg)"; // three numbers side by side have no room for it
+    f->base = {0.0f, 90.0f, 0.0f};
+    f->modulated.clear();
+    CHECK(kit::rowView(*f).label == "Rotation");
+    CHECK(kit::rowView(*f).base == "(0, 90, 0)");
 
     // A modulated value that prints as the base is not a difference; no label reads from the path.
     json q = {{"path", "scene/fogDensity"}, {"value", 0.5}, {"modulatedValue", 0.50001}};
@@ -70,6 +82,8 @@ TEST_CASE("A parameter row says base, modulated, key, routes, reset and the over
     CHECK(g->modulated.empty());
     CHECK(kit::rowView(*g).label == "Fog density");
     CHECK_FALSE(kit::parseRowFacts(json{{"path", "x"}}).has_value());
+    CHECK(kit::humaniseName("fogColor") == "Fog color");
+    CHECK(kit::humaniseName("colorize") == "Colorize");
     CHECK(kit::formatRowValues({0.5f, 0.25f, 1.0f}) == "(0.5, 0.25, 1)");
 }
 

@@ -2231,7 +2231,7 @@ TEST_CASE("a route is collected for the selected walker and for nothing else",
     editor.showNavRoute = false;
     step();
     CHECK(editor.visuals().navRoutes.empty());
-    CHECK(editor.navStatus().find("no route is drawn") == std::string::npos);
+    CHECK(editor.navStatus().find("Choose a character") == std::string::npos);
 }
 
 TEST_CASE("the navigation overlay says why it is drawing nothing", "[ui][editor][navigation]") {
@@ -2250,8 +2250,8 @@ TEST_CASE("the navigation overlay says why it is drawing nothing", "[ui][editor]
     // effect cannot be seen is indistinguishable from a checkbox wired to nothing, and shipping the
     // second one is this project's recurring failure.
     CHECK(editor.visuals().navCells.empty());
-    CHECK(editor.navStatus().find("no entities in this scene") != std::string::npos);
-    CHECK(editor.navStatus().find("no entity selected") != std::string::npos);
+    CHECK(editor.navStatus().find("No characters in this scene") != std::string::npos);
+    CHECK(editor.navStatus().find("Choose a character") != std::string::npos);
 }
 
 TEST_CASE("the nav grid overlay collects the cells near the view and counts what it capped",
@@ -2312,13 +2312,13 @@ TEST_CASE("the nav grid overlay collects the cells near the view and counts what
     editor.navGridRadius = 60.0f;
     editor.update(f.engine, nullptr, camera, 16.0f / 9.0f, ui::EditorInput{});
     CHECK(editor.visuals().navCells.size() > near * 5);
-    CHECK(editor.navStatus().find("drawing") != std::string::npos);
+    CHECK(editor.navStatus().find("squares drawn") != std::string::npos);
 
     // Off means off, and the status stops claiming a count it is not producing.
     editor.showNavGrid = false;
     editor.update(f.engine, nullptr, camera, 16.0f / 9.0f, ui::EditorInput{});
     CHECK(editor.visuals().navCells.empty());
-    CHECK(editor.navStatus().find("drawing") == std::string::npos);
+    CHECK(editor.navStatus().find("squares drawn") == std::string::npos);
 
     // The interest points the grid extracted, which nothing in this project has ever read. A flat
     // square with no water has no shore; it does have walkable local maxima, so `vista` is the arm

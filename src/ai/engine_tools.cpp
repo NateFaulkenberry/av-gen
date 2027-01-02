@@ -2,18 +2,22 @@
 #include "app/project_package.hpp"
 #include "ai/approval_tools.hpp"
 #include "ai/context.hpp"
+#include "core/american.hpp"
 #include "ai/creative_direction_tools.hpp"
 #include "ai/profile_answer.hpp"
 #include "ai/signal_source_tools.hpp"
 #include "ai/sound_rule.hpp"
 #include "api/answer_parts.hpp"
+#include "ai/file_access.hpp"
 #include "api/asset_root.hpp"
 #include "api/copy_place.hpp"
 #include "api/gltf_sidecars.hpp"
+#include "api/named_files.hpp"
 #include "api/jobs.hpp"
 #include "api/session.hpp"
 #include "api/open_for_write.hpp"
 #include "api/path_policy.hpp"
+#include "api/project_places.hpp"
 #include "assets/asset_catalog.hpp"
 #include "assets/asset_inspect.hpp"
 #include "assets/asset_notes.hpp"
@@ -250,6 +254,27 @@ json valueJson(const std::vector<float>& values) {
 // Compact by default (§39): path, kind and value. `full` adds the metadata an agent needs before
 // it decides what to write -- ranges, default, group, label.
 // The parameter as evaluated without any live playing (ADR-3342).
+// ADR-3443: whether a track of `path` has a key where the timeline stands, within half a frame.
+bool keyAtPlayhead(const app::Engine& engine, const std::string& path) {
+    const params::TimelineClock& clock = engine.timelineClock();
+    const double fps = engine.transport().snapshot().frameRate.fps();
+    const double halfFrame = 0.5 / (fps > 0.0 ? fps : 30.0);
+    // A beat track's half frame in beats, by the tempo so far; a clock with no beats yet has only its first key.
+    const double perSecond = clock.seconds > 0.0 ? clock.beats / clock.seconds : 0.0;
+    for (const params::Track& t : engine.timeline().tracks()) {
+        if (!t.enabled || t.target != path) {
+            continue;
+        }
+        const bool beats = t.timeBase == params::TimeBase::Beats;
+        const double near = std::max(1e-6, beats ? halfFrame * perSecond : halfFrame);
+        const double now = t.localTime(clock.at(t.timeBase));
+        if (std::any_of(t.keys.begin(), t.keys.end(), [&](const params::Key& k) { return std::abs(k.time - now) <= near; })) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const params::IParameter* seenParam(ToolContext& ctx, const std::string& path) {
     return ctx.engine().seenByAgent().params().find(path);
 }
@@ -317,9 +342,7 @@ std::vector<std::string> overridesFor(app::Engine& engine, const std::string& pa
             continue;
         }
         if (track.mode == params::TrackMode::Replace && engine.timeline().enabled) {
-            notes.push_back(fmt::format(
-                "timeline track on '{}' is in replace mode and rewrites this value every frame",
-                path));
+            notes.push_back(fmt::format("the timeline sets '{}' on every frame, over this value", path));
         }
     }
     for (const params::ModRoute& route : engine.modulator().routes()) {
@@ -716,7 +739,8 @@ json outputSchemaFor(std::string_view name) {
                             {"modulatable", schema::boolean("A modulation route may target it")},
                             {"components", schema::integer("Its component count")},
                             {"overridden", any("What overwrites it every frame (routes, tracks)")},
-                            {"automated", schema::boolean("A timeline track drives it")}},
+                            {"automated", schema::boolean("A timeline track drives it")},
+                            {"keyAtPlayhead", schema::boolean("It has a key at the playhead (within half a frame); absent when it has not")}},
                            {"path", "kind", "value"});
     const json setOutcome = obj({{"path", schema::string("Canonical parameter path")},
                                  {"previous", value},
@@ -761,7 +785,9 @@ json outputSchemaFor(std::string_view name) {
                    {"parameters"});
     }
     if (name == "parameter.search") {
-        return obj({{"parameters", schema::array(param, "Matches (without ranges: parameter.get has them)")},
+        json match = param; // with `names`, a path and a label alone
+        match["required"] = json::array({"path"});
+        return obj({{"parameters", schema::array(match, "Matches (without ranges: parameter.get has them)")},
                     {"matched", schema::integer("All matches")},
                     {"returned", schema::integer("Returned here")},
                     {"nextOffset", schema::integer("Pass as offset for the next page")}},
@@ -1222,6 +1248,11 @@ std::expected<ProjectTarget, ToolError> projectTarget(const ToolContext& ctx, st
         return std::unexpected(ToolError{ToolErrorCode::InvalidArguments,
                                          fmt::format("'{}' names no project file", given),
                                          "pass a project name, a .json path or a folder", json{{"field", "path"}}});
+    }
+    if (!forWriting) {
+        if (auto refused = api::refusedProjectFile(*resolved, ctx.paths())) {
+            return std::unexpected(std::move(*refused));
+        }
     }
     return ProjectTarget{*resolved, app::package::shownName(*resolved)};
 }
@@ -1714,10 +1745,10 @@ json stemAnalysisJson(const app::Engine::StemState& stem) {
 
 json stemAnalysisSchema() {
     return schema::object(
-        {{"analysed", schema::boolean("The stem was decoded and analysed; false publishes stem.<key>.active 0")},
+        {{"analysed", schema::boolean("The stem was decoded and analyzed; false publishes stem.<key>.active 0")},
          {"durationSeconds", schema::number("Length read back from the decoder")},
-         {"sampleRate", schema::integer("Hz, the file's own (stems are analysed at their own rate)")},
-         {"channels", schema::integer("Channel count (analysed as mono; width needs two)")},
+         {"sampleRate", schema::integer("Hz, the file's own (stems are analyzed at their own rate)")},
+         {"channels", schema::integer("Channel count (analyzed as mono; width needs two)")},
          {"frames", schema::integer("Sample frames")},
          {"format", schema::string("The file's own sample format: s16, s24, f32, ...; empty when unknown")},
          {"peak", schema::number("Peak sample magnitude, 0..1 for a file that does not clip")},
@@ -1878,7 +1909,7 @@ void registerProjectTools(ToolRegistry& registry) {
             j["timePolicy"] = app::timePolicyName(engine.timePolicy());
             j.update(api::assetRootReport(engine, ctx.paths())); // ADR-2208
             j["playing"] = engine.isPlaying();
-            j["positionSeconds"] = engine.positionSeconds();
+            j["positionSeconds"] = engine.playheadSeconds();
             j["beats"] = engine.timelineClock().beats;
             j["lights"] = engine.scene().lights.size();
             j["entities"] = engine.scene().entities.size();
@@ -1894,7 +1925,7 @@ void registerProjectTools(ToolRegistry& registry) {
                                      {"target", f.target}, {"detail", f.detail}});
             }
             j["fixes"] = std::move(fixes);
-            // ADR-3203: the creative direction, every field with its status (Studio's Overview reads it here).
+            // ADR-3203: the creative direction, every field with its status.
             {
                 json direction = json::object();
                 for (std::size_t i = 0; i < params::kDirectionFields; ++i) {
@@ -2006,7 +2037,7 @@ void registerParameterTools(ToolRegistry& registry) {
     // session's PathPolicy and held to its roots, so a wrong answer is refused rather than written.
     addContract(registry, "project.list", "List projects",
         "Every project in the session's write roots and, read-only, in the folders the person lets Studio's agents "
-        "read (Settings > Claude > Readable folders), by name: a folder holding <name>/<name>.json. `writable` says "
+        "read (Settings > Folders and files), by name: a folder holding <name>/<name>.json. `writable` says "
         "which may be written: a read-only project is one to look at and to take things from (Read its files, asset.import "
         "a model from it), not to open or save. Use this before opening one rather than guessing a name.",
         noArgs(), needs(readOnly(), {"read"}),
@@ -2624,7 +2655,7 @@ void registerParameterTools(ToolRegistry& registry) {
         [](const json&, ToolContext& ctx) -> ToolResult {
             json found = json::array();
             std::error_code ec;
-            for (const std::filesystem::path& root : ctx.paths().searchRoots()) {
+            for (const std::filesystem::path& root : ctx.paths().walkRoots()) {
                 if (!std::filesystem::is_directory(root, ec)) {
                     continue;
                 }
@@ -2660,7 +2691,7 @@ void registerParameterTools(ToolRegistry& registry) {
             }
             std::error_code ec;
             std::filesystem::path file;
-            for (const std::filesystem::path& root : ctx.paths().searchRoots()) {
+            for (const std::filesystem::path& root : ctx.paths().walkRoots()) {
                 if (!std::filesystem::is_directory(root, ec)) {
                     continue;
                 }
@@ -2680,6 +2711,9 @@ void registerParameterTools(ToolRegistry& registry) {
                 return ToolResult::failure(ToolErrorCode::NotFound,
                                            fmt::format("no recipe called '{}'", name),
                                            "world.list_recipes reports what is reachable");
+            }
+            if (auto refused = api::refusedRecipeFiles(file, ctx.paths())) {
+                return ToolResult::failure(std::move(*refused));
             }
             auto world = app::composeFromRecipeFile(file);
             if (!world) {
@@ -2735,19 +2769,42 @@ void registerParameterTools(ToolRegistry& registry) {
     // an arbitrary-file-read primitive handed to a language model.
     // ADR-2156: the catalogue walks the read roots and, when the session may read it, the open project's
     // folder -- write roots are readable, and a project in one has assets an agent must be able to list.
-    const auto catalogFor = [](const ToolContext& ctx, bool* cut) {
-        std::vector<std::filesystem::path> roots = ctx.paths().readRoots();
+    // ADR-3442: `ownOnly` stays in that folder. Another root may be one macOS asks about as soon as it is listed (the
+    // person's own session reads the Desktop and Downloads).
+    // ADR-3452: the walk itself needs no engine, so it is handed back as a function: what the host thread is asked for
+    // (the roots, the project's folder, the access rules) is taken here, and it may be run on any thread.
+    const auto catalogPlan = [](const ToolContext& ctx, bool ownOnly = false) {
+        std::vector<std::filesystem::path> roots;
+        if (!ownOnly) {
+            roots = ctx.paths().permissions().readRoots;
+        }
         const std::filesystem::path folder = ctx.paths().projectFolder();
         if (!folder.empty() && ctx.paths().forRead(folder.string())) {
-            roots.push_back(folder);
+            // ADR-3457: in a folder that holds far more than this project, its own folders and the files it names.
+            for (const std::filesystem::path& place : api::projectPlaces(folder)) {
+                roots.push_back(place);
+            }
+            if (api::sharedPlace(folder)) {
+                for (const std::filesystem::path& file : ctx.engine().referencedFiles()) {
+                    if (ai::pathWithin(file, folder)) {
+                        roots.push_back(file);
+                    }
+                }
+            }
         }
-        auto found = assets::catalogAssets(roots, folder, 2000, cut);
-        if (found && ctx.paths().hasReadableFolders()) {
-            std::erase_if(*found, [&](const assets::AssetRecord& a) {
-                return a.source != assets::AssetSource::Project && ctx.paths().closed(a.path);
-            });
-        }
-        return found;
+        static_cast<void>(ctx.paths().readableFolders()); // asked for on this thread, once
+        return [roots = std::move(roots), folder, paths = ctx.paths()](bool* cut) {
+            auto found = assets::catalogAssets(roots, folder, 2000, cut);
+            if (found && paths.hasReadableFolders()) {
+                std::erase_if(*found, [&](const assets::AssetRecord& a) {
+                    return a.source != assets::AssetSource::Project && paths.closed(a.path);
+                });
+            }
+            return found;
+        };
+    };
+    const auto catalogFor = [catalogPlan](const ToolContext& ctx, bool* cut, bool ownOnly = false) {
+        return catalogPlan(ctx, ownOnly)(cut);
     };
     const auto recordJson = [](const assets::AssetRecord& asset) {
         return json{{"id", asset.id}, {"name", asset.name}, {"type", asset.type},
@@ -2767,41 +2824,46 @@ void registerParameterTools(ToolRegistry& registry) {
                                                   kMaxProjectAssets)},
                         {"offset", schema::integer("Skip this many matches (a previous page's nextOffset)", 0)}}),
         needs(readOnly(), {"read"}),
-        [catalogFor, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
-            bool cut = false;
-            auto catalog = catalogFor(ctx, &cut);
-            if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
-            // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
-            // thousands of other assets listed ahead of them.
-            if (const std::string source = args.value("source", std::string{}); !source.empty()) {
-                std::erase_if(*catalog, [&](const assets::AssetRecord& a) {
-                    return source != assets::assetSourceName(a.source);
-                });
-            }
-            const std::size_t limit = args.value("source", std::string{}) == "project"
-                                          ? static_cast<std::size_t>(std::clamp(args.value("limit", 200.0), 1.0,
-                                                                                static_cast<double>(kMaxProjectAssets)))
-                                          : limitOf(args);
-            const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}),
-                                                    std::numeric_limits<std::size_t>::max());
-            std::vector<json> records;
-            records.reserve(found.size());
-            for (const auto& asset : found) {
-                records.push_back(recordJson(asset));
-            }
-            const std::size_t offset = offsetOf(args);
-            Page page = pageOf(records, offset, limit);
-            const std::size_t sent = page.items.size();
-            return ToolResult::ok(json{{"assets", std::move(page.items)},
-                                       {"totalVisible", catalog->size()},
-                                       {"matches", found.size()},
-                                       {"offset", offset},
-                                       {"cut", cut},
-                                       {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
-                                  (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
-                                                           found.size(), offset, *page.next)
-                                             : fmt::format("{} asset(s) visible", sent)) +
-                                      (cut ? "; the listing was cut: there are more files than it holds" : ""));
+        [catalogPlan, recordJson](const json& args, ToolContext& ctx) -> ToolResult {
+            const auto walk = catalogPlan(ctx, args.value("source", std::string{}) == "project");
+            const auto rest = [walk, recordJson, args]() -> ToolResult {
+                bool cut = false;
+                auto catalog = walk(&cut);
+                if (!catalog) return ToolResult::failure(ToolErrorCode::Unavailable, catalog.error().message);
+                // ADR-2667: filter by source BEFORE the limit, so a project's own files are never cut off by the
+                // thousands of other assets listed ahead of them.
+                if (const std::string source = args.value("source", std::string{}); !source.empty()) {
+                    std::erase_if(*catalog, [&](const assets::AssetRecord& a) {
+                        return source != assets::assetSourceName(a.source);
+                    });
+                }
+                const std::size_t limit = args.value("source", std::string{}) == "project"
+                                              ? static_cast<std::size_t>(std::clamp(args.value("limit", 200.0), 1.0,
+                                                                                    static_cast<double>(kMaxProjectAssets)))
+                                              : limitOf(args);
+                const auto found = assets::searchAssets(*catalog, args.value("query", std::string{}),
+                                                        std::numeric_limits<std::size_t>::max());
+                std::vector<json> records;
+                records.reserve(found.size());
+                for (const auto& asset : found) {
+                    records.push_back(recordJson(asset));
+                }
+                const std::size_t offset = offsetOf(args);
+                Page page = pageOf(records, offset, limit);
+                const std::size_t sent = page.items.size();
+                return ToolResult::ok(json{{"assets", std::move(page.items)},
+                                           {"totalVisible", catalog->size()},
+                                           {"matches", found.size()},
+                                           {"offset", offset},
+                                           {"cut", cut},
+                                           {"nextOffset", page.next ? json(*page.next) : json(nullptr)}},
+                                      (page.next ? fmt::format("{} of {} matching asset(s) from {}; more from offset {}", sent,
+                                                               found.size(), offset, *page.next)
+                                                 : fmt::format("{} asset(s) visible", sent)) +
+                                          (cut ? "; the listing was cut: there are more files than it holds" : ""));
+            };
+            // On the caller's thread when it can be: a project's renders are thousands of files, and this thread draws.
+            return ctx.finishElsewhere(rest) ? ToolResult::ok(json::object(), "") : rest();
         });
 
     add(registry, "asset.search", "Search available assets",
@@ -3349,7 +3411,7 @@ void registerParameterTools(ToolRegistry& registry) {
             std::error_code ec;
             std::vector<std::filesystem::path> searched;
             if (named.empty()) {
-                searched = ctx.paths().searchRoots();
+                searched = ctx.paths().walkRoots();
             } else {
                 const auto folder = ctx.paths().forImport(named);
                 if (!folder) {
@@ -3729,7 +3791,7 @@ void registerParameterTools(ToolRegistry& registry) {
     // the depth of the reactions an entity already has, so a character walking past a lamp makes
     // the lamp answer the music more strongly without a second reactivity system.
     add(registry, "entity.list", "List entities",
-        "The entities in the scene: what each one drives, the behaviours it runs, how many reactions "
+        "The entities in the scene: what each one drives, the behaviors it runs, how many reactions "
         "it carries, and the profile it was built from. Reactions are what a music field scales, so "
         "an entity with none is one a field cannot affect.",
         noArgs(), requiring(readOnly(), {"composition"}),
@@ -3794,11 +3856,11 @@ void registerParameterTools(ToolRegistry& registry) {
     add(registry, "field.create", "Create a music influence field",
         "Put a music influence field in the scene. It scales the depth of the reactions its governed "
         "entities already have, so the same `audio.bass -> emissiveGain` an author wrote becomes "
-        "spatial: full strength at the centre, nothing at the edge, smooth between. Give it a "
+        "spatial: full strength at the center, nothing at the edge, smooth between. Give it a "
         "`source` to make it follow a node or entity -- a character carrying the music with them -- "
         "and `tags` to say which entities it governs.",
         schema::object({{"name", schema::string("Field name")},
-                        {"radius", schema::number("Reach in metres (default 12)")},
+                        {"radius", schema::number("Reach in meters (default 12)")},
                         {"source", schema::string("Node or entity whose position it follows; omit to "
                                                   "pin it at `center`")},
                         {"center", schema::array(schema::number("metres"), "World position when it follows nothing")},
@@ -4108,7 +4170,7 @@ void registerParameterTools(ToolRegistry& registry) {
         "relative path resolves against the open project's folder, never the working directory. It is resolved "
         "against the folders this session may read, so a model that is not reachable is refused here rather than "
         "becoming a node that renders nothing. A scatter takes `points`, a placements file "
-        "({\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}, metres, Y up, at most 65536; what "
+        "({\"points\": [[px, py, pz, qx, qy, qz, qw, sx, sy, sz], ...]}, meters, Y up, at most 65536; what "
         "Houdini's avgen_export_points writes): the model is drawn once per placement as GPU instances, culled off "
         "screen, each of its materials over the same placements, and the placements are saved in the scene. "
         "Reports the node's world bounds, read back from the built node.",
@@ -4214,6 +4276,9 @@ void registerParameterTools(ToolRegistry& registry) {
                 auto resolved = keepInProject(ctx, *readable, "models");
                 if (!resolved) {
                     return ToolResult::failure(resolved.error());
+                }
+                if (auto refused = api::refusedModelFiles(*resolved, ctx.paths())) {
+                    return ToolResult::failure(std::move(*refused));
                 }
                 // ADR-2156: the node keeps the id when the engine's registry (anchored to the scene file's folder)
                 // reads it back as this file -- true for every project project.create made, and what keeps the
@@ -4457,12 +4522,15 @@ void registerParameterTools(ToolRegistry& registry) {
              {"group", schema::string("Restrict to one group")},
              {"modulatableOnly", schema::boolean("Only parameters that can be a modulation target")},
              {"limit", schema::integer("Maximum results (default 40, max 200)", 1, kMaxLimit)},
-             {"offset", schema::integer("Skip this many results", 0)}}),
+             {"offset", schema::integer("Skip this many results", 0)},
+             {"names", schema::boolean("Only each match's path and label, all matches at once: `limit` and `offset` do "
+                                       "not apply, and internal parameters are left out")}}),
         readOnly(),
         [](const json& args, ToolContext& ctx) -> ToolResult {
             const std::string query = args.value("query", std::string{});
             const std::string group = args.value("group", std::string{});
             const bool modOnly = args.value("modulatableOnly", false);
+            const bool names = args.value("names", false);
             const std::size_t limit = limitOf(args);
             const auto offset = static_cast<std::size_t>(args.value("offset", 0.0));
 
@@ -4474,12 +4542,25 @@ void registerParameterTools(ToolRegistry& registry) {
                 if (modOnly && !p->flags().modulatable) {
                     continue;
                 }
-                if (!containsNoCase(p->path(), query) && !containsNoCase(p->label(), query)) {
+                if (!containsNoCase(p->path(), query) && !foundIn(p->label(), query)) {
+                    continue;
+                }
+                if (names && !p->flags().exposed) {
                     continue;
                 }
                 matches.push_back(p);
             }
             json list = json::array();
+            if (names) { // ADR-3443: the names of everything, which Inspect arranges as one tree
+                for (const params::IParameter* p : matches) {
+                    list.push_back(json{{"path", p->path()}, {"label", p->label()}});
+                }
+                json out;
+                out["parameters"] = std::move(list);
+                out["matched"] = matches.size();
+                out["returned"] = matches.size();
+                return ToolResult::ok(std::move(out), fmt::format("{} name(s)", matches.size()));
+            }
             for (std::size_t i = offset; i < matches.size() && list.size() < limit; ++i) {
                 list.push_back(paramJson(*matches[i], false, playedFor(ctx), seenParam(ctx, matches[i]->path())));
             }
@@ -4520,6 +4601,9 @@ void registerParameterTools(ToolRegistry& registry) {
                 }
                 if (ctx.engine().timeline().isAutomated(path)) {
                     j["automated"] = true;
+                    if (keyAtPlayhead(ctx.engine(), path)) {
+                        j["keyAtPlayhead"] = true;
+                    }
                 }
                 found.push_back(std::move(j));
             }
@@ -4539,7 +4623,7 @@ void registerParameterTools(ToolRegistry& registry) {
 
     add(registry, "parameter.set", "Set a parameter",
         "Set a parameter's base value. Accepts a number for a scalar, or an array with one entry "
-        "per component for a vector or colour. Values outside the parameter's hard range are "
+        "per component for a vector or color. Values outside the parameter's hard range are "
         "clamped and the result says so. If a timeline track or a modulation route is overwriting "
         "this value every frame, the result says that too -- a set that is silently overridden "
         "looks exactly like a set that worked. To set several parameters, make one environment.set "
@@ -5010,7 +5094,7 @@ void registerCameraTools(ToolRegistry& registry) {
         });
 
     add(registry, "camera.set", "Move the camera",
-        "Place the camera. Position and target are world-space metres; fovDegrees is the vertical "
+        "Place the camera. Position and target are world-space meters; fovDegrees is the vertical "
         "field of view. The camera must be in free mode for an explicit pose to have any effect, "
         "so this switches it there and tells you it did. Pass mode explicitly to override.",
         schema::object({{"position", schema::array(schema::number("metres"), "Eye position", 3, 3)},
@@ -5209,12 +5293,12 @@ void registerCameraTools(ToolRegistry& registry) {
             if (const auto v = vec3Arg(args, "position")) {
                 setChannel("position", "position", {v->x, v->y, v->z});
             } else if (args.contains("position")) {
-                return ToolResult::failure(ToolErrorCode::InvalidArguments, "position must be three numbers", "[x, y, z] in metres");
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "position must be three numbers", "[x, y, z] in meters");
             }
             if (const auto v = vec3Arg(args, "target")) {
                 setChannel("target", "target", {v->x, v->y, v->z});
             } else if (args.contains("target")) {
-                return ToolResult::failure(ToolErrorCode::InvalidArguments, "target must be three numbers", "[x, y, z] in metres");
+                return ToolResult::failure(ToolErrorCode::InvalidArguments, "target must be three numbers", "[x, y, z] in meters");
             }
             if (args.contains("lensMm")) {
                 setChannel("lensMm", "focalLength", {std::clamp(args.at("lensMm").get<float>(), 0.0f, kMaxRigLensMm)});
@@ -5310,7 +5394,7 @@ void registerDirectorCutTools(ToolRegistry& registry) {
             auto cut = app::directFromHeroes(engine, *seam.state, generated);
             if (!cut) {
                 return ToolResult::failure(ToolErrorCode::FailedPrecondition, cut.error().message,
-                                           "the director needs heroes (star an object) and, outside Song mode, an analysed track");
+                                           "the director needs heroes (star an object) and, outside Song mode, an analyzed track");
             }
             if (seam.cameraChanged) {
                 seam.cameraChanged();
@@ -5458,7 +5542,7 @@ void registerEnvironmentTools(ToolRegistry& registry) {
 
     add(registry, "environment.set", "Set environment values",
         "Set several parameters in one call. This is how an atmosphere is changed (fog, sun and sky "
-        "colour move together or the result looks wrong), and it takes any parameter path, not only "
+        "color move together or the result looks wrong), and it takes any parameter path, not only "
         "the environment's. Each entry is a path and its new value. Unknown paths are reported rather "
         "than ignored.",
         schema::object(
@@ -5595,10 +5679,10 @@ void registerEnvironmentTools(ToolRegistry& registry) {
 
     add(registry, "material.list", "List material controls",
         "The material parameters this scene exposes: per-node emissive boost and roughness scale, "
-        "and for procedural nodes the per-part tint, emissive colour, emissive gain, roughness and "
+        "and for procedural nodes the per-part tint, emissive color, emissive gain, roughness and "
         "opacity; textureOverrides lists the maps material.set_textures gave a model's materials; for procedural nodes and SDF objects also material/thinFilm/* (oxide thickness in nm, "
         "0 = off: about 25 straw, 48 bronze, 55 purple, 65 blue at ior 2.4) and material/anisotropy/* "
-        "(strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive colour is HDR -- values well "
+        "(strength -1..1, 0 = off; rotation in radians) (ADR-1143). Emissive color is HDR -- values well "
         "above 1 are correct and are what makes something glow.",
         schema::object({{"node", schema::string("Restrict to one node")},
                         {"limit", schema::integer("Maximum results", 1, kMaxLimit)}}),
@@ -6052,7 +6136,7 @@ void registerSequencerTools(ToolRegistry& registry) {
             const double seconds = args.at("seconds").get<double>();
             ctx.engine().seekSeconds(seconds);
             json out;
-            out["seconds"] = ctx.engine().positionSeconds();
+            out["seconds"] = ctx.engine().playheadSeconds();
             out["beats"] = ctx.engine().timelineClock().beats;
             return ToolResult::ok(std::move(out), fmt::format("playhead at {:.2f}s", seconds));
         });
@@ -6247,7 +6331,7 @@ void registerAudioTools(ToolRegistry& registry) {
             out["hasFrame"] = engine.hasFrame() || fromTrack;
             out["frameFrom"] = engine.hasFrame() ? "published" : fromTrack ? "track" : "none";
             if (!engine.hasFrame() && !fromTrack) {
-                out["note"] = engine.hasAudio() ? "no analysis yet: the track is still being analysed"
+                out["note"] = engine.hasAudio() ? "no analysis yet: the track is still being analyzed"
                                                 : "no analysis frame: the project has no audio";
                 return ToolResult::ok(std::move(out), "no analysis yet");
             }
@@ -6446,7 +6530,7 @@ void registerAudioTools(ToolRegistry& registry) {
     importStemOutput["analysisMs"] = schema::number("Host-thread time the analysis took, milliseconds");
     addContract(registry, "audio.import_stem", "Import an analysis stem",
         "Copy a stem (one part of the song: drums, bass, ...) into the open project's audio/ folder, record it "
-        "in assets/manifest.json, and analyse it beside the mix. A stem is analysis only -- never played or mixed -- "
+        "in assets/manifest.json, and analyze it beside the mix. A stem is analysis only -- never played or mixed -- "
         "and publishes its own signals, stem.<key>.* (active, rms, peak, level, onset, onsetStrength, the five bands, "
         "centroid, width, onsetLow/Mid/High), which `signals` lists as they are on the bus now; route them with "
         "modulation.create. `key` is that identity: lower-case letters, digits and _, unique in the project, and "
@@ -6628,7 +6712,7 @@ void registerAudioTools(ToolRegistry& registry) {
                 // The stem list goes back to what it was; the call's log removes the copy.
                 engine.setStems(std::move(previous));
                 return ToolResult::failure(ToolErrorCode::Unsupported,
-                                           why.empty() ? std::string("the stem could not be analysed") : why,
+                                           why.empty() ? std::string("the stem could not be analyzed") : why,
                                            "check the file decodes; nothing was kept");
             }
             const json stemOut = stemJson(*it, ctx);

@@ -11,7 +11,7 @@ using D = Disposition;
 // `buildSnapshot` reports by name when the frame contains the feature.
 constexpr std::array kScene{
     CoverageRow{"camera", D::Traced, "pinhole at the camera's pose and field of view; the near plane, depth of field "
-                                     "and motion blur are not modelled (renderer caveat)"},
+                                     "and motion blur are not modeled (renderer caveat)"},
     CoverageRow{"cameras", D::NotApplicable, "imported alternatives; `camera` is the one in use"},
     CoverageRow{"lights", D::Traced, "directional, point, spot and area lights"},
     CoverageRow{"environment", D::Traced, "map / analytic sky / background (ADR-2240); its fog and volume terms are "
@@ -36,7 +36,7 @@ constexpr std::array kScene{
     CoverageRow{"portalClip", D::Unsupported, "a clip plane of the raster's camera passes"},
     CoverageRow{"materialPrograms", D::Traced, "evaluated per hit in the lit shader's order (ADR-2246); inputs with no "
                                                  "ray-traced value are reported by name"},
-    CoverageRow{"programTextures", D::Unsupported, "a program's texture ops read colour 1 (reported as 'program texture op')"},
+    CoverageRow{"programTextures", D::Unsupported, "a program's texture ops read color 1 (reported as 'program texture op')"},
     CoverageRow{"programTextureVersion", D::NotApplicable, "bookkeeping"},
     CoverageRow{"waters", D::Degraded, "a water surface is traced as its flat sheet; in a hybrid job the raster draws "
                                        "it over the traced frame (ADR-2252)"},

@@ -22,7 +22,6 @@ std::vector<HelpSidebarGroup> helpSidebarGroups(const help::HelpDatabase& db,
     HelpSidebarGroup recentGroup;
     recentGroup.scope = "recent";
     recentGroup.title = "Recently viewed";
-    recentGroup.separatorAfter = true;
     for (const std::string& id : recent) {
         if (const help::HelpDocument* doc = db.get(id); doc != nullptr) {
             recentGroup.documents.push_back(doc);
@@ -41,7 +40,6 @@ std::vector<HelpSidebarGroup> helpSidebarGroups(const help::HelpDatabase& db,
         // Getting Started open, the rest closed: a tree that is entirely expanded is a list, and a
         // list of forty-six is not navigation.
         group.defaultOpen = category.name == "Getting Started";
-        group.indented = true;
         group.documents.assign(category.documents.begin(), category.documents.end());
         groups.push_back(std::move(group));
     }

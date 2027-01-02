@@ -20,10 +20,9 @@ void muted(const std::string& text) {
 } // namespace
 
 void AboutDialog::draw(kit::ModalPolicy& modals, const AboutFacts& facts) {
-    if (!kit::beginDialog(&modals, kModal, kSheet, wanted_, 420.0f)) {
+    if (!kit::beginDialog(&modals, kModal, kSheet, wanted_, 420.0f, "AV Gen " + facts.version)) {
         return;
     }
-    kit::title("AV Gen " + facts.version);
     muted(aboutBuiltFrom(facts));
     if (const std::string note = aboutVersionNote(facts.version); !note.empty()) {
         muted(note);
@@ -32,7 +31,7 @@ void AboutDialog::draw(kit::ModalPolicy& modals, const AboutFacts& facts) {
         muted(facts.system);
     }
     const kit::DialogButton buttons[] = {
-        {"Copy Details", kit::ButtonRole::Secondary, session::Gate::ok()},
+        {"Copy details", kit::ButtonRole::Auxiliary, session::Gate::ok()},
         {"Close", kit::ButtonRole::Cancel, session::Gate::ok()},
     };
     const int pressed = kit::dialogFooter(buttons);

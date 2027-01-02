@@ -136,6 +136,8 @@ public:
 
     // The ready texture for `key`, or nullptr. Never blocks on work.
     [[nodiscard]] std::shared_ptr<const CompressedTexture> find(const Hash128& key) const;
+    // An encode of `key` failed; it is not tried again.
+    [[nodiscard]] bool failed(const Hash128& key) const;
     // find(), and when absent queues the job once (a key already queued is not queued again). `image` is kept until
     // the job runs.
     std::shared_ptr<const CompressedTexture> request(const Hash128& key, std::shared_ptr<const scene::TextureData> image,

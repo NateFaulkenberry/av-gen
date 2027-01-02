@@ -241,8 +241,8 @@ void registerNavTools(ai::ToolRegistry& registry) {
         "settings. Only the keys given change.",
         schema::object({{"backend", schema::string("The surface", {"grid", "navmesh"})},
                         {"bounds", schema::number("navmesh: only geometry within this XZ half-size of the origin", 0.0)},
-                        {"cellSize", schema::number("navmesh voxel size, metres", 0.0)},
-                        {"cellHeight", schema::number("navmesh voxel height, metres", 0.0)},
+                        {"cellSize", schema::number("navmesh voxel size, meters", 0.0)},
+                        {"cellHeight", schema::number("navmesh voxel height, meters", 0.0)},
                         {"agentHeight", schema::number("metres", 0.0)},
                         {"agentRadius", schema::number("metres", 0.0)},
                         {"agentClimb", schema::number("metres", 0.0)},
@@ -276,8 +276,8 @@ void registerNavTools(ai::ToolRegistry& registry) {
         "solids. No index appends; an index replaces that wall (fields not given keep their values).",
         schema::object({{"index", schema::integer("Replace this wall; omit to append", 0)},
                         {"points", schema::array(vec2, "The polyline, XZ", 2)},
-                        {"thickness", schema::number("Metres", 0.0)},
-                        {"height", schema::number("Metres", 0.0)},
+                        {"thickness", schema::number("Meters", 0.0)},
+                        {"height", schema::number("Meters", 0.0)},
                         {"base", schema::number("World y of its foot")}}),
         editAnn(), anyObject(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
@@ -329,14 +329,14 @@ void registerNavTools(ai::ToolRegistry& registry) {
         });
 
     add(registry, "nav.set_portal", "Add or replace a portal",
-        "A portal is a doorway the crowd takes turns through: two jambs (XZ), the metres either side within which agents "
-        "are managed, the seconds one direction keeps the door, and the metres from the door a held agent waits. No "
+        "A portal is a doorway the crowd takes turns through: two jambs (XZ), the meters either side within which agents "
+        "are managed, the seconds one direction keeps the door, and the meters from the door a held agent waits. No "
         "index appends; an index replaces that portal (fields not given keep their values).",
         schema::object({{"index", schema::integer("Replace this portal; omit to append", 0)},
                         {"a", vec2}, {"b", vec2},
-                        {"approach", schema::number("Metres either side", 0.0)},
+                        {"approach", schema::number("Meters either side", 0.0)},
                         {"slice", schema::number("Seconds a direction keeps the door", 0.0)},
-                        {"holdBack", schema::number("Metres from the door a held agent waits", 0.0)}}),
+                        {"holdBack", schema::number("Meters from the door a held agent waits", 0.0)}}),
         editAnn(), anyObject(),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
             scene::Composition* comp = ctx.engine().composition();
@@ -398,7 +398,7 @@ void registerNavTools(ai::ToolRegistry& registry) {
                         {"ok", schema::boolean("A route exists (or the start is the goal)")},
                         {"points", anything("Waypoints after the start, XZ")},
                         {"goal", anything("Where the route really ends, XZ")},
-                        {"length", schema::number("Metres")},
+                        {"length", schema::number("Meters")},
                         {"expansions", schema::integer("What it cost, in the backend's own unit")}},
                        {"status", "ok", "points", "goal", "length", "expansions"}, true),
         [](const json& args, ai::ToolContext& ctx) -> ai::ToolResult {
@@ -409,10 +409,10 @@ void registerNavTools(ai::ToolRegistry& registry) {
             glm::vec2 from{0.0f};
             glm::vec2 to{0.0f};
             if (!readVec2(args.at("from"), from)) {
-                return invalid("from is [x, z]", "two numbers, metres", "from");
+                return invalid("from is [x, z]", "two numbers, meters", "from");
             }
             if (!readVec2(args.at("to"), to)) {
-                return invalid("to is [x, z]", "two numbers, metres", "to");
+                return invalid("to is [x, z]", "two numbers, meters", "to");
             }
             const nav::INavSurface* surface = comp->crowdSurface();
             if (surface == nullptr) {
@@ -553,12 +553,12 @@ void registerCrowdTools(ai::ToolRegistry& registry) {
         "whose animation.crowd names it (crowd.assign_nodes). Registers the group's parameters (crowds/<name>/...) once a "
         "node is a member.",
         schema::object({{"name", schema::string("The group; also the listening crowd's name (ADR-2117)")},
-                        {"radius", schema::number("Body radius, metres", 0.05)},
+                        {"radius", schema::number("Body radius, meters", 0.05)},
                         {"speed", schema::array(schema::number("m/s", 0.0), "Cruise speed range [min, max], m/s", 2, 2)},
                         {"speedBuckets", schema::integer("Distinct cruise speeds (pose sharing)", 1, 16)},
                         {"maxSpeed", schema::number("What avoidance may use, m/s", 0.0)},
-                        {"neighbourDist", schema::number("Metres", 0.5)},
-                        {"maxNeighbours", schema::integer("Avoidance neighbours", 1, 32)},
+                        {"neighbourDist", schema::number("Meters", 0.5)},
+                        {"maxNeighbours", schema::integer("Avoidance neighbors", 1, 32)},
                         {"timeHorizon", schema::number("Seconds", 0.25)},
                         {"turnRate", schema::number("rad/s", 0.5)},
                         {"seed", schema::integer("Seeds the group's draws", 0)},

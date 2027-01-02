@@ -253,6 +253,7 @@ struct GpuJobOutcome {
     std::uint64_t preRollFrames = 0;    // ADR-2235: frames played and discarded before a seek range
     double preRollSeconds = 0.0;
     bool preRollSkipped = false;        // the request said preRoll: false
+    std::vector<std::string> missing;   // ADR-3448: what that left out of the picture ("mist"); empty: nothing
     double replayedSeconds = 0.0;       // ADR-3352: a preview drawn from this much before its frame; 0: exact
     // ADR-3274: what it was drawn at: the project's render supersample, and the size inside. 0: it never started.
     float supersample = 0.0f;

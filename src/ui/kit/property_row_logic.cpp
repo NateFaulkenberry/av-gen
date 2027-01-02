@@ -1,5 +1,8 @@
 #include "ui/kit/property_row_logic.hpp"
 
+#include "core/american.hpp"
+#include "ui/kit/tokens.hpp"
+
 #include <fmt/format.h>
 
 #include <algorithm>
@@ -49,9 +52,24 @@ bool sameValues(const std::vector<float>& a, const std::vector<float>& b) {
 
 } // namespace
 
-bool RowFacts::isColour() const {
-    return (kind.find("colo") != std::string::npos) && (base.size() == 3 || base.size() == 4);
+bool isColourValue(std::string_view kind, std::string_view path, std::size_t components) {
+    if (components != 3 && components != 4) {
+        return false;
+    }
+    if (kind.find("colo") != std::string_view::npos) {
+        return true;
+    }
+    std::string name(path.substr(path.rfind('/') + 1)); // npos + 1 is 0
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* word : {"color", "colour", "tint", "albedo", "emissive", "ambient"}) {
+        if (name.find(word) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
+
+bool RowFacts::isColour() const { return isColourValue(kind, path, base.size()); }
 
 std::optional<RowFacts> parseRowFacts(const nlohmann::json& p) {
     if (!p.is_object() || !p.contains("path") || !p.at("path").is_string()) {
@@ -80,6 +98,7 @@ std::optional<RowFacts> parseRowFacts(const nlohmann::json& p) {
     f.modulatable = p.value("modulatable", false);
     f.exposed = p.value("exposed", true);
     f.automated = p.value("automated", false);
+    f.keyHere = p.value("keyAtPlayhead", false);
     if (const auto it = p.find("choices"); it != p.end() && it->is_array()) {
         for (const auto& c : *it) {
             if (c.is_object() && c.contains("value") && c.at("value").is_number_integer()) {
@@ -134,13 +153,13 @@ struct NameOverride {
 constexpr NameOverride kNameOverrides[] = {
     {"fov", "Field of view"}, {"ior", "IOR"},       {"hdr", "HDR"},     {"uv", "UV"},   {"lod", "LOD"},
     {"rgb", "RGB"},           {"ssao", "SSAO"},     {"ssr", "SSR"},     {"dof", "Depth of field"},
+    {"ao", "Ambient occlusion"}, {"gtao", "Ambient occlusion"}, {"antialias", "Antialiasing"}, {"lfo", "LFO"},
+    {"taa", "TAA"},           {"fxaa", "FXAA"},     {"midi", "MIDI"},   {"osc", "OSC"}, {"lut", "LUT"},
+    {"dayNight", "Day and night"},
 };
 
 } // namespace
 
-namespace {
-
-// "roughnessScale" -> "Roughness scale"; "fov" -> "Field of view"; one word is capitalised.
 std::string humaniseName(const std::string& name) {
     for (const NameOverride& o : kNameOverrides) {
         if (name == o.leaf) {
@@ -160,13 +179,13 @@ std::string humaniseName(const std::string& name) {
             out += c;
         }
     }
+    // One spelling in the panel, whatever the file's key says.
+    out = americanName(out);
     if (!out.empty()) {
         out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
     }
     return out;
 }
-
-} // namespace
 
 std::string readableLabel(const std::string& label, const std::string& path) {
     std::string head = label;
@@ -191,12 +210,28 @@ std::string readableLabel(const std::string& label, const std::string& path) {
     return head;
 }
 
-const char* rowUnitSuffix(const std::string& path) {
-    const std::string last = lastSegment(path);
+namespace {
+
+// A name that ends in its unit: where the name ends, and the unit as it stands after a number.
+std::pair<std::size_t, const char*> unitIn(const std::string& label) {
+    static constexpr std::pair<std::string_view, const char*> kUnits[] = {
+        {" (deg)", " deg"}, {" (m)", " m"}, {" (m/s)", " m/s"}, {" (s)", " s"}, {" (Hz)", " Hz"}, {" (radians)", " rad"}};
+    for (const auto& [end, unit] : kUnits) {
+        if (label.size() > end.size() && label.ends_with(end)) {
+            return {label.size() - end.size(), unit};
+        }
+    }
+    return {label.size(), ""};
+}
+
+} // namespace
+
+std::string rowUnit(const RowFacts& f) {
+    const std::string last = lastSegment(f.path);
     if (last == "temperature" || last == "colorTemperature" || last == "colourTemperature") {
         return " K";
     }
-    return "";
+    return f.base.size() == 1 ? unitIn(f.label).second : "";
 }
 
 std::vector<std::string> rowChoices(const std::string& path) {
@@ -216,7 +251,7 @@ std::vector<std::pair<int, std::string>> rowChoices(const RowFacts& facts) {
     return facts.base.size() == 1 ? out : std::vector<std::pair<int, std::string>>{};
 }
 
-std::string rowValueFormat(const std::string& path, const std::vector<float>& values) {
+std::string rowValueFormat(const RowFacts& facts, const std::vector<float>& values) {
     float mag = 0.0f;
     for (const float v : values) {
         if (std::isfinite(v)) {
@@ -229,7 +264,7 @@ std::string rowValueFormat(const std::string& path, const std::vector<float>& va
     } else if (mag > 0.0f && mag < 1.0e-3f) {
         f = "%.6f";
     }
-    return f + rowUnitSuffix(path);
+    return f + rowUnit(facts);
 }
 
 std::string overrideWarning(const std::vector<std::string>& notes) {
@@ -237,18 +272,60 @@ std::string overrideWarning(const std::vector<std::string>& notes) {
         return {};
     }
     std::string s = notes.front();
-    if (!s.empty()) {
+    if (s.starts_with("the timeline sets ")) {
+        s = "The timeline sets this on every frame.";
+    } else if (s.starts_with("modulation route ")) {
+        s = s.ends_with(" multiplies this value") ? "A modulation route multiplies this on every frame." : "A modulation route sets this on every frame.";
+    } else if (!s.empty()) {
         s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     }
     if (notes.size() > 1) {
-        s += fmt::format(" (and {} more)", notes.size() - 1);
+        s += fmt::format(" {} more {} it too.", notes.size() - 1, notes.size() == 2 ? "changes" : "change");
     }
     return s;
+}
+
+namespace {
+
+// Values as the row says them: the name of a choice, On or Off, a number with its unit.
+std::string shownValues(const RowFacts& f, const std::vector<float>& values) {
+    if (values.size() == 1) {
+        for (const auto& [value, name] : rowChoices(f)) {
+            if (std::lround(values[0]) == value) {
+                return name;
+            }
+        }
+        if (f.kind == "bool") {
+            return values[0] >= 0.5f ? "On" : "Off";
+        }
+    }
+    return formatRowValues(values) + rowUnit(f);
+}
+
+} // namespace
+
+RowColumns rowColumns(float width) {
+    const Metrics& m = metrics();
+    RowColumns c;
+    c.actionsX = std::max(0.0f, width - 2.0f * m.valueAction);
+    c.controlEnd = c.actionsX - m.grid;
+    // At a usual panel's width the names get what a 116 pt control leaves, up to the longest of them: names that start
+    // alike are told apart. A wide panel shares the room instead.
+    c.controlX = std::round(std::max(width * 0.42f, std::min(232.0f, c.controlEnd - 116.0f)));
+    c.labelEnd = c.controlX - m.itemSpacingX;
+    if (c.controlEnd - c.controlX < 96.0f) {
+        c.stacked = true;
+        c.controlX = 0.0f; // the row's own indent
+        c.controlEnd = width;
+        c.labelEnd = std::max(1.0f, c.actionsX - m.grid);
+    }
+    return c;
 }
 
 RowView rowView(const RowFacts& f) {
     RowView v;
     v.label = readableLabel(f.label, f.path);
+    v.label.resize(unitIn(v.label).first);
     v.base = formatRowValues(f.base);
     if (const auto choices = rowChoices(f); !choices.empty()) {
         for (const auto& [value, name] : choices) {
@@ -256,23 +333,24 @@ RowView rowView(const RowFacts& f) {
                 v.base = name;
             }
         }
-    } else if (*rowUnitSuffix(f.path) != '\0') {
-        v.base += rowUnitSuffix(f.path);
+    } else {
+        v.base += rowUnit(f);
     }
     if (!f.modulated.empty()) {
-        v.modulated = formatRowValues(f.modulated);
-        if (*rowUnitSuffix(f.path) != '\0') {
-            v.modulated += rowUnitSuffix(f.path);
-        }
+        v.modulated = formatRowValues(f.modulated) + rowUnit(f);
     }
     v.keyed = f.automated;
+    v.keyHere = f.automated && f.keyHere;
+    v.keyTip = v.keyHere ? "There is a key at the playhead. Click to set it to this value."
+               : v.keyed ? "Add a key at the playhead. This value has keys at other times."
+                         : "Add a key at the playhead";
     if (f.routes > 0) {
-        v.routeBadge = f.routes == 1 ? "1 route" : fmt::format("{} routes", f.routes);
-        v.routeTip = f.routes == 1 ? "1 modulation route targets this value"
-                                   : fmt::format("{} modulation routes target this value", f.routes);
+        v.routeTip = f.routes == 1 ? "1 modulation route moves this value"
+                                   : fmt::format("{} modulation routes move this value", f.routes);
     }
     v.warning = overrideWarning(f.overridden);
     v.canReset = !f.defaults.empty() && f.defaults.size() == f.base.size() && !sameValues(f.defaults, f.base);
+    v.resetTip = v.canReset ? "Back to the default, " + shownValues(f, f.defaults) : std::string("At its default");
     return v;
 }
 
@@ -286,11 +364,12 @@ bool PollGate::due(Clock::time_point now) {
 
 const char* rowActionLabel(RowAction a) {
     switch (a) {
-    case RowAction::Reset: return "Reset";
-    case RowAction::AddKey: return "Add key";
+    case RowAction::Reset: return "Reset to default";
+    case RowAction::AddKey: return "Add key at the playhead";
     case RowAction::CopyPath: return "Copy path";
     case RowAction::MidiLearn: return "MIDI Learn...";
     case RowAction::ShowInModulation: return "Show in Modulation";
+    case RowAction::ShowInMidi: return "Show in MIDI";
     }
     return "";
 }

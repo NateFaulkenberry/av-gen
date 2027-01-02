@@ -749,7 +749,7 @@ TEST_CASE("A modifier key on its own is not a shortcut the scan reports") {
     for (const help::AppShortcut& shortcut : surface.shortcuts) {
         keys.push_back(shortcut.keys);
     }
-    CHECK(std::ranges::find(keys, "Pageup") != keys.end());
+    CHECK(std::ranges::find(keys, "PageUp") != keys.end());
     CHECK(std::ranges::find(keys, "G") != keys.end());
     for (const char* modifier : {"Lctrl", "Rctrl", "Lshift", "Rshift", "Lgui", "Rgui"}) {
         INFO(modifier);

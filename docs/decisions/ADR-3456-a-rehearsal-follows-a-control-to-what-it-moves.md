@@ -20,7 +20,7 @@ as "it plays well".
   move. A control that reaches something through other signals and showed nothing is `notJudged`: a gate may have been
   shut, or already open. So is one whose signal something else in the project reads (a state's trigger, a palette's advance).
 - **No strength is claimed for an indirect reaction.** Its full value is unknown, so it is never "weak", "only hard",
-  "the same as its neighbour" or a silent second key. A hidden-key picture that shows nothing of it is not judged either.
+  "the same as its neighbor" or a silent second key. A hidden-key picture that shows nothing of it is not judged either.
 - **A sweep turns no knob**, so a value only a knob moves is no longer "never moved" by it.
 - **The answer starts with the verdict.** The job tools' JSON is written in reading order: summary, verdict, what was found, and
   the job's own details last. `jobRan` replaces `worked`. In a rehearsal the findings about the playing come before every warning

@@ -21,7 +21,7 @@ signal -> route -> parameter -> engine property
 A **route** names a source signal and a target parameter, and describes what to do to the value on
 the way: shape it, scale it, and combine it with whatever is already there.
 
-Routes live in the **Modulation** panel, on the **Routes** tab. The **Routes** tab's **Master gain**
+Routes live in the **Modulation** panel, on its **Routes** page. **All routes** at the top of it
 multiplies every route's output at once.
 
 ## The path of a value
@@ -32,7 +32,7 @@ Each frame, for each route:
 2. If the route is **bipolar**, the value is mapped from 0…1 to −1…1.
 3. It passes through the processing chain, in this fixed order:
    `gain → offset → curve → clamp → threshold → smoothing → envelope → remap`.
-4. The result is multiplied by the route's **amount** and by the **master gain**.
+4. The result is multiplied by the route's **amount** and by **All routes**.
 5. It is combined with the parameter's current final value using the route's **operation**.
 6. The result is clamped to the parameter's hard range.
 

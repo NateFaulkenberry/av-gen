@@ -151,8 +151,6 @@ struct Iteration {
 [[nodiscard]] bool isOrchestratorRole(std::string_view role);
 // "Orchestrator", "Engine", "Art"; an unknown role is capitalised as written. "" is the orchestrator.
 [[nodiscard]] std::string agentLabel(std::string_view role);
-// The chip word: "ORCH", "ENGINE", "ART" (a role the build does not know: upper-cased).
-[[nodiscard]] std::string agentChip(std::string_view role);
 // "Orchestrator", "Engine agent", "Art agent": how a result card names who made it.
 [[nodiscard]] std::string agentAuthor(std::string_view role);
 
@@ -267,8 +265,8 @@ struct LiveAgents {
 [[nodiscard]] std::map<std::string, std::string> agentModelsOf(const ai::ControlPlane* plane);
 // The whole seconds the running task has run (its rows show durations), or -1 with none running.
 [[nodiscard]] std::int64_t liveSecond(const IterationLog& log);
-// ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it; nothing when it reported a
-// different window or none.
+// ADR-2450: the active account's weekly utilisation (0..1) as Claude Code last reported it (its seven-day window);
+// nothing when it reported none or that window has reset since.
 [[nodiscard]] std::optional<double> weeklyUtilisation(const ai::ControlPlane* plane);
 // ADR-2451: the weekly guard. Before a message starts an iteration, an account at or above this share of its weekly limit
 // (Claude Code's own utilisation, 0..1) is asked about first.
@@ -320,6 +318,7 @@ struct ProjectAccessFacts {
     std::string followsWhen; // gone, and AV Gen goes on in its new place when this is so ("the render ends")
     bool closed = false;     // the folder is, or is inside, a place no agent may read (ai/file_access.hpp)
     bool readOnly = false;   // the folder cannot be written
+    bool tooWide = false;    // the project file lies loose in the home folder, Downloads, on the Desktop... (ADR-3449)
 };
 // What the message box shows about it.
 struct AgentAccess {

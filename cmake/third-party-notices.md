@@ -1,14 +1,14 @@
-# Components whose fetched sources carry no licence file
+# Components whose fetched sources carry no license file
 
-These are linked into `avgen` but the files AV Gen fetches for them hold no licence text, so the notice is
+These are linked into `avgen` but the files AV Gen fetches for them hold no license text, so the notice is
 stated here (cmake/third-party-notices.md, read by cmake/Install.cmake, ADR-2160). Each was checked against its
-project's published licence when this file was written; check again before a public release.
+project's published license when this file was written; check again before a public release.
 The last entry is not fetched: it is our own code written after another project's.
 
 ## Dawn and Tint (WebGPU implementation and WGSL compiler): BSD-3-Clause
 
 Linked from Dawn's prebuilt macOS Release archive (commit c4e47b5e, nightly v20260907.201642), which ships
-headers and static libraries only. The licence, from the Dawn repository's `LICENSE`
+headers and static libraries only. The license, from the Dawn repository's `LICENSE`
 (https://dawn.googlesource.com/dawn/+/refs/heads/main/LICENSE):
 
 ```text
@@ -45,21 +45,21 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## Abseil (inside Dawn's prebuilt library): Apache-2.0
 
 Copyright The Abseil Authors. Licensed under the Apache License, Version 2.0
-(https://www.apache.org/licenses/LICENSE-2.0); the full licence text is reproduced above, under Embree.
+(https://www.apache.org/licenses/LICENSE-2.0); the full license text is reproduced above, under Embree.
 
 ## simdjson (compiled into fastgltf, v3.12.3 single header): Apache-2.0 or MIT
 
 Copyright the simdjson authors. Dual-licensed under the Apache License, Version 2.0
-(https://www.apache.org/licenses/LICENSE-2.0, full text above under Embree) or the MIT licence, at the
+(https://www.apache.org/licenses/LICENSE-2.0, full text above under Embree) or the MIT license, at the
 recipient's choice (https://github.com/simdjson/simdjson/blob/master/LICENSE).
 
 ## Beat This! (the method of its audio front end and beat picking): MIT
 
 `src/music/providers/beat_this_frontend.cpp` and `beat_this.cpp` are C++ written for AV Gen that follow the project's
 Python (https://github.com/CPJKU/beat_this, v1.1.0) step by step, so its notice is given whether or not a package carries
-the trained model. The licence covers the model too: the project's README says "The code and the published model weights are
+the trained model. The license covers the model too: the project's README says "The code and the published model weights are
 released under the MIT license." A package that carries the model has those weights, converted to Apple's Core ML format and to
-16 bits, and none of the tools that converted them. The licence, from the project's `LICENSE`:
+16 bits, and none of the tools that converted them. The license, from the project's `LICENSE`:
 
 ```text
 MIT License

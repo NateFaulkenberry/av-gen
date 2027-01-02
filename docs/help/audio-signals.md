@@ -101,8 +101,8 @@ stem, the levels from the bass) and the history fields hear, without changing an
 
 ## The beat clock
 
-With a loaded file, the analysed beat grid read at the playhead; with live input, interpolated at
-render rate and resynchronised to the analyzer. Bars, phrases and sections are counted from **bar 1
+With a loaded file, the analyzed beat grid read at the playhead; with live input, interpolated at
+render rate and resynchronized to the analyzer. Bars, phrases and sections are counted from **bar 1
 beat 1**, which the analysis finds (see [Beats and structure](help://audio/beats)).
 
 | Signal | Range | Event | Meaning |
@@ -142,7 +142,7 @@ All events, all 0 to 1: `music.beat`, `music.downbeat`, `music.bar`, `music.phra
 
 ## The chord
 
-From the keys being held, or the project's MIDI file while none is. Chords are not found in sound.
+From the keys being held. Chords are not found in sound.
 
 | Signal | Range | Event | Meaning |
 |---|---|---|---|

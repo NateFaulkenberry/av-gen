@@ -524,7 +524,7 @@ TEST_CASE("A rehearsal's answer starts with what was found in the playing, and t
     const auto path = [&](const char* name) { return (big.root / "p" / name).string(); };
     json warnings = json::array({"particle system 'mist': the pool cannot hold them"});
     for (int i = 0; i < 63; ++i) {
-        warnings.push_back(fmt::format("modulation route {} (visual.sway{} -> thing/part{}/centre) is dead: its amount is 0 [zero-amount]",
+        warnings.push_back(fmt::format("modulation route {} (visual.sway{} -> thing/part{}/position) is dead: its amount is 0 [zero-amount]",
                                        700 + i, i % 3, i));
     }
     json values = json::object();

@@ -39,16 +39,9 @@ std::string approve(Driver& d, const std::string& thing, const std::string& word
     return err;
 }
 
-// Scroll the page until the entry's Remove can be reached.
+// Scroll the page down until the entry's Remove, a cross, can be reached: below the page's edge it is not drawn.
 StepResult reach(Driver& d, const std::string& id) {
-    const Item* button = d.items().find(anywhere(removeQuery(id)));
-    if (button == nullptr) {
-        return StepResult::fail("no Remove for " + id);
-    }
-    if (button->reachable()) {
-        return StepResult::done();
-    }
-    return d.scroll(d.windowWidth() * 0.5f, d.windowHeight() * 0.5f, button->rect.y0 > d.windowHeight() * 0.5f ? -2.0f : 2.0f);
+    return scrollDownUntil(d, kOverview, [&id](Driver& x) { return x.find(removeQuery(id)) != nullptr; });
 }
 
 nlohmann::json savedReviewer() {
@@ -89,13 +82,7 @@ bool savedCleanup(bool on) {
 // Closes Settings with its title bar's close button: Cmd+, after a click in the page brings it forward and leaves it open,
 // over every test after this one.
 StepResult closeSettingsWithButton(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-    if (!d.windowOpen(kSettings) || w == nullptr) {
-        return StepResult::done();
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
+    return d.windowOpen(kSettings) || d.phase() != 0 ? d.click(exactly(kSettings, "Close")) : StepResult::done();
 }
 
 void addApprovedTests(std::vector<TestDef>& out) {
@@ -108,8 +95,8 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .tag("smoke")
             .step("project", needProject, 20.0)
             .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("Overview is read", [](Driver& d) { return d.items().find(anywhere(byId(kOverview, "##direction-world"))) != nullptr; },
-                     "the creative direction", 10.0)
+            .waitFor("Overview is read", [](Driver& d) { return d.items().find(anywhere(in(kOverview, "Describe a change..."))) != nullptr; },
+                     "Overview's buttons", 10.0)
             .check("nothing approved, nothing shown",
                    [](Driver& d) -> std::optional<std::string> {
                        if (heldCount(d) != 0) {
@@ -130,8 +117,6 @@ void addApprovedTests(std::vector<TestDef>& out) {
                                 d.items().find(anywhere(removeQuery("a2"))) != nullptr;
                      },
                      "two entries with Remove", 8.0)
-            .step("reach the first (scroll)", [](Driver& d) { return reach(d, "a1"); })
-            .step("reach the first (scroll)", [](Driver& d) { return reach(d, "a1"); })
             .step("reach the first (scroll)", [](Driver& d) { return reach(d, "a1"); })
             .check("Remove is enabled",
                    [](Driver& d) -> std::optional<std::string> {
@@ -176,10 +161,6 @@ void addApprovedTests(std::vector<TestDef>& out) {
                       d.vars["id"] = state.at("approved").back().at("id").get<std::string>();
                       return StepResult::done();
                   })
-            .waitFor("listed", [](Driver& d) { return d.items().find(anywhere(removeQuery(d.vars["id"]))) != nullptr; }, "the entry", 8.0)
-            .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
-            .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
-            .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
             .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
             .check("Remove is inside the window",
                    [](Driver& d) -> std::optional<std::string> {
@@ -198,22 +179,22 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .take());
 
     out.push_back(
-        T("approved.reviewer-switch", "direction", "Settings > Claude > Agents: the Reviewer row switches the reviewer off and on")
+        T("approved.reviewer-switch", "direction", "Settings > Agents: the Reviewer row switches the reviewer off and on")
             .screen("Settings")
             .component("Agents table")
-            .expect("the third agent's row, Reviewer, is on; a click writes it off to the settings file, another writes it on")
+            .expect("the row Reviewer is on; a click writes it off to the settings file, another writes it on")
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
-            .click("Claude", exactly(kSettings, "Claude"))
+            .click("Agents", exactly(kSettings, "Agents"))
             .frames("the page", 6)
-            .click("switch it off", withIndex(byId(kSettings, "##on"), 2))
+            .click("switch it off", exactly(kSettings, "Reviewer"))
             .waitFor("written off",
                      [](Driver&) {
                          const auto r = savedReviewer();
                          return r.is_object() && !r.value("enabled", true);
                      },
                      "settings.json to have it off", 10.0)
-            .click("switch it on", withIndex(byId(kSettings, "##on"), 2))
+            .click("switch it on", exactly(kSettings, "Reviewer"))
             .waitFor("written on",
                      [](Driver&) {
                          const auto r = savedReviewer();
@@ -234,17 +215,18 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .expect("Least and More are written as chosen; off is written, the slider then changes nothing; on is written")
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Folders and files", exactly(kSettings, "Folders and files"))
             .frames("the page", 6)
             .step("slide to Least", [](Driver& d) { return pressKeep(d, 0.04f); })
             .waitFor("written as least", [](Driver&) { return savedKeep("least"); }, "settings.json to have least", 10.0)
             .step("slide to More", [](Driver& d) { return pressKeep(d, 0.96f); })
             .waitFor("written as more", [](Driver&) { return savedKeep("more"); }, "settings.json to have more", 10.0)
-            .click("switch it off", byId(kSettings, "Clean up projects automatically"))
+            .click("switch it off", byId(kSettings, "##clean-up"))
             .waitFor("written off", [](Driver&) { return savedCleanup(false); }, "settings.json to have it off", 10.0)
             .step("press the slider while it is off", [](Driver& d) { return pressKeep(d, 0.04f); })
             .frames("a moment", 30)
             .capture("settings-cleanup-off")
-            .click("switch it on", byId(kSettings, "Clean up projects automatically"))
+            .click("switch it on", byId(kSettings, "##clean-up"))
             .waitFor("written on", [](Driver&) { return savedCleanup(true); }, "settings.json to have it on", 10.0)
             .check("the slider is where it was",
                    [](Driver&) { return savedKeep("more") ? std::nullopt : std::optional<std::string>("it moved while off"); })

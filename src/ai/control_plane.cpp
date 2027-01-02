@@ -103,6 +103,7 @@ struct ControlPlane::Drive {
     // the limit may have left without an answer.
     std::vector<std::string> stopped;
     std::vector<std::string> unanswered;
+    bool othersUnanswered = false; // one of them is not the person's own typing
     std::set<std::string> limited; // agents a limit ended, already named
     // ADR-3272: the person's messages while the request runs. The main thread puts them in while `open`; the drive takes
     // them out and writes them. The request ends only by closing the door under the same lock with nothing in it, so a
@@ -111,6 +112,7 @@ struct ControlPlane::Drive {
         std::string id;
         std::string text;
         std::string briefing;
+        TurnSource source;
     };
     std::mutex door;
     bool open = false;
@@ -476,6 +478,9 @@ Result<void> ControlPlane::ensureGemini() {
         cfg.maxConcurrentAgents = std::clamp(geminiSetup_.agents.maxConcurrent, 1, kGeminiAgentsAtOnceMax);
         cfg.skillsDir = pluginDir_.empty() ? fs::path{} : pluginDir_ / "skills";
         ReadAccess access = readAccessLocked();
+        if (!project_.empty() && tooWideForAgents(project_, access.shared)) {
+            return fail("{}", kProjectNeedsFolder);
+        }
         for (const std::string& why : access.refused) {
             log::warn("ai: the assistant may not read {}", why);
         }
@@ -568,6 +573,9 @@ Result<void> ControlPlane::ensureClaude() {
         cfg.maxConcurrentAgents = agentPlan_.maxConcurrent;
         // ADR-3085: checked now, at each launch: a folder made, removed or re-linked since the setting changed is seen.
         ReadAccess access = readAccessLocked();
+        if (!project_.empty() && tooWideForAgents(project_, access.shared)) {
+            return fail("{}", kProjectNeedsFolder);
+        }
         for (const std::string& why : access.refused) {
             log::warn("ai: the assistant may not read {}", why);
         }
@@ -695,8 +703,9 @@ std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt) {
     return start(std::make_shared<AgentTask>(std::move(prompt)), false);
 }
 
-std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt, std::string briefing) {
+std::shared_ptr<AgentTask> ControlPlane::submit(std::string prompt, std::string briefing, TurnSource source) {
     auto task = std::make_shared<AgentTask>(std::move(prompt));
+    task->setSource(std::move(source));
     if (!briefing.empty()) {
         task->setBriefing(std::move(briefing));
     }
@@ -768,15 +777,16 @@ void ControlPlane::runTaskBlocking(AgentTask& task) {
     runIteration(task, false);
 }
 
-std::optional<std::string> ControlPlane::compose(AgentTask& task, const std::string& text, const std::string& briefing) {
+std::optional<std::string> ControlPlane::compose(AgentTask& task, const TurnSource& source, const std::string& text,
+                                                 const std::string& briefing) {
     json ambient = json::object();
     if (!session_->onHost([&](app::Engine& engine) { ambient = ambientContext(engine); }, task.cancel())) {
         return std::nullopt;
     }
-    return composeUserTurn(briefing.empty() ? text : text + "\n\n" + briefing, ambient);
+    return composeUserTurn(source, briefing.empty() ? text : text + "\n\n" + briefing, ambient);
 }
 
-std::string ControlPlane::deliver(std::string text, std::string briefing) {
+std::string ControlPlane::deliver(std::string text, std::string briefing, TurnSource source) {
     const std::shared_ptr<AgentTask> task = currentTask();
     if (task == nullptr || text.empty() || task->cancel().cancelled()) {
         return {};
@@ -793,7 +803,7 @@ std::string ControlPlane::deliver(std::string text, std::string briefing) {
     }
     std::string id = newClaudeSessionId(); // any fresh UUID
     task->addMessage(id, text);
-    d.outbox.push_back(Drive::Message{id, std::move(text), std::move(briefing)});
+    d.outbox.push_back(Drive::Message{id, std::move(text), std::move(briefing), std::move(source)});
     return id;
 }
 
@@ -829,7 +839,7 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
             outcome.error = std::move(message);
             Activity a;
             a.kind = ActivityKind::TaskFinished;
-            a.title = cancelled ? "Cancelled" : "Failed";
+            a.title = cancelled ? "Canceled" : "Failed";
             a.detail = outcome.error;
             a.success = false;
             task.append(std::move(a));
@@ -854,9 +864,9 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
         task.append(std::move(started));
         // The ambient context, gathered on the host thread because it reads engine state (section 38). It changes,
         // so it goes in each user message; the role text is fixed and Claude Code records it once.
-        auto message = compose(task, task.prompt(), task.briefing());
+        auto message = compose(task, task.source(), task.prompt(), task.briefing());
         if (!message) {
-            failNow("cancelled before the task started", true);
+            failNow("canceled before the task started", true);
             return;
         }
         d->message = handoverText(d->kind) + *message;
@@ -917,7 +927,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         d.outcome.usage = spent(*ledger_);
         Activity a;
         a.kind = ActivityKind::TaskFinished;
-        a.title = cancelled ? "Cancelled" : "Failed";
+        a.title = cancelled ? "Canceled" : "Failed";
         a.detail = d.outcome.error;
         a.success = false;
         task.append(std::move(a));
@@ -963,7 +973,9 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         for (const std::string& id : news.read) {
             task.setMessageState(id, TaskMessage::State::Read);
             if (const auto w = d.written.find(id); w != d.written.end()) {
-                d.unanswered.push_back(w->second.briefing.empty() ? w->second.text : w->second.text + "\n\n" + w->second.briefing);
+                const Drive::Message& m = w->second;
+                d.othersUnanswered = d.othersUnanswered || m.source.kind != TurnSource::Kind::Person;
+                d.unanswered.push_back(sourcedText(m.source, m.briefing.empty() ? m.text : m.text + "\n\n" + m.briefing));
                 d.written.erase(w);
             }
         }
@@ -1125,7 +1137,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         // relays (Piece 0, check 8); the ledger says so now, so the outcome and the thread show them stopped.
         ledger_->stopAll();
         syncDelegations(task, d);
-        runner_->close(keep, d.outcome, "cancelled, so every change made by this task was undone together");
+        runner_->close(keep, d.outcome, "canceled, so every change made by this task was undone together");
         claude->interrupt();
         // The child is done when it has EXITED, not when its turn's `result` arrived: a SIGINT makes `claude -p` end
         // the turn and then exit a moment later (measured 2026-12-06: result at +0.05 s, exit 0 at +0.4 s). A message
@@ -1174,7 +1186,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 }
                 next = d.outbox.front();
             }
-            const auto text = compose(task, next.text, next.briefing);
+            const auto text = compose(task, next.source, next.text, next.briefing);
             if (!text || !claude->sendMore(*text, next.id)) {
                 break; // cancelled, or the child is gone: both are seen below, and the message is still in the outbox
             }
@@ -1415,6 +1427,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
                 task.addReply(e.resultText);
                 d.stopped.clear();
                 d.unanswered.clear();
+                d.othersUnanswered = false;
             }
             break; // a turn has ended; the request ends when nothing is outstanding (ai/request_flow)
         }
@@ -1549,7 +1562,10 @@ std::shared_ptr<AgentTask> ControlPlane::regenerateCurrentTask() {
     auto task = std::make_shared<AgentTask>(waiting->originalRequest());
     task->setBriefing(fmt::format("The person asked for this again: the last proposal ('{}') was not what they wanted. "
                                   "Propose afresh.",
-                                  declined));
+                                  declined) +
+                      // Another program's words are in its briefing: asked again, it is still that program's request.
+                      (waiting->source().kind == TurnSource::Kind::Person ? std::string() : "\n\n" + waiting->briefing()));
+    task->setSource(waiting->source());
     if (!runner_->reject(*waiting, "superseded: regenerated")) {
         return nullptr;
     }
@@ -1652,7 +1668,8 @@ bool ControlPlane::resumeCurrentTask() {
                       ". What they finished is kept; start one again only for what is still missing, and tell the person.";
     }
     if (!d->unanswered.empty()) {
-        d->message += " The person wrote this meanwhile and may not have had an answer:";
+        d->message += d->othersUnanswered ? " These messages came meanwhile and may not have had an answer:"
+                                         : " The person wrote this meanwhile and may not have had an answer:";
         for (const std::string& words : d->unanswered) {
             d->message += "\n\n" + words;
         }
@@ -1742,7 +1759,7 @@ void ControlPlane::cancelCurrentTask() {
     }
     // Cancelling a task that waits for approval declines it; one that is Paused is stopped, undone.
     if (task->state() == TaskState::AwaitingApproval) {
-        (void)runner_->reject(*task, "cancelled while awaiting approval");
+        (void)runner_->reject(*task, "canceled while awaiting approval");
         return;
     }
     if (task->state() == TaskState::Paused) {

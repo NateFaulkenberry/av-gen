@@ -338,7 +338,7 @@ bool Updates::quitting() {
 
 std::string Updates::status() const {
     switch (place_) {
-    case Place::BuiltHere: return "You built this copy. \"avgen update\" in Terminal updates it.";
+    case Place::BuiltHere: return "Run \"avgen update\" in Terminal.";
     case Place::NotSetUp: return "Updates are not set up yet.";
     case Place::Move: return "Move AV Gen to the Applications folder to get updates.";
     case Place::NotAllowed: return "This account may not replace AV Gen. An administrator of this Mac can update it.";

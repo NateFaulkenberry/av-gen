@@ -18,10 +18,10 @@ case "$real/" in "$R"/*|*.app/*) top=$R ;; esac
 [ -z "$top" ] || { echo "Choose a folder outside any repository and outside the app: $D"; exit 2; }
 cat "$H/licences.txt"; echo; echo "Folder: $D"
 sam=$(mktemp); trap 'rm -f "$sam"; [ -z "$APP" ] || kill $! 2>/dev/null || true' EXIT # Meta may change its licence: the summary above is of one version of it
-curl -fsL -o "$sam" https://raw.githubusercontent.com/facebookresearch/sam-3d-body/main/LICENSE || { echo "Meta's licence could not be read, so nothing was installed. Try again."; exit 4; }
+curl -fsL -o "$sam" https://raw.githubusercontent.com/facebookresearch/sam-3d-body/main/LICENSE || { echo "Meta's license could not be read, so nothing was installed. Try again."; exit 4; }
 if [ "$(shasum -a 256 "$sam" | cut -d' ' -f1)" != b3a5a0e2d973ab80e6610ccf1cffc40756050d0ace3cd4fec879b3ec290b2e9b ]; then
-  [ -z "$APP" ] || { echo "Meta's licence has changed since the summary you read was written, so nothing was installed. AV Gen has to be updated first."; exit 5; }
-  echo; echo "META'S LICENCE HAS CHANGED since the summary above was written. This is what it says now:"; echo; cat "$sam"; AVGEN_FILM_MOTION_LICENCES= # a yes to the old text is not a yes to this one
+  [ -z "$APP" ] || { echo "Meta's license has changed since the summary you read was written, so nothing was installed. AV Gen has to be updated first."; exit 5; }
+  echo; echo "META'S LICENSE HAS CHANGED since the summary above was written. This is what it says now:"; echo; cat "$sam"; AVGEN_FILM_MOTION_LICENCES= # a yes to the old text is not a yes to this one
 fi
 if [ "${AVGEN_FILM_MOTION_LICENCES:-}" != agreed ]; then
   [ -t 0 ] || { echo "Nothing was installed: a person has to read this and agree, in a terminal."; exit 3; }
@@ -56,7 +56,7 @@ get 9853e19ab51625ffaa7d9e7ccf0e443272c2740837604e6bacd66604e8edf509 "$D/body/SO
 get a952cb7bdf4ccd801e355d53122d395b985b69d0d9181439edad5081bb171856 "$D/body/SOMA_template_rig.usda" $B/SOMA_template_rig.usda
 get 411d061a651051a7a4ec941543495d35eac21e5a7a69c8ce042b89cd12772a43 "$D/body/correctives_model.pt" $B/correctives_model.pt
 # The licence of the weights is a web page: keep it as it stands today. If it cannot be read, say so and go on; the model card names it.
-curl -fsL -A "Mozilla/5.0" -o "$D/licences/NVIDIA-Open-Model-License.html" https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ || echo "Could not save NVIDIA's licence page: read it at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/"
+curl -fsL -A "Mozilla/5.0" -o "$D/licences/NVIDIA-Open-Model-License.html" https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/ || echo "Could not save NVIDIA's license page: read it at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/"
 echo "${APP:+@@ }installing the Python packages"
 [ -x "$D/env/bin/python" ] || uv venv -q "$D/env" --python 3.12
 uv pip install -q --python "$D/env/bin/python" -r "$H/packages.txt"; uv pip install -q --python "$D/env/bin/python" --no-deps "$D/GEM-X"

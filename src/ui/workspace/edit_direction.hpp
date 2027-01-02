@@ -13,6 +13,7 @@
 #include "ui/workspace/project_fields.hpp"
 
 #include <chrono>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -23,13 +24,23 @@ public:
     using Clock = std::chrono::steady_clock;
     explicit DirectionSection(TabEnv env) : env_(std::move(env)), fields_(*env_.client, env_.store->availability) {}
 
-    void draw(Clock::time_point now);
+    // How the panel it sits in draws a heading (true while it is open), and the edges its rows line up on.
+    struct Panel {
+        std::function<bool(const std::string& title, const std::string& key, std::size_t count, bool openByDefault)> heading;
+        float left = 0.0f;   // the panel's edge
+        float labels = 0.0f; // where the rows' labels start
+        float width = 0.0f;
+    };
+    void draw(const Panel& panel, Clock::time_point now);
     void reset();
 
 private:
-    void drawDirection(Clock::time_point now);
-    void drawSpans(Clock::time_point now);
-    void drawLastCut(Clock::time_point now);
+    void drawDirection(const Panel& panel, Clock::time_point now);
+    void drawStale(const Panel& panel);
+    [[nodiscard]] const nlohmann::json* directorState();
+    void drawSpans(const Panel& panel, Clock::time_point now);
+    void drawSpanRows(Clock::time_point now);
+    void drawLastCut(const Panel& panel);
     void set(const edit::DirectionRow& row, const nlohmann::json& value, Clock::time_point now);
 
     TabEnv env_;

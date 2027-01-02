@@ -1,5 +1,7 @@
 #include "app/project_cleaner.hpp"
 
+#include "api/project_places.hpp"
+
 #include "assets/image.hpp"
 #include "assets/texture_cache_store.hpp"
 #include "assets/video_reader.hpp"
@@ -108,6 +110,7 @@ void ProjectCleaner::moved(const FolderMove& move) {
     if (project_.empty() || !move.apply(project_)) {
         return;
     }
+    loose_ = api::sharedPlace(project_);
     links_ = {};
     if (work_ != nullptr) {
         work_->stop = true; // it looked under the old name; what is left is done from a new look
@@ -115,19 +118,22 @@ void ProjectCleaner::moved(const FolderMove& move) {
     }
 }
 
-void ProjectCleaner::service(const Conditions& c) {
+void ProjectCleaner::service(const Conditions& given) {
+    Conditions c = given;
     if (c.project != project_) {
         project_ = c.project;
+        loose_ = !project_.empty() && api::sharedPlace(project_);
         due_ = false; // a round of the project before
         texturesDue_ = assetsDue_ = !c.project.empty();
         links_ = {};
-        paused_.clear();
+        paused_ = loose_ ? "Clean-up is paused: this project needs a folder of its own." : "";
         notBefore_ = 0.0;
         quietSince_ = -1.0;
         if (work_ != nullptr) {
             work_->stop = true;
         }
     }
+    c.writable = c.writable && !loose_; // ADR-3457: nothing is read or removed in a folder that holds far more
     if (!c.quiet) {
         quietSince_ = -1.0;
     } else if (quietSince_ < 0.0) {
@@ -147,7 +153,8 @@ void ProjectCleaner::service(const Conditions& c) {
     }
     const bool quiet = c.quiet && c.now - quietSince_ >= c.quietSeconds;
     if (due_ && !c.project.empty()) {
-        note(!c.writable                ? "this project is not cleaned up: it is an example, or cannot be written"
+        note(loose_                     ? "this project is not cleaned up: it has no folder of its own"
+             : !c.writable              ? "this project is not cleaned up: it is an example, or cannot be written"
              : !c.busyWith.empty()      ? c.busyWith
              : !quiet                   ? "waiting for a quiet moment"
              : c.now < notBefore_       ? "trying again in a minute"
@@ -260,7 +267,7 @@ void ProjectCleaner::collect(const Conditions& c) {
     if (w->project != project_) {
         return; // another project is open now
     }
-    if (w->paused) {
+    if (w->paused && !loose_) {
         paused_ = *w->paused;
     }
     if (w->textures) {

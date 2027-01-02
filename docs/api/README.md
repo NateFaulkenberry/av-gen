@@ -206,7 +206,9 @@ name your materials. The whole contract, and what each unsupported feature does 
 ## Live scenes
 
 `project.set_live_mode {live: true}` makes the open project follow live audio and MIDI (`response.*`, `notes.*`).
-It opens no device and starts nothing: the person chooses the audio input in Show setup. `midi.add_mapping` maps a
+A project with no song follows live input without this. It opens no device and starts nothing: the person
+chooses the audio input in Show setup, and at Go live a project with a song asks them whether to react to the song or
+to their live input. `midi.add_mapping` maps a
 controller, note, pitch wheel or pressure to a parameter, a macro knob or a control channel (`midi.set_channel`
 declares one, and routes read it as `control.<name>`). `midi.add_key_mappings` maps a note range key by key, each
 note to its own target, and `modulation.create_many` creates up to 512 routes at once; both are one undo step and all or
@@ -311,7 +313,7 @@ job.wait {id: "job-1", timeoutMs: 900000}                                       
   `lockHolder`), and `job.wait` does not count that time against its `timeoutMs`.
 - **The first render in a process creates the GPU device and compiles the pipelines.** On a cold cache that takes
   minutes (this build's measured figures are in the session below); `notifications/progress` reports the compile
-  as `compiling pipelines: <n> of <m> ...`. Later jobs in the same process start in seconds, and compiled
+  as `loading: <n> of <m>`. Later jobs in the same process start in seconds, and compiled
   pipelines are cached on disk for the next process.
 
 A session that never renders never creates a GPU device: everything except `render.capture` and `render.start`
@@ -392,8 +394,8 @@ under a wrapper that held the machine's GPU lock.
 < {"id":10,"result":{"job":"job-1","result":{"job":"job-1","state":"queued","frames":1,"history":"play","historyFrames":24,"path":"/work/demo/renders/a.png"},"success":true,"summary":"job-1 queued: 1 frame(s) at 960x540 -> /work/demo/renders/a.png","transaction":null,"warnings":[]}}
 > {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"job.wait","arguments":{"id":"job-1","timeoutMs":1800000}}}
 < ... (more notifications/progress, at most every 250 ms) ...
-< {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"compiling pipelines and warming up","progress":0.0,"state":"preparing","tool":"render.capture"}}
-< {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"compiling pipelines: 0 of 1 pipeline(s) compiled; waiting for hiz-reduce","progress":0.0,"state":"preparing","tool":"render.capture"}}
+< {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"loading","progress":0.0,"state":"preparing","tool":"render.capture"}}
+< {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"loading: 0 of 1","progress":0.0,"state":"preparing","tool":"render.capture"}}
 < {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"rendering","progress":0.0,"state":"running","tool":"render.capture"}}
 < {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":0,"framesTotal":1,"job":"job-1","phase":"playing history: 1 of 24 frame(s) before the range","progress":0.04,"state":"running","tool":"render.capture"}}
 < {"jsonrpc":"2.0","method":"notifications/progress","params":{"framesDone":1,"framesTotal":1,"job":"job-1","phase":"succeeded","progress":1.0,"state":"succeeded","tool":"render.capture"}}

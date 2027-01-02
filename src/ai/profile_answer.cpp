@@ -228,7 +228,7 @@ json summariseProfile(const json& record) {
         warnings.push_back("the frame time had not settled when measuring began");
     }
     if (const json n = at(record, "/cold/compilesDuringMeasure"); n.is_number() && n.get<double>() > 0.0) {
-        warnings.push_back("shaders compiled while measuring");
+        warnings.push_back("still loading while measuring");
     }
     if (!warnings.empty()) {
         out["warnings"] = std::move(warnings);

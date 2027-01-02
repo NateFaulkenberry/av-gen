@@ -167,12 +167,14 @@ const auto kNever = [] { return false; };
 
 } // namespace
 
-TEST_CASE("Sampler's profile denies outbound network and nothing else; its script is fixed and reads the job as data",
+TEST_CASE("Sampler's profile denies outbound network and the person's files; its script is fixed and reads the job as data",
           "[ai][art][sampler][security]") {
-    const std::string p = ai::samplerNetworkProfile();
+    const fs::path dir = freshDir("profile");
+    const auto wall = ai::personalWallProfile({.home = dir / "home", .job = dir / "job", .denyNetwork = true});
+    REQUIRE(wall);
+    const std::string& p = *wall;
     CHECK(p.find("(allow default)") != std::string::npos);
     CHECK(p.find("(deny network-outbound (remote ip))") != std::string::npos);
-    // One deny only: everything else is a normal launch.
     CHECK(std::count(p.begin(), p.end(), '(') - std::count(p.begin(), p.end(), ')') == 0);
     const std::string s = ai::samplerScript();
     CHECK(s.find("os.environ['AVGEN_SAMPLER_JOB']") != std::string::npos);
@@ -219,7 +221,9 @@ TEST_CASE("sampler.image_to_material end to end: the job as data, the shared nam
     CHECK(fs::path(argv[2]).filename() == "job.py");
     CHECK(rec.at("job").at("method") == "ai"); // the default
     CHECK(rec.at("job").at("size") == 512);
-    CHECK(rec.at("job").at("image") == (r.project / "references/web/bricks.png").string());
+    // Sampler opens Studio's own copy, with the same bytes (ADR-3457).
+    CHECK(rec.at("job").at("image").get<std::string>().find(r.project.string()) == std::string::npos);
+    CHECK(rec.at("imageBytes") == fs::file_size(r.project / "references/web/bricks.png"));
 
     for (const char* map : {"baseColor", "orm", "normal", "height"}) {
         INFO(map);
@@ -438,6 +442,45 @@ TEST_CASE("Sampler on the art lane: offered while it can run, in the role text w
     CHECK_FALSE(lane.offers("sampler.image_to_material"));
     CHECK(artPrompt(lane.status().apps).find("sampler_image_to_material") == std::string::npos);
     lane.stop();
+}
+
+#endif
+
+#ifdef AVGEN_FAKE_SAMPLER
+
+TEST_CASE("Sampler cannot open, change or add to the person's files, and its job still finishes", "[ai][art][sampler][security][adr3457]") {
+    if (!ai::artSandboxSupported()) {
+        SKIP("no macOS sandbox here");
+    }
+    Rig r("wall");
+    const fs::path home = r.root / "home";
+    r.config.home = home;
+    const auto tried = [&](const fs::path& file) {
+        writeFile(file, "private made-up text");
+        ::setenv("AVGEN_FAKE_WALL_FILE", file.c_str(), 1);
+        fs::remove(r.log);
+        ai::SamplerLane lane;
+        lane.configure(r.config);
+        const api::CallResult res = lane.call("sampler.image_to_material",
+                                              json{{"image", "references/web/bricks.png"}, {"name", "bricks"}, {"method", "b2m"}}, r.project, kNever);
+        ::unsetenv("AVGEN_FAKE_WALL_FILE");
+        INFO(res.toWire().dump());
+        CHECK(res.success);
+        lane.stop();
+        return r.record().value("wall", json());
+    };
+    const json closed{{"read", false}, {"write", false}, {"beside", false}};
+    const json open{{"read", true}, {"write", true}, {"beside", true}};
+    for (const char* file : {"Desktop/x.txt", "Documents/Taxes/x.txt", "x.txt", "Library/Mail/x.txt", "Library/Application Support/Other/x.txt"}) {
+        INFO(file);
+        CHECK(tried(home / file) == closed);
+        CHECK(readFile(home / file) == "private made-up text");
+    }
+    // What the application needs of the home stays open.
+    for (const char* file : {"Library/Application Support/Adobe/x.txt", "Documents/Adobe/x.txt", "Library/Preferences/x.plist"}) {
+        INFO(file);
+        CHECK(tried(home / file) == open);
+    }
 }
 
 #endif

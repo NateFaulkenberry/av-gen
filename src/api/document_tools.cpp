@@ -29,6 +29,7 @@
 // caller's, whose snapshot already covers the composition (ADR-2153).
 
 #include "app/project_package.hpp"
+#include "api/named_files.hpp"
 #include "api/version.hpp"
 #include "ai/tool_api.hpp"
 #include "ai/tool_context.hpp"
@@ -1159,6 +1160,10 @@ ToolResult patchScene(const json& args, ai::ToolContext& ctx, bool noteChanges =
                             "(document.schema looks up any object's keys); nothing was changed");
     }
 
+    if (auto refusedFile = refusedSceneFiles(before, patched, engine.assetRegistry(), ctx.paths())) {
+        return ToolResult::failure(std::move(*refusedFile));
+    }
+
     const std::set<std::string> pathsBefore = parameterPaths(engine.params());
     const auto diffPaths = [&](const std::set<std::string>& after) {
         json appeared = json::array();
@@ -1474,7 +1479,7 @@ const char* ownerOf(const std::string& key) {
         {"control", "midi.add_mapping, midi.set_mapping, midi.remove_mapping, midi.set_channel and midi.remove_channel "
                     "(OSC settings and devices are the person's)"},
         {"composition", "overlay.text, overlay.shape, overlay.picture and overlay.remove"},
-        {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
+        {"creativeDirection", "project.set_creative_direction (the person's own text changes only when they ask for it)"},
         {"approved", "project.approve and project.withdraw_approval"},
         {"songAnalysis", "audio.use_analysis (it writes the answers audio.analyze_song found; document.patch cannot)"},
     };
@@ -2286,6 +2291,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 if (!file) {
                     return ToolResult::failure(file.error());
                 }
+                if (auto refused = refusedProjectFile(*file, ctx.paths())) {
+                    return ToolResult::failure(std::move(*refused));
+                }
                 return ctx.look([file = *file, answer](app::OfflineEnv& env) {
                     env.views.clear(); // one engine at a time: the kept look's goes before this one is built
                     return answer(validateProjectFile(file, file.string()));
@@ -2343,6 +2351,9 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                 if (!resolved) {
                     return ToolResult::failure(resolved.error());
                 }
+                if (auto refused = refusedProjectFile(*resolved, ctx.paths())) {
+                    return ToolResult::failure(std::move(*refused));
+                }
                 file = *resolved;
                 display = resolved->string();
             } else {
@@ -2364,7 +2375,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                        return !job.cancelled();
                                    });
                                    if (report.is_null()) {
-                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was cancelled",
+                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was canceled",
                                                                  "submit it again", nullptr};
                                        return out;
                                    }

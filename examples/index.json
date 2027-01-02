@@ -23,7 +23,7 @@
     },
     {
       "category": "Sonic Abstract",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard; CC 1 (mod wheel) is mapped. A flat neon poster you fly through; ridgelines ripple and the drums build blocks of colour. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard; CC 1 (mod wheel) is mapped. A flat neon poster you fly through; ridgelines ripple and the drums build blocks of color. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
       "live": true,
       "name": "Sonic Abstract - Neon Vector World",
       "project": "sonic-abstract/neon-vector.json"
@@ -37,7 +37,7 @@
     },
     {
       "category": "Sonic Abstract",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard; CC 1 (mod wheel) is mapped. An endless corridor of colour portals the music spaces, twists and recolours. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard; CC 1 (mod wheel) is mapped. An endless corridor of color portals the music spaces, twists and recolors. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
       "live": true,
       "name": "Sonic Abstract - Infinite Color Geometry",
       "project": "sonic-abstract/color-geometry.json"
@@ -65,7 +65,7 @@
     },
     {
       "category": "Sonic Abstract",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard; CC 1 (mod wheel) is mapped. A canyon of broken signal; a strong event shatters it and it rebuilds recoloured. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard; CC 1 (mod wheel) is mapped. A canyon of broken signal; a strong event shatters it and it rebuilds recolored. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
       "live": true,
       "name": "Sonic Abstract - Glitch Signal",
       "project": "sonic-abstract/glitch-signal.json"
@@ -79,7 +79,7 @@
     },
     {
       "category": "Sonic Abstract",
-      "description": "Play live audio by channel: up to four sources with the roles drums, bass, synth and vocal (or any other), one mannequin bust each in engraved silver security foil -- one to four busts, as many as there are sources, laid out for the count; a plain mix gives one. Each bust speaks its own channel like a noise gate: on a note the neck snaps back, the lips part and rays of light shoot from the mouth; between notes they look round the room, eyes darting. The foil's spectral bands drift with its source's level, sweep on its onsets and shine while it speaks. Each source is a different corrupted transmission: the drums suffer tracking failure (torn bands, static, channels jumping), the bass codec collapse (displaced macroblocks that persist), the synth broadcast interference (static, scanlines, drifting colour channels), a vocal or other source temporal ghosting. MIDI: CC 1 master, CC 2 rays, CC 3 gate sensitivity, CC 4 effects, CC 5 tearing, CC 6 colour, CC 7 gain, CC 8 palette, CC 9 head tilt (each rests at its middle and picks up); pad 36 holds every gate shut, 37 holds them open, 39 bursts. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
+      "description": "Play live audio by channel: up to four sources with the roles drums, bass, synth and vocal (or any other), one mannequin bust each in engraved silver security foil -- one to four busts, as many as there are sources, laid out for the count; a plain mix gives one. Each bust speaks its own channel like a noise gate: on a note the neck snaps back, the lips part and rays of light shoot from the mouth; between notes they look round the room, eyes darting. The foil's spectral bands drift with its source's level, sweep on its onsets and shine while it speaks. Each source is a different corrupted transmission: the drums suffer tracking failure (torn bands, static, channels jumping), the bass codec collapse (displaced macroblocks that persist), the synth broadcast interference (static, scanlines, drifting color channels), a vocal or other source temporal ghosting. MIDI: CC 1 master, CC 2 rays, CC 3 gate sensitivity, CC 4 effects, CC 5 tearing, CC 6 color, CC 7 gain, CC 8 palette, CC 9 head tilt (each rests at its middle and picks up); pad 36 holds every gate shut, 37 holds them open, 39 bursts. Opening it turns live input on (View > Live); PageUp/PageDown step through the Sonic Abstract set.",
       "live": true,
       "name": "Sonic Abstract - Talking Heads",
       "project": "sonic-abstract/talking-heads.json"
@@ -118,7 +118,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Two kilometres down, a colony of siphonophores answers the melody in pulses of cold light while marine snow falls through the hats. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Two kilometers down, a colony of siphonophores answers the melody in pulses of cold light while marine snow falls through the hats. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Abyssal Bloom",
       "project": "sonic-vfx/abyssal-bloom.json",
@@ -133,7 +133,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Silk ribbons draw the melody in the air of an empty theatre: pitch is height, legato is one unbroken stroke, and the kick cracks the ribbons like whips. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Silk ribbons draw the melody in the air of an empty theater: pitch is height, legato is one unbroken stroke, and the kick cracks the ribbons like whips. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Silk Theatre",
       "project": "sonic-vfx/silk-theatre.json",
@@ -149,7 +149,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Howlround: a camera pointed at its own monitor. The screen's frame recurs inward as a corridor of screens twisting to a vanishing point, a glyph of light burns in it, and the music turns, deepens and recolours the loop, so the world is the instrument's own echo. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Howlround: a camera pointed at its own monitor. The screen's frame recurs inward as a corridor of screens twisting to a vanishing point, a glyph of light burns in it, and the music turns, deepens and recolors the loop, so the world is the instrument's own echo. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Feedback Mirror",
       "project": "sonic-vfx/feedback-mirror.json"
@@ -171,7 +171,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. The night after the burn: a dead forest still smouldering under a cold sky while the fire front crawls along the far ridge. The bass is the wind breathing on the coals, the snare a tree torching, and every note lifts an ember from the ground where its pitch says. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. The night after the burn: a dead forest still smoldering under a cold sky while the fire front crawls along the far ridge. The bass is the wind breathing on the coals, the snare a tree torching, and every note lifts an ember from the ground where its pitch says. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Ember Forest",
       "project": "sonic-vfx/ember-forest.json"
@@ -193,7 +193,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Inside a pillar of gas, chords ignite newborn stars: their number is the polyphony, their colour the pitch, and the bass is the density of the cloud. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
+      "description": "Play live audio (a mix or a synth) and MIDI notes from a keyboard. Inside a pillar of gas, chords ignite newborn stars: their number is the polyphony, their color the pitch, and the bass is the density of the cloud. Opening it turns live input on (View > Live); the Scene list, PageUp/PageDown and MIDI program changes step through the live scenes.",
       "live": true,
       "name": "Sonic VFX - Stellar Nursery",
       "project": "sonic-vfx/stellar-nursery.json",
@@ -208,7 +208,7 @@
     },
     {
       "category": "Sonic VFX",
-      "description": "Play Sabertooth: its stems each perform a part of the frame (or, live, input channels keyed the same way); optionally a MIDI controller, CC 21-28 for Cloud Diving, Crash, Moog, Kick, Snare, Toms, tone block and Bass (each part's contribution, resting at full). A flight down a winding mirror river through a valley of faceted indigo mountains at dusk, under an enormous sky of layered aurora ribbons. The Cloud Diving swells twist and recolour the aurora; each crash throws a fireball across the valley; each kick, snare and tom sends a pulse of light down its own lane of the river, lighting the riverbed and the fish under the water, with a splash behind the camera; the bass lights the left bank (from its MIDI file, BASS.mid beside the stems, when it is there) and the Moog the right, in bands running down the ranges. On a mix alone the aurora still follows the mix and the accents rest.",
+      "description": "Play Sabertooth: its stems each perform a part of the frame (or, live, input channels keyed the same way); optionally a MIDI controller, CC 21-28 for Cloud Diving, Crash, Moog, Kick, Snare, Toms, tone block and Bass (each part's contribution, resting at full). A flight down a winding mirror river through a valley of faceted indigo mountains at dusk, under an enormous sky of layered aurora ribbons. The Cloud Diving swells twist and recolor the aurora; each crash throws a fireball across the valley; each kick, snare and tom sends a pulse of light down its own lane of the river, lighting the riverbed and the fish under the water, with a splash behind the camera; the bass lights the left bank (from its MIDI file, BASS.mid beside the stems, when it is there) and the Moog the right, in bands running down the ranges. On a mix alone the aurora still follows the mix and the accents rest.",
       "live": true,
       "name": "Sonic VFX - Aurora Borealis",
       "project": "aurora-borealis/aurora-borealis.json",
@@ -285,7 +285,7 @@
     },
     {
       "category": "Lab",
-      "description": "The entity layer end to end: a character picks navigable destinations from the same WorldMap the terrain mesh was built from, stops to look at a hovering scout, and walks faster as the track opens up -- because a behaviour's speed is an ordinary parameter and the music can reach it. The scout's four materials answer four different bands.",
+      "description": "The entity layer end to end: a character picks navigable destinations from the same WorldMap the terrain mesh was built from, stops to look at a hovering scout, and walks faster as the track opens up -- because a behavior's speed is an ordinary parameter and the music can reach it. The scout's four materials answer four different bands.",
       "name": "Wanderer - Behaviour and Navigation",
       "project": "characters/alien-wander.json"
     },
@@ -363,7 +363,7 @@
     },
     {
       "category": "Showcase",
-      "description": "A world built in order: geography, then biomes derived from it, then an ecology that reads the same biome weights the ground is coloured with. 38,000 instances of a CC0 library, lit by a low moon.",
+      "description": "A world built in order: geography, then biomes derived from it, then an ecology that reads the same biome weights the ground is colored with. 38,000 instances of a CC0 library, lit by a low moon.",
       "name": "Glowmere Valley",
       "project": "world/terrain.json"
     },
@@ -417,7 +417,7 @@
     },
     {
       "category": "Showcase",
-      "description": "A sequenced music video: five shots cut to a generated song's own sections, a recurring character who walks a stylised miniature city from dusk to night, a camera that follows and then reveals, sixteen lyric lines, a title, a border, and four small audio-reactive relationships. The whole piece is one seq::Sequence baked onto the ordinary timeline, so the frame at any second is a pure evaluation.",
+      "description": "A sequenced music video: five shots cut to a generated song's own sections, a recurring character who walks a stylized miniature city from dusk to night, a camera that follows and then reveals, sixteen lyric lines, a title, a border, and four small audio-reactive relationships. The whole piece is one seq::Sequence baked onto the ordinary timeline, so the frame at any second is a pure evaluation.",
       "name": "Night Shift",
       "project": "city/night-shift.json"
     },
@@ -429,7 +429,7 @@
     },
     {
       "category": "Showcase",
-      "description": "Spiral instancing and continuous deformation with a travelling camera.",
+      "description": "Spiral instancing and continuous deformation with a traveling camera.",
       "name": "The Helix",
       "project": "helix/helix.json"
     },
@@ -441,7 +441,7 @@
     },
     {
       "category": "Showcase",
-      "description": "A particle sculpture that performs its own score. Three logarithmic spiral arms authored as splines, carried by a differentially rotating field around a hot core; an onset launches a radial wave that crosses the sculpture at 19 m/s, so a beat reaches the rim a second and a half after the centre. 190,000 particles, no C++.",
+      "description": "A particle sculpture that performs its own score. Three logarithmic spiral arms authored as splines, carried by a differentially rotating field around a hot core; an onset launches a radial wave that crosses the sculpture at 19 m/s, so a beat reaches the rim a second and a half after the center. 190,000 particles, no C++.",
       "name": "The Living Constellation",
       "project": "constellation/constellation.json"
     },
@@ -507,13 +507,13 @@
     },
     {
       "category": "Weather",
-      "description": "Dark ash read as an absence of light against a burning sky, embers on independent flicker phases from two sources at different distances, and the smoke they rise out of. Temperature is the ember colour curve.",
+      "description": "Dark ash read as an absence of light against a burning sky, embers on independent flicker phases from two sources at different distances, and the smoke they rise out of. Temperature is the ember color curve.",
       "name": "Ashfall",
       "project": "weather/ashfall.json"
     },
     {
       "category": "Weather",
-      "description": "A planar travelling wave field IS the squall line: rain spawns where it is, lifted dust spawns where it is not, and both subscribe to the same field, so the moment the rain arrives is the moment the dust stops.",
+      "description": "A planar traveling wave field IS the squall line: rain spawns where it is, lifted dust spawns where it is not, and both subscribe to the same field, so the moment the rain arrives is the moment the dust stops.",
       "name": "Weather front",
       "project": "weather/weather-front.json"
     },
@@ -649,21 +649,21 @@
     },
     {
       "category": "Resonator",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 resonance, CC 2 field scale, CC 3 contour density, CC 4 interference, CC 5 surface relief, CC 6 detail, CC 7 spectral colour, CC 8 light response, CC 9 palette, CC 10 palette lock, CC 11 motion scale. A vast indigo-violet sculpture of nested curved sheets -- the level sets of one standing interference field -- that the music bends, folds and lights: red spectral energy gathers where its modes reinforce.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 resonance, CC 2 field scale, CC 3 contour density, CC 4 interference, CC 5 surface relief, CC 6 detail, CC 7 spectral color, CC 8 light response, CC 9 palette, CC 10 palette lock, CC 11 motion scale. A vast indigo-violet sculpture of nested curved sheets -- the level sets of one standing interference field -- that the music bends, folds and lights: red spectral energy gathers where its modes reinforce.",
       "live": true,
       "name": "Waveform Dimension",
       "project": "waveform-dimension/waveform-dimension.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode, MIDI notes 36-38 hold pacemakers.. An amphitheatre whose floor is a living membrane of coupled oscillators: a few pacemakers send concentric waves across it, the waves meet in cusps and annihilate, and wherever neighbours disagree the surface lights. An R&D experiment.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode, MIDI notes 36-38 hold pacemakers.. An amphitheater whose floor is a living membrane of coupled oscillators: a few pacemakers send concentric waves across it, the waves meet in cusps and annihilate, and wherever neighbors disagree the surface lights. An R&D experiment.",
       "live": true,
       "name": "Phase Membrane",
       "project": "experiments/osc-membrane/osc-membrane.json"
     },
     {
       "category": "Experiments",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode. A kinetic wall of nearly ten thousand metal flaps, each turned by its own oscillator: when they fall into step the whole wall turns and flashes as one; as the coupling loosens it breaks into islands that turn against each other, and travelling waves sweep bands of light across it. An R&D experiment.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion intensity, CC 4 audio influence, CC 5 persistence, CC 6 visual mode. A kinetic wall of nearly ten thousand metal flaps, each turned by its own oscillator: when they fall into step the whole wall turns and flashes as one; as the coupling loosens it breaks into islands that turn against each other, and traveling waves sweep bands of light across it. An R&D experiment.",
       "live": true,
       "name": "Phase Wall",
       "project": "experiments/osc-flaps/osc-flaps.json"
@@ -724,14 +724,14 @@
     },
     {
       "category": "Generative",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion, CC 4 audio influence, CC 5 lag, CC 6 light, CC 7 swell, CC 8 impact, CC 9 palette, CC 10 palette lock, CC 11 shimmer, note 36 holds a pacemaker. An immense membrane of luminous vertical blades round the inside of a sphere: about eighteen thousand blades, each swung by its own oscillator, falling into step and breaking apart round the viewer, the music travelling through the surface as rings, swells and streaks of light. The bass history rolls out across the membrane as rings, the held sound swells it and pulls the blades toward unison, kicks push a ring through it and launch a phase front round the sphere, the snare a quicker one, hats run streaks up the blades; six palettes take turns at phrase boundaries (or on a big change in the music when there is no tempo).",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 coupling, CC 2 complexity, CC 3 motion, CC 4 audio influence, CC 5 lag, CC 6 light, CC 7 swell, CC 8 impact, CC 9 palette, CC 10 palette lock, CC 11 shimmer, note 36 holds a pacemaker. An immense membrane of luminous vertical blades round the inside of a sphere: about eighteen thousand blades, each swung by its own oscillator, falling into step and breaking apart round the viewer, the music traveling through the surface as rings, swells and streaks of light. The bass history rolls out across the membrane as rings, the held sound swells it and pulls the blades toward unison, kicks push a ring through it and launch a phase front round the sphere, the snare a quicker one, hats run streaks up the blades; six palettes take turns at phrase boundaries (or on a big change in the music when there is no tempo).",
       "live": true,
       "name": "Phase Hall",
       "project": "experiments/phase-wall/phase-wall.json"
     },
     {
       "category": "Worlds",
-      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 rainbow glow, CC 2 lens (fisheye to rectilinear), CC 5 haze, CC 6 light, CC 7 colour, CC 9 look (Bright Noon, Golden Hour, After the Storm, Lavender Dusk, Prism, Candy, Electric, Spring), CC 10 look lock (unlocked, the look moves on at phrase boundaries or a big change in the music). The Rainbow Knot: a painterly meadow world knotted through an all-round sky. A fisheye ride flies low and fast over hills, flower fields and groves on a 5.7 km twisting band of land; gravity turns with the land, the ride swings over the rims onto the band's other face, and it slows under rainbow arches above a sea of clouds. The world plays the music, mostly in colour and light: the synth lights the rainbows (bands of light flowing along them), the clouds, the sky and a shimmer across the flower fields; the bass deepens the meadow's colour; each kick pops the grass round you, the hats glint in it and the claps brighten the arches; and at the drop a world scan races out and turns the land, the stones and the trees to rainbow for a few seconds. The ride glides fast and low over the land and swings round its rims. It follows drum, bass and synth stems when a multichannel input maps channels to them (Live panel, Inputs), and the main mix otherwise. Rainbow World (offline), under Offline > Worlds, is the same world at full quality for renders.",
+      "description": "Play live audio (any mix) and, optionally, a MIDI controller: CC 1 rainbow glow, CC 2 lens (fisheye to rectilinear), CC 5 haze, CC 6 light, CC 7 color, CC 9 look (Bright Noon, Golden Hour, After the Storm, Lavender Dusk, Prism, Candy, Electric, Spring), CC 10 look lock (unlocked, the look moves on at phrase boundaries or a big change in the music). The Rainbow Knot: a painterly meadow world knotted through an all-round sky. A fisheye ride flies low and fast over hills, flower fields and groves on a 5.7 km twisting band of land; gravity turns with the land, the ride swings over the rims onto the band's other face, and it slows under rainbow arches above a sea of clouds. The world plays the music, mostly in color and light: the synth lights the rainbows (bands of light flowing along them), the clouds, the sky and a shimmer across the flower fields; the bass deepens the meadow's color; each kick pops the grass round you, the hats glint in it and the claps brighten the arches; and at the drop a world scan races out and turns the land, the stones and the trees to rainbow for a few seconds. The ride glides fast and low over the land and swings round its rims. It follows drum, bass and synth stems when a multichannel input maps channels to them (Live panel, Inputs), and the main mix otherwise. Rainbow World (offline), under Offline > Worlds, is the same world at full quality for renders.",
       "live": true,
       "name": "Rainbow World",
       "project": "rainbow-world/rainbow-world.json",
@@ -739,7 +739,7 @@
     },
     {
       "category": "Worlds",
-      "description": "Rainbow World at full quality, for renders: the Rainbow Knot's painterly meadow world knotted through an all-round sky, a fisheye ride low and fast over its hills, flower fields and groves, round its rims and under rainbow arches. It plays whatever it is given -- the Feline Footwear mix here -- with the live version's reactivity: the synth lights the rainbows, clouds and sky, the bass deepens the colour and makes the clouds breathe, the drums pop the grass and brighten the arches, and on a big synth swell a world scan turns the land to rainbow while the trees twirl and burst like fireworks. A project can name drum, bass and synth stems to follow them. Song-agnostic: no timing is baked for any track; a song's own video bakes its scans, camera and looks over this one (a `distort` macro warps the world, for an ending).",
+      "description": "Rainbow World at full quality, for renders: the Rainbow Knot's painterly meadow world knotted through an all-round sky, a fisheye ride low and fast over its hills, flower fields and groves, round its rims and under rainbow arches. It plays whatever it is given -- the Feline Footwear mix here -- with the live version's reactivity: the synth lights the rainbows, clouds and sky, the bass deepens the color and makes the clouds breathe, the drums pop the grass and brighten the arches, and on a big synth swell a world scan turns the land to rainbow while the trees twirl and burst like fireworks. A project can name drum, bass and synth stems to follow them. Song-agnostic: no timing is baked for any track; a song's own video bakes its scans, camera and looks over this one (a `distort` macro warps the world, for an ending).",
       "name": "Rainbow World (offline)",
       "project": "rainbow-world/rainbow-world-offline.json",
       "generate": "python3 examples/rainbow-world/build.py   (needs Blender 5.x and the six CC0 Poly Haven rocks in assets/terrain/rocks: tools/fetch_polyhaven.py)"
@@ -761,7 +761,7 @@
     },
     {
       "category": "Worlds",
-      "description": "Neon Dreams: a 70-second flight through a neon harbour town floating on a sea of cloud at night, on Sabertooth (83 bpm). From a fade-in over the Lowlight Mooring the lens runs down the Quay past shopfronts, stalls and a crowd of aliens going about their evening, slows over the plaza where an astronaut band plays to a crowd, climbs into the Veil, a passage of lit cloud, and comes out over the open sea, then dives into a cloud vortex toward its glowing eye and fades to black on the last note. The song plays the town through its stems: the kick rings out over the islands, the tone block blinks the roundels, the toms light the Veil, each crash bursts a firework high over the cloud, and from the Quay to the stage a shockwave rolls out of the band's speakers through the crowd and the air. Built for offline renders (Cloud Environment v2 at full quality).",
+      "description": "Neon Dreams: a 70-second flight through a neon harbor town floating on a sea of cloud at night, on Sabertooth (83 bpm). From a fade-in over the Lowlight Mooring the lens runs down the Quay past shopfronts, stalls and a crowd of aliens going about their evening, slows over the plaza where an astronaut band plays to a crowd, climbs into the Veil, a passage of lit cloud, and comes out over the open sea, then dives into a cloud vortex toward its glowing eye and fades to black on the last note. The song plays the town through its stems: the kick rings out over the islands, the tone block blinks the roundels, the toms light the Veil, each crash bursts a firework high over the cloud, and from the Quay to the stage a shockwave rolls out of the band's speakers through the crowd and the air. Built for offline renders (Cloud Environment v2 at full quality).",
       "name": "Neon Dreams",
       "project": "neon-dreams/scene/neon-dreams.json",
       "generate": "python3 examples/neon-dreams/build.py [--audio DIR]   (writes examples/neon-dreams/scene/neon-dreams.json and its scene; needs the six Glowmere aliens in assets/aliens with their -nd clip sets -- commercial, not in the repository, see assets/aliens/ATTRIBUTION.md --, the astronaut band in assets/musicians, the island rocks in examples/neon-dreams/meshes/_thirdparty/isles (blender/nd_isles.py), and the Sabertooth mix and its nine stems in DIR, by default assets/audio/stems/sabertooth; the build lists anything missing and stops if the cast is not the -nd sets. --project DIR writes the film as a project outside the repository, keeping its authored edits on a rebuild)"

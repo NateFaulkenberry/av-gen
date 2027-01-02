@@ -49,6 +49,8 @@ public:
         texture_ = gpu_->device().CreateTexture(&t);
     }
     [[nodiscard]] bool isOpen() const { return gpu_ != nullptr; }
+    // For a case whose pictures need real textures (the image cache's sink).
+    [[nodiscard]] avgen::gpu::Context& context() { return *gpu_; }
     // Before the context is destroyed.
     void close() {
         if (gpu_) {
@@ -78,11 +80,15 @@ public:
         const wgpu::CommandBuffer commands = encoder.Finish();
         gpu_->queue().Submit(1, &commands);
     }
-    void save(const std::filesystem::path& file) {
-        std::filesystem::create_directories(file.parent_path());
+    auto pixels() {
         auto image = avgen::gpu::readTexture8(*gpu_, texture_, width_, height_, false);
         REQUIRE(image.has_value());
-        REQUIRE(avgen::assets::writePng(file, image->width, image->height, image->rgba).has_value());
+        return std::move(*image);
+    }
+    void save(const std::filesystem::path& file) {
+        std::filesystem::create_directories(file.parent_path());
+        const auto image = pixels();
+        REQUIRE(avgen::assets::writePng(file, image.width, image.height, image.rgba).has_value());
     }
 
 private:

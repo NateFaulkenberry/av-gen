@@ -61,13 +61,14 @@ struct UsageRowText {
     std::string cache;  // "(cache 40k)", "" when none
 };
 struct UsageSummary {
-    std::string heading;           // "Usage  #3  12 min  Account: Studio"
+    std::string heading;           // "12 min, Studio"
+    std::string total;             // "18k tokens", or ""
     std::vector<UsageRowText> rows;
     std::string weekly;            // "Weekly limit: 60.4% -> 61.9% across this iteration (from Claude Code's reports)", or ""
     std::string note;              // why there is nothing to list ("No usage was reported for this iteration.")
 };
 // `seconds` is the iteration's length (< 0: unknown); `account` is the account's label ("" omits it).
-[[nodiscard]] UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double seconds, std::string_view account,
+[[nodiscard]] UsageSummary usageSummary(const nlohmann::json& byAgent, double seconds, std::string_view account,
                                         const WeeklyReading& weekly, std::string_view orchestratorModel = {},
                                         const std::map<std::string, std::string>& agentModels = {},
                                         std::string_view reporter = "Claude Code"); // whose weekly figures these are (ADR-3400)

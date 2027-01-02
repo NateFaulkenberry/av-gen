@@ -17,20 +17,20 @@ Every panel is toggled from the **View** menu. The region is where the default l
 
 ## World Builder — left
 
-The recipe, **Generate World**, asset placement and the job monitor. Composing a world happens on a
+The recipe, **Generate world** and the job monitor. Composing a world happens on a
 worker thread and is installed on the main thread when it finishes.
 
 ## World — right
 
-Layers, the inspector, scene states, direction, macros and debug draw. It also carries the
-**authoring layer** selector that decides which parameter groups the World panel's Inspector lists.
+Seven pages on one switch: **List**, **Values**, **States**, **Direction**, **Scenarios**, **Macros** and **Debug**. It also
+carries the **Basics / More / Everything** choice that decides which parameter groups **Values** lists.
 
 The world-editing half of this panel is being rewritten and is not documented yet. See
 [The world editor](help://gaps/world-editor).
 
 ### How a character moves
 
-Click an alien or an animal and **World → Inspector** shows, below its **Properties**, a section
+Click an alien or an animal and **World → Values** shows a section
 named for it (**How rook moves and behaves**, for rook): everything that decides how that character
 walks, turns, pauses and chooses where to go, headed by what owns it.
 
@@ -44,18 +44,18 @@ walks, turns, pauses and chooses where to go, headed by what owns it.
   just was**, and under each of its considerers the **slowest and fastest pace** of its walks, how
   long it **stays at its post**, and how much it **hurries** toward or away from an event.
 
-The same controls are in **Edit** (search for the character, or Browse every value by group) under **entity**, one heading per character and
-behaviour, on the Intermediate and Advanced authoring layers.
+The same controls are in **Inspect** (search for the character, or open **All values**) under **Characters**, one heading
+per character and behavior.
 
 ### Effects
 
 There is no separate effects panel. An effect is attached to something — the World, an object (a
 hero is an object), the camera or a light — and its controls are wherever that thing is edited:
 
-- **World → Inspector**, with **Atmosphere → environment** selected: the World's effects (an aurora,
+- **World → Values**, with **Atmosphere → environment** selected: the World's effects (an aurora,
   a comet, a fog bank, a travel beam).
-- **World → Inspector**, with an object selected: that object's effects (a Ground Pulse on a hero).
-- **World → Inspector**, with **Camera & lighting → camera** selected: the camera's effects.
+- **World → Values**, with an object selected: that object's effects (a Ground Pulse on a hero).
+- **World → Values**, with **Camera & lighting → camera** selected: the camera's effects.
 - **Edit**, with a light selected: that light's effects.
 
 Every one of those shows the same **Effects** section. **+ Add Effect** lists the effect types that
@@ -78,15 +78,15 @@ by N routes**, every modulation route onto the effect's controls as its source a
 (*audio.rms -> Brightness*), marked *(off)* or *[plan]* where that applies — the ones **+ Add Effect** or
 a Director plan installed included. Routes are separate from an effect's own response to the music: an
 aurora's **Audio response** at 0 stops everything the aurora does with the music by itself, and leaves
-its routes moving it. An aurora's **Advanced → Ribbons** turns its curtains into ribbons overhead (ADR-1641):
+its routes moving it. An aurora's **Advanced → Ribbons** turns its curtains into ribbons overhead:
 broad sheets that arch and swirl across the sky, with bright curving lower edges and rays rising from them.
 **Altitude** is how high the lower edges hang, **Fold size** how broad a swirl is, **Sheet width**, **Swirl** and
 **Edge variation** shape them, **Quality** is the number of planes marched (48 offline, 16-24 live) and **Fade
-distance** how far towards the horizon they reach. The colours, height, opacity, edge brightness, filaments,
-speeds and audio all still apply. **Pulse** (ADR-1652) sends one front of light climbing the ribbons: at 1 it
+distance** how far toward the horizon they reach. The colors, height, opacity, edge brightness, filaments,
+speeds and audio all still apply. **Pulse** sends one front of light climbing the ribbons: at 1 it
 stands on the lower edges, and as it falls to 0 it rises a curtain height and fades. Route an envelope onto it (the
 kick); **Pulse brightness**, **Pulse widening** and **Pulse width** shape it. Live, the quality ladder marches fewer
-planes from Medium (ADR-1651). **Source** and
+planes from Medium. **Source** and
 **Target** pickers for the types that start from, or point at, a thing in the scene. **Advanced** holds
 the rest, including **Follows** (the spatial field the effect's motion answers to) and **Anchored
 to** for sky effects. **Timing** holds the activation and the delay, fades, lifetime and repeat.
@@ -124,7 +124,7 @@ The piece in time: shots, scene cuts, character cues, lyrics and markers. See
 MIDI Learn, the assignments, a live monitor and the devices. Closed by default. See
 [MIDI mapping and Learn](help://modulation/midi-mapping).
 
-- The Learn bar (always visible): a destination, Scene or Project, **Learn**, and what was detected.
+- The Learn card (always visible): what to move, where to keep it, **Learn**, and what was detected.
 - Assignments: every default, project and scene mapping, with its status and live activity, and an editor for the
   selected one.
 - Monitor: the most recent incoming messages, with pause, clear and filters.
@@ -138,7 +138,7 @@ Bands, spectrum, onsets and the waveform. See [Audio analysis](help://audio/anal
 ## Modulation — bottom
 
 Routes, sources, presets, shaders, scene, timeline, control and outputs. This is where routes are
-created and where the keyframe timeline lives. The Routes tab carries the **Master gain** that multiplies every
+created and where the keyframe timeline lives. The Routes page carries **All routes**, which multiplies every
 route; Shaders lists every user shader layer with its compile errors; Control holds the MIDI and OSC settings, OSC
 learn, the OSC binding list and the tempo source. MIDI mappings are in the MIDI panel. See
 [Modulation](help://modulation/overview).

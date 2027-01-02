@@ -42,7 +42,7 @@
 namespace avgen::seq {
 
 // The undo entry an agent request's organising pass becomes (ADR-2973).
-inline constexpr std::string_view kOrganisedLabel = "Organised the timeline";
+inline constexpr std::string_view kOrganisedLabel = "Organized the timeline";
 
 struct OrganiseGroup {
     std::string name;

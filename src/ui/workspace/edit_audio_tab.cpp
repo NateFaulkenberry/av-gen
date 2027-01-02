@@ -2,19 +2,25 @@
 
 #include "contact/rules.hpp"
 #include "ui/edit/transport_logic.hpp"
+#include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
+#include "ui/kit/layout.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
+#include <span>
 
 namespace avgen::ui::workspace {
 
@@ -23,34 +29,12 @@ using nlohmann::json;
 
 namespace {
 
-void muted(std::string_view text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-    ImGui::PopStyleColor();
-}
-
-void sectionTitle(const char* text) {
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    ImGui::TextUnformatted(text);
-    ImGui::PopStyleColor();
-}
-
-// One horizontal meter: a trough, a fill, the label to its left and the value to its right.
-void meterBar(const char* label, float value, float width, ImU32 fill) {
-    const Palette& p = palette();
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(64.0f);
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float h = ImGui::GetTextLineHeight() - 4.0f;
-    const ImVec2 lo(at.x, at.y + 2.0f);
-    list->AddRectFilled(lo, ImVec2(lo.x + width, lo.y + h), p.control, 2.0f);
-    const float v = std::clamp(value, 0.0f, 1.0f);
-    if (v > 0.0f) {
-        list->AddRectFilled(lo, ImVec2(lo.x + width * v, lo.y + h), fill, 2.0f);
+// Names say what a stem plays in lower case ("drums"); a line starts with a capital.
+std::string capital(std::string text) {
+    if (!text.empty()) {
+        text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
     }
-    ImGui::Dummy(ImVec2(width, ImGui::GetTextLineHeight()));
+    return text;
 }
 
 } // namespace
@@ -98,7 +82,13 @@ void AudioTab::pollMeters(Clock::time_point now) {
     }
     const double dt = lastFrame_.time_since_epoch().count() == 0 ? 0.0 : std::chrono::duration<double>(now - lastFrame_).count();
     lastFrame_ = now;
-    shown_ = edit::meterStep(shown_, target_, dt);
+    edit::Meters heard = target_;
+    if (env_.soundRunning && !env_.soundRunning()) {
+        heard.bands = {}; // paused or stopped: the meters fall to empty and stay there
+        heard.rms = 0.0f;
+        heard.peak = 0.0f;
+    }
+    shown_ = edit::meterStep(shown_, heard, dt);
 }
 
 void AudioTab::patch(const std::string& label, json ops, Clock::time_point now) {
@@ -117,10 +107,12 @@ bool AudioTab::numberField(const std::string& id, const char* format, double cur
     auto v = static_cast<float>(shown);
     ImGui::BeginDisabled(!enabled);
     ImGui::SetNextItemWidth(width);
+    ImGui::PushFont(kit::monoFont(), kit::metrics().fontMono);
     const bool changed = ImGui::DragFloat(("##" + id).c_str(), &v, static_cast<float>(speed), static_cast<float>(lo),
                                           static_cast<float>(hi), format);
     const bool activated = ImGui::IsItemActivated();
     const bool deactivated = ImGui::IsItemDeactivated();
+    ImGui::PopFont();
     ImGui::EndDisabled();
     if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         kit::gateTooltip(gate);
@@ -167,40 +159,47 @@ void AudioTab::importMain(const std::string& path, Clock::time_point now) {
 
 void AudioTab::drawMain(Clock::time_point now) {
     const session::AvailabilityCache& av = env_.store->availability;
-    ImGui::AlignTextToFramePadding();
-    muted("Main track");
-    ImGui::SameLine();
+    const bool named = main_.hasAudio || !main_.setAside.empty();
+    std::string facts = "No main track";
     if (main_.hasAudio) {
-        ImGui::TextUnformatted(main_.file.empty() ? "(loaded)" : main_.file.c_str());
-        ImGui::SameLine();
-        muted(fmt::format("{}  {} beats", edit::clockText(main_.durationSeconds), main_.beatCount));
+        facts = edit::clockText(main_.durationSeconds) + ", main track";
         if (main_.tempoBpm > 0.0) {
-            ImGui::SameLine();
-            muted(fmt::format("{:.1f} BPM{}{}", main_.tempoBpm, main_.tempoSource.empty() ? "" : " (", main_.tempoSource.empty() ? "" : main_.tempoSource + ")"));
+            facts += fmt::format(", {:.1f} BPM, {} beats", main_.tempoBpm, main_.beatCount);
         }
-    } else if (!main_.setAside.empty()) {
-        ImGui::TextUnformatted(main_.setAside.c_str());
-        ImGui::SameLine();
-        muted("not in use (live input)");
-    } else {
-        muted("none");
+    } else if (named) {
+        facts = "Main track, not in use while live input is on";
     }
-    ImGui::SameLine(0.0f, 24.0f);
     const session::Gate pick = av.gate(tool::asset_import_audio);
-    if (kit::gatedButton("Import main track...", pick) && env_.pickAudioFile && !picking_) {
-        picking_ = true;
-        env_.pickAudioFile([this](std::string path) {
-            picking_ = false;
-            if (!path.empty()) {
-                pickedMain_ = std::move(path);
-            }
-        });
+    const session::Gate pickStem = av.gate(tool::audio_import_stem);
+    const session::Gate remove = named ? edit::wrappedGate(av, tool::document_patch)
+                                       : session::Gate{session::GateState::Disabled, "The project has no main track", {}};
+    const float side = kit::metrics().fieldHeight;
+    const float buttons = kit::buttonSize("Import main track...").x + kit::buttonSize("Import stem...").x + kit::metrics().itemSpacingX;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float midY = at.y + side * 0.5f;
+    kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, midY), kit::icon::kMusic, palette().textMuted);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + 24.0f, at.y));
+    const float room = std::max(60.0f, ImGui::GetContentRegionAvail().x - buttons - side - 3.0f * kit::metrics().itemSpacingX);
+    const auto wide = [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+    float x = at.x + 24.0f;
+    const float end = x + room;
+    if (named) {
+        const std::string file = main_.hasAudio ? (main_.file.empty() ? std::string("The project's song") : main_.file) : main_.setAside;
+        const std::string shown = kit::ellipsize(file, room, wide);
+        kit::textAt(ImGui::GetWindowDrawList(), x, midY, shown, palette().text);
+        x += wide(shown) + 8.0f;
+    }
+    if (end - x > 40.0f) {
+        const std::string shown = kit::ellipsize(facts, end - x, wide);
+        kit::textAt(ImGui::GetWindowDrawList(), x, midY, shown, palette().textMuted);
+        x += wide(shown) + 8.0f;
+    }
+    ImGui::Dummy(ImVec2(std::max(1.0f, x - at.x - 24.0f - 8.0f), side));
+    if (ImGui::IsItemHovered()) {
+        ui::tooltip("%s", (main_.hasAudio && !main_.tempoSource.empty() ? facts + "\nTempo: " + main_.tempoSource : facts).c_str());
     }
     ImGui::SameLine();
-    const session::Gate remove = main_.hasAudio || !main_.setAside.empty()
-                                     ? edit::wrappedGate(av, tool::document_patch)
-                                     : session::Gate{session::GateState::Disabled, "The project has no main track", {}};
-    if (kit::gatedButton("Remove main track", remove)) {
+    if (kit::iconButton("Remove main track", kit::icon::kTrash, "Remove the main track", remove, palette().textMuted, ImVec2(side, side))) {
         // The document holds `audio` or `audioClips`, never both: whichever it is goes, and an empty list is written.
         patch("Removed the main track",
               json::array({json{{"op", "add"}, {"path", "/assets/audio"}, {"value", nullptr}},
@@ -208,43 +207,46 @@ void AudioTab::drawMain(Clock::time_point now) {
                            json{{"op", "add"}, {"path", "/assets/audioClips"}, {"value", json::array()}}}),
               now);
     }
-    ImGui::SameLine();
-    const session::Gate pickStem = av.gate(tool::audio_import_stem);
-    if (kit::gatedButton("Import stem...", pickStem) && env_.pickAudioFile && !picking_) {
+    kit::sameLineRight(buttons);
+    const auto ask = [this](std::optional<std::string>& into) {
         picking_ = true;
-        env_.pickAudioFile([this](std::string path) {
+        env_.pickAudioFile([this, &into](std::string path) {
             picking_ = false;
             if (!path.empty()) {
-                pickedStem_ = std::move(path);
+                into = std::move(path);
             }
         });
+    };
+    if (kit::button("Import main track...", {}, pick) && env_.pickAudioFile && !picking_) {
+        ask(pickedMain_);
+    }
+    ImGui::SameLine();
+    if (kit::button("Import stem...", {}, pickStem) && env_.pickAudioFile && !picking_) {
+        ask(pickedStem_);
     }
     (void)now;
 }
 
 void AudioTab::drawMeters(Clock::time_point) {
     const Palette& p = palette();
-    sectionTitle("Meters (what the analyser hears now)");
     if (!shown_.hasAudio && !target_.hasAudio) {
-        muted(target_.hasFrame ? "No audio in this project." : "Waiting for the analyser...");
+        kit::muted(target_.hasFrame ? "No audio in this project." : "Listening...");
         return;
     }
-    const float width = std::max(80.0f, std::min(200.0f, ImGui::GetContentRegionAvail().x * 0.2f));
-    ImGui::BeginGroup();
+    const auto line = [](const char* label, float value, ImU32 colour) {
+        (void)kit::fieldRow(capital(label));
+        kit::meter(value, fmt::format("{:.2f}", value), colour);
+    };
+    line("level", shown_.rms, 0);
+    line("peak", shown_.peak, shown_.peak > 0.97f ? p.error : 0);
     for (std::size_t i = 0; i < shown_.bands.size(); ++i) {
-        meterBar(edit::kBandNames[i], shown_.bands[i], width, p.accent);
+        line(edit::kBandNames[i], shown_.bands[i], 0);
     }
-    ImGui::EndGroup();
-    ImGui::SameLine(0.0f, 32.0f);
-    ImGui::BeginGroup();
-    meterBar("level", shown_.rms, width, p.success);
-    meterBar("peak", shown_.peak, width, shown_.peak > 0.97f ? p.error : p.success);
-    ImGui::AlignTextToFramePadding();
-    muted(fmt::format("tempo {:.1f} BPM   beat {:.0f}%   at {}", target_.tempoBpm, target_.beatPhase * 100.0, edit::clockText(target_.timeSeconds)));
+    (void)kit::fieldRow("Beat");
+    kit::monoText(fmt::format("{:5.1f} BPM  {:3.0f}%  at {}", target_.tempoBpm, target_.beatPhase * 100.0, edit::clockText(target_.timeSeconds)));
     if (const std::string meter = edit::meterText(target_); !meter.empty()) {
-        muted(meter);
+        kit::muted(capital(meter), true);
     }
-    ImGui::EndGroup();
 }
 
 void AudioTab::drawContactSounds(Clock::time_point now) {
@@ -256,39 +258,30 @@ void AudioTab::drawContactSounds(Clock::time_point now) {
             note_.set(out.ok ? label + ". Cmd+Z takes it back." : out.say, out.ok, Clock::now());
         });
     };
-    sectionTitle("Contact sounds");
     ImGui::PushID("contactSounds");
     bool on = facts.on;
     ImGui::BeginDisabled(!gate.enabled());
-    if (ImGui::Checkbox("Play contact sounds", &on)) {
+    if (kit::check("Play contact sounds", &on)) {
         set(on ? "Contact sounds on" : "Contact sounds off", json{{"on", on}});
     }
     ImGui::EndDisabled();
     if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         kit::gateTooltip(gate);
     }
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::AlignTextToFramePadding();
-    muted("Level");
-    ImGui::SameLine();
+    (void)kit::fieldRow("Level");
     const session::Gate levelGate = gate.enabled() && !facts.on ? session::Gate{session::GateState::Disabled, "Contact sounds are off", {}} : gate;
     double due = 0.0;
-    if (numberField("contactSounds.level", "%.0f dB", facts.level, 0.2, contact::kSoundLevelLeast, 0.0, 110.0f, levelGate.enabled(), levelGate, now, due)) {
+    if (numberField("contactSounds.level", "%.0f dB", facts.level, 0.2, contact::kSoundLevelLeast, 0.0, -1.0f, levelGate.enabled(), levelGate, now, due)) {
         due = std::round(due);
         set(fmt::format("Contact sounds {:.0f} dB", due), json{{"level", due}});
     }
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::AlignTextToFramePadding();
-    if (!facts.ruled || !facts.on) {
-        muted("");
-    } else if (facts.track == ContactSoundFacts::Track::Making) {
-        muted("Making the sounds for this version of the scene. They are silent until it is done.");
-    } else if (facts.track == ContactSoundFacts::Track::Failed) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::TextUnformatted("The sounds could not be made, so they are silent.");
-        ImGui::PopStyleColor();
+    // Its line keeps its place, said or not.
+    if (facts.ruled && facts.on && facts.track == ContactSoundFacts::Track::Making) {
+        kit::cardNote(kit::Tone::Muted, "Being made; silent until then");
+    } else if (facts.ruled && facts.on && facts.track == ContactSoundFacts::Track::Failed) {
+        kit::cardNote(kit::Tone::Warning, "They could not be made, so they are silent");
     } else {
-        muted("");
+        ImGui::Dummy(ImVec2(1.0f, ImGui::GetTextLineHeight() + 4.0f));
     }
     ImGui::PopID();
 }
@@ -297,24 +290,24 @@ void AudioTab::drawStems(Clock::time_point now) {
     const session::AvailabilityCache& av = env_.store->availability;
     const session::Gate editGate = edit::wrappedGate(av, tool::document_patch);
     const session::Gate removeGate = av.gate(tool::audio_remove_stem);
-    sectionTitle(fmt::format("Stems ({})", stems_.size()).c_str());
     if (stems_.empty()) {
-        muted("No stems. A stem is one part of the song (drums, bass...) the analyser reads beside the mix, never played.");
+        kit::muted("No stems");
         return;
     }
-    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV;
+    constexpr ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_NoPadOuterX;
     if (!ImGui::BeginTable("##stems", 8, flags)) {
         return;
     }
-    ImGui::TableSetupColumn("Stem", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("Role", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("Gain dB", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-    ImGui::TableSetupColumn("Offset s", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-    ImGui::TableSetupColumn("Feeds", ImGuiTableColumnFlags_WidthStretch, 1.4f);
-    ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, 70.0f);
-    ImGui::TableHeadersRow();
+    const float side = kit::metrics().valueAction;
+    ImGui::TableSetupColumn("Stem", ImGuiTableColumnFlags_WidthStretch, 2.2f);
+    ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+    ImGui::TableSetupColumn("Is the", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+    ImGui::TableSetupColumn("Gain", ImGuiTableColumnFlags_WidthStretch, 1.1f);
+    ImGui::TableSetupColumn("Moved by", ImGuiTableColumnFlags_WidthStretch, 1.1f);
+    ImGui::TableSetupColumn("Drives", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+    ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+    ImGui::TableSetupColumn("##buttons", ImGuiTableColumnFlags_WidthFixed, 2.0f * side + 4.0f);
+    kit::headersRow();
     const bool canEdit = editGate.enabled();
     for (const edit::StemRow& s : stems_) {
         ImGui::PushID(s.key.c_str());
@@ -333,23 +326,18 @@ void AudioTab::drawStems(Clock::time_point now) {
         if ((typed || left) && std::string(buf) != s.label && buf[0] != '\0') {
             patch("Rename stem " + s.key, edit::stemFieldPatch(s.index, s.key, "label", std::string(buf)), now);
         }
-        // The key and file: a click selects the stem, and the inspector shows its details.
-        if (ImGui::Selectable(fmt::format("{}  {}##select", s.key, s.file).c_str(), false) && env_.selectStem) {
-            env_.selectStem(s.key);
-        }
-
         ImGui::TableNextColumn();
         // What is heard from this stem now: its loudness through its gain while the transport plays; nothing otherwise.
         {
             const std::optional<double> level = env_.stemMeter ? env_.stemMeter(s.key, s.gainDb) : std::nullopt;
-            ImGui::ProgressBar(static_cast<float>(level.value_or(0.0)), ImVec2(-1.0f, ImGui::GetTextLineHeight()),
-                               level ? "" : "--");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            kit::meter(static_cast<float>(level.value_or(0.0)));
         }
 
         ImGui::TableNextColumn();
         ImGui::BeginDisabled(!canEdit);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##role", s.role.c_str())) {
+        if (kit::beginCombo("##role", s.role.c_str())) {
             for (const char* role : edit::kStemRoles) {
                 if (ImGui::Selectable(role, s.role == role) && s.role != role) {
                     patch(fmt::format("Stem {} role: {}", s.key, role), edit::stemFieldPatch(s.index, s.key, "role", role), now);
@@ -373,25 +361,23 @@ void AudioTab::drawStems(Clock::time_point now) {
             patch(fmt::format("Stem {} offset {:.2f} s", s.key, due), edit::stemFieldPatch(s.index, s.key, "offset", std::round(due * 1000.0) / 1000.0), now);
         }
         ImGui::TableNextColumn();
-        const std::string feeds = edit::feedsOfStem(doc_, s.key);
-        muted(feeds.empty() ? "-" : feeds);
+        kit::row();
+        kit::fitText(capital(edit::feedsOfStem(doc_, s.key).empty() ? "nothing" : edit::feedsOfStem(doc_, s.key)), palette().textMuted);
         ImGui::TableNextColumn();
-        if (!s.analysed) {
-            ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-            ImGui::TextUnformatted("not analysed");
-            ImGui::PopStyleColor();
-        } else if (s.silent) {
-            ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-            ImGui::TextUnformatted("silent");
-            ImGui::PopStyleColor();
-        } else {
-            muted(fmt::format("{} · {} signals", edit::clockText(s.durationSeconds), s.signalCount));
-        }
+        kit::row();
+        kit::fitText(!s.analysed ? std::string("Not read yet") : s.silent ? std::string("Silent") : fmt::format("{}, {} signals", edit::clockText(s.durationSeconds), s.signalCount),
+                     !s.analysed || s.silent ? palette().warning : palette().textMuted);
         if (!s.diagnostic.empty() && ImGui::IsItemHovered()) {
             tooltipUnformatted(s.diagnostic.c_str());
         }
         ImGui::TableNextColumn();
-        if (kit::gatedButton("Remove", removeGate)) {
+        // Which file it is, and its details in the inspector.
+        const std::string about = fmt::format("{}\nShow its details", s.file.empty() ? s.key : s.file);
+        if (kit::iconButton("Details", kit::icon::kInfo, about.c_str(), session::Gate::ok(), palette().textMuted) && env_.selectStem) {
+            env_.selectStem(s.key);
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (kit::iconButton("Remove", kit::icon::kTrash, "Remove this stem", removeGate, palette().textMuted)) {
             // No confirmation (ADR-2434): the removal is one undoable edit, and Cmd+Z brings the stem back.
             const std::string key = s.key;
             (void)editor_.single(removeGate, "Remove stem " + key, tool::audio_remove_stem, json{{"key", key}}, [this, key](const edit::EditOutcome& out) {
@@ -405,31 +391,18 @@ void AudioTab::drawStems(Clock::time_point now) {
 
 void AudioTab::drawFeeds(Clock::time_point now) {
     const session::Gate editGate = edit::wrappedGate(env_.store->availability, tool::document_patch);
-    sectionTitle("Feeds (which part of the song drives what)");
     if (!docKnown_) {
-        muted("Reading the project...");
+        kit::muted("Reading the project...");
         return;
     }
     const std::vector<edit::FeedChoice> choices = edit::feedChoices(stems_);
-    constexpr ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV;
-    if (!ImGui::BeginTable("##feeds", 3, flags)) {
-        return;
-    }
-    ImGui::TableSetupColumn("Feed", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthStretch, 1.8f);
-    ImGui::TableSetupColumn("Drives", ImGuiTableColumnFlags_WidthStretch, 3.0f);
     for (const edit::FeedInfo& f : edit::kFeeds) {
         ImGui::PushID(f.name);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(f.label);
-        ImGui::TableNextColumn();
+        (void)kit::fieldRow(f.label);
         const auto it = doc_.feeds.find(f.name);
         const std::string current = it == doc_.feeds.end() ? "audio" : it->second;
         ImGui::BeginDisabled(!editGate.enabled());
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##feed", edit::feedLabel(current, stems_).c_str())) {
+        if (kit::beginCombo("##feed", edit::feedLabel(current, stems_).c_str())) {
             for (const edit::FeedChoice& c : choices) {
                 if (ImGui::Selectable(c.label.c_str(), c.value == current) && c.value != current) {
                     patch(fmt::format("{} feed: {}", f.label, c.label), edit::feedPatch(doc_, f.name, c.value), now);
@@ -438,51 +411,44 @@ void AudioTab::drawFeeds(Clock::time_point now) {
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
-        if (!editGate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (!editGate.enabled()) {
             kit::gateTooltip(editGate);
+        } else {
+            kit::rowTip(capital(f.what).c_str());
         }
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        muted(f.what);
         ImGui::PopID();
     }
-    ImGui::EndTable();
 }
 
 void AudioTab::drawTempo(Clock::time_point now) {
     const session::Gate editGate = edit::wrappedGate(env_.store->availability, tool::document_patch);
-    sectionTitle("Tempo");
     if (!docKnown_) {
-        muted("Reading the project...");
+        kit::muted("Reading the project...");
         return;
     }
     const bool enabled = editGate.enabled();
-    ImGui::AlignTextToFramePadding();
-    muted(doc_.hasTempo ? "Your tempo" : fmt::format("Detected {:.1f} BPM", main_.tempoBpm));
-    ImGui::SameLine(180.0f);
+    const float side = kit::metrics().valueAction;
+    (void)kit::fieldRow(doc_.hasTempo ? "Yours" : "Detected");
     double due = 0.0;
     const double bpmNow = doc_.hasTempo ? doc_.tempoBpm : main_.tempoBpm;
     ImGui::PushID("tempo");
-    if (numberField("tempo.bpm", "%.2f BPM", bpmNow, 0.05, edit::kMinTempoBpm, edit::kMaxTempoBpm, 110.0f, enabled, editGate, now, due) && due > 0.0) {
+    if (numberField("tempo.bpm", "%.2f BPM", bpmNow, 0.05, edit::kMinTempoBpm, edit::kMaxTempoBpm, std::max(60.0f, ImGui::GetContentRegionAvail().x - side - 4.0f), enabled, editGate, now, due) && due > 0.0) {
         patch(fmt::format("Tempo {:.2f} BPM", due), edit::tempoPatch(doc_, due), now);
     }
-    ImGui::SameLine();
+    ImGui::SameLine(0.0f, 4.0f);
     const session::Gate detectedGate = !enabled ? editGate
                                        : doc_.hasTempo ? session::Gate::ok()
                                                        : session::Gate{session::GateState::Disabled, "Already using the detected tempo", {}};
-    if (kit::gatedButton("Use detected", detectedGate)) {
+    if (kit::iconButton("Use detected", kit::icon::kReset, "Use the detected tempo", detectedGate, palette().textMuted)) {
         patch("Use detected tempo", edit::clearTempoPatch(doc_), now);
     }
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::AlignTextToFramePadding();
-    muted("Beat anchor");
-    ImGui::SameLine();
-    const session::Gate anchorGate = doc_.hasTempo ? editGate : session::Gate{session::GateState::Disabled, "Set a tempo first: the anchor belongs to it", {}};
-    if (numberField("tempo.anchor", "%.3f s", doc_.anchor.value_or(0.0), 0.005, 0.0, 3600.0, 110.0f, anchorGate.enabled(), anchorGate, now, due)) {
+    (void)kit::fieldRow("A beat is at");
+    const session::Gate anchorGate = doc_.hasTempo ? editGate : session::Gate{session::GateState::Disabled, "Set a tempo first", {}};
+    if (numberField("tempo.anchor", "%.3f s", doc_.anchor.value_or(0.0), 0.005, 0.0, 3600.0, std::max(60.0f, ImGui::GetContentRegionAvail().x - side - 4.0f), anchorGate.enabled(), anchorGate, now, due)) {
         patch(fmt::format("Beat anchor {:.3f} s", due), edit::anchorPatch(doc_, due), now);
     }
-    ImGui::SameLine();
-    if (kit::gatedButton("Mark at playhead", anchorGate) && env_.playhead) {
+    ImGui::SameLine(0.0f, 4.0f);
+    if (kit::iconButton("Mark at playhead", kit::icon::kTimeNote, "There is a beat at the playhead", anchorGate, palette().textMuted) && env_.playhead) {
         patch("Mark beat at playhead", edit::anchorPatch(doc_, env_.playhead()), now);
     }
     ImGui::PopID();
@@ -503,17 +469,41 @@ void AudioTab::draw(Clock::time_point now) {
         importMain(path, now);
     }
     drawMain(now);
-    if (const std::string* say = note_.live(now)) {
-        ImGui::SameLine(0.0f, 24.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, note_.good ? palette().success : palette().warning);
-        ImGui::TextUnformatted(say->c_str());
-        ImGui::PopStyleColor();
-    }
-    drawMeters(now);
-    drawContactSounds(now);
     drawStems(now);
-    drawFeeds(now);
-    drawTempo(now);
+    if (const std::string* say = note_.live(now)) {
+        kit::cardNote(note_.good ? kit::Tone::Good : kit::Tone::Warning, *say);
+    }
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+    // What else there is to hear and to steer by, in cards: one under another where there is no room.
+    const float width = ImGui::GetContentRegionAvail().x;
+    const int columns = width >= 960.0f ? 3 : width >= 560.0f ? 2 : 1;
+    const std::array<float, 3> shares{1.0f, 1.0f, 1.0f};
+    if (!kit::beginColumns("##sound", std::span(shares).first(static_cast<std::size_t>(columns)))) {
+        return;
+    }
+    if (kit::beginCard({.id = "Contact sounds", .title = "Contact sounds"})) {
+        drawContactSounds(now);
+    }
+    kit::endCard();
+    if (kit::beginCard({.id = "Tempo", .title = "Tempo", .state = {.text = main_.tempoBpm > 0.0 ? fmt::format("{:.1f} BPM", doc_.hasTempo ? doc_.tempoBpm : main_.tempoBpm) : std::string{}}})) {
+        drawTempo(now);
+    }
+    kit::endCard();
+    if (columns > 1) {
+        kit::nextColumn();
+    }
+    if (kit::beginCard({.id = "Drives", .title = "What drives what"})) {
+        drawFeeds(now);
+    }
+    kit::endCard();
+    if (columns > 2) {
+        kit::nextColumn();
+    }
+    if (kit::beginCard({.id = "Heard now", .title = "Heard now"})) {
+        drawMeters(now);
+    }
+    kit::endCard();
+    kit::endColumns();
 }
 
 } // namespace avgen::ui::workspace

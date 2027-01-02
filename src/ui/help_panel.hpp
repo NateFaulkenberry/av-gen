@@ -40,8 +40,6 @@ struct HelpSidebarGroup {
     std::string scope;       // pushed with ImGui::PushID before the group's rows are drawn
     std::string title;       // the CollapsingHeader's label
     bool defaultOpen = false;
-    bool indented = false;
-    bool separatorAfter = false;
     std::vector<const help::HelpDocument*> documents;
 };
 
@@ -101,6 +99,8 @@ private:
     std::size_t historyPos_ = 0;         // where in it we are; history_.size() means the home page
     std::vector<std::string> recent_;    // most recent first, deduplicated, capped
 
+    bool listShown_ = true;              // a narrow panel shows the topics or the article, not both
+
     char search_[192] = {};
     std::vector<help::SearchResult> results_;
     std::string status_;
@@ -109,30 +109,10 @@ private:
     int selfTestFailures_ = 0;
 };
 
-// §11's reusable mechanism, reachable from anywhere in the UI without being handed a pointer:
-//
-//     if (ui::helpLink("Learn more", "rendering/emission-and-bloom")) { ... }
-//
-// Backed by whichever HelpPanel drew most recently; a no-op when there is none, which is the case
-// in a headless run and in the tests.
+// Opens a topic in whichever HelpPanel drew most recently; nothing when there is none, as in a run without a window.
 void helpOpen(std::string_view documentId);
 
-// A small "?" affordance that opens a topic. Place it beside a setting. Returns true if clicked.
-//
-// `helpLink` is for a link *within* a row -- beside the control it explains. It does not end the
-// line, so a caller that wants the next widget below it must not add `SameLine` after it.
-bool helpLink(const char* label, std::string_view documentId);
-
-// A panel's help affordance, on a line of its own above the panel's contents.
-//
-// Every panel used to write `helpLink("? Help", id); ImGui::SameLine();`, copied from the one
-// before it, and that `SameLine` pulled the panel's first row up beside the button: the Parameters
-// panel opened with "? Help" and "camera" sharing a line, the tree node jammed against the button.
-// One call that ends its own line leaves nothing to copy wrongly.
-void helpHeader(std::string_view documentId);
-
-// §12: a tooltip that says what a control does in one line, and offers the topic that says how and
-// when. Short by design -- the paragraph belongs in the topic, not in the tooltip.
-void helpTooltip(const char* oneLine, std::string_view documentId);
+// The help mark at the right end of the line just drawn: opens the topic about this panel. One per panel.
+void helpMark(std::string_view documentId);
 
 } // namespace avgen::ui

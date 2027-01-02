@@ -71,13 +71,18 @@ struct ResultCard {
     std::string tier;    // the tier it was rendered at (`provenance.render.tier`); "" when not recorded
     std::string history; // "play" or "seek" (`provenance.render.history`)
     bool older = false;
-    // 114 D2: a Draft quick-look (`render.capture {view: "draft"}`, `provenance.render.view`, `final: false`): never a
-    // deliverable, and labelled so wherever it is shown.
-    bool draft = false;
+    // ADR-3448: whether it shows the scene as a full render does, as `output.list` says it (`final`, `previewReasons`).
+    // None: not a render, or an older one whose record does not say.
+    std::optional<bool> isFinal;
+    std::vector<std::string> previewReasons;
     // `at` parsed once (by `groupResults`), so sorting never parses a date again. None: `at` did not parse.
     std::optional<std::chrono::system_clock::time_point> madeAt;
     [[nodiscard]] bool review() const { return !moment.empty(); }
 };
+
+// "Final", "Preview: lower quality, small picture", or "" when it is not known. `brief`, for a thumbnail: the first reason
+// and how many more.
+[[nodiscard]] std::string finalLabel(const ResultCard& card, bool brief = false);
 
 // A result the review set attached to an iteration (a `review` journal record): the job's iteration and moment.
 struct ResultAttachment {

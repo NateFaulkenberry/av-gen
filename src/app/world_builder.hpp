@@ -62,6 +62,9 @@ struct GeneratedWorld {
 // Extracted from `Application::generateWorldFromRecipe` rather than copied, because the assistant's
 // `world.generate` tool has to do exactly this and a second copy of "which library does this recipe
 // mean" is a second place for that answer to drift.
+// The library `recipe`, read from `path`, is composed from: its own, or the repository's manifest, which is the one curated
+// list of things allowed to be placed procedurally.
+[[nodiscard]] std::filesystem::path recipeLibrary(const world::WorldRecipe& recipe, const std::filesystem::path& path);
 [[nodiscard]] Result<GeneratedWorld> composeFromRecipeFile(const std::filesystem::path& path);
 
 // Runs generation as a job and holds the results until somebody collects them.

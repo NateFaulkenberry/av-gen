@@ -8,6 +8,8 @@
 #include "ai/claude_session.hpp"
 #include "ai/claude_stream.hpp"
 #include "ai/claude_usage.hpp"
+#include "ui/shell/usage_meter_logic.hpp"
+#include "ui/workspace/create_claude.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -361,4 +363,97 @@ TEST_CASE("The usage file round-trips, is written atomically at 0600, and never 
     bad.account = "a/b";
     CHECK_FALSE(ai::writeClaudeUsage(dir, bad).has_value());
     fs::remove_all(dir.parent_path(), ec);
+}
+
+// ---- the usage numbers per window (Claude Code 2.1.357 sends them under `unifiedWindows`) ------------------------------
+
+namespace {
+
+// 2100-01-01, far ahead of the test's clock; and a moment long past.
+constexpr double kLater = 4102444800.0;
+constexpr double kPast = 1000000.0;
+
+json windows(const char* type, double five, double seven, double fiveResets = kLater, const char* sevenStatus = "allowed") {
+    return json{{"status", "allowed"},
+                {"rateLimitType", type},
+                {"resetsAt", std::string(type) == "five_hour" ? fiveResets : kLater},
+                {"unifiedWindows",
+                 {{"five_hour", {{"status", "allowed"}, {"utilization", five}, {"resetsAt", fiveResets}}},
+                  {"seven_day", {{"status", sevenStatus}, {"utilization", seven}, {"resetsAt", kLater}}}}}};
+}
+
+// Written to the account's usage file, read back and worded, as the project bar does it.
+avgen::ui::shell::UsageMeter meterFor(const json& info) {
+    namespace fs = std::filesystem;
+    const fs::path prefs = fs::temp_directory_path() / ("avgen-usage-windows-" + std::to_string(::getpid()));
+    fs::remove_all(prefs);
+    ai::ClaudeUsage u;
+    u.account = "acc-1";
+    u.seenAt = "2026-11-30T12:00:00Z";
+    u.info.raw = info;
+    REQUIRE(ai::writeClaudeUsage(prefs / "claude" / "usage", u).has_value());
+    const auto read = avgen::ui::workspace::claude::usage(nullptr, prefs, "acc-1");
+    REQUIRE(read.has_value());
+    fs::remove_all(prefs);
+    return avgen::ui::shell::usageMeterFrom(true, "acc-1", "Studio", read, std::chrono::system_clock::now(), false);
+}
+
+} // namespace
+
+TEST_CASE("A rate limit event's share is read from the window it names", "[ai][claude][usage]") {
+    const auto e = ai::parseStreamLine(
+        json{{"type", "rate_limit_event"}, {"rate_limit_info", windows("five_hour", 0.17, 0.58)}}.dump());
+    CHECK(e.rateLimit.utilization == 0.17);
+    const auto w = ai::parseStreamLine(
+        json{{"type", "rate_limit_event"}, {"rate_limit_info", windows("seven_day", 0.17, 0.58)}}.dump());
+    CHECK(w.rateLimit.utilization == 0.58);
+}
+
+TEST_CASE("The usage meter shows the named window's share and tells both", "[ai][claude][usage][ui]") {
+    const auto m = meterFor(windows("five_hour", 0.17, 0.58));
+    CHECK(m.text == "5-hour 17%");
+    CHECK(std::abs(m.fraction - 0.17f) < 0.001f);
+    CHECK(m.tooltip.find("17% of its 5-hour limit used") != std::string::npos);
+    CHECK(m.tooltip.find("58% of its weekly limit used") != std::string::npos);
+}
+
+TEST_CASE("The usage meter shows the weekly window when it is the one warning", "[ai][claude][usage][ui]") {
+    const auto m = meterFor(windows("five_hour", 0.17, 0.93, kLater, "allowed_warning"));
+    CHECK(m.text == "Weekly 93%");
+    CHECK(std::abs(m.fraction - 0.93f) < 0.001f);
+}
+
+TEST_CASE("A window whose reset has passed no longer shows its old share", "[ai][claude][usage][ui]") {
+    const auto m = meterFor(windows("five_hour", 0.17, 0.58, kPast));
+    CHECK(m.text == "Weekly 58%"); // the other window still holds
+    CHECK(m.tooltip.find("17%") == std::string::npos);
+    const auto old = meterFor(json{{"status", "rejected"}, {"rateLimitType", "five_hour"}, {"utilization", 1.0}, {"resetsAt", kPast}});
+    CHECK(old.text == "Usage");
+    CHECK(old.fraction < 0.0f);
+}
+
+TEST_CASE("Old and odd rate limit shapes", "[ai][claude][usage][ui]") {
+    CHECK(meterFor(json{{"status", "allowed"}, {"rateLimitType", "five_hour"}, {"utilization", 0.4}}).text == "5-hour 40%");
+    for (const json& odd : {json{{"status", "allowed"}, {"rateLimitType", "five_hour"}, {"unifiedWindows", json::array()}},
+                            json{{"status", "allowed"}, {"rateLimitType", "five_hour"}, {"unifiedWindows", {{"five_hour", 3}}}},
+                            json{{"status", "allowed"}, {"rateLimitType", "five_hour"}, {"unifiedWindows", {{"five_hour", {{"utilization", "0.4"}}}}}},
+                            json{{"status", "allowed"}, {"rateLimitType", "five_hour"}, {"utilization", 7.0}},
+                            json{{"status", "allowed"}, {"rateLimitType", "five_hour"}, {"utilization", -0.5}}}) {
+        CAPTURE(odd.dump());
+        const auto m = meterFor(odd);
+        CHECK(m.text == "5-hour: OK");
+        CHECK(m.fraction < 0.0f);
+    }
+}
+
+TEST_CASE("Gemini's usage reads as before", "[ai][claude][usage][ui]") {
+    avgen::ui::workspace::claude::Usage u;
+    u.account = "gemini";
+    u.status = "allowed";
+    u.rateLimitType = "seven_day";
+    u.utilization = 0.5;
+    const auto m = avgen::ui::shell::usageMeterFrom(true, "gemini", "Your Google account", u,
+                                                    std::chrono::system_clock::now(), false, "Antigravity CLI");
+    CHECK(m.text == "Weekly 50%");
+    CHECK(m.tooltip == "Your Google account: 50% of its weekly limit used");
 }
