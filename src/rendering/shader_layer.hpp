@@ -94,7 +94,14 @@ private:
     // Calls `use` with the descriptor of the pipeline `key` (format | flags) names.
     void describePipeline(std::uint32_t key, const std::function<void(const wgpu::RenderPipelineDescriptor&)>& use) const;
     void startOver(wgpu::CommandEncoder& encoder, float frameIndex);
-    void ensureTargets(const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx);
+    // Makes the targets for this shader at this size. ADR-3399: a persistent target keeps what it holds when only the
+    // size changed: one whose own size did not change is kept as it is, one that did is scaled on `encoder`. Without an
+    // encoder (inside a render pass) targets already made for this shader are left as they are.
+    void ensureTargets(const ShaderFrameContext& ctx, wgpu::CommandEncoder* encoder);
+    // Draws `from`'s last frame into `to`'s, each texel taken whole from the nearest one.
+    void scaleInto(wgpu::CommandEncoder& encoder, const Target& from, const Target& to);
+    // The pipelines `scaleInto` draws with, made when the layer compiles and not in the frame that resizes it.
+    void makeScalePipelines();
     // `writing` is the target the pass draws into, null for the output pass.
     wgpu::BindGroup makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx, const Target* writing);
     void writeUniforms(std::size_t passIndex, const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx,
@@ -116,6 +123,7 @@ private:
     bool drawsError_ = false;
     bool fadedOut_ = false;
     float firstFrame_ = 0.0f; // the sys.frameIndex it last started over at
+    std::map<wgpu::TextureFormat, wgpu::RenderPipeline> scalePipelines_;
     std::vector<wgpu::Buffer> stdBuffers_;                    // one per pass
     wgpu::Buffer inputsBuffer_;
     std::size_t inputsBufferSize_ = 0;
