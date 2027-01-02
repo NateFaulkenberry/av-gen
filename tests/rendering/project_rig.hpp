@@ -52,6 +52,7 @@ struct Rig {
     StudioStore store;
     app::RecentFiles recent{root / "prefs" / "recent.json"};
     std::unique_ptr<ProjectController> controller;
+    bool inShow = false; // as the engine says of itself
 
     explicit Rig(std::vector<fs::path> bundled = {}) {
         fs::remove_all(root);
@@ -74,6 +75,23 @@ struct Rig {
         hooks.allowFolder = [this](const fs::path& folder) {
             const auto r = op->session().grantWriteRoot(folder);
             return r ? std::string() : r.error().message;
+        };
+        hooks.showActiveNow = [this] { return inShow || store.show.active; };
+        hooks.leftOut = [this] { // as Application's
+            std::vector<LeftOut> out;
+            for (app::Engine::LeftOut& l : engine.leftOut(inShow)) {
+                out.push_back({l.kind, l.name, l.file, l.detail});
+            }
+            return out;
+        };
+        hooks.allowLeftOut = [this](const std::string& kind) {
+            const auto done = engine.allowLeftOut(kind, root / "allow.json");
+            return done ? std::string() : done.error().message;
+        };
+        hooks.currentOpenRecord = [this] {
+            OpenRecord rec;
+            rec.warnings = engine.projectWarnings();
+            return rec;
         };
         controller = std::make_unique<ProjectController>(*client, store, recent, std::move(bundled),
                                                          ProjectSettings{root, false}, std::move(hooks));

@@ -1,5 +1,6 @@
 #include "world/world_recipe.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 #include "core/json_file.hpp"
 
@@ -243,6 +244,9 @@ Result<WorldRecipe> WorldRecipe::fromJson(const json& j) {
 }
 
 Result<WorldRecipe> WorldRecipe::loadFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path);
     if (!in) {
         return fail("world recipe '{}': cannot open", path.string());

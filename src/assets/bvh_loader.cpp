@@ -1,4 +1,5 @@
 #include "assets/bvh_loader.hpp"
+#include "core/file_fence.hpp"
 
 #include <fmt/format.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -340,6 +341,9 @@ Result<BvhClip> parseBvh(std::string_view text, const BvhLoadOptions& options) {
 }
 
 Result<BvhClip> loadBvh(const std::filesystem::path& path, const BvhLoadOptions& options) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         return fail("cannot open BVH '{}'", path.string());

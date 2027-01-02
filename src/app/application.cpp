@@ -72,6 +72,7 @@
 
 #include "assets/image.hpp"
 #include "rendering/shader_layer.hpp"
+#include "rendering/shader_probe.hpp"
 #include "core/rng.hpp"
 #include "scene/procedural.hpp"
 #include "core/time.hpp"
@@ -4207,6 +4208,16 @@ void Application::initProjectExperience() {
         }
         return {};
     };
+    hooks.leftOut = [this] { // ADR-3500
+        std::vector<ui::studio::LeftOut> out;
+        if (engine_->arrivedFromElsewhere()) {
+            for (Engine::LeftOut& l : engine_->leftOut(currentShowState().active)) {
+                out.push_back({std::move(l.kind), std::move(l.name), std::move(l.file), std::move(l.detail)});
+            }
+        }
+        return out;
+    };
+    hooks.allowLeftOut = [this](const std::string& kind) { return allowLeftOut(kind); };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
     hooks.newerVersionOf = [](const std::filesystem::path& file) {
@@ -5274,6 +5285,12 @@ Result<void> Application::validateRendererOptions() const {
 Result<void> Application::init(const AppOptions& options, const std::filesystem::path& executablePath) {
     initStart_ = std::chrono::steady_clock::now(); // ADR-1090: the profile's load time starts here
     executablePath_ = executablePath;              // ADR-1110: the Quality Lab is found beside this build
+    if (const std::filesystem::path prefs = platform::preferencesDirectory(); !prefs.empty()) { // ADR-3500
+        arrival::setRecordFile(prefs / "from-elsewhere.json");
+        if (!options.headless) {
+            arrival::startCounting();
+        }
+    }
     if (!options.headless) {
         recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json", RecentFiles::kOnHome);
         if (auto r = recent_.load(); !r) {
@@ -10168,6 +10185,9 @@ int Application::runLive() {
         host_->updateShow();
         laps_.lap("show lock");
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
+        if (!currentShowState().active) { // ADR-3500: a show is never held up; they wait undrawn until it is over
+            tryNewShaders();
+        }
         // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
             core::PhaseProfiler::Scope scope(prof, kPhJob);
@@ -11294,6 +11314,31 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
               reason == api::ViewReason::None ? "" : fmt::format(" ({})", api::viewReasonName(reason)));
 }
 
+std::string Application::allowLeftOut(const std::string& kind) {
+    if (currentShowState().active) {
+        return "stop the show first";
+    }
+    if (watching_ != nullptr) {
+        return "a take is playing";
+    }
+    std::error_code ec;
+    const std::filesystem::path scratch =
+        std::filesystem::temp_directory_path(ec) / fmt::format("avgen-allow-{}.json", static_cast<long long>(::getpid()));
+    const auto done = engine_->allowLeftOut(kind, scratch);
+    std::filesystem::remove(scratch, ec);
+    return done ? std::string() : done.error().message;
+}
+
+void Application::tryNewShaders() {
+    if (!engine_->hasUntriedShaders() || context_ == nullptr || shaders_ == nullptr) {
+        return;
+    }
+    engine_->tryShaders([this](const shaders::ShaderLayer& layer) {
+        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(*context_, *shaders_, layer);
+        return r.passed ? std::string() : r.summary;
+    });
+}
+
 void Application::enforceViewForShow() {
     if (renderer_ == nullptr ||
         (renderer_->viewMode() != rendering::ViewMode::Draft && renderer_->draft().hidden.empty())) {
@@ -11683,6 +11728,7 @@ int Application::runHeadless() {
             if (ai_) {
                 ai_->pump();
             }
+            tryNewShaders(); // ADR-3500
             // Debug drawing (ADR-031): build this frame's inspection geometry from the World window's
             // options; an empty set costs nothing.
             {

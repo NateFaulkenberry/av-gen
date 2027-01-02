@@ -81,6 +81,9 @@ public:
     // project); only the sockets stay shut. `setLiveIo` sets both.
     void setLiveIo(bool enabled);
     void setLiveOsc(bool enabled);
+    // ADR-3500: with a project that came from someone else, a place to send to is not opened (nor its name looked up) until
+    // sending is on. Otherwise it is opened as soon as it is named, and answers go there. Read by the next setMap/applyIo.
+    void setSendsOnlyWhenOn(bool only) { sendsOnlyWhenOn_ = only; }
     void setLiveMidi(bool enabled);
     // Off: no MIDI port on this Mac is opened, so a controller somebody is playing is not heard. Injected input
     // still arrives. E2E runs turn this off.
@@ -277,6 +280,7 @@ private:
     std::string replyTarget_;
     std::string oscError_;
     bool liveOsc_ = false;   // ADR-2133
+    bool sendsOnlyWhenOn_ = false;
     bool liveMidi_ = false;  // ADR-2133
     std::string oscBind_ = control::kOscLoopback;
     std::string midiError_;

@@ -19,7 +19,8 @@ list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/song_plan.cpp"
                                "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp")
 # ADR-3411: which file a project folder's project is, and its name. The tools and the interface ask too.
 list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
-                               "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp") # ADR-3413
+                               "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp" # ADR-3413
+                               "${CMAKE_CURRENT_SOURCE_DIR}/app/project_arrival.cpp") # ADR-3500
 list(APPEND AVGEN_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/message_text.cpp") # ADR-3480: ai/context.cpp asks it
 if(APPLE)
     # Native video export (AVFoundation) is Objective-C++; the portable stub is for other platforms.
@@ -206,6 +207,7 @@ list(REMOVE_ITEM AVGEN_APP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/cinematic.cp
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/song_director.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/project_package.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/project_export.cpp"
+                                   "${CMAKE_CURRENT_SOURCE_DIR}/app/project_arrival.cpp"
                                    "${CMAKE_CURRENT_SOURCE_DIR}/app/message_text.cpp")
 
 if(AVGEN_PACKAGE_APP) # ADR-3417: only the ready-built app can put a new version in its place

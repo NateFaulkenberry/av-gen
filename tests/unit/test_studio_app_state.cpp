@@ -1,5 +1,6 @@
 // ADR-2273: the application state, derived from session.info and Studio's own few facts.
 
+#include "core/file_fence.hpp"
 #include "ui/studio/app_state.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -538,4 +539,49 @@ TEST_CASE("App state: a renamed project that is still being written says when it
             CHECK_THAT(b.text, ContainsSubstring("goes on there when the render ends."));
         }
     }
+}
+
+TEST_CASE("App state: what is off in a project from someone else is one line, not also missing files", "[studio][app_state][adr3500]") {
+    json j = infoWithReport("ok", json::array({broken("audio", "/songs/tide.wav", "missing", avgen::fence::kOutside)}));
+    StudioFacts facts;
+    CHECK(hasBanner(deriveAppState(j, facts), BannerKind::Degraded));
+
+    facts.leftOut = {{"file", "tide.wav", "/songs/tide.wav", "/songs/tide.wav"}, {"file", "low.wav", "/songs/low.wav", "/songs/low.wav"},
+                     {"sending", "10.0.0.5:9000", "", ""}};
+    AppState s = deriveAppState(j, facts);
+    REQUIRE(hasBanner(s, BannerKind::Arrived));
+    CHECK(s.banners.back().text == "This project came from someone else. 2 things in it are off."); // kinds, as the rows are
+    CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
+    CHECK(s.allow.enabled);
+
+    // The open's own words for the same files are not a second line; any other warning still is.
+    OpenRecord rec;
+    rec.file = s.file;
+    rec.warnings = {"audio: audio clip 'tide.wav': 'tide.wav' is outside the project it came with",
+                    "stem 'Low' (low.wav): cannot be decoded: 'low.wav' is outside the project it came with"};
+    facts.lastOpen = rec;
+    s = deriveAppState(j, facts);
+    CHECK(s.warnings.empty());
+    CHECK_FALSE(hasBanner(s, BannerKind::Warnings));
+    facts.lastOpen->warnings.push_back("routes[0]: unknown target");
+    s = deriveAppState(j, facts);
+    CHECK(s.warnings.size() == 1);
+    CHECK(hasBanner(s, BannerKind::Warnings));
+    facts.lastOpen.reset();
+
+    facts.leftOut.resize(1);
+    CHECK(deriveAppState(j, facts).banners.back().text == "This project came from someone else. 1 thing in it is off.");
+
+    facts.arrivedDismissed = true;
+    s = deriveAppState(j, facts);
+    CHECK_FALSE(hasBanner(s, BannerKind::Arrived));
+    CHECK_FALSE(hasBanner(s, BannerKind::Degraded));
+    CHECK(s.leftOut.size() == 1);
+
+    facts.arrivedDismissed = false;
+    j["show"]["active"] = true;
+    s = deriveAppState(j, facts);
+    CHECK_FALSE(hasBanner(s, BannerKind::Arrived));
+    CHECK_FALSE(s.allow.enabled);
+    CHECK(s.allow.reason == "Stop the show first");
 }

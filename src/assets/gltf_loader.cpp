@@ -2,9 +2,15 @@
 
 #include "assets/image.hpp"
 #include "assets/image_decode_cache.hpp"
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 
 // fastgltf is a private dependency of avgen_core: its headers are included only here.
+#include <nlohmann/json.hpp>
+#include <iterator>
+#include <fstream>
+#include <cstring>
+#include <array>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -1344,6 +1350,10 @@ private:
                 return std::nullopt;
             }
             const std::filesystem::path file = directory_ / uri->uri.fspath();
+            if (auto may = fence::admitFrom(directory_, file); !may) { // ADR-3500
+                warn(fmt::format("image '{}': {}; texture skipped", name, may.error().message));
+                return std::nullopt;
+            }
             result = options_.images != nullptr
                          ? options_.images->fromFile(file, srgb, [&] { return loadImage(file, srgb); })
                          : loadImage(file, srgb);
@@ -1530,12 +1540,65 @@ void merge(scene::Scene& from, scene::Scene& into) {
 
 } // namespace
 
+namespace {
+
+// ADR-3500: the parser opens the buffer files a model names as it reads it, so for a model that came with somebody
+// else's project they are read here first. The model is JSON, or a GLB whose first chunk is.
+Result<void> admitBuffers(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::array<std::uint8_t, 20> head{};
+    in.read(reinterpret_cast<char*>(head.data()), head.size());
+    std::string text;
+    if (in && std::memcmp(head.data(), "glTF", 4) == 0) {
+        std::uint32_t length = 0;
+        std::memcpy(&length, head.data() + 12, sizeof length);
+        std::error_code ec;
+        if (length > std::filesystem::file_size(path, ec) || ec) {
+            return fail("glTF '{}' is cut short", path.string());
+        }
+        text.resize(length);
+        in.read(text.data(), static_cast<std::streamsize>(length));
+    } else {
+        in.clear();
+        in.seekg(0);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const nlohmann::json model = nlohmann::json::parse(text, nullptr, false);
+    const auto buffers = model.is_object() ? model.find("buffers") : model.end();
+    if (buffers == model.end() || !buffers->is_array()) {
+        return {}; // not one the parser reads either
+    }
+    for (const nlohmann::json& buffer : *buffers) {
+        if (!buffer.is_object() || !buffer.contains("uri") || !buffer["uri"].is_string()) {
+            continue;
+        }
+        const std::string& uri = buffer["uri"].get_ref<const std::string&>();
+        if (uri.starts_with("data:")) {
+            continue;
+        }
+        if (auto may = fence::admitFrom(path, path.parent_path() / fastgltf::URI(uri).fspath()); !may) {
+            return may;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
 Result<GltfLoadSummary> loadGltf(const std::filesystem::path& path, scene::Scene& into,
                                  const GltfLoadOptions& options) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     const auto start = Clock::now();
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         return fail("glTF file not found: '{}'", path.string());
+    }
+    if (fence::fenced(path)) {
+        if (auto may = admitBuffers(path); !may) {
+            return std::unexpected(may.error());
+        }
     }
 
     auto data = fastgltf::GltfDataBuffer::FromPath(path);

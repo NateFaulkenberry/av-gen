@@ -1,6 +1,7 @@
 #include "shaders/shader_format.hpp"
 #include "shaders/surface_shader.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 
 #include <fmt/format.h>
@@ -797,6 +798,9 @@ Result<ParsedShader> parseShaderSource(const std::string& source, const std::str
 }
 
 Result<ParsedShader> parseShaderFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         return fail("shader file not found: {}", path.string());

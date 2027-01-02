@@ -4,6 +4,7 @@
 
 #include "scene/light_rig.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/json_keys.hpp"
 #include "core/log.hpp"
 #include "scene/struct_hash.hpp"
@@ -585,6 +586,9 @@ Result<LightRig> LightRig::fromJson(const nlohmann::json& j) {
 }
 
 Result<LightRig> LightRig::loadFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream file(path);
     if (!file) {
         return fail("light rig: cannot open '{}'", path.string());

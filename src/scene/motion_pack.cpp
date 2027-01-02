@@ -1,4 +1,5 @@
 #include "scene/motion_pack.hpp"
+#include "core/file_fence.hpp"
 
 #include "api/open_for_write.hpp"
 
@@ -62,6 +63,9 @@ bool readFloat(const std::string& data, std::size_t& at, float& out) {
 }
 
 Result<std::string> readFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         return fail("cannot open '{}'", path.string());

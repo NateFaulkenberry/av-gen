@@ -39,6 +39,15 @@ enum class AppPhase : std::uint8_t {
 };
 [[nodiscard]] const char* appPhaseName(AppPhase phase);
 
+// ADR-3500: one thing of a project that came from someone else that is off: a "file" outside it, a "shader", "sending"
+// ("host:port"), or a shader that is "waiting" for the show to end before it is tried.
+struct LeftOut {
+    std::string kind;
+    std::string name;
+    std::string file;   // the whole path; empty for sending
+    std::string detail; // why, in the engine's words
+};
+
 // One reference from the engine's asset-root report (ADR-2208): a broken one (`reason` set), or a working one outside
 // the asset store (external, or unmanaged).
 struct AssetItem {
@@ -56,6 +65,8 @@ struct AssetItem {
 // loader's own prefix for that kind ("audio: ", "scene: ", "environment: ") and names the reference's path. Anything
 // else is a different warning and stays (A1b follow-up: a missing file showed twice).
 [[nodiscard]] bool coveredByUnresolved(const std::string& warning, const std::vector<AssetItem>& unresolved);
+// ADR-3500: ... or a line that says what a row about a left-out file or shader says.
+[[nodiscard]] bool coveredByLeftOut(const std::string& said, const std::vector<LeftOut>& leftOut);
 
 // The answer to the last project open Studio made (`project.open`, or the local load the legacy menus use).
 struct OpenRecord {
@@ -72,6 +83,8 @@ struct StudioFacts {
     std::string openingStage;                // the LoadReporter stage, "" before the first
     std::optional<OpenRecord> lastOpen;      // until the person dismisses its sheet or banner
     bool degradedDismissed = false;          // "Dismiss for this session" on the degraded banner
+    std::vector<LeftOut> leftOut;            // ADR-3500: of a project that came from someone else; else empty
+    bool arrivedDismissed = false;           // its banner was dismissed, or something was allowed
     bool saving = false;                     // a save call is in flight
     std::optional<ToolError> saveError;      // the last save's refusal, until dismissed
     std::optional<std::string> closedBy;     // the project went away and the person did not do it: who did
@@ -88,6 +101,7 @@ enum class BannerKind : std::uint8_t {
     Scratch,  // "Scratch: not saved" (an --audio run with no project file)
     ReadOnly, // "Read-only: Save a copy"
     Example,  // "Example": the first save asks
+    Arrived,  // ADR-3500: "This project came from someone else. N things in it are off."
     Degraded, // "N files are missing": only from structured unresolved[], the engine's degraded flag or the root state
     Warnings, // "N warnings when this project opened": free-text open warnings, which are not missing files
 };
@@ -150,6 +164,9 @@ struct AppState {
     bool busy = false;
     int jobsActive = 0;
     int agentTasksActive = 0;
+
+    std::vector<LeftOut> leftOut; // ADR-3500
+    ActionGate allow;             // whether it may be allowed now
 
     std::vector<Banner> banners; // stacked in this order
 

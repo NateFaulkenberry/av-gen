@@ -1,4 +1,5 @@
 #include "sonic/notes.hpp"
+#include "core/file_fence.hpp"
 
 #include <algorithm>
 #include <array>
@@ -266,6 +267,9 @@ Result<NoteTrack> NoteTrack::fromMidiBytes(std::span<const std::uint8_t> bytes) 
 }
 
 Result<NoteTrack> NoteTrack::fromMidiFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         return fail("cannot open MIDI file '{}'", path.string());
