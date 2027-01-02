@@ -693,7 +693,7 @@ private:
     // Applies a view request to the renderer and the parked clock (Studio's own switch calls it too).
     void applyView(const api::ViewRequest& request, api::ViewReason reason);
     // Every frame: an audience opening (output, share, performance mode) forces Full while in Draft.
-    void tryNewShaders(); // ADR-3500: the short timed run of shaders that came with a project
+    void tryNewShaders(std::size_t most); // ADR-3500: the short timed run of shaders that came with a project
     std::string allowLeftOut(const std::string& kind); // ADR-3500: the person's Allow; "" when done
     void enforceViewForShow();
     [[nodiscard]] Result<void> initLiveRenderer();

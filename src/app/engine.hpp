@@ -654,10 +654,11 @@ public:
     [[nodiscard]] std::vector<LeftOut> leftOut(bool inShow = false) const;
     // ADR-3500: a shader that came with the project and passed the check is installed but not drawn until `trial` has run it
     // briefly (rendering::probeShaderLayer; a test gives its own) and found nothing: it returns why not, or nothing. Once
-    // per shader. On the thread that owns the GPU, and never in a show.
+    // per shader. On the thread that owns the GPU, and never in a show. At most `most` of them in one call, in the order
+    // they are drawn in: a window does one a frame, so that it answers in between.
     using ShaderTrial = std::function<std::string(const shaders::ShaderLayer&)>;
-    [[nodiscard]] bool hasUntriedShaders() const;
-    void tryShaders(const ShaderTrial& trial);
+    [[nodiscard]] std::size_t untriedShaders() const;
+    void tryShaders(const ShaderTrial& trial, std::size_t most = static_cast<std::size_t>(-1));
     // The person said yes to all of one `kind`: remembered on this Mac, and put in place with the session's unsaved changes kept
     // (read back through `scratch`, as `reloadCurrentProject` does). Never from a tool.
     [[nodiscard]] Result<void> allowLeftOut(const std::string& kind, const std::filesystem::path& scratch);

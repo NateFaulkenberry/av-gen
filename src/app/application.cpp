@@ -28,6 +28,7 @@
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
+#include "ui/shell/status_logic.hpp"
 #include "ui/shell/command_table.hpp"
 #include "ui/shell/keys.hpp"
 #include "ui/workspace/create_claude.hpp"
@@ -4146,7 +4147,8 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     const app::TransportSnapshot snapshot = engine_->transport().snapshot();
     facts.playhead = panel_->transport.format(snapshot, snapshot.positionSeconds);
     facts.playing = snapshot.playing();
-    facts.message = panel_->statusMessage();
+    const std::size_t untried = currentShowState().active ? 0 : engine_->untriedShaders();
+    facts.message = untried > 0 ? ui::shell::loadingEffectsText(untried) : panel_->statusMessage();
     facts.pausedForSpeed = profilePaused_;
     facts.playingLine = playingStatusLine();
     playingLineShown_ = facts.playingLine;
@@ -10144,7 +10146,7 @@ int Application::runLive() {
         laps_.lap("show lock");
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
         if (!currentShowState().active) { // ADR-3500: a show is never held up; they wait undrawn until it is over
-            tryNewShaders();
+            tryNewShaders(1);
         }
         // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
@@ -11287,14 +11289,15 @@ std::string Application::allowLeftOut(const std::string& kind) {
     return done ? std::string() : done.error().message;
 }
 
-void Application::tryNewShaders() {
-    if (!engine_->hasUntriedShaders() || context_ == nullptr || shaders_ == nullptr) {
+void Application::tryNewShaders(std::size_t most) {
+    if (engine_->untriedShaders() == 0 || context_ == nullptr || shaders_ == nullptr) {
         return;
     }
     engine_->tryShaders([this](const shaders::ShaderLayer& layer) {
-        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(*context_, *shaders_, layer);
+        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(*context_, *shaders_, layer, rendering::arrivedProbe());
         return r.passed ? std::string() : r.summary;
-    });
+    }, most);
+    ++heldFrameViewVersion_; // the Draft view's held frame is without them
 }
 
 void Application::enforceViewForShow() {
@@ -11685,7 +11688,7 @@ int Application::runHeadless() {
             if (ai_) {
                 ai_->pump();
             }
-            tryNewShaders(); // ADR-3500
+            tryNewShaders(static_cast<std::size_t>(-1)); // ADR-3500: no window waits
             // Debug drawing (ADR-031): build this frame's inspection geometry from the World window's
             // options; an empty set costs nothing.
             {
