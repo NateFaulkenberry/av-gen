@@ -1593,6 +1593,7 @@ private:
     AuxTarget seeColour_;
     AuxTarget seeRawDepth_;
     AuxTarget seeLinear_;
+    std::array<AuxTarget, kAuxTargetCount> seeAux_; // the masked auxiliary writes of that pass, thrown away
     wgpu::BindGroup seeLinearGroup_;
     wgpu::RenderPipeline seeDepthPipeline_; // every covering fragment of a blended mesh, undithered
     wgpu::Texture hdrOutput_;

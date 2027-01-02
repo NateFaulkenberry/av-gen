@@ -12,7 +12,7 @@
 (deny file-write-create (require-all (vnode-type SYMLINK) (require-not (prefix "/Users/a-person/.gemini/antigravity-cli/cli.log"))))
 ;; What Studio wrote for this run stays as it wrote it, and stays where it is.
 (deny file-write* (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work") (subpath "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/work/.agents") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/tmp") (literal "/private/var/folders/aa/a-person/T/avgen-gemini/p-1/avgen/log"))
-;; The person's own agy customisations are not for this run.
+;; The person's own agy customizations are not for this run.
 (deny file-read-data file-write* (subpath "/Users/a-person/.agents") (regex #"^/Users/a-person/[.]gemini/antigravity-cli/(rules|plugins|skills|agents|workflows)(/|$)") (regex #"^/Users/a-person/[.]gemini/antigravity-cli/(mcp_config|hooks|rules|plugins|skills|agents|workflows)[.]json$") (regex #"^/Users/a-person/[.]gemini/antigravity-cli/(GEMINI|AGENTS)[.]md$"))
 ;; Programs, and nothing that would run outside this sandbox.
 (deny process-exec*)

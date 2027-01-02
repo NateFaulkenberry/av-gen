@@ -132,6 +132,26 @@ TEST_CASE("Create: the message box starts one line tall, grows with its words to
     CHECK(textArea().height() == start.height());
 }
 
+// The window tests ask how tall the box is between two frames, when there is no window to ask.
+TEST_CASE("Create: a whole spec pasted into the message box arrives whole, and its height can be asked between frames", "[ui][composer][real-input]") {
+    Studio s;
+    REQUIRE(s.clickBox());
+    const float start = s.create.composerBoxHeightNow();
+    CHECK(start == textArea().height());
+    std::string spec;
+    for (int i = 0; spec.size() < 24000; ++i) {
+        spec += fmt::format("{}. The scene needs a slow dolly through the ridge, with the bass driving the fog.\n", i);
+    }
+    ImGui::SetClipboardText(spec.c_str());
+    s.command(ImGuiKey_V);
+    for (int i = 0; i < 4; ++i) {
+        s.frame();
+    }
+    CHECK(s.create.draft() == spec);
+    CHECK(s.create.composerBoxHeightNow() == textArea().height());
+    CHECK(s.create.composerBoxHeightNow() > start + ImGui::GetFontSize() * 5.0f);
+}
+
 TEST_CASE("Create: a new line in the message box is in sight at once, and nothing scrolls while the box grows", "[ui][composer][real-input]") {
     Studio s;
     REQUIRE(s.clickBox());

@@ -52,7 +52,7 @@ beat tracking behaves differently. See [Beats and tempo](help://audio/beats).
 > Only capture devices are enumerated. AV Gen does not list output devices and cannot listen to
 > system audio without a loopback device installed at the operating-system level.
 
-## Stems: analysing the parts of a mix
+## Stems: analyzing the parts of a mix
 
 A project plays one mix. Beside it you can add **stems** -- the drum, bass or synth bounce of the same song -- which
 AV Gen analyses but never plays: open **Audio...** on the Sequence strip and use **Stems (analysis only)**. Each stem
@@ -69,7 +69,7 @@ can follow the bass alone while the picture still plays the whole song. See the 
 - **Offset** is where the stem's first sample sits on the timeline, in seconds. Stems bounced from one session start
   together and need 0. AV Gen never guesses an offset from the audio; matching lengths are not proof of alignment.
 - **Formats** are the decoder's: WAV (16/24/32-bit, float), FLAC, MP3. A stem may be at another sample rate than the
-  mix; it is analysed at its own (nothing is resampled).
+  mix; it is analyzed at its own (nothing is resampled).
 - **Problems** are listed on the stem and in the project warnings, naming the file: a file that will not decode, a
   silent file, damaged samples, a stem shorter or longer than the mix. Outside a stem's span its signals read 0.
 - **The stem-set check** compares the stems with the mix when the project loads: their sample rate and channels
@@ -80,7 +80,7 @@ can follow the bass alone while the picture still plays the whole song. See the 
 ## Several sources from one interface
 
 On an interface with more than two inputs, Show setup lists every input channel under **Sound in**,
-**Separate channels**, with a meter. Tick a channel to analyse it on its own as `stem.<key>.*`, beside the main mix; name it
+**Separate channels**, with a meter. Tick a channel to analyze it on its own as `stem.<key>.*`, beside the main mix; name it
 (Drum bus, Bass DI); tick **Stereo** to treat it and the next channel as one stereo source; set its **Role** (drums on the drum bus: the role is what
 `role.drums.*` reads; no source names an instrument, so there is no kick, snare or hat signal). The map is remembered for that interface on this machine.
 
@@ -98,7 +98,7 @@ which channel answers.
 > With no channels ticked, an input is one mix exactly as before. Channels are only captured separately once one is
 > ticked.
 
-**Gain** (the last column) trims one source before it is analysed, -24 to +24 dB, on top of Input gain. Use it to lift
+**Gain** (the last column) trims one source before it is analyzed, -24 to +24 dB, on top of Input gain. Use it to lift
 a quiet channel over the gate and into the onset, drum and beat detectors. It does not make that source's levels
 bigger: those read against the source's own loudness. A stem has the same **gain** in the Stems section (a change
 analyses the stem again).

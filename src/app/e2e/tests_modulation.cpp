@@ -62,6 +62,21 @@ StepResult arrange(Driver& d, const std::vector<std::pair<std::string, std::stri
     return StepResult::done(fmt::format("{} route(s)", routes.size()));
 }
 
+// The Remove of a card: the first one under its heading.
+const Item* removeOf(Driver& d, const std::string& title) {
+    const Item* card = d.find(in(kModulation, title));
+    const Item* out = nullptr;
+    if (card != nullptr) {
+        for (const Item& it : d.items().items()) {
+            if (ui::e2e::windowMatches(it.window, it.rootWindow, kModulation) && it.shown() == "Remove" && it.reachable() &&
+                it.rect.y0 > card->rect.y0 && (out == nullptr || it.rect.y0 < out->rect.y0)) {
+                out = &it;
+            }
+        }
+    }
+    return out;
+}
+
 bool headerShown(Driver& d, const std::string& title) { return d.present(in(kModulation, title)); }
 
 std::optional<std::string> expectRoutesShown(Driver& d, const std::vector<std::string>& shown, const std::vector<std::string>& hidden) {
@@ -499,11 +514,14 @@ void addModulationTests(std::vector<TestDef>& out) {
             .waitFor("no toast over it", [](Driver& d) { return !d.windowOpen("##toast"); }, "a notification over the panel to go", 20.0)
             .step("the Sources page", [](Driver& d) { return clickSwitch(d, kModulation, "Sources"); })
             .frames("settle", 6)
-            .check("the source is listed, and its signal is on the bus",
+            .step("its card and its Remove, scrolled to",
+                  [](Driver& d) {
+                      return scrollDownUntil(d, kModulation,
+                                             [](Driver& x) { return x.present(in(kModulation, "noise flicker")) && removeOf(x, "noise flicker") != nullptr; });
+                  },
+                  15.0)
+            .check("its signal is on the bus",
                    [](Driver& d) -> std::optional<std::string> {
-                       if (!d.present(in(kModulation, "noise flicker"))) {
-                           return "no \"noise flicker\" in Sources: " + d.items().near(kModulation, 30);
-                       }
                        const json got = d.callTool("signal.list", {{"query", "flicker"}});
                        if (!got.is_object() || got.value("sources", json::array()).empty() ||
                            got.at("sources").at(0).at("outputs").at(0) != "noise.flicker") {
@@ -511,7 +529,12 @@ void addModulationTests(std::vector<TestDef>& out) {
                        }
                        return std::nullopt;
                    })
-            .click("its Remove (the one after the project's own control source)", exactly(kModulation, "Remove", 1))
+            .step("its Remove",
+                  [](Driver& d) {
+                      const Item* it = removeOf(d, "noise flicker");
+                      return it != nullptr || d.phase() != 0 ? d.clickAt(it != nullptr ? it->centre().x : 0.0f, it != nullptr ? it->centre().y : 0.0f)
+                                                             : StepResult::running("no Remove under it");
+                  })
             .frames("settle", 6)
             .check("it is gone from the tab and from the project",
                    [](Driver& d) -> std::optional<std::string> {

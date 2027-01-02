@@ -1,6 +1,7 @@
 // The plain controls of the docked panels (ui/kit/controls.hpp) with REAL ImGui mouse input. No window, no GPU.
 // `[.panel-controls-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/kit/controls.hpp"
 #include "ui/kit/fonts.hpp"
@@ -27,6 +28,7 @@ struct Panel {
     testui::Picture look;
 
     Panel() {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(420.0f, 640.0f);
         io.IniFilename = nullptr;
@@ -214,7 +216,7 @@ TEST_CASE("The plain controls, as a picture", "[.panel-controls-look]") {
         float amount = 0.4f;
         float place[3] = {1.0f, 2.0f, 3.0f};
         float colour[3] = {0.9f, 0.5f, 0.2f};
-        char name[32] = "Night Harbour";
+        char name[32] = "Night Harbor";
         p.body = [&] {
             if (kit::sectionBar("Recipe", ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::InputText("name", name, sizeof(name));

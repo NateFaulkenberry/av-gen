@@ -1,5 +1,6 @@
 #include "ui/kit/property_row_logic.hpp"
 
+#include "core/american.hpp"
 #include "ui/kit/tokens.hpp"
 
 #include <fmt/format.h>
@@ -51,9 +52,24 @@ bool sameValues(const std::vector<float>& a, const std::vector<float>& b) {
 
 } // namespace
 
-bool RowFacts::isColour() const {
-    return (kind.find("colo") != std::string::npos) && (base.size() == 3 || base.size() == 4);
+bool isColourValue(std::string_view kind, std::string_view path, std::size_t components) {
+    if (components != 3 && components != 4) {
+        return false;
+    }
+    if (kind.find("colo") != std::string_view::npos) {
+        return true;
+    }
+    std::string name(path.substr(path.rfind('/') + 1)); // npos + 1 is 0
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* word : {"color", "colour", "tint", "albedo", "emissive", "ambient"}) {
+        if (name.find(word) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
+
+bool RowFacts::isColour() const { return isColourValue(kind, path, base.size()); }
 
 std::optional<RowFacts> parseRowFacts(const nlohmann::json& p) {
     if (!p.is_object() || !p.contains("path") || !p.at("path").is_string()) {
@@ -164,12 +180,7 @@ std::string humaniseName(const std::string& name) {
         }
     }
     // One spelling in the panel, whatever the file's key says.
-    for (std::size_t at = out.find("olor"); at != std::string::npos; at = out.find("olor", at + 5)) {
-        const char after = at + 4 < out.size() ? out[at + 4] : ' ';
-        if (at > 0 && (out[at - 1] == 'c' || out[at - 1] == 'C') && (at == 1 || out[at - 2] == ' ') && (after == ' ' || after == 's')) {
-            out.insert(at + 3, "u");
-        }
-    }
+    out = americanName(out);
     if (!out.empty()) {
         out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
     }
@@ -298,9 +309,9 @@ RowColumns rowColumns(float width) {
     RowColumns c;
     c.actionsX = std::max(0.0f, width - 2.0f * m.valueAction);
     c.controlEnd = c.actionsX - m.grid;
-    // At a usual panel's width the names get what a 120 pt control leaves, up to 176: two long names that start alike are
-    // told apart. A wide panel shares the room instead.
-    c.controlX = std::round(std::max(width * 0.42f, std::min(176.0f, c.controlEnd - 120.0f)));
+    // At a usual panel's width the names get what a 116 pt control leaves, up to the longest of them: names that start
+    // alike are told apart. A wide panel shares the room instead.
+    c.controlX = std::round(std::max(width * 0.42f, std::min(232.0f, c.controlEnd - 116.0f)));
     c.labelEnd = c.controlX - m.itemSpacingX;
     if (c.controlEnd - c.controlX < 96.0f) {
         c.stacked = true;

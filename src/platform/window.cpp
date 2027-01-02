@@ -233,7 +233,7 @@ Result<std::unique_ptr<Window>> Window::create(const WindowDesc& desc) {
     SDL_GetWindowSize(window->window_, &pointWidth, &pointHeight);
     log::info("window '{}' {}x{} points, {}x{} pixels (scale {:.2f}) on display {}{}", desc.title, pointWidth,
               pointHeight, window->pixelWidth_, window->pixelHeight_, window->pixelScale_, window->displayIndex(),
-              desc.fullscreen ? ", fullscreen" : (desc.maximised ? ", maximised" : ""));
+              desc.fullscreen ? ", fullscreen" : (desc.maximised ? ", maximized" : ""));
     return window;
 }
 

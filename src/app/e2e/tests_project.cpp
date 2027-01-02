@@ -109,7 +109,7 @@ bool toasted(Driver& d, std::string_view words) {
 }
 
 // A package in the scratch projects folder, as someone was sent one; "package" is where it is.
-StepResult makePackage(Driver& d, const std::string& name) {
+StepResult makePackage(Driver& d, const std::string& name, bool live = false) {
     const fs::path folder = projectsFolder() / (name + ".avgen");
     std::error_code ec;
     fs::remove_all(folder, ec);
@@ -117,9 +117,12 @@ StepResult makePackage(Driver& d, const std::string& name) {
     std::ofstream(folder / "Tide.scene.json")
         << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Tide"}, {"camera", {{"fov", 50.0}}},
                           {"nodes", nlohmann::json::array()}}.dump();
-    std::ofstream(folder / "Tide.json")
-        << nlohmann::json{{"format", "avgen-project"}, {"version", 1},
-                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}}.dump();
+    nlohmann::json project{{"format", "avgen-project"}, {"version", 1},
+                           {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}};
+    if (live) {
+        project["sonic"] = {{"live", true}};
+    }
+    std::ofstream(folder / "Tide.json") << project.dump();
     d.vars["package"] = folder.string();
     return StepResult::done();
 }
@@ -342,6 +345,65 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        T t("project.live-opens-stopped", "project", "A live project opened after one that is not live stays still until Go live");
+        t.home()
+            .screen("Create, Perform")
+            .component("transport, live input")
+            .expect("with a live input heard, a live project without a song opens with its playhead at the start and keeps it "
+                    "there, in the transport and in Create; Go live starts it")
+            .tag("real-input")
+            .step("Home", atHome, 20.0)
+            .step("a project that is not live", [](Driver& d) { return makePackage(d, "Reef"); })
+            .step("open it", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project that is not live", 30.0)
+            .step("a live project without a song", [](Driver& d) { return makePackage(d, "Tidepool", true); })
+            .step("open the live one", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectFile().string().find("Tidepool") != std::string::npos; },
+                     "the live project", 30.0)
+            .step("the generated test signal as this machine's input", [](Driver& d) {
+                const std::string why = d.openSyntheticInput();
+                return why.empty() ? StepResult::done() : StepResult::fail(why);
+            })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the input is heard", [](Driver& d) {
+                return d.engine()->hasLiveInput() && d.engine()->positionSeconds() > 0.5;
+            }, "the generated signal", 20.0)
+            .frames("a while", 60)
+            .check("nothing moved", [](Driver& d) -> std::optional<std::string> {
+                const Driver::TransportNow now = d.transportNow();
+                if (now.playing || now.position != 0.0) {
+                    return fmt::format("the transport is at {:.3f} s, playing: {}", now.position, now.playing);
+                }
+                if (const double shown = d.create()->playhead(); shown != 0.0) {
+                    return fmt::format("Create's playhead is at {:.3f} s in a stopped project", shown);
+                }
+                return std::nullopt;
+            })
+            .step("go live", goLiveFromAnywhere)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .waitFor("it plays", [](Driver& d) { return d.transportNow().playing && d.transportNow().position > 0.2; },
+                     "the transport to play", 20.0)
+            .check("Create's playhead is the transport's", [](Driver& d) -> std::optional<std::string> {
+                const double off = d.create()->playhead() - d.transportNow().position;
+                return std::abs(off) < 0.1 ? std::nullopt
+                                           : std::optional<std::string>(fmt::format("it is {:.3f} s away", off));
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                return d.workspace() == "perform" ? d.click(in("###perform.body", "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
+            })
+            .cleanup("stop the film", stopTransport)
+            .cleanup("no input", [](Driver& d) {
+                d.closeSyntheticInput();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.renamed-while-open", "project", "A package renamed in Finder while it is open: Studio goes on with it, also during a render");
         t.home()
             .screen("Home, Overview")
@@ -522,7 +584,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                        return std::nullopt;
                    })
             .click("make bass.wav the main track", exactly(kNewProject, "bass.wav"))
-            .click("Remove snare.wav", withIndex(exactly(kNewProject, "Remove"), 3))
+            .click("Remove snare.wav (its X)", withIndex(byId(kNewProject, "##remove"), 3))
             .frames("it goes", 3)
             .check("snare is gone, the others stay",
                    [](Driver& d) -> std::optional<std::string> {
@@ -600,84 +662,6 @@ void addProjectTests(std::vector<TestDef>& out) {
         out.push_back(t.take());
     }
 
-    }
-
-    // ADR-3203: the creative direction is typed on Overview, saved with the project and there when it is opened again.
-    {
-        T t("project.direction-reopen", "project", "Creative direction: typed on Overview, saved, closed, reopened from Recent");
-        t.home()
-            .screen("Home, New Project, Overview")
-            .component("Creative direction boxes")
-            .expect("a new project starts with empty boxes; text typed into one and an assistant's draft in another are in the "
-                    "saved file with their status, and the project opens again with both, Yours and Draft")
-            .step("Home", atHome, 20.0);
-        fillNewProject(t, "E2E Direction");
-        const auto box = [](const char* key) { return byId("###studio-overview", std::string("##direction-") + key); };
-        const auto word = [](const char* key) { return ui::studio::directionWord(key); };
-        t.click("Create", exactly(kNewProject, "Create"))
-            .step("the project opens",
-                  [](Driver& d) { return d.projectOpen() ? StepResult::done() : StepResult::running("waiting for the new project"); },
-                  30.0)
-            .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("boxes", [box](Driver& d) { return d.present(box("world")) && d.present(box("look")); }, "the boxes", 10.0)
-            .check("a new project starts empty",
-                   [word](Driver&) -> std::optional<std::string> {
-                       for (const char* key : {"world", "mood", "look", "movement", "avoid"}) {
-                           if (word(key) != "Empty") {
-                               return std::string(key) + " is not empty in a new project";
-                           }
-                       }
-                       return std::nullopt;
-                   })
-            .type("type into World", box("world"), "a drowned city")
-            .click("leave the box (click the Look box)", box("look"))
-            .step("an assistant's draft for Mood",
-                  [](Driver& d) {
-                      std::string err;
-                      (void)d.callAssistantTool("project.set_creative_direction", {{"mood", "wistful, then hopeful"}}, &err);
-                      return err.empty() ? StepResult::done() : StepResult::fail("the draft was refused: " + err);
-                  })
-            .waitFor("both show", [word](Driver&) { return word("world") == "Yours" && word("mood") == "Draft"; },
-                     "World Yours and Mood Draft", 8.0)
-            .key("Escape", "Escape")
-            .key("Cmd+S", "Cmd+S")
-            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
-            .check("the file holds both with their status",
-                   [](Driver& d) -> std::optional<std::string> {
-                       std::ifstream in(d.projectFile());
-                       const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
-                       if (!doc.is_object() || !doc.contains("creativeDirection")) {
-                           return std::string("no creativeDirection in the saved project");
-                       }
-                       const auto& block = doc.at("creativeDirection");
-                       if (block.at("world").value("status", std::string{}) != "yours" ||
-                           block.at("mood").value("status", std::string{}) != "draft" || block.contains("look")) {
-                           return "the saved block is wrong: " + block.dump();
-                       }
-                       return std::nullopt;
-                   })
-            .step("File > Close Project", closeProject)
-            .waitFor("Home", [](Driver& d) { return !d.projectOpen() && d.windowOpen(kHome); }, "Home", 10.0)
-            .click("reopen from Recent (the newest row)", byId(kHome, "##recent"))
-            .waitFor("open again", [](Driver& d) { return d.projectOpen(); }, "the project to open from Recent", 30.0)
-            .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("the boxes show it", [word](Driver&) { return word("world") == "Yours" && word("mood") == "Draft"; },
-                     "World Yours and Mood Draft after reopening", 10.0)
-            .check("Keep is enabled for the draft only",
-                   [](Driver& d) -> std::optional<std::string> {
-                       const auto keep = [&](const char* key) { return d.find(byId("###studio-overview", std::string("Keep##direction-") + key)); };
-                       if (keep("mood") == nullptr || keep("mood")->disabled) {
-                           return std::string("Keep is disabled for the reopened draft");
-                       }
-                       if (keep("world") == nullptr || !keep("world")->disabled) {
-                           return std::string("Keep is enabled for the person's text");
-                       }
-                       return std::nullopt;
-                   })
-            .step("close", closeProject)
-            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
-        backHome(t);
-        out.push_back(t.take());
     }
 
     {
@@ -1471,7 +1455,7 @@ void addProjectTests(std::vector<TestDef>& out) {
         t.home()
             .screen("Home > New project...")
             .component("Save, toasts")
-            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
+            .expect("pressing Cmd+S while a long song is being imported and analyzed raises a toast naming what is busy")
             .tag("real-input")
             .step("Home", atHome, 20.0);
         fillNewProject(t, "Import Show");

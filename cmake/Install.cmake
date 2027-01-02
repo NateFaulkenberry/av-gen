@@ -102,7 +102,7 @@ file(READ "${CMAKE_SOURCE_DIR}/cmake/third-party-notices.md" _avgen_notices)
 # so its licence and its bundled oneTBB's are listed when it is in the build (ADR-2259). A package does not ship it yet:
 # the build links it by an absolute rpath into the CPM cache, which a package cannot carry.
 if(AVGEN_HAVE_OIDN)
-    set(_avgen_oidn_sentence "`${_avgen_program}` also links Open Image Denoise 2.3.3 dynamically (its licence and oneTBB's below).")
+    set(_avgen_oidn_sentence "`${_avgen_program}` also links Open Image Denoise 2.3.3 dynamically (its license and oneTBB's below).")
     if(NOT AVGEN_DEV_SOURCE_PATHS)
         message(FATAL_ERROR "avgen: a package build does not ship Open Image Denoise yet (its dylibs are linked by an "
                             "absolute rpath into the CPM cache); configure the package with AVGEN_PATHTRACE_DENOISE=OFF")
@@ -115,7 +115,7 @@ if(AVGEN_HAVE_BEAT_THIS)
     if(AVGEN_PACKAGE_APP)
         set(_avgen_models_place "models/beat_this")
     endif()
-    set(_avgen_models_sentence "One third-party model is in this package: Beat This! (${_avgen_models_place}, MIT licence below). ")
+    set(_avgen_models_sentence "One third-party model is in this package: Beat This! (${_avgen_models_place}, MIT license below). ")
 else()
     set(_avgen_models_sentence "No third-party models are in this package. ")
 endif()
@@ -128,13 +128,13 @@ if(AVGEN_PACKAGE_APP)
     set(_avgen_except ", except Sparkle, which is a framework beside it")
 endif()
 string(CONCAT _avgen_tp "# Third-party notices for this AV Gen package\n\n"
-    "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the licence of each library linked "
-    "into `${_avgen_program}`, and the notices for the components whose fetched sources carry no licence file.\n\n"
+    "This file has three parts: AV Gen's credits (CREDITS.md, verbatim), the license of each library linked "
+    "into `${_avgen_program}`, and the notices for the components whose fetched sources carry no license file.\n\n"
     "`${_avgen_program}` links every library below statically${_avgen_except}. It links no other third-party code: NDI and ffmpeg are "
-    "loaded or started only if the user has installed them, and their licences stay the user's. "
+    "loaded or started only if the user has installed them, and their licenses stay the user's. "
     "${_avgen_oidn_sentence} ${_avgen_models_sentence}"
     "${_avgen_assets_sentence} The interface fonts (Inter, JetBrains Mono, Lucide icons) are compiled into `${_avgen_program}`; their "
-    "licences are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licences\n\n")
+    "licenses are below.\n\n---\n\n${_avgen_credits}\n\n---\n\n# Library licenses\n\n")
 set(_avgen_tp_missing "")
 # name | licence | version | source dir | licence file(s), relative to the source dir
 function(_avgen_licence name spdx version dir)
@@ -147,7 +147,7 @@ function(_avgen_licence name spdx version dir)
             string(APPEND _tp "`${_f}`:\n\n```text\n${_text}\n```\n\n")
         else()
             list(APPEND _missing "${name}: ${_f}")
-            string(APPEND _tp "(the licence file `${_f}` was not found when this package was built)\n\n")
+            string(APPEND _tp "(the license file `${_f}` was not found when this package was built)\n\n")
         endif()
     endforeach()
     set(_avgen_tp "${_tp}" PARENT_SCOPE)
@@ -155,7 +155,7 @@ function(_avgen_licence name spdx version dir)
 endfunction()
 _avgen_licence("fmt" "MIT" "12.2.0" "${fmt_SOURCE_DIR}" LICENSE)
 _avgen_licence("spdlog" "MIT" "v1.17.0" "${spdlog_SOURCE_DIR}" LICENSE)
-_avgen_licence("GLM" "MIT (or the Happy Bunny Licence)" "1.0.3" "${glm_SOURCE_DIR}" copying.txt)
+_avgen_licence("GLM" "MIT (or the Happy Bunny License)" "1.0.3" "${glm_SOURCE_DIR}" copying.txt)
 _avgen_licence("nlohmann/json" "MIT" "v3.12.0" "${nlohmann_json_SOURCE_DIR}" LICENSE.MIT)
 _avgen_licence("miniaudio" "MIT-0 or public domain" "0.11.25" "${miniaudio_SOURCE_DIR}" LICENSE)
 _avgen_licence("KissFFT" "BSD-3-Clause" "131.2.0" "${kissfft_SOURCE_DIR}" COPYING LICENSES/BSD-3-Clause)
@@ -194,9 +194,9 @@ endif()
 string(APPEND _avgen_tp "---\n\n${_avgen_notices}")
 if(_avgen_tp_missing)
     if(AVGEN_DEV_SOURCE_PATHS)
-        message(WARNING "avgen: THIRD-PARTY.md is missing licence files: ${_avgen_tp_missing}")
+        message(WARNING "avgen: THIRD-PARTY.md is missing license files: ${_avgen_tp_missing}")
     else()
-        message(FATAL_ERROR "avgen: a package needs every licence file; missing: ${_avgen_tp_missing}")
+        message(FATAL_ERROR "avgen: a package needs every license file; missing: ${_avgen_tp_missing}")
     endif()
 endif()
 # Written through a temporary so an unchanged file keeps its timestamp.

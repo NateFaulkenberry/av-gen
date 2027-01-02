@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -86,6 +87,10 @@ struct RowColumns {
     float actionsX = 0.0f; // reset, then the key
 };
 [[nodiscard]] RowColumns rowColumns(float width);
+
+// Whether a value is a colour: the engine says so, or it is three or four numbers under a colour's name ("lights/key/color",
+// "post/halation/tint"), which many of the engine's are.
+[[nodiscard]] bool isColourValue(std::string_view kind, std::string_view path, std::size_t components);
 
 // The named options of a parameter that is a choice, not a quantity ("camera/mode": Orbit, Free, Spline); empty for
 // every other parameter. The value is the option's index.

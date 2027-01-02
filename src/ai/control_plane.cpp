@@ -844,7 +844,7 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
             outcome.error = std::move(message);
             Activity a;
             a.kind = ActivityKind::TaskFinished;
-            a.title = cancelled ? "Cancelled" : "Failed";
+            a.title = cancelled ? "Canceled" : "Failed";
             a.detail = outcome.error;
             a.success = false;
             task.append(std::move(a));
@@ -871,7 +871,7 @@ void ControlPlane::runIteration(AgentTask& task, bool resume) {
         // so it goes in each user message; the role text is fixed and Claude Code records it once.
         auto message = compose(task, task.source(), task.prompt(), task.briefing());
         if (!message) {
-            failNow("cancelled before the task started", true);
+            failNow("canceled before the task started", true);
             return;
         }
         d->message = handoverText(d->kind) + *message;
@@ -932,7 +932,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         d.outcome.usage = spent(*ledger_);
         Activity a;
         a.kind = ActivityKind::TaskFinished;
-        a.title = cancelled ? "Cancelled" : "Failed";
+        a.title = cancelled ? "Canceled" : "Failed";
         a.detail = d.outcome.error;
         a.success = false;
         task.append(std::move(a));
@@ -1142,7 +1142,7 @@ void ControlPlane::drive(AgentTask& task, Drive& d) {
         // relays (Piece 0, check 8); the ledger says so now, so the outcome and the thread show them stopped.
         ledger_->stopAll();
         syncDelegations(task, d);
-        runner_->close(keep, d.outcome, "cancelled, so every change made by this task was undone together");
+        runner_->close(keep, d.outcome, "canceled, so every change made by this task was undone together");
         claude->interrupt();
         // The child is done when it has EXITED, not when its turn's `result` arrived: a SIGINT makes `claude -p` end
         // the turn and then exit a moment later (measured 2026-12-06: result at +0.05 s, exit 0 at +0.4 s). A message
@@ -1764,7 +1764,7 @@ void ControlPlane::cancelCurrentTask() {
     }
     // Cancelling a task that waits for approval declines it; one that is Paused is stopped, undone.
     if (task->state() == TaskState::AwaitingApproval) {
-        (void)runner_->reject(*task, "cancelled while awaiting approval");
+        (void)runner_->reject(*task, "canceled while awaiting approval");
         return;
     }
     if (task->state() == TaskState::Paused) {

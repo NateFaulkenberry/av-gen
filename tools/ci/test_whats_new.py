@@ -14,7 +14,7 @@ class Titles(unittest.TestCase):
     def test_real_titles(self):
         shown = {
             "Merge: AV Gen.app has an icon": "AV Gen.app has an icon.",
-            "Merge: shader layers can draw the sound wave, and colours can follow the chord": "Shader layers can draw the sound wave, and colours can follow the chord.",
+            "Merge: shader layers can draw the sound wave, and colours can follow the chord": "Shader layers can draw the sound wave, and colors can follow the chord.",
             "Merge: results panel keeps its view, clips play their sound (ADR-3379)": "Results panel keeps its view, clips play their sound.",
             "Merge: grass that no longer stretches (ADR-3259 to 3263)": "Grass that no longer stretches.",
         }

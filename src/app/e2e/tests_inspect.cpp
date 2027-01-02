@@ -178,7 +178,7 @@ std::optional<std::string> framedOn(Driver& d, const std::string& node) {
     const float off = distance3(p.target, s.centre);
     const float dist = distance3(p.eye, s.centre);
     if (off > std::max(0.1f * s.radius, 0.05f)) {
-        return fmt::format("the camera is not looking at \"{}\": its target is {:.2f} m from the object's centre "
+        return fmt::format("the camera is not looking at \"{}\": its target is {:.2f} m from the object's center "
                            "(object radius {:.2f} m)",
                            node, off, s.radius);
     }
@@ -1210,7 +1210,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 const std::array<float, 3> w{static_cast<float>(n.world[0]), static_cast<float>(n.world[1]),
                                              static_cast<float>(n.world[2])};
                 if (!sp.ok || distance3(w, sp.centre) > sp.radius * 1.2f + 0.05f) {
-                    return fmt::format("the anchor is not on \"{}\" ({:.2f} m from its centre, radius {:.2f})", n.node,
+                    return fmt::format("the anchor is not on \"{}\" ({:.2f} m from its center, radius {:.2f})", n.node,
                                        sp.ok ? distance3(w, sp.centre) : -1.0f, sp.radius);
                 }
                 return std::nullopt;
@@ -1575,10 +1575,10 @@ void addInspectTests(std::vector<TestDef>& out) {
     // ADR-2894. A click on an outline row glided to the object but kept the camera's heading and height, so a camera that
     // stood below the object looked up at it from under its deck. It now frames the object centred, from above.
     out.push_back(
-        T("inspect.outline-click-frames-cleanly", "inspect", "A click on an outline row frames the object centred and from above, even from below it")
+        T("inspect.outline-click-frames-cleanly", "inspect", "A click on an outline row frames the object centered and from above, even from below it")
             .screen("Inspect > Outline, Viewport")
             .component("outline row, viewport camera")
-            .expect("after a click on an object's row the object is at the centre of the picture, the camera is above the "
+            .expect("after a click on an object's row the object is at the center of the picture, the camera is above the "
                     "object's base and looks down onto it, whatever side and height the camera started from")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -1604,14 +1604,14 @@ void addInspectTests(std::vector<TestDef>& out) {
             .frames("settle", 10)
             .step("click the row", [](Driver& d) { return d.click(byId(kOutline, d.vars["row"])); })
             .frames("the camera arrives", 80)
-            .check("the object is at the centre of the picture", [](Driver& d) -> std::optional<std::string> {
+            .check("the object is at the center of the picture", [](Driver& d) -> std::optional<std::string> {
                 const auto at = d.screenPointOf(nodeOfRow(d.vars["row"]));
                 if (!at) {
                     return std::string("the object is not in the picture after the click");
                 }
                 const auto c = d.canvasCentre();
                 if (std::abs((*at)[0] - c[0]) > 40.0f || std::abs((*at)[1] - c[1]) > 40.0f) {
-                    return fmt::format("the object is at ({:.0f}, {:.0f}) in the picture; its centre is ({:.0f}, {:.0f})",
+                    return fmt::format("the object is at ({:.0f}, {:.0f}) in the picture; its center is ({:.0f}, {:.0f})",
                                        (*at)[0], (*at)[1], c[0], c[1]);
                 }
                 return std::nullopt;
@@ -1676,19 +1676,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
-            .step("open the rate menu", [](Driver& d) {
-                const Item* loop = d.find(byId(kInspectTransport, "##loop"));
-                if (loop == nullptr) {
-                    return StepResult::fail("the strip has no loop button");
-                }
-                for (const Item& it : d.items().items()) {
-                    if (it.window.find("inspect.transport") != std::string::npos && !it.labelled && it.reachable() &&
-                        it.rect.x0 > loop->rect.x1 && it.rect.x1 - it.rect.x0 < 90.0f) {
-                        return d.clickAt(it.centre().x, it.centre().y);
-                    }
-                }
-                return StepResult::fail("the strip has no rate menu");
-            })
+            .click("open the rate menu", byId(kInspectTransport, "##rate"))
             .frames("opens", 3)
             .click("2x", exactly("##Combo_", "2x"))
             .frames("applies", 4)

@@ -768,7 +768,7 @@ Result<void> PathTracer::render(const Snapshot& snapshot, const TraceSettings& s
         log::warn("pathtrace: {} non-finite and {} negative radiance samples were clamped",
                   stats_.nonFiniteSamples, stats_.negativeSamples);
     }
-    if (cancelled.load()) log::info("pathtrace: render cancelled; partial accumulation kept");
+    if (cancelled.load()) log::info("pathtrace: render canceled; partial accumulation kept");
     return {};
 }
 

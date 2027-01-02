@@ -12,6 +12,9 @@
 #include "ui/studio/project_surfaces.hpp"
 #include "ui/workspace/perform_workspace.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+#include <imgui_internal.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -127,6 +130,46 @@ TEST_CASE("Go live waits for its answers, one press each", "[ui][dialogs][perfor
     CHECK_FALSE(s.page.shows("Going live without saving"));
 }
 
+TEST_CASE("Go live can be pressed whichever the song's project reacts to", "[ui][dialogs][perform][adr3444][real-input]") {
+    struct Case {
+        const char* what;
+        bool liveInput;    // what the project did last
+        const char* press; // the answer pressed first, if one is
+        bool gets;
+    };
+    const Case c = GENERATE(Case{"the song, as it was", false, nullptr, false}, Case{"live input, as it was", true, nullptr, true},
+                            Case{"the song, pressed", true, "The song", false}, Case{"live input, pressed", false, "My live input", true});
+    const bool small = GENERATE(false, true);
+    INFO(c.what << (small ? ", small window" : ""));
+    Show s(small ? ImVec2(900.0f, 420.0f) : ImVec2(1440.0f, 900.0f));
+    ui::kit::ModalPolicy modals;
+    s.perform->host.modals = &modals;
+    s.perform->host.songAnswer = [&] { return std::optional<bool>(c.liveInput); };
+    s.perform->requestGoLive();
+    s.page.frames(8);
+    CHECK(s.page.shows("This project has a song. React to"));
+    if (c.press != nullptr) {
+        s.page.click(c.press);
+    }
+    CHECK(s.perform->gate().reactsToInput() == std::optional<bool>(c.gets));
+    ui::e2e::Query q; // as the window tests ask for it: the sheet has the same name as its button
+    q.window = "###perform.golive";
+    q.label = "Go live";
+    q.exact = true;
+    const ui::e2e::Item* go = ui::e2e::ItemRegistry::get().find(q);
+    REQUIRE(go != nullptr);
+    CHECK_FALSE(go->disabled);
+    const ImGuiID id = go->id;
+    const ImVec2 at = go->centre();
+    ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+    s.page.frame();
+    CHECK(ImGui::GetCurrentContext()->HoveredId == id);
+    s.page.click(at);
+    s.page.frames(4);
+    CHECK(s.perform->gate().state() != st::GoLiveState::Prompting);
+    CHECK_FALSE(s.page.shows("This project has a song"));
+}
+
 TEST_CASE("Go live says why it cannot, until that is closed", "[ui][dialogs][perform][adr3453]") {
     Show s;
     s.store.session.project.state = "none";
@@ -177,6 +220,36 @@ TEST_CASE("New project: a name, a folder and a song, then Create", "[ui][dialogs
     p.page.click("Create");
     REQUIRE(p.until([&] { return p.open(); }));
     CHECK_FALSE(p.page.shows("New project"));
+}
+
+TEST_CASE("New project: the X at a song's end says Remove, and takes that song away", "[ui][dialogs][studio]") {
+    Project p;
+    std::vector<std::string> songs;
+    for (const char* name : {"kick.wav", "tide mix.wav", "bass.wav", "snare.wav"}) {
+        songs.push_back((p.rig.songs / name).string());
+        testui::writeWav(songs.back(), 110.0);
+    }
+    p.host.pickAudioFiles = [&](std::function<void(std::vector<std::string>)> done) { done(songs); };
+    st::openNewProjectSheet(p.ui);
+    p.page.frames(4);
+    p.page.click("Add...");
+    REQUIRE(p.ui.audio == songs);
+    for (const std::size_t row : {std::size_t{3}, std::size_t{1}}) {
+        const ui::e2e::Item* x = p.page.find("##remove", static_cast<int>(row));
+        const ui::e2e::Item* name = p.page.find(std::filesystem::path(songs[row]).filename().string());
+        REQUIRE(x != nullptr);
+        REQUIRE(name != nullptr);
+        CHECK(std::abs(x->centre().y - name->centre().y) <= 1.0f); // in that song's row
+        CHECK_FALSE(p.page.shows("Remove"));
+        p.page.move(x->centre());
+        p.page.frames(90); // as long as a tooltip waits
+        CHECK(p.page.shows("Remove"));
+        p.page.click("##remove", static_cast<int>(row));
+        songs.erase(songs.begin() + static_cast<std::ptrdiff_t>(row));
+        CHECK(p.ui.audio == songs);
+        p.page.move(ImVec2(2.0f, 2.0f));
+        p.page.frames(3);
+    }
 }
 
 TEST_CASE("Closing with unsaved changes asks, Don't save on its own at the left", "[ui][dialogs][studio][adr3453]") {

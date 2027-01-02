@@ -1,6 +1,7 @@
 // The parts every page is made of (ui/kit/page.hpp) and the pop-ups' look, with REAL ImGui mouse and keyboard input. No
 // window, no GPU. `[.page-kit-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -36,6 +37,7 @@ struct Page {
     testui::Picture look;
 
     explicit Page(ImVec2 size = ImVec2(900.0f, 700.0f)) {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;
         io.IniFilename = nullptr;
@@ -509,7 +511,7 @@ TEST_CASE("Page parts: a list row and the buttons at its end are pressed apart",
         ImGui::BeginChild("list", ImVec2(300.0f, 200.0f));
         const kit::RowMark marks[] = {{"##up", kit::icon::kUp, "Move up", session::Gate{session::GateState::Disabled, "It is the first", {}}},
                                       {"##remove", kit::icon::kClose, "Remove"}};
-        const int did = kit::listRow("one", {.name = "Night Harbour", .number = 1, .detail = "3:42", .first = true}, marks);
+        const int did = kit::listRow("one", {.name = "Night Harbor", .number = 1, .detail = "3:42", .first = true}, marks);
         row.take();
         last = did != -1 ? did : last;
         ImGui::EndChild();
@@ -701,7 +703,7 @@ namespace {
 void examplePage() {
     const session::Gate off{session::GateState::Disabled, "Not now", {}};
     const kit::PageAction actions[] = {{.label = "Test card", .icon = kit::icon::kGauge}, {.label = "Not now", .gate = off}, {.label = "Start projection", .kind = kit::ButtonKind::Primary, .icon = kit::icon::kPerform}};
-    (void)kit::pageBar("##bar", "Show setup", "Studio Display, 60 Hz, Night Harbour", actions);
+    (void)kit::pageBar("##bar", "Show setup", "Studio Display, 60 Hz, Night Harbor", actions);
     const kit::PageAction fix[] = {{.label = "Look again"}};
     (void)kit::pageNotice("##note", kit::Tone::Warning, "The second display went away. The show goes on in this window.", fix);
     if (kit::beginPageBody("##body")) {
@@ -717,7 +719,7 @@ void examplePage() {
                     ImGui::EndCombo();
                 }
                 (void)kit::fieldRow("Name");
-                static char name[32] = "Night Harbour";
+                static char name[32] = "Night Harbor";
                 ImGui::InputText("##name", name, sizeof(name));
                 (void)kit::fieldRow("Brightness");
                 (void)kit::slider("##level", &level, 0.0f, 1.0f, "%.2f");
@@ -739,7 +741,7 @@ void examplePage() {
                 if (kit::cardPart("Corners", "Corners", {.text = "Not moved"}, true)) {
                     kit::textRow("Top left", "0, 0");
                 }
-                (void)kit::cardPart("Colour", "Colour", {.text = "As it is"});
+                (void)kit::cardPart("Color", "Color", {.text = "As it is"});
             }
             kit::endCard();
             if (two) {
@@ -747,7 +749,7 @@ void examplePage() {
             }
             if (kit::beginCard({.id = "Songs", .title = "Songs", .state = {.text = "One is missing", .tone = kit::Tone::Warning}})) {
                 const kit::RowMark marks[] = {{"##up", kit::icon::kUp, "Move up", off}, {"##down", kit::icon::kDown, "Move down"}, {"##remove", kit::icon::kClose, "Remove"}};
-                (void)kit::listRow("1", {.name = "Night Harbour", .number = 1, .detail = "3:42", .first = true}, marks);
+                (void)kit::listRow("1", {.name = "Night Harbor", .number = 1, .detail = "3:42", .first = true}, marks);
                 (void)kit::listRow("2", {.name = "Slow Tide with a name that is far too long to fit on the line it is given", .number = 2, .detail = "4:10", .chosen = true}, marks);
                 (void)kit::listRow("3", {.name = "Paper Birds", .number = 3, .detail = "missing", .tone = kit::Tone::Warning}, marks);
             }

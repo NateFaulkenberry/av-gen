@@ -35,13 +35,13 @@ constexpr float kPhase = 0.0f;
 
 constexpr EffectField kFields[] = {
     storedFloat("amplitude", "Amplitude", kAmplitude, -2.0f, 2.0f, 0.0f, 0.3f).fmt("%.3f m").main()
-        .tooltip("How far the surface swells at the top of a breath, in metres along its\n"
+        .tooltip("How far the surface swells at the top of a breath, in meters along its\n"
                  "normal. Negative breathes in (a contraction)."),
     storedFloat("rate", "Rate", kRate, 0.0f, 10.0f, 0.02f, 2.0f).fmt("%.2f Hz").main()
         .tooltip("Breaths per second."),
     storedFloat("asymmetry", "Asymmetry", kAsymmetry, -0.9f, 0.9f, -0.9f, 0.9f).main()
         .tooltip("Above 0: a quick inhale and a long exhale. Below 0: the reverse. 0 is even."),
-    storedFloat("regionCenter", "Region centre", kRegionCenter, 0.0f, 1.0f, 0.0f, 1.0f).sec("Region")
+    storedFloat("regionCenter", "Region center", kRegionCenter, 0.0f, 1.0f, 0.0f, 1.0f).sec("Region")
         .tooltip("Where along the entity's height the swell is strongest (0 bottom, 1 top)."),
     storedFloat("regionWidth", "Region width", kRegionWidth, 0.0f, 2.0f, 0.0f, 1.0f)
         .tooltip("How much of the body swells. 0 is all of it evenly; small is a narrow band."),

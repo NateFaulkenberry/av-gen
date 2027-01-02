@@ -528,7 +528,7 @@ Result<Composition::AuthoredLight> authoredLightFromJson(const json& e, std::str
     };
     if (!finite3(l.position) || !finite3(l.direction) || !finite3(l.color) ||
         !std::isfinite(l.intensity) || !std::isfinite(l.range)) {
-        return fail("light '{}': position, direction, colour, intensity and range must be finite", l.name);
+        return fail("light '{}': position, direction, color, intensity and range must be finite", l.name);
     }
     if (l.intensity < 0.0f) {
         return fail("light '{}': intensity {} is negative", l.name, l.intensity);
@@ -797,7 +797,7 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
                 m.blendSoftness = value.get<float>();
             } else if (key == "heightDepth") {
                 if (!value.is_number() || !(value.get<float>() >= 0.0f && value.get<float>() <= kMaxHeightDepth)) {
-                    return fail("{}: 'heightDepth' must be a number of metres from 0 to {}", where, kMaxHeightDepth);
+                    return fail("{}: 'heightDepth' must be a number of meters from 0 to {}", where, kMaxHeightDepth);
                 }
                 m.heightDepth = value.get<float>();
             } else if (key == "uvScale") {
@@ -837,7 +837,7 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
             return fail("{}: 'orm' is the packed map; it cannot be combined with occlusion, roughness or metallic", where);
         }
         if (terrain && !m.height.empty() && m.baseColor.empty()) {
-            return fail("{}: a terrain set's height map rides in its colour map, so it needs a 'baseColor' too", where);
+            return fail("{}: a terrain set's height map rides in its color map, so it needs a 'baseColor' too", where);
         }
         out.push_back(std::move(m));
     }
@@ -848,7 +848,7 @@ Result<std::vector<CompositionNode::MaterialTextures>> materialTexturesFromJson(
         }
         if (maps > kTerrainMapBudget) {
             return fail("node '{}': a terrain's ground and rock sets name {} maps; the ground material can read at most {} "
-                        "(for example ground colour, normal and ORM with rock colour, or both sets with colour and normal)",
+                        "(for example ground color, normal and ORM with rock color, or both sets with color and normal)",
                         node, maps, kTerrainMapBudget);
         }
     }
@@ -5264,7 +5264,7 @@ void Composition::collectProgramTextures() {
             auto image = registry_.loadImage(texture.resolvedPath, texture.srgb);
             if (!image) {
                 if (programTextureWarned_.insert(key).second) {
-                    log::warn("material program '{}': texture '{}' ({}) did not load: {} -- its texture ops read colour "
+                    log::warn("material program '{}': texture '{}' ({}) did not load: {} -- its texture ops read color "
                               "1 and a flat normal (ADR-1642)",
                               program.name, texture.name, texture.resolvedPath.string(), image.error().message);
                 }
@@ -5372,9 +5372,9 @@ std::optional<std::string> Composition::tintWithoutEffect(const std::string& nam
     if (!programColours) {
         return std::nullopt;
     }
-    return fmt::format("the tint of '{}' has no effect: this terrain's ground takes its colour from a material program "
-                       "(its ground and rock maps, its biome colours or an authored program). Change those to change "
-                       "its colour.",
+    return fmt::format("the tint of '{}' has no effect: this terrain's ground takes its color from a material program "
+                       "(its ground and rock maps, its biome colors or an authored program). Change those to change "
+                       "its color.",
                        name);
 }
 
@@ -7035,7 +7035,7 @@ void Composition::attach(params::ParameterSet& params, params::Modulator& modula
         // ADR-918: the fog's colour taken from the sky behind it, aurora included. Beside the
         // colour it replaces, and labelled for what it looks like rather than how it is computed.
         auto desc = floatDesc(prefix_ + "scene/fogSky", volumeSetting_.fogSky, 0.0f, 1.0f, 0.0f, 1.0f);
-        desc.label = "fogSky (distance fades into the sky behind it, aurora included; 0 = the fog colour)";
+        desc.label = "fogSky (distance fades into the sky behind it, aurora included; 0 = the fog color)";
         fogSky_ = &params.add(desc);
     }
     {
@@ -7043,8 +7043,8 @@ void Composition::attach(params::ParameterSet& params, params::Modulator& modula
         // near air keeping the fog colour is a thing a person can see and move.
         auto desc = floatDesc(prefix_ + "scene/fogSkyDistance", volumeSetting_.fogSkyDistance, 0.0f, 20000.0f,
                               0.0f, 1000.0f);
-        desc.label = "fogSkyDistance (metres at which the fog is all sky colour; nearer air keeps the fog "
-                     "colour; 0 = automatic, where the fog is 95% thick)";
+        desc.label = "fogSkyDistance (meters at which the fog is all sky color; nearer air keeps the fog "
+                     "color; 0 = automatic, where the fog is 95% thick)";
         fogSkyDistance_ = &params.add(desc);
     }
     {
@@ -8977,7 +8977,7 @@ void Composition::rebuild() {
             nodePtr->terrainGroundWarned = true;
             log::warn("terrain '{}': groundGlow {:.3g} is carried by the generated ground material, "
                       "and this terrain draws with the authored program '{}' instead -- so the glow, "
-                      "its scale, its coverage, its colour and groundMottle all do nothing. Clear "
+                      "its scale, its coverage, its color and groundMottle all do nothing. Clear "
                       "the program to use the generated material, or author the glow into '{}'.",
                       node.name, node.terrain.groundGlow, node.terrainMaterial.program,
                       node.terrainMaterial.program);
@@ -9046,7 +9046,7 @@ void Composition::rebuild() {
             }
             if (node.terrain.groundGlow > 0.0f && !node.terrainGroundWarned) {
                 nodePtr->terrainGroundWarned = true;
-                log::warn("terrain '{}': its ground is drawn from its ground and rock maps, so groundGlow, its colour and "
+                log::warn("terrain '{}': its ground is drawn from its ground and rock maps, so groundGlow, its color and "
                           "groundMottle do nothing",
                           node.name);
             }
@@ -9217,7 +9217,7 @@ void Composition::rebuild() {
                     for (const std::string& joint : node.animation.contacts) {
                         if (rig.skeleton.find(joint) < 0) {
                             log::warn("node '{}' rig '{}': contact joint '{}' is not in this rig, so no "
-                                      "clip will be analysed for it",
+                                      "clip will be analyzed for it",
                                       node.name, src.name, joint);
                             continue;
                         }
@@ -10078,7 +10078,7 @@ void Composition::rebuild() {
             if (!pg.baseColorTexturePath.empty() && !pg.material.baseColorTexture.valid()) {
                 auto image = registry_.loadImage(pg.baseColorTexturePath, true);
                 if (!image) {
-                    log::warn("composition '{}': node '{}': base colour texture: {}", name_, node.name,
+                    log::warn("composition '{}': node '{}': base color texture: {}", name_, node.name,
                               image.error().message);
                 } else {
                     const TextureId id = scene_.addTexture((*image)->image);
@@ -15773,22 +15773,22 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
     // default, which is what every scene written before this gets.
     if (j.contains("navBodyRadius")) {
         if (!j.at("navBodyRadius").is_number()) {
-            return fail("'navBodyRadius' must be a number of metres");
+            return fail("'navBodyRadius' must be a number of meters");
         }
         const auto metres = j.at("navBodyRadius").get<float>();
         if (metres < 0.0f || metres > 40.0f) {
-            return fail("'navBodyRadius' {} is out of range; use 0 for the default or 0..40 metres",
+            return fail("'navBodyRadius' {} is out of range; use 0 for the default or 0..40 meters",
                         metres);
         }
         comp->setNavBodyRadius(metres);
     }
     if (j.contains("navCellSize")) {
         if (!j.at("navCellSize").is_number()) {
-            return fail("'navCellSize' must be a number of metres (0 disables pathfinding)");
+            return fail("'navCellSize' must be a number of meters (0 disables pathfinding)");
         }
         const auto metres = j.at("navCellSize").get<float>();
         if (metres < 0.0f || metres > 64.0f) {
-            return fail("'navCellSize' {} is out of range; use 0 to disable or 0.5..64 metres", metres);
+            return fail("'navCellSize' {} is out of range; use 0 to disable or 0.5..64 meters", metres);
         }
         comp->setNavCellSize(metres);
     }
@@ -15798,11 +15798,11 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
     // silently pulled back to something sensible is a scene that does not do what it says.
     if (j.contains("navWadeDepth")) {
         if (!j.at("navWadeDepth").is_number()) {
-            return fail("'navWadeDepth' must be a number of metres (0 stops walkers at the water)");
+            return fail("'navWadeDepth' must be a number of meters (0 stops walkers at the water)");
         }
         const auto metres = j.at("navWadeDepth").get<float>();
         if (metres < 0.0f || metres > 8.0f) {
-            return fail("'navWadeDepth' {} is out of range; use 0 to stop at the water or 0..8 metres",
+            return fail("'navWadeDepth' {} is out of range; use 0 to stop at the water or 0..8 meters",
                         metres);
         }
         comp->setNavWadeDepth(metres);
@@ -17841,7 +17841,7 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                               node.name, nodeKindName(node.kind),
                               node.kind == NodeKind::Gltf      ? "the asset's own materials"
                               : node.kind == NodeKind::Procedural ? "the procedural's material"
-                              : node.kind == NodeKind::Particles  ? "the particle colours"
+                              : node.kind == NodeKind::Particles  ? "the particle colors"
                                                                   : "elsewhere");
                 }
             }

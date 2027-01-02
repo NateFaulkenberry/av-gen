@@ -100,7 +100,7 @@ TEST_CASE("A basic test scene: each wrong key is refused with its correction, an
     CHECK(finding("c5").at("code") == "scene.parse");
     CHECK(finding("c5").at("example").at("pointer") == "/clouds");
     REQUIRE(failed("c6"));
-    CHECK(finding("c6").at("message").get<std::string>().starts_with("clouds: a lobe needs 'c' (centre) and 'r'"));
+    CHECK(finding("c6").at("message").get<std::string>().starts_with("clouds: a lobe needs 'c' (center) and 'r'"));
     REQUIRE(failed("c8"));
     CHECK(finding("c8").at("example").at("pointer") == "/environment/volumetricLight");
     // And each correction, written from the refusal, landed.

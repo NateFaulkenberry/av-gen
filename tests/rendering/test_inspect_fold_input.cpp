@@ -12,6 +12,7 @@
 #include "api/view_host.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_page.hpp"
 #include "ui/draft/draft_controls.hpp"
 #include "ui/e2e/item_registry.hpp"
@@ -166,6 +167,7 @@ class Screen {
 public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 1000.0f);
         io.IniFilename = nullptr;

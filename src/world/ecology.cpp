@@ -118,7 +118,7 @@ Result<void> ScatterLayer::validate() const {
             return fail("scatter '{}': a density entry needs a biome name", name);
         }
         if (d.density < 0.0f || d.density > 100.0f) {
-            return fail("scatter '{}': density for '{}' must be in [0, 100] per square metre", name, d.biome);
+            return fail("scatter '{}': density for '{}' must be in [0, 100] per square meter", name, d.biome);
         }
     }
     for (std::size_t i = 0; i < densities.size(); ++i) {
@@ -139,10 +139,10 @@ Result<void> ScatterLayer::validate() const {
                     minHeightAboveWater, maxHeightAboveWater);
     }
     if (heightAboveWaterFeather < 0.0f || heightAboveWaterFeather > 500.0f) {
-        return fail("scatter '{}': heightAboveWaterFeather must be in [0, 500] metres", name);
+        return fail("scatter '{}': heightAboveWaterFeather must be in [0, 500] meters", name);
     }
     if (height < 0.0f || height > 1000.0f) {
-        return fail("scatter '{}': height must be in [0, 1000] metres", name);
+        return fail("scatter '{}': height must be in [0, 1000] meters", name);
     }
     if (!(maxScale >= minScale) || minScale <= 0.0f) {
         return fail("scatter '{}': scale range must be positive and ordered", name);

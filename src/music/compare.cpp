@@ -374,7 +374,7 @@ Result<StemComparison> compareStems(const SongInput& song, const std::vector<std
         }
     }
     if (chosen.size() < 2) {
-        return fail("Comparing needs at least two analysed stems; the stems are: " + (have.empty() ? std::string("none") : have) + ".");
+        return fail("Comparing needs at least two analyzed stems; the stems are: " + (have.empty() ? std::string("none") : have) + ".");
     }
 
     StemComparison out;

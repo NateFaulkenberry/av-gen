@@ -121,6 +121,12 @@ void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32
     ImGui::PopFont();
 }
 
+void divider(ImDrawList* dl, ImVec2 from, float length, bool upright, ImU32 colour) {
+    const ImVec2 a(std::round(from.x), std::round(from.y));
+    const ImVec2 b = upright ? ImVec2(a.x + 1.0f, std::round(from.y + length)) : ImVec2(std::round(from.x + length), a.y + 1.0f);
+    dl->AddRectFilled(a, b, colour != 0 ? colour : palette().divider);
+}
+
 void barLine(ImDrawList* dl, float x, float midY) {
     constexpr float kTall = 12.0f;
     dl->AddRectFilled(ImVec2(x, midY - kTall * 0.5f), ImVec2(x + 1.0f, midY + kTall * 0.5f), palette().border);
@@ -498,7 +504,7 @@ int barOf(const char* id, std::string_view title, std::string_view summary, cons
         midY += from < actions.size() ? m.pageButton + m.gapGroup : 0.0f;
     }
     const float bottom = midY + m.pageButton * 0.5f + m.pageBarPad;
-    dl->AddLine(ImVec2(e.left, bottom), ImVec2(e.right, bottom), p.line);
+    divider(dl, ImVec2(e.left, bottom), e.right - e.left);
     ImGui::PopID();
     nextAt(bottom + 1.0f);
     return stopped ? kRunStopped : pressed;
@@ -562,7 +568,7 @@ bool windowHeader(const char* title) {
     const float side = m.pageButton;
     ImGui::SetCursorScreenPos(ImVec2(e.right - 14.0f - side, midY - side * 0.5f));
     const bool close = iconButton("Close", icon::kClose, "Close", session::Gate::ok(), palette().textMuted, ImVec2(side, side));
-    dl->AddLine(ImVec2(e.left, top + 47.5f), ImVec2(e.right, top + 47.5f), palette().line);
+    divider(dl, ImVec2(e.left, top + 47.0f), e.right - e.left);
     ImGui::SetCursorScreenPos(ImVec2(e.left, top + 48.0f));
     return close;
 }
@@ -950,12 +956,71 @@ bool numbers(const char* id, float* values, int count, float low, float high, co
     return ImGui::DragScalarN(id, ImGuiDataType_Float, values, count, speed, &low, &high, format, ImGuiSliderFlags_AlwaysClamp);
 }
 
-bool colour(const char* id, float* rgba, bool alpha) {
+bool colour(const char* id, float* rgba, bool alpha, float most) {
     const float room = ImGui::CalcItemWidth();
-    const ImGuiColorEditFlags shape = room < 110.0f ? ImGuiColorEditFlags_NoInputs : ImGuiColorEditFlags_DisplayHex;
-    ImGui::SetNextItemWidth(room);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float inner = style.ItemInnerSpacing.x;
+    const float square = ImGui::GetFrameHeight();
+    const int parts = alpha ? 4 : 3;
     const MonoScope mono;
-    return alpha ? ImGui::ColorEdit4(id, rgba, shape | ImGuiColorEditFlags_AlphaPreviewHalf) : ImGui::ColorEdit3(id, rgba, shape);
+    // Six digits cannot hold a colour brighter than white: they say its hue, and how many times as bright it is comes after.
+    const float times = most > 1.0f ? std::max(1.0f, std::max({rgba[0], rgba[1], rgba[2]})) : 1.0f;
+    const float digits = ImGui::CalcTextSize(alpha ? "#00000000" : "#000000").x + 2.0f * style.FramePadding.x;
+    const float timesWidth = ImGui::CalcTextSize("x0.00").x + 8.0f;
+    const bool showDigits = room >= digits + inner + square;
+    const bool showTimes = times > 1.0f && room >= digits + timesWidth + 2.0f * inner + square;
+    bool changed = false;
+    ImGui::BeginGroup();
+    ImGui::PushID(id);
+    if (showDigits) {
+        std::array<float, 4> hue{0.0f, 0.0f, 0.0f, alpha ? rgba[3] : 1.0f};
+        for (std::size_t i = 0; i < 3; ++i) {
+            hue[i] = rgba[i] / times;
+        }
+        const ImGuiColorEditFlags look = ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoSmallPreview | ImGuiColorEditFlags_NoPicker |
+                                         ImGuiColorEditFlags_NoOptions | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoDragDrop;
+        ImGui::SetNextItemWidth(room - square - inner - (showTimes ? timesWidth + inner : 0.0f));
+        if (alpha ? ImGui::ColorEdit4("##hex", hue.data(), look) : ImGui::ColorEdit3("##hex", hue.data(), look)) {
+            for (std::size_t i = 0; i < 3; ++i) {
+                rgba[i] = hue[i] * times;
+            }
+            if (alpha) {
+                rgba[3] = hue[3];
+            }
+            changed = true;
+        }
+        ImGui::SameLine(0.0f, inner);
+    }
+    if (showTimes) {
+        float now = times;
+        ImGui::SetNextItemWidth(timesWidth);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, style.FramePadding.y));
+        if (ImGui::DragFloat("##times", &now, 0.01f, 1.0f, most, "x%.3g", ImGuiSliderFlags_AlwaysClamp)) {
+            for (std::size_t i = 0; i < 3; ++i) {
+                rgba[i] *= now / times;
+            }
+            changed = true;
+        }
+        ImGui::PopStyleVar();
+        ImGui::SameLine(0.0f, inner);
+    }
+    const ImGuiColorEditFlags range = most > 1.0f ? ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR : ImGuiColorEditFlags_None;
+    std::array<float, 4> shown{rgba[0], rgba[1], rgba[2], alpha ? rgba[3] : 1.0f};
+    if (ImGui::ColorButton("##swatch", ImVec4(shown[0], shown[1], shown[2], shown[3]),
+                           range | (alpha ? ImGuiColorEditFlags_AlphaPreviewHalf : ImGuiColorEditFlags_NoAlpha), ImVec2(square, square))) {
+        ImGui::OpenPopup("picker");
+    }
+    if (ImGui::BeginPopup("picker")) {
+        ImGui::SetNextItemWidth(square * 12.0f);
+        if (ImGui::ColorPicker4("##picker", shown.data(), range | (alpha ? ImGuiColorEditFlags_AlphaBar : ImGuiColorEditFlags_NoAlpha))) {
+            std::copy_n(shown.begin(), parts, rgba);
+            changed = true;
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGui::EndGroup();
+    return changed;
 }
 
 namespace {
@@ -1167,7 +1232,8 @@ int listRow(const char* id, const ListRow& row, std::span<const RowMark> marks) 
     if (tick > 0.0f) { // behind the row's own ground, drawn after it
         ImGui::SetCursorScreenPos(ImVec2(at.x + tick, at.y));
     }
-    if (ImGui::InvisibleButton("##row", ImVec2(std::max(20.0f, body - tick), m.listRow), ImGuiButtonFlags_EnableNav)) {
+    const std::string named = std::string(row.name) + "###row"; // its name, for what asks for a row by it; the id is the same
+    if (ImGui::InvisibleButton(named.c_str(), ImVec2(std::max(20.0f, body - tick), m.listRow), ImGuiButtonFlags_EnableNav)) {
         out = kRowPressed;
     }
     const ImGuiLastItemData line = GImGui->LastItemData;

@@ -18,7 +18,7 @@ do not.
 
 ## The canvas is not the window
 
-The editor renders the world into the dock tree's centre region **at the display's backing scale**.
+The editor renders the world into the dock tree's center region **at the display's backing scale**.
 
 | Window, in points | Canvas, in pixels | Megapixels | Versus a 1440×900 benchmark |
 |---|---|---|---|
@@ -59,11 +59,11 @@ triangle smaller than a quad still costs a quad. Above that, screen coverage tak
 editor's canvas you are past the crossover, which is why resolution scaling helps there and barely
 helps at a small window.
 
-## Density, not optimisation
+## Density, not optimization
 
 A generated world at 13.4 ms and an authored one at 25.2 ms are not a comparison of two
 implementations. The generated world places 9,860 candidate instances over 420 m; the authored one
-places 114,289 over 640 m — 0.056 instances per square metre against 0.279. **It is sparser, not
+places 114,289 over 640 m — 0.056 instances per square meter against 0.279. **It is sparser, not
 better.**
 
 ## Things already tried and rejected
@@ -75,7 +75,7 @@ Do not spend time on these; each was measured.
 | Dynamic resolution | saturates *above* the frame target — half the linear scale still leaves the frame at 19 ms |
 | Computing the contact march at half resolution | 30% of pixels change; contact shadows are exactly the signal that does not survive it |
 | More taps in the shadow mask | 8.50% of pixels differ against 8.42%, for a full millisecond |
-| Merging instances to reduce draw calls | a recorded draw costs 1.46 µs; a 120-draw frame spends 0.24 ms on submission. **Stop optimising the submission path** |
+| Merging instances to reduce draw calls | a recorded draw costs 1.46 µs; a 120-draw frame spends 0.24 ms on submission. **Stop optimizing the submission path** |
 | Billboard impostors as currently built | +11.6 ms at an identical drawn count |
 
 ## Draw calls are not your problem

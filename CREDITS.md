@@ -5,8 +5,8 @@ performance or a written piece made with AV Gen, this is the list of credits tha
 carry. It is short on purpose.
 
 `docs/dependencies.md` is the engineering record -- every third-party library and dataset, its
-licence, its version and why it is here. **This file is the subset of that record which follows
-the work out of the door.** Where the two could disagree about a licence, `docs/dependencies.md`
+license, its version and why it is here. **This file is the subset of that record which follows
+the work out of the door.** Where the two could disagree about a license, `docs/dependencies.md`
 is canonical; where they could disagree about the wording of a credit, this file is.
 
 ## Credit required
@@ -21,18 +21,18 @@ Ready to paste:
 The 100STYLE Dataset - Ian Mason
 ```
 
-**100STYLE is licensed CC BY 4.0. Attribution is a licence condition, not a courtesy.**
+**100STYLE is licensed CC BY 4.0. Attribution is a license condition, not a courtesy.**
 
 This was recorded as CC0 on 2026-09-21 and that was wrong; the correction is in the git history
-rather than erased, because the two licences place opposite defaults on a reader who is in a
-hurry. Under CC0 a missing credit is a discourtesy. **Under CC BY a missing credit is a licence
-breach**, and the licence terminates automatically for anyone who breaches it.
+rather than erased, because the two licenses place opposite defaults on a reader who is in a
+hurry. Under CC0 a missing credit is a discourtesy. **Under CC BY a missing credit is a license
+breach**, and the license terminates automatically for anyone who breaches it.
 
 CC BY 4.0 asks for four things when you share the work publicly, and the credit line is only the
 first:
 
 - **credit** the creators -- the line above is the authors' own preferred wording,
-- a **notice of the licence** and a **link to it** (`https://creativecommons.org/licenses/by/4.0/`),
+- a **notice of the license** and a **link to it** (`https://creativecommons.org/licenses/by/4.0/`),
 - an **indication that changes were made**, which applies to us: motion is subsetted and
   retargeted onto non-human rigs before it reaches a frame,
 - and **no additional restrictions** placed on what a recipient may do with the licensed material.
@@ -71,9 +71,9 @@ license (Copyright (c) 2026 Nate Faulkenberry): `docs/licences/blender-scripts-M
 
 Libraries are not in this list. Every one AV Gen links is permissively licensed -- MIT, BSD, zlib,
 Apache-2.0, BSL-1.0 or public domain -- and none of them require a credit in creative output. They
-require their licence text to travel with *redistributed binaries*, which is a different
+require their license text to travel with *redistributed binaries*, which is a different
 obligation with a different home; `docs/dependencies.md` has the detail. NDI and ffmpeg are
-neither linked nor shipped: the user supplies their own runtime, and its licence stays theirs.
+neither linked nor shipped: the user supplies their own runtime, and its license stays theirs.
 
 Assets you supply yourself -- models, textures, audio, fonts, footage -- carry whatever terms you
 obtained them under. AV Gen does not track those, and nothing in this file speaks for them.

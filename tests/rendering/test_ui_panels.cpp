@@ -115,6 +115,65 @@ TEST_CASE("Every docked panel of Advanced draws its controls and answers", "[ui]
     }
 }
 
+TEST_CASE("Every page of the docked panels is drawn without an error from Dear ImGui", "[ui][panels]") {
+    struct PanelPages {
+        const char* panel;
+        std::vector<const char*> pages;
+    };
+    const PanelPages all[] = {
+        {"Edit", {"Place", "Select"}},
+        {"World", {"List", "Values", "States", "Direction", "Scenarios", "Macros", "Debug"}},
+        {"MIDI", {"Assignments", "Monitor", "Devices"}},
+        {"Modulation", {"Routes", "Sources", "Presets", "Shaders", "Scene", "Timeline", "Control", "Outputs"}},
+    };
+    Panels p(ImVec2(900.0f, 1100.0f));
+    for (const PanelPages& one : all) {
+        p.only(one.panel);
+        for (const char* name : one.pages) {
+            INFO(one.panel << " > " << name);
+            CHECK(p.tab(name));
+            p.page.frames(4); // an error in any frame fails the case (rendering/imgui_errors.hpp)
+        }
+    }
+}
+
+TEST_CASE("Modulation: the box on a route's row switches the route, and the row beside it opens it", "[ui][panels][real-input]") {
+    Panels p(ImVec2(900.0f, 620.0f));
+    auto& routes = p.engine.modulator().routes();
+    routes.clear();
+    routes.push_back({.source = "audio.bass", .target = "post/grade/contrast"});
+    p.only("Modulation");
+    p.page.clickField("##on");
+    CHECK_FALSE(routes.at(0).enabled);
+    CHECK(p.page.find("##Curve") == nullptr); // still folded
+    p.page.clickField("##on");
+    CHECK(routes.at(0).enabled);
+    const ui::e2e::Item* row = p.page.find("audio.bass -> post/grade/contrast");
+    REQUIRE(row != nullptr);
+    p.page.click(ImVec2(row->rect.x0 + 120.0f, row->centre().y));
+    CHECK(routes.at(0).enabled);
+    CHECK(p.page.find("##Curve") != nullptr);
+}
+
+TEST_CASE("Composition: a layer's settings are whole in a narrow panel", "[ui][panels]") {
+    Panels p(ImVec2(300.0f, 1400.0f));
+    p.only("Composition");
+    (void)p.engine.addTextLayer("Low Tide", 0.0);
+    (void)p.engine.addShapeLayer(comp::ShapeKind::Line);
+    p.page.frames(2);
+    for (const char* kind : {"Center", "Rectangle"}) { // the words' switch, the shape's
+        INFO(kind);
+        p.page.click("###row", std::string(kind) == "Center" ? 0 : 1);
+        p.page.frames(4);
+        if (p.page.find(kind) == nullptr) { // the list may have the newest first
+            p.page.click("###row", std::string(kind) == "Center" ? 1 : 0);
+            p.page.frames(4);
+        }
+        CHECK(p.page.find(kind) != nullptr);
+        CHECK(p.page.cut() == "");
+    }
+}
+
 TEST_CASE("The docked panels, as pictures", "[.panels-look]") {
     const char* out = std::getenv("AVGEN_LOOK_DIR");
     REQUIRE(out != nullptr);

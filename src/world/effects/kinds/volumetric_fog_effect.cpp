@@ -113,25 +113,25 @@ constexpr EffectField kFields[] = {
                  "This is thickness, not brightness -- Self glow below is the light."),
     floatField("bankRadius", "Bank radius", 0.0f, 20000.0f, 0.0f, 3000.0f, GET(e.vortex.field.radius),
                SETF(e.vortex.field.radius)).json("/vortex/radius").fmt("%.0f m").main()
-        .tooltip("How far the bank reaches from its centre. 0 switches it off, and that is\n"
+        .tooltip("How far the bank reaches from its center. 0 switches it off, and that is\n"
                  "the default: a volumetric medium costs the march real time, so it is opt-in."),
     floatField("bankHeight", "Bank height", 0.1f, 5000.0f, 10.0f, 1200.0f, GET(e.vortex.field.thickness),
                SETF(e.vortex.field.thickness)).json("/vortex/thickness").fmt("%.0f m").main()
         .tooltip("How tall the bank is. It is densest near its base and thins upward at the\n"
                  "rate Height falloff sets, rather than being a slab with a lid -- fog sits ON\n"
                  "something. Dome adds a rounded top if you want one."),
-    colorField("fogColor", "Fog colour", GET(e.vortex.colorMid), SETC(e.vortex.colorMid))
+    colorField("fogColor", "Fog color", GET(e.vortex.colorMid), SETC(e.vortex.colorMid))
         .sec("Appearance")
         .json("/vortex/colorMid").main(),
-    colorField("deepColor", "Deep colour", GET(e.vortex.colorDeep), SETC(e.vortex.colorDeep))
+    colorField("deepColor", "Deep color", GET(e.vortex.colorDeep), SETC(e.vortex.colorDeep))
         .json("/vortex/colorDeep").main()
         .tooltip("What the thinnest part of the bank reads as. The bank ramps from this,\n"
-                 "through Fog colour, to the accent in its densest folds."),
-    colorField("glowColor", "Glow colour", GET(e.vortex.colorAccent), SETC(e.vortex.colorAccent))
+                 "through Fog color, to the accent in its densest folds."),
+    colorField("glowColor", "Glow color", GET(e.vortex.colorAccent), SETC(e.vortex.colorAccent))
         .json("/vortex/colorAccent").main(),
     floatField("selfGlow", "Self glow", 0.0f, 20.0f, 0.0f, 0.2f, GET(e.vortex.emission),
                SETF(e.vortex.emission)).json("/vortex/emission").fmt("%.3f /m").main()
-        .tooltip("Emissive density per metre: the bank's own light. Bioluminescent mist glows;\n"
+        .tooltip("Emissive density per meter: the bank's own light. Bioluminescent mist glows;\n"
                  "ordinary fog does not, so 0 is a real setting here rather than a floor."),
     // ADR-561. §53's control, and the reason it is a MAIN row on a fog bank rather than an advanced
     // one: the brief's §4 D, its §44 bar 1 and its Definition of Done are all this parameter. "With
@@ -201,7 +201,7 @@ constexpr EffectField kFields[] = {
                  "place, so at any speed the fog still reads as fog rather than boiling."),
     storedFloat("driftVertical", "Drift vertical", 0.0f, -20.0f, 20.0f, -2.0f, 2.0f)
         .fmt("%.2f m/s")
-        .tooltip("Upward or downward drift, in metres a second. Mist lifting off water is a small\n"
+        .tooltip("Upward or downward drift, in meters a second. Mist lifting off water is a small\n"
                  "positive number; a bank settling into a valley is a small negative one."),
     // ADR-572 (§17): the flow the effect subscribes to steers the drift. It takes the DIRECTION
     // only -- the speed above stays the artist's -- because a direction is unit-free and the two
@@ -243,7 +243,7 @@ constexpr EffectField kFields[] = {
     // term and is declared below, as the absolute row on `e.vortex.field.contrast` it always was.
     storedFloat("densityThreshold", "Density threshold", 0.0f, 0.0f, 0.99f, 0.0f, 0.8f)
         .sec("Density curve")
-        .tooltip("Clears density below this and renormalises what is left. Turn it up to make thin\n"
+        .tooltip("Clears density below this and renormalizes what is left. Turn it up to make thin\n"
                  "haze into clear air and give the bank a definite boundary instead of a long tail."),
     storedFloat("densitySoftness", "Density softness", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f)
         .tooltip("Bends the threshold's knee from a straight line into a smooth one. Section 23 of\n"
@@ -270,19 +270,19 @@ constexpr EffectField kFields[] = {
     // LUMINANCE-PRESERVING -- they change the hue of the glow and never its brightness, because
     // brightness is where the eye reads density and §25's warning is exactly "avoid making colour
     // responsible for structure". Like the depth colours, they tint the bank's own GLOW.
-    storedColor("heightColor", "Height colour", glm::vec3(0.34f, 0.24f, 0.30f))
-        .sec("Colour by place")
+    storedColor("heightColor", "Height color", glm::vec3(0.34f, 0.24f, 0.30f))
+        .sec("Color by place")
         .tooltip("The hue the top of the bank takes, blending in from its densest layer to two\n"
-                 "heights above it. Changes the glow's colour, never its brightness.\n"
-                 "Needs Self glow above 0: a bank that does not glow takes its colour from the lights."),
-    storedFloat("heightColorAmount", "Height colour amount", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f),
-    storedColor("distanceColor", "Distance colour", glm::vec3(0.14f, 0.18f, 0.28f))
+                 "heights above it. Changes the glow's color, never its brightness.\n"
+                 "Needs Self glow above 0: a bank that does not glow takes its color from the lights."),
+    storedFloat("heightColorAmount", "Height color amount", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f),
+    storedColor("distanceColor", "Distance color", glm::vec3(0.14f, 0.18f, 0.28f))
         .tooltip("The hue the far parts of the bank take -- aerial perspective inside the fog.\n"
-                 "Changes the glow's colour, never its brightness."),
-    storedFloat("distanceColorAmount", "Distance colour amount", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f),
-    storedFloat("distanceColorRange", "Distance colour range", 600.0f, 1.0f, 50000.0f, 50.0f, 4000.0f)
+                 "Changes the glow's color, never its brightness."),
+    storedFloat("distanceColorAmount", "Distance color amount", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f),
+    storedFloat("distanceColorRange", "Distance color range", 600.0f, 1.0f, 50000.0f, 50.0f, 4000.0f)
         .fmt("%.0f m")
-        .tooltip("How far from the camera the distance colour is about two-thirds of the way in."),
+        .tooltip("How far from the camera the distance color is about two-thirds of the way in."),
     floatField("detailAmount", "Detail amount", 0.0f, 1.0f, 0.0f, 1.0f, GET(e.vortex.field.cloudNoise),
                SETF(e.vortex.field.cloudNoise)).json("/vortex/cloudNoise").sec("Detail").main()
         .tooltip("How much of the bank's density comes from procedural detail rather than from\n"
@@ -298,7 +298,7 @@ constexpr EffectField kFields[] = {
     // the accent in the densest folds).
     floatField("threads", "Threads", 0.0f, 4.0f, 0.0f, 2.0f, GET(e.vortex.filaments),
                SETF(e.vortex.filaments)).json("/vortex/filaments").sec("Filaments")
-        .tooltip("Bright luminous threads in the densest folds, in Glow colour. 0 for\n"
+        .tooltip("Bright luminous threads in the densest folds, in Glow color. 0 for\n"
                  "ordinary fog; this is what makes a bank read as alive."),
     // ADR-713 (§16's EXPANSION and CONTRACTION): this tooltip described the vortex's breath, and
     // for a fog bank it was not true -- lanes 3.x/3.y reached the ray BOUND (ADR-566) and never the
@@ -327,11 +327,11 @@ constexpr EffectField kFields[] = {
                SETF(e.vortex.spill)).json("/vortex/spill")
         .tooltip("Surface irradiance on what stands in the bank (ADR-379)."),
 
-    floatField("centerX", "Centre X", -1e5f, 1e5f, -2000.0f, 2000.0f, GET(e.vortex.field.center.x),
+    floatField("centerX", "Center X", -1e5f, 1e5f, -2000.0f, 2000.0f, GET(e.vortex.field.center.x),
                SETF(e.vortex.field.center.x)).json("/vortex/center/0").fmt("%.0f m").sec("Placement"),
-    floatField("centerY", "Centre Y", -1e5f, 1e5f, -500.0f, 1000.0f, GET(e.vortex.field.center.y),
+    floatField("centerY", "Center Y", -1e5f, 1e5f, -500.0f, 1000.0f, GET(e.vortex.field.center.y),
                SETF(e.vortex.field.center.y)).json("/vortex/center/1").fmt("%.0f m"),
-    floatField("centerZ", "Centre Z", -1e5f, 1e5f, -2000.0f, 2000.0f, GET(e.vortex.field.center.z),
+    floatField("centerZ", "Center Z", -1e5f, 1e5f, -2000.0f, 2000.0f, GET(e.vortex.field.center.z),
                SETF(e.vortex.field.center.z)).json("/vortex/center/2").fmt("%.0f m"),
 };
 

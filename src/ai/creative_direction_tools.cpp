@@ -45,7 +45,7 @@ json directionJson(const params::CreativeDirection& d) {
 
 // Installs `next` through the block path. The change is one undo step (the session's transaction measures the block) and
 // marks the project edited.
-Result<void> install(ToolContext& ctx, const params::CreativeDirection& next) {
+Result<void> install(ToolContext& ctx, const params::CreativeDirection& next, std::string how) {
     app::Engine& engine = ctx.engine();
     const json block = next.toJson();
     if (auto r = engine.checkProjectBlock(kBlock, block); !r) {
@@ -55,7 +55,7 @@ Result<void> install(ToolContext& ctx, const params::CreativeDirection& next) {
         return std::unexpected(r.error());
     }
     engine.bumpProjectRevision();
-    ctx.changes().note("project/creativeDirection", "replace");
+    ctx.changes().note("project/creativeDirection", std::move(how));
     return {};
 }
 
@@ -66,7 +66,7 @@ ToolAnnotations editAnnotations() {
     a.undoable = true;
     a.requiresMainThread = true;
     // Like document.patch, which also writes the project document: held during a show (the edit costs a whole-document
-    // snapshot, and the person is not typing into a box while a show runs).
+    // snapshot).
     return withLive(std::move(a), LiveShow::Never, kLiveWhySnapshot);
 }
 
@@ -87,11 +87,16 @@ ToolResult setDirection(const json& args, ToolContext& ctx) {
         }
     }
     if (drafts.empty()) {
-        return refuse(ToolErrorCode::InvalidArguments, "name at least one field to draft",
+        return refuse(ToolErrorCode::InvalidArguments, "name at least one field to write",
                       "the fields are " + fieldList() + "; each takes a short text (at most 1000 characters)");
     }
+    std::string asked = args.value("personAsked", std::string{});
+    if (args.contains("personAsked") && asked.find_first_not_of(" \t\r\n") == std::string::npos) {
+        return refuse(ToolErrorCode::InvalidArguments, "`personAsked` is empty", "quote what the person asked for, or leave it out",
+                      json{{"field", "personAsked"}});
+    }
     params::CreativeDirection next = engine.creativeDirection();
-    const params::DirectionDraftOutcome outcome = next.applyDrafts(drafts);
+    const params::DirectionDraftOutcome outcome = next.applyDrafts(drafts, !asked.empty());
 
     json refused = json::array();
     bool theirs = false;
@@ -104,14 +109,18 @@ ToolResult setDirection(const json& args, ToolContext& ctx) {
                       "nothing was changed: " + outcome.refused.front().reason +
                           (outcome.refused.size() > 1 ? fmt::format(" (and {} more field(s) were refused)", outcome.refused.size() - 1)
                                                       : std::string{}),
-                      theirs ? "a field the person wrote is theirs to change; draft the other fields, or say in your reply what "
-                               "you would change"
+                      theirs ? "a text the person wrote changes only when they ask for something that goes against it: then call again "
+                               "with `personAsked`, their words. Otherwise leave it and say in your reply what you would change"
                              : "shorten the text and call again",
                       json{{"refused", refused}});
     }
+    json replaced = json::array();
+    for (const DirectionField f : outcome.replacedYours) {
+        replaced.push_back(std::string(params::directionKey(f)));
+    }
     const bool changed = !(next == engine.creativeDirection());
     if (changed) {
-        if (auto r = install(ctx, next); !r) {
+        if (auto r = install(ctx, next, replaced.empty() ? std::string("replace") : "replace, at the person's request: " + asked); !r) {
             return refuse(ToolErrorCode::InvalidArguments, r.error().message, "nothing was changed");
         }
     }
@@ -119,46 +128,15 @@ ToolResult setDirection(const json& args, ToolContext& ctx) {
     for (const DirectionField f : outcome.applied) {
         applied.push_back(std::string(params::directionKey(f)));
     }
-    json out{{"applied", applied}, {"refused", refused}, {"changed", changed}, {"direction", directionJson(engine.creativeDirection())}};
-    std::string summary = fmt::format("drafted {} field(s)", outcome.applied.size());
+    json out{{"applied", applied}, {"refused", refused}, {"replacedYours", replaced}, {"changed", changed}, {"direction", directionJson(engine.creativeDirection())}};
+    std::string summary = fmt::format("wrote {} field(s)", outcome.applied.size());
+    if (!replaced.empty()) {
+        summary += fmt::format("; {} of them the person's own text, at their request", replaced.size());
+    }
     if (!outcome.refused.empty()) {
         summary += fmt::format("; {} not changed (the person's own text)", outcome.refused.size());
     }
     return ToolResult::ok(std::move(out), std::move(summary));
-}
-
-// ---- project.write_creative_direction -------------------------------------------------------------------------------
-
-ToolResult writeDirection(const json& args, ToolContext& ctx) {
-    app::Engine& engine = ctx.engine();
-    const auto field = params::directionFieldNamed(args.at("field").get<std::string>());
-    if (!field) {
-        return refuse(ToolErrorCode::InvalidArguments, "that is not a field", "the fields are " + fieldList(), json{{"field", "field"}});
-    }
-    const bool hasText = args.contains("text") && args.at("text").is_string();
-    const bool keep = args.value("keep", false);
-    if (hasText == keep) {
-        return refuse(ToolErrorCode::InvalidArguments, "give either `text` (what was typed) or `keep: true`, not both and not neither",
-                      "e.g. {field: \"world\", text: \"...\"} or {field: \"look\", keep: true}");
-    }
-    params::CreativeDirection next = engine.creativeDirection();
-    if (keep) {
-        if (!next.keep(*field)) {
-            return refuse(ToolErrorCode::FailedPrecondition,
-                          std::string(params::directionLabel(*field)) + " has no draft to keep",
-                          "Keep applies to text an assistant drafted");
-        }
-    } else if (auto r = next.setByPerson(*field, args.at("text").get<std::string>()); !r) {
-        return refuse(ToolErrorCode::InvalidArguments, r.error().message, "shorten the text", json{{"field", "text"}});
-    }
-    const bool changed = !(next == engine.creativeDirection());
-    if (changed) {
-        if (auto r = install(ctx, next); !r) {
-            return refuse(ToolErrorCode::InvalidArguments, r.error().message, "nothing was changed");
-        }
-    }
-    return ToolResult::ok(json{{"changed", changed}, {"direction", directionJson(engine.creativeDirection())}},
-                          changed ? "creative direction changed" : "creative direction already was that");
 }
 
 void add(ToolRegistry& r, std::string name, std::string title, std::string description, json input, json output, ToolFn fn) {
@@ -198,35 +176,27 @@ void registerCreativeDirectionTools(ToolRegistry& registry) {
     for (std::size_t i = 0; i < params::kDirectionFields; ++i) {
         const auto field = static_cast<DirectionField>(i);
         props[std::string(params::directionKey(field))] = schema::string(
-            fmt::format("A short draft for \"{}\" (at most {} characters). An empty text clears your own draft.",
+            fmt::format("A short text for \"{}\" (at most {} characters). An empty text clears it.",
                         params::directionLabel(field), params::kDirectionLimit));
     }
+    props["personAsked"] = schema::string("Only when the person asked for a change that goes against a text marked yours: their words. Without it such a text "
+                                          "is refused.");
     const json answer = schema::object(
-        {{"applied", schema::array(schema::string("field"), "The fields written as drafts")},
+        {{"applied", schema::array(schema::string("field"), "The fields written")},
          {"refused", schema::array(json{{"type", "object"}}, "{field, reason} for each field not changed")},
-         {"changed", schema::boolean("false when every applied draft was already what the field held")},
+         {"replacedYours", schema::array(schema::string("field"), "Those of them that held the person's own text")},
+         {"changed", schema::boolean("false when every applied text was already what the field held")},
          {"direction", json{{"type", "object"}, {"description", "Every field: {status: yours|draft|empty, text}"}}}},
-        {"applied", "refused", "changed", "direction"}, true);
+        {"applied", "refused", "replacedYours", "changed", "direction"}, true);
 
-    add(registry, "project.set_creative_direction", "Draft the creative direction",
-        "Draft text for the project's creative direction: world, mood (the mood and story), look, movement and avoid, "
-        "each a few sentences at most (1000 characters). It fills a field that is empty or replaces your own earlier draft, "
-        "and what you write is shown to the person as a draft they can keep, edit or ignore. A field holding the "
-        "person's own text is never changed: it is refused, by field, with the reason, and the other fields you named "
-        "are still drafted (the answer lists both). The creative direction is read from project.get_state.",
+    add(registry, "project.set_creative_direction", "Write the creative direction",
+        "Write the project's creative direction: world, mood (the mood and story), look, movement and avoid, each a few "
+        "sentences at most (1000 characters). Keep it up to date from what the person says; what you write is a draft, and "
+        "you may replace it later. A text marked yours is the person's own, from an older project: it is refused, by field, "
+        "with the reason, unless they asked for a change that goes against it and you give their words in `personAsked`. "
+        "The other fields you named are still written (the answer lists both). The creative direction is read from "
+        "project.get_state.",
         schema::object(props), answer, setDirection);
-
-    add(registry, std::string("project.write_creative_direction"), "Change the creative direction",
-        "The person's own writing of the creative direction: text they typed into a field, or Keep on a draft. Only "
-        "Studio's own session may call it; an assistant drafts with project.set_creative_direction.",
-        schema::object({{"field", schema::string("Which field", {"world", "mood", "look", "movement", "avoid"})},
-                        {"text", schema::string("What the person typed (at most 1000 characters); empty clears the field")},
-                        {"keep", schema::boolean("true keeps the field's draft as the person's own text")}},
-                       {"field"}),
-        schema::object({{"changed", schema::boolean("whether anything changed")},
-                        {"direction", json{{"type", "object"}, {"description", "Every field: {status, text}"}}}},
-                       {"changed", "direction"}, true),
-        writeDirection);
 }
 
 } // namespace avgen::ai

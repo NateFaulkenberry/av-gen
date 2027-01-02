@@ -113,7 +113,7 @@ Result<void> TimelineGroups::validate() const {
             return fail("timelineGroups: group '{}' has no name", id);
         }
         if (g.color && *g.color > 0xFFFFFFu) {
-            return fail("timelineGroups: group '{}' has a colour out of range", id);
+            return fail("timelineGroups: group '{}' has a color out of range", id);
         }
     }
     // Every member once in the whole tree; every group listed exactly once and reachable from the top level.
@@ -848,7 +848,7 @@ std::optional<std::string> agentEditRefusal(const TimelineGroups& before, const 
             return fmt::format("'{}' is a group the owner arranged; an agent cannot take it over", was.name);
         }
         if (now->name != was.name || now->color != was.color || now->locked != was.locked) {
-            return fmt::format("'{}' is a group the owner arranged; an agent does not rename, recolour or lock it",
+            return fmt::format("'{}' is a group the owner arranged; an agent does not rename, recolor or lock it",
                                was.name);
         }
         if (was.locked && now->children != was.children) {

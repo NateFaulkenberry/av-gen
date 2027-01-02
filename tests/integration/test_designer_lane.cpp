@@ -108,7 +108,7 @@ fs::path fakeDesigner(const fs::path& root) {
               "<script>var hidden = 1;</script></head><body><h1>SDGraph</h1><p>newNode makes a node &amp; returns "
               "it.</p><pre>graph.newNode(\"sbs::compositing::uniform\")\ngraph.compute()</pre></body></html>");
     writeFile(res / "documentation" / "pythonapi" / "html" / "genindex.html", "<html><body>newNode index</body></html>");
-    writeFile(res / "python" / "samples" / "sample_uniform.py", "# Builds a graph with one uniform colour node.\n");
+    writeFile(res / "python" / "samples" / "sample_uniform.py", "# Builds a graph with one uniform color node.\n");
     writeFile(res / "templates" / "09_01_empty.sbs",
               "<?xml version=\"1.0\" encoding=\"UTF-8\"?><package><identifier v=\"Unsaved Package\"/><content><graph>"
               "<identifier v=\"empty\"/><attributes><icon><strdata v=\"" + std::string(3000, 'Q') +
@@ -632,8 +632,8 @@ TEST_CASE("designer.render refuses a setting, preset, image or map the material 
         const char* field;
     };
     const std::vector<Case> cases{
-        {"a misspelt setting (sbsrender itself would ignore it and render the default)", {{"params", {{"colour", 0.5}}}}, "params/colour"},
-        {"a colour with two numbers", {{"params", {{"color", json::array({0.1, 0.2})}}}}, "params/color"},
+        {"a misspelled setting (sbsrender itself would ignore it and render the default)", {{"params", {{"colour", 0.5}}}}, "params/colour"},
+        {"a color with two numbers", {{"params", {{"color", json::array({0.1, 0.2})}}}}, "params/color"},
         {"text for a number", {{"params", {{"cracks", "lots"}}}}, "params/cracks"},
         {"an image input as a setting", {{"params", {{"curvature", 1}}}}, "params/curvature"},
         {"a preset it does not have", {{"preset", "Mossy"}}, "preset"},
@@ -2595,7 +2595,7 @@ TEST_CASE("Real Substance 3D Designer: the node catalogue reads its folders and 
     REQUIRE_FALSE(app.empty());
     ai::DesignerCatalogue cat(ai::designerResources(app));
     REQUIRE(cat.ensureLoaded());
-    WARN("catalogue: " << cat.atomicCount() << " atomic nodes, " << cat.libraryCount() << " library graphs");
+    WARN("catalog: " << cat.atomicCount() << " atomic nodes, " << cat.libraryCount() << " library graphs");
     CHECK(cat.atomicCount() >= 20);
     CHECK(cat.libraryCount() >= 800);
     const ai::SbsNodeDef* blend = cat.atomic("blend");

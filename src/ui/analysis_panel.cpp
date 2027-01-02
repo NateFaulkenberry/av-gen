@@ -145,7 +145,7 @@ void ControlPanel::drawAnalysis(app::Engine& engine) {
         ImPlot::SetupAxesLimits(0, kPoints, -1.0, 1.0, ImPlotCond_Always);
         if (auto file = engine.audioFile()) {
             const auto mono = file->mono();
-            const double centre = engine.positionSeconds() * file->sampleRate();
+            const double centre = engine.playheadSeconds() * file->sampleRate();
             const double span = file->sampleRate() * 0.2; // 200 ms window
             waveform_.resize(kPoints);
             for (int i = 0; i < kPoints; ++i) {

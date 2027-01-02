@@ -3,6 +3,7 @@
 #include "ui/param_widget.hpp"
 
 #include "ui/style.hpp"
+#include "core/american.hpp"
 #include "params/preset.hpp"
 #include "scene/composition.hpp"
 #include "scene/temporal_settings.hpp"
@@ -40,11 +41,6 @@ std::string named(std::string_view word) {
         out[0] = static_cast<char>(out[0] - 'a' + 'A');
     }
     return out;
-}
-
-[[nodiscard]] bool has(std::string_view text, std::string_view part) {
-    const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
-    return part.empty() || std::search(text.begin(), text.end(), part.begin(), part.end(), same) != text.end();
 }
 
 // A label and one of a few names.
@@ -117,7 +113,7 @@ void drawFrameEcho(app::Engine& engine) {
         if (r.color) {
             float rgb[4] = {p->baseComponent(0), p->baseComponent(1), p->baseComponent(2), 1.0f};
             (void)kit::fieldRow(label);
-            const bool changed = kit::colour("##c", rgb, false);
+            const bool changed = kit::colour("##c", rgb, false, p->hardMax(0));
             kit::rowTip(tip.empty() ? nullptr : tip.c_str());
             if (changed) {
                 for (std::size_t i = 0; i < 3; ++i) {
@@ -433,7 +429,7 @@ void WorldPanel::drawOverview(app::Engine& engine) {
     };
     const auto list = [&](const char* title, WorldSelection::Kind kind, std::vector<Row> rows, bool startsOpen, std::string state = {}) {
         const std::size_t all = rows.size();
-        std::erase_if(rows, [&](const Row& r) { return !has(r.name, find_); });
+        std::erase_if(rows, [&](const Row& r) { return !foundIn(r.name, find_); });
         if (rows.empty() && find_[0] != '\0') {
             return;
         }
@@ -623,7 +619,7 @@ void WorldPanel::drawInspector(app::Engine& engine, EditHistory* history) {
                 continue;
             }
             const ui::InspectorPlace place = ui::inspectorPlace(param->path(), sectionPrefix);
-            if (find_[0] != '\0' && !has(param->label(), find_) && !has(std::string_view(param->path()).substr(sectionPrefix.size()), find_)) {
+            if (find_[0] != '\0' && !foundIn(param->label(), find_) && !foundIn(std::string_view(param->path()).substr(sectionPrefix.size()), find_)) {
                 continue;
             }
             cuts[param] = place.cut;
@@ -1202,7 +1198,7 @@ void WorldPanel::drawMacros(app::Engine& engine) {
     for (std::size_t i = 0; i < macros.size(); ++i) {
         app::WorldMacro& m = macros[i];
         const std::string& title = m.label.empty() ? m.name : m.label;
-        if (!has(title, find_)) {
+        if (!foundIn(title, find_)) {
             continue;
         }
         ImGui::PushID(static_cast<int>(i));
@@ -1269,7 +1265,7 @@ void WorldPanel::drawScenarios(app::Engine& engine) {
         return;
     }
     for (const stage::Staging::SequenceState& st : *states) {
-        if (!has(st.scenario, find_)) {
+        if (!foundIn(st.scenario, find_)) {
             continue;
         }
         kit::Heading state{.text = "Not running"};
@@ -1425,9 +1421,9 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
         {"Points", &debug.points},
         {"Bounds", &debug.bounds},
         {"Normals", &debug.normals},
-        {"Density colour", &debug.density},
+        {"Density color", &debug.density},
         {"Instance ids", &debug.instanceIds},
-        {"Detail level", &debug.lod, "The detail each copy is drawn with: green is the whole mesh, then yellow, orange and red. Purple is not drawn, and grey is not "
+        {"Detail level", &debug.lod, "The detail each copy is drawn with: green is the whole mesh, then yellow, orange and red. Purple is not drawn, and gray is not "
                                      "known for this frame."},
         {"World axes", &debug.worldAxes},
         {"Camera's view", &debug.frustum, "The space the camera sees. It is the edge of the picture until the view is frozen."},
@@ -1437,7 +1433,7 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
     const Mark things[] = {
         {"Bounds##entity", &debug.entityBounds},
         {"Origins", &debug.entityOrigins},
-        {"Ids", &debug.entityIds, "Each character's bounds in the colour it is picked by"},
+        {"Ids", &debug.entityIds, "Each character's bounds in the color it is picked by"},
         {"Only what is drawn", &debug.submittedOnly, "Leaves out what the camera cannot see"},
         {"Trail", &debug.transformTrail, "Where the chosen character went in the last few seconds"},
         {"Skeletons", &debug.skeletons, "Every joint and bone"},
@@ -1465,7 +1461,7 @@ void WorldPanel::drawDebugOptions(app::Engine& engine, WorldEditor* editor) {
         {"Light clusters", &debug.lightClusters, "The cells lights are sorted into, and how many are in each"},
         {"Shadow casters", &debug.shadowCasters, "Green casts a shadow. Amber casts one though the camera cannot see it. Red casts none."},
         {"Shadow boxes", &debug.shadowCascades, "The space each shadow picture covers"},
-        {"Shadow slices", &debug.shadowCascadeSlices, "The part of the view each shadow picture is for, in the same colour"},
+        {"Shadow slices", &debug.shadowCascadeSlices, "The part of the view each shadow picture is for, in the same color"},
     };
     if (kit::beginCard({.id = "Light and shadow", .title = "Light and shadow", .state = {.text = onCount(light)}})) {
         ticks(light);
@@ -1514,7 +1510,7 @@ void WorldPanel::drawNavigationOptions(WorldEditor* editor) {
     const Mark ways[] = {
         {"Route", &editor->showNavRoute, "The chosen character's way: its points, the leg it walks, where it goes and how it stands"},
         {"Ground", &editor->showNavGrid, "Where can be walked near the view: green can be stood on, and a brighter green is beside an edge"},
-        {"Regions", &editor->navGridRegions, "Ground of one colour can be walked from end to end", editor->showNavGrid},
+        {"Regions", &editor->navGridRegions, "Ground of one color can be walked from end to end", editor->showNavGrid},
         {"Shores and views", &editor->showNavPoints, "Rings where the ground meets water, and stalks on high places"},
         {"Crowd", &debug.crowd, "Where each of a crowd is going"}, // ADR-2228
     };

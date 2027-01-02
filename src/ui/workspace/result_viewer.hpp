@@ -72,6 +72,7 @@ struct ViewerPane {
     double clipFps = 0.0;
     std::string label; // "Final" or "Preview: why", as drawn under the name; "" when it is not known
     ViewRect labelRect;
+    ViewRect nameRect; // the result's name, above it
     std::string facts; // its size, speed and history, in one line: the picture's menu says them
 };
 

@@ -178,7 +178,7 @@ Result<std::string> artSandboxProfile(const ArtSandbox& sandbox) {
     out += ";; No network, localhost included: the person's own Blender listens there.\n";
     out += "(deny network*)\n";
     if (!sandbox.localTcpPorts.empty()) {
-        out += ";; ...but for the localhost ports the lane names (an app's licence server).\n";
+        out += ";; ...but for the localhost ports the lane names (an app's license server).\n";
         out += "(allow network-outbound";
         for (const int port : sandbox.localTcpPorts) {
             out += fmt::format(" (remote ip \"localhost:{}\")", port);

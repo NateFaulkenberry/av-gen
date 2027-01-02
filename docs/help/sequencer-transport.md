@@ -109,7 +109,7 @@ are not affected by this at all.
 | `End` | go to the end |
 | `L` | loop on or off |
 
-Markers are the sequence's own -- the sections the **Sections** button labelled, and any cue you
+Markers are the sequence's own -- the sections the **Sections** button labeled, and any cue you
 added. The beat markers drawn on the strip are skipped: there are thousands of them, and "the next
 marker" means the next *place*.
 

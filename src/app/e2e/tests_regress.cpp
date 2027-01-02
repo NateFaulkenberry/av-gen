@@ -409,7 +409,7 @@ void addModelSwitchTests(std::vector<TestDef>& out) {
                     }
                     if (fakeStarts(d).size() != static_cast<std::size_t>(std::stod(d.vars["starts"])) ||
                         countEvents(d, "exit") != static_cast<std::size_t>(std::stod(d.vars["exits"])) || countEvents(d, "signal") != 0) {
-                        return std::string("Claude was restarted or signalled during the turn");
+                        return std::string("Claude was restarted or signaled during the turn");
                     }
                     if (d.create()->noticeLines().size() != static_cast<std::size_t>(std::stod(d.vars["notices"]))) {
                         return std::string("the notice came before the next message");
@@ -1139,7 +1139,7 @@ void addRegressTests(std::vector<TestDef>& out) {
         T("regress.reference-card", "regress", "a fetched reference picture is a result card that opens and takes a note")
             .screen("Create > Results")
             .component("result card, result viewer, notes")
-            .expect("an image saved under the project's references/web with its source note is a card labelled Reference "
+            .expect("an image saved under the project's references/web with its source note is a card labeled Reference "
                     "with the host it came from; a board in references/boards is one too; a click on the card shows it in "
                     "the viewer, and a click on the picture then types and adds a note that stays on that picture")
             .tag("real-input")
@@ -1958,8 +1958,8 @@ void addRegressTests(std::vector<TestDef>& out) {
                 const Item* card = *std::max_element(all.begin(), all.end(), [](const Item* a, const Item* b) {
                     return a->rect.y0 < b->rect.y0;
                 });
-                // Left of the button, on the head row: the card's own click area.
-                return d.clickAt(card->rect.x0 - 120.0f, card->rect.y0 - 10.0f);
+                // Left of the button, in the same row: the card's own click area.
+                return d.clickAt(card->rect.x0 - 120.0f, card->centre().y);
             })
             .frames("a few frames", 4)
             .check("the click folded or unfolded the card, not Details", [openBefore](Driver& d) -> std::optional<std::string> {

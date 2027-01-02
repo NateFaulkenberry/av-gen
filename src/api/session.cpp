@@ -513,14 +513,6 @@ std::optional<ai::ToolError> Session::permissionDenial(const ai::Tool& tool) con
                                clientKindName(client_.kind)),
                    "performance mode is set from Studio's Perform controls", json{{"field", "client"}});
     }
-    // ADR-3203: the person's own writing of the creative direction is the person's session's alone.
-    if (name == kPersonCreativeDirectionTool && !mayWriteCreativeDirectionAsPerson(client_.kind)) {
-        return err(ai::ToolErrorCode::PermissionDenied,
-                   fmt::format("'{}' is the person's: a {} session may not write text as theirs", name,
-                               clientKindName(client_.kind)),
-                   "draft with project.set_creative_direction; the person keeps a draft as their own",
-                   json{{"field", "client"}});
-    }
     // "read" and "write" are not refused here: whether a path is inside a root is the PathPolicy's answer,
     // given when the tool resolves the path it was handed (a group node needs no file at all). A session
     // with no roots gets the same PermissionDenied from there, with the same recovery.
@@ -812,7 +804,7 @@ CallResult Session::call(std::string_view toolName, const json& args, const Call
     }
     if (!ran) {
         return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
-                                       fmt::format("'{}' did not run: the call was cancelled or the host did not "
+                                       fmt::format("'{}' did not run: the call was canceled or the host did not "
                                                    "service it in time",
                                                    toolName),
                                        "retry; nothing was applied"));
@@ -1118,13 +1110,13 @@ CallResult Session::finishOffloaded(CallResult out, ai::ToolContext::OffloadFn w
             // The caller went away (or the session is closing): the look stops at its next step and the answer is
             // not waited for; it frees what it holds when it ends.
             job->cancel();
-            return CallResult::refused(err(ai::ToolErrorCode::Cancelled, "the look at the project was cancelled",
+            return CallResult::refused(err(ai::ToolErrorCode::Cancelled, "the look at the project was canceled",
                                            "ask again when it is wanted"));
         }
     }
     if (!job->ran()) {
         return CallResult::refused(err(ai::ToolErrorCode::Cancelled,
-                                       "the look at the project did not finish: the call was cancelled, or the "
+                                       "the look at the project did not finish: the call was canceled, or the "
                                        "project was closed or replaced meanwhile",
                                        "ask again about the project that is open"));
     }
@@ -1659,7 +1651,7 @@ ToolAvailability Session::availability(std::string_view name) {
     ToolAvailability out;
     const ai::Tool* tool = registry_.find(name);
     if (tool == nullptr) {
-        out.unavailableReason = "not in this build's catalogue";
+        out.unavailableReason = "not in this build's catalog";
         out.deniedReason = out.unavailableReason;
         return out;
     }

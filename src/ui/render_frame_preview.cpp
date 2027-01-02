@@ -44,7 +44,7 @@ void drawRenderFramePreview(const RenderFramePreview& view) {
         kit::words("The render has ended. This is the last frame it made.", p.warning);
     }
     if (view.linearSource) {
-        kit::words("EXR, without the project's colours");
+        kit::words("EXR, without the project's colors");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ui::tooltipUnformatted("An EXR file holds the light itself. The project's tone, exposure, vignette and grain are not in it, "
                                    "and they are not shown here.");

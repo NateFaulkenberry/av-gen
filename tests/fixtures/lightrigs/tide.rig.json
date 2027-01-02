@@ -2,7 +2,7 @@
  "format": "avgen-lightrig",
  "version": 1,
  "name": "TideMouth",
- "description": "A warm source beyond the barrel's far mouth and a cold fill from the surface above. Cold body, warm opening: the frame has two colours instead of one.",
+ "description": "A warm source beyond the barrel's far mouth and a cold fill from the surface above. Cold body, warm opening: the frame has two colors instead of one.",
  "keyIntensity": 2.4,
  "ambientIntensity": 0.06,
  "ambientColor": [

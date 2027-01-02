@@ -128,6 +128,28 @@ StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& pa
 }
 
 // A page of a panel, on the switch at its top (Modulation's Routes, Sources and Presets; MIDI's Devices).
+StepResult scrollDownUntil(Driver& d, const char* window, const std::function<bool(Driver&)>& there, float notches) {
+    if (d.phase() == 0 && there(d)) {
+        return StepResult::done();
+    }
+    const Item* last = nullptr;
+    for (const Item& it : d.items().items()) {
+        if (ui::e2e::windowMatches(it.window, it.rootWindow, window) && it.labelled && it.reachable() &&
+            (last == nullptr || it.rect.y0 > last->rect.y0)) {
+            last = &it;
+        }
+    }
+    if (d.phase() == 0 && last == nullptr) {
+        return StepResult::running(std::string("nothing to scroll in ") + window);
+    }
+    const StepResult r = last == nullptr ? d.scroll(0.0f, 0.0f, notches) : d.scroll(last->centre().x, last->centre().y, notches);
+    if (!r.finished()) {
+        return r;
+    }
+    d.setPhase(0);
+    return StepResult::running(std::string("scrolling ") + window);
+}
+
 StepResult clickSwitch(Driver& d, const char* window, const char* name) {
     if (d.phase() == 0) {
         const Item* item = d.find(exactly(window, name));
@@ -176,12 +198,12 @@ StepResult dumpItems(Driver& d, const std::string& screen) {
             << '\t' << it.rect.x1 << '\t' << it.rect.y1 << '\t' << it.reachable() << '\n';
         ++n;
     }
-    return StepResult::done(fmt::format("{} labelled items", n));
+    return StepResult::done(fmt::format("{} labeled items", n));
 }
 } // namespace
 
 void addInventoryTests(std::vector<TestDef>& out) {
-    out.push_back(T("inventory.home", "inventory", "every labelled control on Home")
+    out.push_back(T("inventory.home", "inventory", "every labeled control on Home")
                       .home()
                       .screen("Home")
                       .tag("inventory")
@@ -195,7 +217,7 @@ void addInventoryTests(std::vector<TestDef>& out) {
     for (const WorkspaceName& w : switcherWorkspaces()) {
         const std::string label = w.label;
         const std::string key = w.key;
-        out.push_back(T("inventory." + key, "inventory", "every labelled control in " + label)
+        out.push_back(T("inventory." + key, "inventory", "every labeled control in " + label)
                           .screen(label)
                           .tag("inventory")
                           .step("project", needProject, 20.0)
@@ -229,7 +251,6 @@ std::vector<TestDef> allTests() {
     addRegressTests(out);
     addPlayingTests(out);
     addProjectTests(out);
-    addDirectionTests(out); // ADR-3203
     addApprovedTests(out); // ADR-3371
     addLayoutTests(out);
     addOverlayTests(out);

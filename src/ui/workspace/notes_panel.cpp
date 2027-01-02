@@ -903,7 +903,7 @@ void NotesController::drawList(float height) {
     const float width = ImGui::GetContentRegionAvail().x;
     const std::vector<const Note*> rows = shown();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(ImGui::GetWindowPos().x, at.y), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), at.y), p.line); // from one side of the column to the other
+    kit::divider(dl, ImVec2(ImGui::GetWindowPos().x, at.y), ImGui::GetWindowWidth()); // from one side of the column to the other
     const float midY = at.y + kListHead * 0.5f;
     float x = at.x;
     {
@@ -1077,6 +1077,7 @@ void NotesController::drawViewerPane(ImDrawList& dl, const ViewerPane& pane) {
         if (w + 16.0f < pane.pane.w && h * 3.0f < pane.pane.h) {
             const float x = pane.pane.x + (pane.pane.w - w) * 0.5f;
             const float y = pane.pane.y + pane.pane.h - h * 2.0f - 14.0f; // above the facts caption
+            const OverPicture dark; // it can lie on the picture, like the names above
             ImVec4 ground = ImGui::ColorConvertU32ToFloat4(palette().ground);
             ground.w *= 0.78f;
             dl.AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), ImGui::ColorConvertFloat4ToU32(ground), h * 0.5f);

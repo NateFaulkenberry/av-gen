@@ -64,18 +64,11 @@ nlohmann::json words(Driver& d) {
     return nlohmann::json::object();
 }
 
-// The Composition panel's font box. A combo reports no label, so it is found by its ID beside the words' name field.
-const Item* fontBox(Driver& d) {
-    const int layer = static_cast<int>(words(d).value("id", 0));
-    for (const Item& it : d.items().items()) {
-        const ImGuiID seed = ImHashData(&layer, sizeof layer, it.windowId);
-        if (it.label == "##name" && it.id == ImHashStr("##name", 0, seed)) {
-            const Item* box = d.items().findId(ImHashStr("##font", 0, seed));
-            return box != nullptr && box->reachable() ? box : nullptr;
-        }
-    }
-    return nullptr;
-}
+// The Outline's row of the environment.
+Query environmentRow() { return Query{.window = "###inspect.outline", .label = "Environment##env", .fullLabel = true}; }
+
+// The Composition panel's font box.
+const Item* fontBox(Driver& d) { return d.find(byId("Composition", "##font")); }
 
 } // namespace
 
@@ -91,15 +84,10 @@ void addInputTests(std::vector<TestDef>& out) {
             .step("project", needProject, 20.0)
             .step("go to Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .frames("settle", 10)
+            .step("the environment in the Outline, scrolled to",
+                  [](Driver& d) { return scrollDownUntil(d, "###inspect.outline", [](Driver& x) { return x.find(environmentRow()) != nullptr; }); }, 15.0)
             .step("select the environment (an earlier test may have left an asset open)",
-                  [](Driver& d) { return d.click([] {
-                      Query q;
-                      q.window = "###inspect.outline";
-                      q.label = "Environment##env";
-                      q.fullLabel = true;
-                      q.exact = false;
-                      return q;
-                  }()); })
+                  [](Driver& d) { return d.click(environmentRow()); })
             .frames("the inspector follows", 5)
             .step("the engine's value before", [](Driver& d) {
                 d.vars["before"] = engineValue(d);

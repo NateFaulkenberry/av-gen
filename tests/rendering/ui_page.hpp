@@ -3,6 +3,7 @@
 // A page of Studio drawn by Dear ImGui with no window and no device, its controls found by the words on them
 // (ui/e2e/item_registry.hpp) and then pointed at, pressed and typed into. `look.open()` draws it into pictures instead.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
@@ -26,6 +27,7 @@ public:
 
     explicit Page(ImVec2 size) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         plots_ = ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;

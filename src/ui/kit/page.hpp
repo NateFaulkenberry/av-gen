@@ -45,6 +45,10 @@ void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 co
 void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
 [[nodiscard]] float captionWidth(std::string_view text);
 
+// The line that parts two panels, columns or bars, from `from`, one point thick and on whole points. Lines between rows
+// and round cards are `Palette::line`. `colour` 0: the divider's own.
+void divider(ImDrawList* dl, ImVec2 from, float length, bool upright = false, ImU32 colour = 0);
+
 // The thin upright line between two things on a bar, from `x` to a point after it, its middle on `midY`.
 void barLine(ImDrawList* dl, float x, float midY);
 
@@ -239,7 +243,7 @@ bool typed(const char* id, double* value, const char* format, ImGuiInputTextFlag
 // Two to four of them side by side, over the row.
 bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed);
 // A colour: its code and a square of it that opens the picker. `alpha`: four parts.
-bool colour(const char* id, float* rgba, bool alpha = true);
+bool colour(const char* id, float* rgba, bool alpha = true, float most = 1.0f);
 // One of a few named steps on a line, the names under it.
 bool stops(const char* id, int* value, std::span<const char* const> names);
 // A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.

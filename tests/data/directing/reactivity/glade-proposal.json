@@ -16,7 +16,7 @@
     "produced": [],
     "provenance": {
       "author": "script",
-      "request": "the default reactivity proposal: micro, meso and macro routes from the reactive catalogue and the music's layers",
+      "request": "the default reactivity proposal: micro, meso and macro routes from the reactive catalog and the music's layers",
       "source": "avgen reactivity proposer (ADR-927)"
     },
     "retimes": [],
@@ -532,7 +532,7 @@
         "layer": "bar",
         "level": "micro",
         "owner": "meadow/lamps",
-        "reason": "The lamps (1.5 m, lamps among the small lights) flare on the bar 60 ms late, their own colour against the heroes'. Its depth follows the section: 35% in the quietest, in full in the loudest.",
+        "reason": "The lamps (1.5 m, lamps among the small lights) flare on the bar 60 ms late, their own color against the heroes'. Its depth follows the section: 35% in the quietest, in full in the loudest.",
         "route": {
           "amount": 0.30000001192092896,
           "chain": {
@@ -652,7 +652,7 @@
         "layer": "sections",
         "level": "macro",
         "owner": "meadow/fungi",
-        "reason": "The fungi' colour turns with the sections (100% of the arc, 0 ms after the smaller layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the audio.",
+        "reason": "The fungi' color turns with the sections (100% of the arc, 0 ms after the smaller layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the audio.",
         "route": {
           "amount": 1.0,
           "chain": {
@@ -691,7 +691,7 @@
         "layer": "sections",
         "level": "macro",
         "owner": "meadow/shelf",
-        "reason": "The shelf' colour turns with the sections (85% of the arc, 250 ms after the smaller layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the audio.",
+        "reason": "The shelf' color turns with the sections (85% of the arc, 250 ms after the smaller layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the audio.",
         "route": {
           "amount": 0.8500000238418579,
           "chain": {
@@ -730,7 +730,7 @@
         "layer": "sections",
         "level": "macro",
         "owner": "meadow/lamps",
-        "reason": "The lamps' colour turns with the sections (70% of the arc, 500 ms after the smaller layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the audio.",
+        "reason": "The lamps' color turns with the sections (70% of the arc, 500 ms after the smaller layers): cooler in the quiet sections, warmer in the drop -- keyed, never driven by the audio.",
         "route": {
           "amount": 0.699999988079071,
           "chain": {
@@ -1183,7 +1183,7 @@
         "key": "source.glowing-plants-hue-by-section",
         "kind": "timeline",
         "name": "glowing-plants-hue-by-section",
-        "reason": "The glowing layers' colour follows the song's sections and never its audio, gliding over a bar into each: intro +0.06, groove +0.03, breakdown +0.06, build +0.03, drop -0.08, outro +0.06 (turns of hue).",
+        "reason": "The glowing layers' color follows the song's sections and never its audio, gliding over a bar into each: intro +0.06, groove +0.03, breakdown +0.06, build +0.03, drop -0.08, outro +0.06 (turns of hue).",
         "settings": {
           "keys": [
             {

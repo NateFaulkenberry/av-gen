@@ -21,13 +21,13 @@ const std::vector<DirectionRow>& directionRows() {
             row.tip = "How the director cuts: one unbroken take, a cut list, or the song's own sections.";
             r.push_back(std::move(row));
         }
-        r.push_back({.key = "minShot", .label = "Shortest shot", .tip = "Below this a section is folded into its neighbour rather than given a cut.",
+        r.push_back({.key = "minShot", .label = "Shortest shot", .tip = "Below this a section is folded into its neighbor rather than given a cut.",
                      .kind = DirectionKind::Seconds, .lo = 0.5, .hi = 120.0});
         r.push_back({.key = "minBuildShot", .label = "Shortest build shot", .tip = "A build exists to end, so it may be cut shorter than this.",
                      .kind = DirectionKind::Seconds, .lo = 0.5, .hi = 120.0});
         r.push_back({.key = "maxShot", .label = "Longest shot", .tip = "A longer passage becomes several shots inside one section.",
                      .kind = DirectionKind::Seconds, .lo = 1.0, .hi = 600.0});
-        r.push_back({.key = "maxSpeed", .label = "Fastest camera", .tip = "Metres per second. 0 leaves the cut as it was.",
+        r.push_back({.key = "maxSpeed", .label = "Fastest camera", .tip = "Meters per second. 0 leaves the cut as it was.",
                      .kind = DirectionKind::MetersPerSecond, .lo = 0.0, .hi = 2000.0});
         r.push_back({.key = "maxSwing", .label = "Fastest view swing", .tip = "Degrees per second. 0 leaves the cut as it was.",
                      .kind = DirectionKind::DegreesPerSecond, .lo = 0.0, .hi = 720.0});

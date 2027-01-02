@@ -1019,7 +1019,7 @@ Result<std::size_t> directEngine(Engine& engine, std::span<const world::HeroPoin
         }
         log::info("song director: {:.0f}s of authored song in {} section(s){}", plan->durationSeconds(),
                   plan->sections.size(),
-                  inputs.grid.empty() ? std::string(", no beat grid (no analysed track)")
+                  inputs.grid.empty() ? std::string(", no beat grid (no analyzed track)")
                                       : fmt::format(", cut on {} tracked beats", inputs.grid.beatTimes.size()));
         gLastSongCut = summariseSongCut(*direction);
         auto installed = installSongDirection(engine, *direction, settings);
@@ -1312,10 +1312,10 @@ Result<std::size_t> installSequence(Engine& engine, const Sequence& sequence,
             travelling += span.travel ? 1 : 0;
             holding += span.spotlight ? 1 : 0;
             log::debug("auto-director: span {:7.2f}s..{:7.2f}s {:<9} {}{}", span.start, span.end,
-                       span.travel ? "travelling" : (span.spotlight ? "holding" : "--"), span.subject,
+                       span.travel ? "traveling" : (span.spotlight ? "holding" : "--"), span.subject,
                        span.handoff.empty() ? "" : " -> " + span.handoff);
         }
-        log::info("auto-director: {} span(s) for world effects: {} travelling, {} holding",
+        log::info("auto-director: {} span(s) for world effects: {} traveling, {} holding",
                   spans.size(), travelling, holding);
         engine.setShotSpans(std::move(spans));
     }

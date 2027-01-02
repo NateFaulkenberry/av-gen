@@ -2,6 +2,7 @@
 
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "rendering/ui_lines.hpp"
 #include "rendering/ui_page.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/sized_columns.hpp"
@@ -113,6 +114,19 @@ TEST_CASE("Columns share the room as they were set, and none is under its least"
     CHECK(kit::columnWidths(three, set, 800.0f) == std::vector<float>{100.0f, 100.0f, 600.0f});
     CHECK(kit::columnWidths(three, set, 4000.0f)[0] == Approx(200.0f)); // the share again when there is room for it
     CHECK(kit::columnWidths(three, set, 150.0f) == std::vector<float>{50.0f, 50.0f, 50.0f});
+}
+
+TEST_CASE("Render: the lines between the parts and under the heading are the divider's, on whole points, dark and light",
+          "[ui][render][render-page][columns][dividers]") {
+    for (const auto theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
+        CAPTURE(theme == app::AppearanceTheme::Light);
+        RenderPage p({1440.0f, 900.0f});
+        ui::applyTheme(theme);
+        p.page.frames(3);
+        const testui::Dividers seen = testui::dividers(nullptr, ui::palette().divider);
+        CHECK(seen.upright.size() == 2);
+        CHECK(seen.across.size() == 1);
+    }
 }
 
 TEST_CASE("Render: a divider gives the part on one side what the other loses", "[ui][render][render-page][columns][real-input]") {

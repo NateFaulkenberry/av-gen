@@ -222,7 +222,7 @@ Outcome<BeatThisResult> analyseBeatThis(FrameModel& model, std::span<const float
                                         const RunControl& control) {
     const auto t0 = std::chrono::steady_clock::now();
     if (mono.empty() || sampleRate <= 0.0) {
-        return unavailable("no audio to analyse");
+        return unavailable("no audio to analyze");
     }
     control.report(0.0, "preparing the audio");
     const std::vector<float> m22 = resampleToModelRate(mono, sampleRate);

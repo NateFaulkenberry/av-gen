@@ -58,8 +58,8 @@ TEST_CASE("Home: last-opened text and locations", "[studio][home]") {
     CHECK(lastOpenedText(kNow - 7200, kNow) == "2 hours ago");
     CHECK(lastOpenedText(kNow - 90000, kNow) == "yesterday");
     CHECK(lastOpenedText(kNow - 3 * 86400, kNow) == "3 days ago");
-    CHECK(lastOpenedText(kNow - 20 * 86400, kNow) == "7 Nov");
-    CHECK(lastOpenedText(kNow - 365 * 86400, kNow) == "27 Nov 2024");
+    CHECK(lastOpenedText(kNow - 20 * 86400, kNow) == "Nov 7");
+    CHECK(lastOpenedText(kNow - 365 * 86400, kNow) == "Nov 27, 2024");
     CHECK(displayLocation("/home/someone/Documents/AV Gen", "/home/someone") == "~/Documents/AV Gen");
     CHECK(displayLocation("/home/someone", "/home/someone") == "~");
     CHECK(displayLocation("/Volumes/Work", "/home/someone") == "/Volumes/Work");

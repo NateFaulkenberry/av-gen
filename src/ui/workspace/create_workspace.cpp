@@ -385,7 +385,7 @@ std::vector<kit::FlowBlock> flowBlocks(std::string_view text) {
 
 constexpr std::string_view kExamples[] = {
     "Make the fog breathe with the bass",
-    "Add a slow camera push toward the centre over the first chorus",
+    "Add a slow camera push toward the center over the first chorus",
     "Warmer light, and let the highs sparkle on the surfaces",
 };
 
@@ -2306,6 +2306,7 @@ void CreateWorkspace::drawComposer() {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float width = ImGui::GetContentRegionAvail().x;
     const float textH = composerTextHeight();
+    composerShownH_ = textH;
     const std::vector<Pill> pills = attachmentPills(width - kFieldPad * 2.0f - kFieldGap);
     const float pillsH = pills.empty() ? 0.0f : pills.back().at.y + kPillHeight + kFieldGap;
     const ImRect field(at, ImVec2(at.x + width, at.y + kFieldPad * 2.0f + pillsH + textH));
@@ -2898,7 +2899,6 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoTitleBar;
-    const Palette& p = palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg)); // the page's ground
@@ -2911,7 +2911,7 @@ void CreateWorkspace::drawDetails(ImGuiID dockspace) {
     }
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
     const ImVec2 corner = ImGui::GetWindowPos();
-    ImGui::GetWindowDrawList()->AddLine(corner, ImVec2(corner.x, corner.y + ImGui::GetWindowHeight()), p.borderStrong);
+    kit::divider(ImGui::GetWindowDrawList(), corner, ImGui::GetWindowHeight(), true);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 10.0f));
     const bool open = quietChild("details-body", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();

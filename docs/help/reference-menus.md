@@ -14,7 +14,7 @@ features: subsystem.commands
 # Menu Reference
 
 The menus are Studio's command registry: every item is a command, its key is the key that runs it, and an item that
-cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`) lists the same commands.
+cannot run now is grayed with the reason in its tooltip. Go to Anything (`Cmd+K`) lists the same commands.
 
 ## File
 
@@ -35,7 +35,7 @@ cannot run now is greyed with the reason in its tooltip. Go to Anything (`Cmd+K`
 | Save Scene As... | | write the current scene |
 | Auto-director settings... | | open Edit on the camera's Direction rows: shot mode, timing, limits, song freedom, seed |
 | Settings... | `Cmd+,` | how AV Gen looks and saves, the assistant and its accounts, the folders it may read, the live picture, and art programs, in any workspace |
-| Exit | | close AV Gen, as `Cmd+Q` does; asks first when there are unsaved changes. Greyed during a show |
+| Exit | | close AV Gen, as `Cmd+Q` does; asks first when there are unsaved changes. Grayed during a show |
 
 ## Edit
 
@@ -62,7 +62,7 @@ a feature that does not exist, and one that fails on click looks like a bug.
 | Entry | Shortcut | Does |
 |---|---|---|
 | Overview ... Advanced | `Cmd+1` ... `Cmd+5` | switch workspace |
-| Perform | `Cmd+Shift+L` | performance mode (not in this build yet: greyed, with the reason) |
+| Perform | `Cmd+Shift+L` | performance mode (not in this build yet: grayed, with the reason) |
 | Go to Anything... | `Cmd+K` | commands, workspaces, recent projects and Help |
 | Notifications | | everything Studio has told you |
 | Reset This Workspace | | rebuild this workspace's layout |

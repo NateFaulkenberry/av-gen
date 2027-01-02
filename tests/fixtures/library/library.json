@@ -466,7 +466,7 @@
       }
     },
     "attractor": {
-      "description": "Pulls towards a point.",
+      "description": "Pulls toward a point.",
       "field": {
         "kind": "attractor",
         "point": [
@@ -515,7 +515,7 @@
       }
     },
     "wave": {
-      "description": "A travelling planar wave.",
+      "description": "A traveling planar wave.",
       "field": {
         "kind": "wave",
         "waveGeometry": "planar",

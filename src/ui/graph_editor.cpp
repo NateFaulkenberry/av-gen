@@ -95,7 +95,7 @@ void GraphEditor::draw(graph::Graph* graph) {
     const kit::ButtonLook again{.icon = kit::icon::kAgain, .tooltip = "Make everything again from the first node on"};
     line.end(side + kit::buttonSize("Add node", add).x + kit::buttonSize("Run again", again).x + 2.0f * line.space);
     kit::iconButton("Help", kit::icon::kHelp,
-                    "Click a dot, then a dot of the same colour on another node, to link them. Alt-click a dot on the left to take its link away. "
+                    "Click a dot, then a dot of the same color on another node, to link them. Alt-click a dot on the left to take its link away. "
                     "Drag with the middle button to move around.",
                     session::Gate::ok(), palette().textMuted, ImVec2(side, side));
     line.next(kit::buttonSize("Add node", add).x);

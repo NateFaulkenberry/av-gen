@@ -367,7 +367,7 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
             rec.request.value("trackKey", std::string{}) == key.hex()) {
             return ToolResult::ok(json{{"job", rec.id}, {"state", api::jobStateName(rec.state)}, {"kind", "song"},
                                        {"tool", "audio.analyze_song"}, {"cached", false}, {"alreadyRunning", true}},
-                                  rec.id + " is already analysing this song");
+                                  rec.id + " is already analyzing this song");
         }
     }
     json request{{"trackKey", key.hex()}};
@@ -381,7 +381,7 @@ ToolResult analyzeSong(const json&, ToolContext& ctx) {
                 input, analysis::AnalysisCache::shared(), [&job] { return job.cancelled(); },
                 [&job](double fraction, const std::string& phase) { job.progress(fraction, phase); });
             if (r.cancelled) {
-                out.error = ToolError{ToolErrorCode::Cancelled, "the job was cancelled", "submit it again", nullptr};
+                out.error = ToolError{ToolErrorCode::Cancelled, "the job was canceled", "submit it again", nullptr};
                 return out;
             }
             out.result = std::move(r.value);
@@ -517,7 +517,7 @@ void addSteadyBeat(const SongRead& read, json& out, std::vector<music::Unavailab
     json j{{"looksSteady", b.steady}, {"kind", "estimated"}, {"source", "engine"}, {"confidence", round3(b.confidence)},
            {"basis", b.basis}};
     j["advice"] = b.steady
-                      ? "The beat looked steady where it was measured, but that is a judgement, not a fact: check the tempo against "
+                      ? "The beat looked steady where it was measured, but that is a judgment, not a fact: check the tempo against "
                         "a stem that carries the pulse before building on it, and do not take the bar counts as certain."
                       : "The beat may not be steady, or there may be none: do not build on the tempo or the bar lines above without "
                         "checking them against a stem. The tempo is reported either way.";
@@ -636,9 +636,9 @@ ToolResult getSongOverview(const json&, ToolContext& ctx) {
     bpb["value"] = o.beatsPerBar;
     bpb["assumed"] = o.meter.kind == music::ValueKind::Default;
     if (o.meter.kind == music::ValueKind::Default) {
-        bpb["note"] = "Not detected. In 5/4, 7/8 and other metres the bar lines and bar counts here are wrong.";
+        bpb["note"] = "Not detected. In 5/4, 7/8 and other meters the bar lines and bar counts here are wrong.";
         warnings.push_back(fmt::format("BARS ARE ASSUMED, NOT DETECTED: {} beats to a bar is a default. If this song is in 3/4, 5/4, 7/8 or "
-                                       "any other metre, every bar line, bar number, downbeat and phrase AV Gen gives is wrong; AV Gen does not detect 5/4 or 7/8. Before "
+                                       "any other meter, every bar line, bar number, downbeat and phrase AV Gen gives is wrong; AV Gen does not detect 5/4 or 7/8. Before "
                                        "timing anything to a bar, check it against the drums; if it does not fit, use seconds.",
                                        o.beatsPerBar));
     }
@@ -819,7 +819,7 @@ ToolResult getTimeline(const json& args, ToolContext& ctx) {
     out["series"] = std::move(list);
     out["unavailable"] = unavailableJson(timeline->unavailable);
     if (req.resolution == music::Resolution::Bar && read.input.grid.beatsPerBar == 0) {
-        out["note"] = fmt::format("These bars assume {} beats each, which was not detected: in any other metre the windows do not "
+        out["note"] = fmt::format("These bars assume {} beats each, which was not detected: in any other meter the windows do not "
                                   "start on bar lines.", read.input.meter.beatsPerBar);
     }
     return ToolResult::ok(std::move(out), fmt::format("{} point(s) for {} series", timeline->windows.size(), timeline->series.size()));
@@ -1612,7 +1612,7 @@ SectionsJobResult runSongJob(const SongJobInput& input, analysis::AnalysisCache&
 // ---- registration ---------------------------------------------------------------------------------------------------
 
 void registerMusicTools(ToolRegistry& registry) {
-    add(registry, "audio.analyze_song", "Analyse the song: sections, key, loudness",
+    add(registry, "audio.analyze_song", "Analyze the song: sections, key, loudness",
         "Find the song's beats, sections, key and loudness in the background (a job: job.wait for it, job.cancel stops it). "
         "It asks the engine's own analysis and, where they are installed, Beat This! (beats and bar lines) and Apple's "
         "analysis (section starts and key). It does not look for chords, melody or odd time signatures (5/4, 7/8). "
@@ -1650,8 +1650,8 @@ void registerMusicTools(ToolRegistry& registry) {
                         {"tempo", anything("{bpm, kind, source, confidence, alternatives}, or null with no beat grid")},
                         {"beatsPerBar", anything("{value, assumed, kind, source}")},
                         {"sectionsFrom", schema::string("sectionTimeline, structure, analysis or none")},
-                        {"key", anything("{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analysed")},
-                        {"loudness", anything("{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analysed")},
+                        {"key", anything("{value, verdict, kind, source, confidence, alternatives, heardFrom, note, sections}; absent until analyzed")},
+                        {"loudness", anything("{integratedLufs, shortTermMaxLufs, rangeLu, truePeakDbtp, kind, source}; absent until analyzed")},
                         {"steadyBeat", anything("{looksSteady, confidence, kind, basis, advice}: advice only")},
                         {"silences", objects("{start, end, confidence, kind, basis}")},
                         {"sections", objects("In time order")},

@@ -1721,7 +1721,7 @@ Result<std::vector<float>> ParticleRenderer::readTrailHistory(std::size_t system
 
 Result<std::vector<float>> ParticleRenderer::readGlow() {
     if (!glowBuffer_) {
-        return fail("particle renderer is not initialised");
+        return fail("particle renderer is not initialized");
     }
     auto bytes = gpu::readBuffer(context_, glowBuffer_, 0, kGlowBufferSize);
     if (!bytes) {

@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "platform/window.hpp"
+#include "ui/kit/dock_tabs.hpp"
 #include "ui/kit/sized_columns.hpp"
 #include "ui/kit/tree_state.hpp"
 
@@ -119,6 +120,7 @@ void ImGuiLayer::newFrame() {
         afterBackendFrame();
     }
     ImGui::NewFrame();
+    ui::kit::floatingDividers();
 }
 
 void ImGuiLayer::render(wgpu::CommandEncoder& encoder, const gpu::TargetView& target) {

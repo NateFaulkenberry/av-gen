@@ -121,7 +121,7 @@ void rehearsalProblems(const json& r, Problems& out) {
     listed(4, in(r, {"ordinary", "keys", "onlyHard"}), "key(s) answer only a hard touch");
     listed(4, in(r, {"ordinary", "keys", "onlyHeld"}), "key(s) answer only when held");
     counted(4, in(r, {"keys", "silentSecondKey"}), "pairs", "pair(s) of keys where the second adds nothing");
-    counted(5, in(r, {"keys", "sameAsNeighbour"}), "pairs", "pair(s) of neighbouring keys do the same");
+    counted(5, in(r, {"keys", "sameAsNeighbour"}), "pairs", "pair(s) of neighboring keys do the same");
     if (const json& why = in(r, {"partial", "why"}); why.is_string()) {
         out.add(1, "not all of it was played: " + why.get<std::string>());
     }

@@ -1547,7 +1547,7 @@ void UiScript::stepDirector(Engine& engine, ui::ControlPanel& panel, platform::W
         check(history.undoSize() == directorUndoBefore_ + 1, fmt::format("the preview is one edit ({} -> {})",
                                                                          directorUndoBefore_, history.undoSize()));
         check(history.undoLabel().rfind("Director: ", 0) == 0,
-              fmt::format("the preview edit is labelled as one: \"{}\"", history.undoLabel()));
+              fmt::format("the preview edit is labeled as one: \"{}\"", history.undoLabel()));
         check(plans() == 1, fmt::format("the previewed plan is installed ({})", plans()));
         check(engine.sequence().toJson().dump() != directorSequenceBefore_, "the preview changed the sequence");
         check(task != nullptr && task->state() == ai::TaskState::AwaitingApproval,
@@ -1565,7 +1565,7 @@ void UiScript::stepDirector(Engine& engine, ui::ControlPanel& panel, platform::W
             check(history.undoSize() == directorUndoBefore_ + 1,
                   fmt::format("Accept made exactly one undo ({} -> {})", directorUndoBefore_, history.undoSize()));
             check(task != nullptr && history.undoLabel() == task->prompt(),
-                  fmt::format("the undo is labelled with the request: \"{}\"", history.undoLabel()));
+                  fmt::format("the undo is labeled with the request: \"{}\"", history.undoLabel()));
             check(plans() == 1 && engine.directingPlans()[0].revision == 1,
                   fmt::format("the plan is installed once, as revision 1 ({})", plans()));
             check(engine.sequence().toJson().dump() != directorSequenceBefore_, "Accept changed the sequence");
@@ -1687,7 +1687,7 @@ void UiScript::stepDirectorRecord(Engine& engine, ui::ControlPanel& panel, platf
     if (frame == 1560) {
         check(history.undoSize() == directorUndoBefore_ + 1,
               fmt::format("Accept made exactly one undo ({} -> {})", directorUndoBefore_, history.undoSize()));
-        check(task != nullptr && history.undoLabel() == task->prompt(), "the undo is labelled with the request");
+        check(task != nullptr && history.undoLabel() == task->prompt(), "the undo is labeled with the request");
         const auto& plans = engine.directingPlans();
         check(plans.size() == 1 && !plans.empty() && plans[0].tier == directing::Tier::Baked &&
                   !plans[0].performances.empty() && plans[0].performances[0].recording.has_value(),
@@ -1772,8 +1772,8 @@ void UiScript::stepDirectorCancel(Engine& engine, ui::ControlPanel& panel, platf
     press(director.buttons().cancelRecording, 120);
     if (frame == 400) {
         check(!director.recording(), "the recording stopped");
-        check(director.status() == "recording cancelled; the proposal is as it was",
-              fmt::format("the panel says it was cancelled: \"{}\"", director.status()));
+        check(director.status() == "recording canceled; the proposal is as it was",
+              fmt::format("the panel says it was canceled: \"{}\"", director.status()));
         check(tier() == "goal", "the proposal is still the live one");
         check(task != nullptr && task->state() == ai::TaskState::AwaitingApproval, "it is still waiting");
         check(director.edits->history().undoSize() == directorUndoBefore_ &&

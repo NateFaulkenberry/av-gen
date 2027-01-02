@@ -182,7 +182,7 @@ with `auto: true` puts them under folded "Parameters" and "Routes" groups, by th
   `timeline.color_group`); `timeline.organise` colours the groups it makes. A nested group wears its parent's colour.
 - A group with `arrangedBy: owner` is the person's. Do not move, rename, fold or delete it, or take a track out of it,
   unless asked. A new track may join the end of it when it clearly belongs there, unless the group is `locked`.
-- The organising is its own undo step, "Organised the timeline", so the person can take it back and keep the rest.
+- The organising is its own undo step, "Organized the timeline", so the person can take it back and keep the rest.
 
 ## Patching the scene document: look keys up, never guess them
 

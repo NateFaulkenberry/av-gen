@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -271,6 +272,7 @@ void RenderWorkspace::useTake(const std::string& name) {
     form_.output = RenderOutputKind::Video;
     form_.camera = RenderCameraChoice::Shot;
     setPath("renders/" + name + ".mp4", false);
+    toTop_ = true;
 }
 
 std::filesystem::path RenderWorkspace::videosFolder() const { return host.videosFolder ? host.videosFolder() : std::filesystem::path(); }
@@ -433,6 +435,9 @@ void RenderWorkspace::draw(ImGuiID dockspace) {
             (void)kit::pageNotice("##problem", kit::Tone::Bad, all);
         }
         kit::beginPageBody("##render.cards");
+        if (std::exchange(toTop_, false)) {
+            ImGui::SetScrollY(0.0f); // what was chosen is said in the first card
+        }
         // The least each part takes: its longest row, as it is drawn.
         constexpr float kSettings = 400.0f;
         constexpr float kJobs = 320.0f;

@@ -97,7 +97,7 @@ TEST_CASE("a set piece's knobs are in the Parameters panel, labelled for the pic
     CHECK(rows["setpiece/west"]["hoverHeight"] == "hover height above the ground (m)");
     CHECK(rows["setpiece/west"]["beamEmissive"] == "beam brightness (x)");
     CHECK(rows["setpiece/west"]["beamAt"] == "beam at (s)");
-    CHECK(rows["setpiece/field"]["beamRed"] == "beam colour: red");
+    CHECK(rows["setpiece/field"]["beamRed"] == "beam color: red");
     CHECK(rows["setpiece/far"]["sweepSeconds"] == "sweep (s)");
     for (const auto& [sub, leaves] : rows) {
         for (const auto& [leaf, label] : leaves) {

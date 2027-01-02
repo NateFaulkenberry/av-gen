@@ -51,8 +51,8 @@ enum class Rise : int { Up = 0, BehindOwner = 1 };
 
 constexpr EffectField kFields[] = {
     storedFloat("strength", "Strength", 0.04f, 0.0f, 2.0f, 0.0f, 0.25f).main().fmt("%.3f m").sec("Shimmer")
-        .tooltip("How far the hot air moves what is behind it, in metres at the column, through the\n"
-                 "reference thickness of air. Heat haze is small: a few centimetres reads as a campfire."),
+        .tooltip("How far the hot air moves what is behind it, in meters at the column, through the\n"
+                 "reference thickness of air. Heat haze is small: a few centimeters reads as a campfire."),
     storedFloat("radius", "Radius", 1.0f, 0.05f, 2000.0f, 0.2f, 40.0f).main().fmt("%.2f m").log().floorAt(0.05f)
         .tooltip("The column's radius."),
     storedFloat("height", "Height", 4.0f, 0.1f, 2000.0f, 0.5f, 60.0f).main().fmt("%.2f m").log().floorAt(0.1f)
@@ -65,7 +65,7 @@ constexpr EffectField kFields[] = {
         .tooltip("Up from the base (a fire, hot ground, a vent), or on an entity, streaming out behind\n"
                  "it along its backward axis (an engine exhaust)."),
     storedFloat("chroma", "Chroma", 0.0f, 0.0f, 1.0f, 0.0f, 1.0f).main()
-        .tooltip("Real heat haze is achromatic; a little colour split reads as magic or plasma heat."),
+        .tooltip("Real heat haze is achromatic; a little color split reads as magic or plasma heat."),
     storedFloat("churn", "Churn", 0.6f, 0.0f, 8.0f, 0.0f, 3.0f).sec("Shape")
         .tooltip("How fast the eddies change shape as they rise. 0 is a pattern that only scrolls."),
     storedFloat("edgeSoftness", "Edge softness", 0.5f, 0.0f, 1.0f, 0.0f, 1.0f)
@@ -81,7 +81,7 @@ constexpr EffectField kFields[] = {
                  "of it). 0 never fades."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m").sec("Placement")
         .tooltip("On the World: where the column's base stands. On an entity: an offset from where the\n"
-                 "column starts on the owner, in world metres."),
+                 "column starts on the owner, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
 };

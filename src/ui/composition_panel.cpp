@@ -395,7 +395,7 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
         drawFontPicker(text);
         keyed(engine, "Size", text.parameterPath("size"), [&] { kit::slider("##size", &text.size, 0.001f, 0.5f, "%.3f", 0, {0.001f, 4.0f}); },
               "Part of the picture's height");
-        static constexpr kit::Segment kAligns[] = {{.label = "Left"}, {.label = "Centre"}, {.label = "Right"}};
+        static constexpr kit::Segment kAligns[] = {{.label = "Left"}, {.label = "Center"}, {.label = "Right"}};
         (void)kit::fieldRow("Align");
         if (const int to = kit::segmented("##align", kAligns, 3, static_cast<int>(text.align())); to >= 0) {
             text.setAlign(static_cast<comp::TextAlign>(to));
@@ -413,7 +413,7 @@ void CompositionPanel::drawTextInspector(app::Engine& engine, comp::TextLayer& t
 
     if (kit::beginCard({.id = "Look", .title = "Look", .state = {.text = fmt::format("{:.0f}%", text.opacity * 100.0f)}, .startsOpen = false})) {
         constexpr float kMost = comp::GlyphAtlas::kSpreadEm;
-        keyed(engine, "Colour", text.parameterPath("color"), [&] { kit::colour("##colour", &text.color.x); });
+        keyed(engine, "Color", text.parameterPath("color"), [&] { kit::colour("##colour", &text.color.x); });
         keyed(engine, "Opacity", text.parameterPath("opacity"), [&] { kit::slider("##opacity", &text.opacity, 0.0f, 1.0f, "%.2f"); });
         keyed(engine, "Outline", text.parameterPath("outlineWidth"), [&] { withColour("##outline", text.outlineWidth, kMost, "##outlinecolour", &text.outlineColor.x); });
         keyed(engine, "Glow", text.parameterPath("glow"), [&] { withColour("##glow", text.glowRadius, kMost, "##glowcolour", &text.glowColor.x); });
@@ -439,7 +439,7 @@ void CompositionPanel::drawShapeInspector(app::Engine& engine, comp::ShapeLayer&
         drawName(shape);
         static constexpr kit::Segment kShapes[] = {{.label = "Rectangle"}, {.label = "Ellipse"}, {.label = "Line"}};
         (void)kit::fieldRow("Shape");
-        if (const int to = kit::segmented("##shape", kShapes, 3, static_cast<int>(shape.shape)); to >= 0) {
+        if (const int to = kit::segmented("##shape", kShapes, 3, static_cast<int>(shape.shape), 3); to >= 0) {
             shape.shape = static_cast<comp::ShapeKind>(to);
         }
         keyed(engine, "Size", shape.parameterPath("size"), [&] { kit::numbers("##size", &shape.size.x, 2, 0.0f, 8.0f, "%.3f", 0.002f); },

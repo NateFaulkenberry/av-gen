@@ -268,7 +268,7 @@ void writeCutoutTree(Rig& rig, const std::string& name) {
 }
 
 bool near(const glm::vec3& a, const glm::vec3& b) {
-    UNSCOPED_INFO("colour " << a.x << " " << a.y << " " << a.z);
+    UNSCOPED_INFO("color " << a.x << " " << a.y << " " << a.z);
     return glm::all(glm::lessThan(glm::abs(a - b), glm::vec3(1e-4f)));
 }
 

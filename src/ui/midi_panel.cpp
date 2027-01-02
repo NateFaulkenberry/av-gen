@@ -3,6 +3,7 @@
 
 #include "app/engine.hpp"
 #include "control/midi_source_choice.hpp"
+#include "core/american.hpp"
 #include "control/midi.hpp"
 #include "control/midi_mapper.hpp"
 #include "control/midi_rig.hpp"
@@ -42,16 +43,6 @@ using control::MidiScope;
 
 ImVec4 colour(ImU32 c) {
     return ImGui::ColorConvertU32ToFloat4(c);
-}
-
-bool containsNoCase(std::string_view haystack, std::string_view needle) {
-    if (needle.empty()) {
-        return true;
-    }
-    const auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(), [](char a, char b) {
-        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
-    });
-    return it != haystack.end();
 }
 
 // A device as the person knows it. Two connected devices with the same name are numbered, because a name alone does
@@ -503,7 +494,7 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
     if (ImGui::TreeNodeEx("Control channels", searching ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
         for (const std::string& channel : engine.controlSource().channels()) {
             const std::string label = "control." + channel;
-            if (!containsNoCase(label, query)) {
+            if (!foundIn(label, query)) {
                 continue;
             }
             const bool event = engine.controlSource().isEventChannel(channel);
@@ -534,7 +525,7 @@ bool MidiPanel::destinationPicker(const char* id, app::Engine& engine, control::
     if (ImGui::TreeNodeEx("App actions", searching ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
         for (const control::MidiAction a : control::kMidiActions) {
             const std::string label = control::midiActionLabel(a);
-            if (!containsNoCase(label, query) && !containsNoCase(control::midiActionName(a), query)) {
+            if (!foundIn(label, query) && !foundIn(control::midiActionName(a), query)) {
                 continue;
             }
             if (ImGui::Selectable(fmt::format("{}##act-{}", label, control::midiActionName(a)).c_str(), target.action == a)) {
@@ -608,8 +599,8 @@ void MidiPanel::drawAssignments(app::Engine& engine) {
         }
         Row row{&b, r.state, deviceLabel(b), b.invalid() ? std::string("Can't be read") : control::midiSourceLabel(b),
                 destinationLabel(b.target)};
-        if (!query.empty() && !containsNoCase(row.device, query) && !containsNoCase(row.source, query) &&
-            !containsNoCase(row.destination, query) && !containsNoCase(keptIn(b.scope), query)) {
+        if (!query.empty() && !foundIn(row.device, query) && !foundIn(row.source, query) &&
+            !foundIn(row.destination, query) && !foundIn(keptIn(b.scope), query)) {
             continue;
         }
         rows.push_back(std::move(row));

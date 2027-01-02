@@ -1,5 +1,6 @@
 #include "ui/shell/shell.hpp"
 
+#include "ui/kit/dock_tabs.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
@@ -271,12 +272,19 @@ bool StudioShell::dispatch(ShellHost& host, const KeyChord& chord, const FocusSt
 // ---- the menu bar (ADR-2294) ----------------------------------------------------------------------------------------
 
 void StudioShell::drawMenuBar(ShellHost& host) {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f); // the top bar under it has the line
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f); // its line is drawn below
     const bool open = ImGui::BeginMainMenuBar();
     ImGui::PopStyleVar();
     if (!open) {
         return;
     }
+    // The line that parts the menus from the top bar: the row's own last point, drawn first, so a menu's fill is over it.
+    const ImVec2 row = ImGui::GetWindowPos();
+    const float under = row.y + ImGui::GetWindowHeight();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRectFullScreen();
+    dl->AddRectFilled(ImVec2(row.x, under - 1.0f), ImVec2(row.x + ImGui::GetWindowWidth(), under), palette().menuLine);
+    dl->PopClipRect();
     if (modals_.any()) {
         menuWanted_.clear(); // ADR-2664: as for the palette
     }
@@ -346,7 +354,7 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const Palette& p = palette();
     studio::StudioStore& store = *host.store;
     const float margin = 16.0f;
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.bar);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.topBar);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(margin, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     const bool open = ImGui::BeginViewportSideBar("##studio-project-bar", ImGui::GetMainViewport(), ImGuiDir_Up,
@@ -362,7 +370,8 @@ void StudioShell::drawProjectBar(ShellHost& host) {
     const float midY = std::round(bar.y + m.projectBarHeight * 0.5f);
     const float top = midY - m.barButton * 0.5f;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddLine(ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), ImVec2(barRight, bar.y + m.projectBarHeight - 1.0f), p.line);
+    // A filled point, not a line: a line is drawn round its middle, and half of it was lost in the bar.
+    kit::divider(dl, ImVec2(bar.x, bar.y + m.projectBarHeight - 1.0f), barRight - bar.x);
 
     // What is in the bar, measured first: the tabs are in the middle when there is room, and lose their words when not.
     const WorkspaceContext ctx = contextOf(store);
@@ -651,7 +660,7 @@ void StudioShell::drawBannerStrip(ShellHost& host) {
     if (open) {
         const ImVec2 corner = ImGui::GetWindowPos();
         const float bottom = corner.y + ImGui::GetWindowHeight() - 1.0f;
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(corner.x, bottom), ImVec2(corner.x + ImGui::GetWindowWidth(), bottom), p.line);
+        kit::divider(ImGui::GetWindowDrawList(), ImVec2(corner.x, bottom), ImGui::GetWindowWidth());
         for (std::size_t i = 0; i < host.banners.size(); ++i) {
             const ShellBanner& b = host.banners[i];
             ImGui::PushID(static_cast<int>(i));
@@ -702,7 +711,7 @@ void StudioShell::drawStatusBar(ShellHost& host, const FrameFacts& frame) {
     }
     {
         const ImVec2 at = ImGui::GetWindowPos();
-        ImGui::GetWindowDrawList()->AddLine(at, ImVec2(at.x + ImGui::GetWindowWidth(), at.y), p.line);
+        kit::divider(ImGui::GetWindowDrawList(), at, ImGui::GetWindowWidth());
     }
     centreLine(m.statusBarHeight);
 
@@ -940,9 +949,9 @@ void StudioShell::drawWorkspaces(ShellHost& host) {
                 ImGui::DockBuilderRemoveNodeChildNodes(id);
             }
             // The Advanced centre is the canvas's alone (editor_shell); the new workspaces set their own rules.
-            ImGui::DockSpace(id, ImVec2(0.0f, 0.0f), w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0);
+            kit::dockSpace(id, ImVec2(0.0f, 0.0f), w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0);
         } else {
-            ImGui::DockSpace(id, ImVec2(0.0f, 0.0f),
+            kit::dockSpace(id, ImVec2(0.0f, 0.0f),
                              (w.id == WorkspaceId::Advanced ? kDockspaceFlags : 0) | ImGuiDockNodeFlags_KeepAliveOnly);
         }
     }

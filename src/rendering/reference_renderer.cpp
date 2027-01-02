@@ -161,7 +161,7 @@ Result<void> ReferenceRenderer::init() {
 Result<gpu::Image8> ReferenceRenderer::renderToImage(const scene::Scene& scene, std::uint32_t width,
                                                      std::uint32_t height) {
     if (impl_->pipeline == nullptr) {
-        return fail("the reference renderer was not initialised");
+        return fail("the reference renderer was not initialized");
     }
     if (width == 0 || height == 0) {
         return fail("the reference renderer needs a non-empty target");

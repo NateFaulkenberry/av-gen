@@ -895,7 +895,7 @@ void WorldMap::prepare() {
 
 Result<void> WorldMap::validate() const {
     if (!(size.x > 0.0f) || !(size.y > 0.0f) || size.x > 1e6f || size.y > 1e6f) {
-        return fail("world '{}': size must be positive and <= 1e6 metres", name);
+        return fail("world '{}': size must be positive and <= 1e6 meters", name);
     }
     if (layers.size() > 12) {
         return fail("world '{}': {} noise layers (max 12)", name, layers.size());
@@ -935,7 +935,7 @@ Result<void> WorldMap::validate() const {
         return fail("world '{}': erosion must be in [0, 1]", name);
     }
     if (!(imageHeight > 0.0f) || imageHeight > 100000.0f) {
-        return fail("world '{}': imageHeight must be in (0, 100000] metres", name);
+        return fail("world '{}': imageHeight must be in (0, 100000] meters", name);
     }
     if (imageBlend < 0.0f || imageBlend > 1.0f) {
         return fail("world '{}': imageBlend must be in [0, 1]", name);

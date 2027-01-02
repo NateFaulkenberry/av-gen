@@ -44,7 +44,7 @@ FrameGraph FrameRing::graph(FrameSeries series, double seconds, double budgetMs)
     std::sort(sorted.begin(), sorted.end());
     g.median = sorted.empty() ? 0.0 : sorted[sorted.size() / 2];
     for (std::size_t k = 0; k < g.ys.size(); ++k) {
-        if (g.ys[k] > budgetMs) {
+        if (g.ys[k] >= kLateFrame * budgetMs) {
             g.missX.push_back(g.xs[k]);
             g.missY.push_back(g.ys[k]);
         } else if (g.median > 0.0 && g.ys[k] > 1.5 * g.median) {

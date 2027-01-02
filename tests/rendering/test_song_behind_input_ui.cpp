@@ -3,6 +3,7 @@
 // `InspectWorkspace`, `InspectEditor`, operator session and engine. The player is `Pulled` and the input synthetic: no
 // device is opened. Headless ImGui, no GPU.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "api/view_host.hpp"
 #include "app/edit_system.hpp"
@@ -91,6 +92,7 @@ struct Rig {
         inspect->editor = editor.get();
 
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 1000.0f);
         io.IniFilename = nullptr;

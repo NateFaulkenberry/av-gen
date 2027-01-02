@@ -38,13 +38,13 @@ shows how many there are and opens the panel.
 
 | Kind | Matches | Value |
 |---|---|---|
-| `cc` | control change | 0 – 127 normalised, or relative steps (`encoder`) |
+| `cc` | control change | 0 – 127 normalized, or relative steps (`encoder`) |
 | `note` | note on and off, one note or a range | a gate (velocity or full), or a toggle |
 | `noteEvent` | note on only | an event pulse, with or without velocity |
-| `pitchBend` | pitch bend | 14-bit normalised; the centre is exactly 0.5 |
-| `pressure` | channel pressure | normalised |
-| `polyPressure` | polyphonic key pressure, one note or a range | normalised |
-| `nrpn` / `rpn` | a decoded NRPN / RPN parameter | 7- or 14-bit normalised |
+| `pitchBend` | pitch bend | 14-bit normalized; the center is exactly 0.5 |
+| `pressure` | channel pressure | normalized |
+| `polyPressure` | polyphonic key pressure, one note or a range | normalized |
+| `nrpn` / `rpn` | a decoded NRPN / RPN parameter | 7- or 14-bit normalized |
 | `program` | program change | an event, or a continuous value |
 
 A binding can specify a device (a stable id, or a name substring), a channel (or any), and a
@@ -109,7 +109,7 @@ With **direct scheme** on, these addresses work without any binding:
 | `/avgen/transport/play` `pause` `stop` `toggle` | | transport |
 | `/avgen/transport/seek` | seconds | seek |
 | `/avgen/query` or `/avgen/query/<path>` | optional path | ask for a parameter's value |
-| `/avgen/query/all` | | every serialisable parameter, in bundles |
+| `/avgen/query/all` | | every serializable parameter, in bundles |
 | `/avgen/query/presets` | | the preset names |
 
 So a parameter's address is `/avgen/param/orb/scale`, prefix included.
@@ -123,7 +123,7 @@ A binding matches an address — exactly, or as an OSC pattern with `?`, `*`, `[
 which argument carries the value, an input range to map from (0 to 127, say), and a target.
 
 With **OSC feedback** on and a feedback host set, AV Gen pushes a parameter's value whenever its
-base changes. Paths written by OSC in the same frame are excluded, so a motorised controller and
+base changes. Paths written by OSC in the same frame are excluded, so a motorized controller and
 AV Gen cannot drive each other in a loop, and nothing is sent on the priming pass.
 
 Query replies go to the feedback host if one is open, otherwise back to whoever asked.

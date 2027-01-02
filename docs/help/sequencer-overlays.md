@@ -24,7 +24,7 @@ when installed they become **composition layers**, which the Composition panel c
 | `style` | for text: one of the built-in styles below |
 | `anchor` | position as a fraction of the frame, origin bottom left |
 | `size` | a multiplier on the style's size |
-| `colour` | |
+| `color` | |
 | `preset` | an entrance and exit animation |
 | `order` | lower draws first, under everything above it |
 
@@ -34,10 +34,10 @@ Four, in this order in the combo:
 
 | Style | Character |
 |---|---|
-| `lyric` | the default — medium weight, centred, moderate tracking, a soft shadow |
+| `lyric` | the default — medium weight, centered, moderate tracking, a soft shadow |
 | `title` | heavy, large, wide tracking |
 | `caption` | light, small, very wide tracking, **left** aligned |
-| `credit` | light, small, widest tracking, centred |
+| `credit` | light, small, widest tracking, centered |
 
 An unknown style name falls back to `lyric`.
 
@@ -50,7 +50,7 @@ slides. The entrance duration is capped at half the cue's length.
 ## Importing lyrics
 
 **Import lyrics...** reads **LRC**, **SRT** or **WebVTT**. Each line becomes a text cue with the
-`lyric` style, centred low in the frame, with a fade in and out.
+`lyric` style, centered low in the frame, with a fade in and out.
 
 A re-import replaces rather than doubles: every existing cue whose id starts with `lyric` is
 removed first.
@@ -59,7 +59,7 @@ removed first.
 
 **Border** creates a rectangle cue drawn under everything else — a full-frame outline with a
 thin stroke. Shapes can be `rectangle`, `ellipse` or `line`, with a size, corner radius, stroke
-width and colour, and a glow.
+width and color, and a glow.
 
 > [!WARNING]
 > **There is no image layer and no video layer.** An overlay cue of kind `image` will parse,

@@ -51,5 +51,5 @@ it is a free text field.
 > [!NOTE]
 > Animation cues are the one thing the sequencer does **not** bake into keyframes. A keyframe track
 > can say where something is; it cannot say which clip it is in and since when. Cues are applied
-> every frame instead, after any behaviour the entity has of its own — so a sequence that says what
-> a character is doing wins over a behaviour that guessed — and before the rigs are posed.
+> every frame instead, after any behavior the entity has of its own — so a sequence that says what
+> a character is doing wins over a behavior that guessed — and before the rigs are posed.
