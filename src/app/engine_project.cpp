@@ -2172,14 +2172,14 @@ std::vector<Engine::LeftOut> Engine::leftOut(bool inShow) const {
     return out;
 }
 
-bool Engine::hasUntriedShaders() const {
-    return arrival_ != nullptr && std::ranges::any_of(shaderLayers_.layers(), [&](const auto& layer) {
-               return layer->untried && !shaderProblems_.contains(normalKey(layer->path));
-           });
+std::size_t Engine::untriedShaders() const {
+    return arrival_ == nullptr ? 0 : static_cast<std::size_t>(std::ranges::count_if(shaderLayers_.layers(), [&](const auto& layer) {
+        return layer->untried && !shaderProblems_.contains(normalKey(layer->path));
+    }));
 }
 
-void Engine::tryShaders(const ShaderTrial& trial) {
-    if (!hasUntriedShaders()) {
+void Engine::tryShaders(const ShaderTrial& trial, std::size_t most) {
+    if (untriedShaders() == 0) {
         return;
     }
     std::set<std::string> passed;
@@ -2187,6 +2187,9 @@ void Engine::tryShaders(const ShaderTrial& trial) {
         const std::string key = normalKey(layer->path);
         if (!layer->untried || shaderProblems_.contains(key)) {
             continue;
+        }
+        if (most-- == 0) {
+            break;
         }
         if (const std::string why = trial(*layer); !why.empty()) {
             log::warn("shader '{}' came with the project and is not drawn: {}", layer->name, why);

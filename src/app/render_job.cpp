@@ -575,7 +575,7 @@ Result<void> RenderJob::startSetup() {
     }
     // ADR-3500: a project from someone else, rendered without having been open here.
     engine_->tryShaders([this](const shaders::ShaderLayer& layer) {
-        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(context_, shaders_, layer);
+        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(context_, shaders_, layer, rendering::arrivedProbe());
         return r.passed ? std::string() : r.summary;
     });
     output_ = settings_.outputPath.is_absolute() ? settings_.outputPath : (baseDir_ / settings_.outputPath);

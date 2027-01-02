@@ -25,6 +25,8 @@ std::string saveStateText(const studio::SessionSlice& s, bool scratch) {
     return s.dirty() ? "Unsaved changes" : "Saved";
 }
 
+std::string loadingEffectsText(std::size_t left) { return fmt::format("Loading effects: {} left", left); }
+
 std::string showChipText(const studio::ShowSlice& show) {
     if (!show.active) {
         return {};

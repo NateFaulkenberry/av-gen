@@ -42,12 +42,22 @@ struct ShaderProbeOptions {
     double againMs = 500.0;         // how long a layer that looks too slow is timed again before it is refused
 };
 
+// For a layer that came with somebody's project (ADR-3500). The 25 ms above is a rule of quality for what an assistant
+// writes; this asks only whether the layer could hold this Mac up. A Mac with a quarter of its author's speed measures four
+// times the cost, and an effect that is merely slow there is the person's to keep.
+[[nodiscard]] inline ShaderProbeOptions arrivedProbe() {
+    ShaderProbeOptions o;
+    o.refuseMsAt1080p = 100.0;
+    return o;
+}
+
 // The cost at 1920x1080 from the fastest frame at each size. `time(w, h, best)` times `frames` frames and says the fastest;
 // false ends it. Nothing when a run was ended.
 struct ShaderCost {
     double smallMs = 0.0;
     double largeMs = 0.0;
     double msAt1080p = 0.0;
+    bool tooSlow = false; // over `refuseMsAt1080p`, also when timed again
 };
 [[nodiscard]] std::optional<ShaderCost> shaderCost(const std::function<bool(std::uint32_t, std::uint32_t, double&)>& time,
                                                    const ShaderProbeOptions& options);

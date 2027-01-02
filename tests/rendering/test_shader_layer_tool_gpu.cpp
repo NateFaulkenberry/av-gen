@@ -235,6 +235,22 @@ TEST_CASE("A layer that looks too slow is timed again before it is refused", "[s
     CHECK(rounds < 60);
     CHECK(timed([](int) { return 400.0; })->msAt1080p > options.refuseMsAt1080p);
     CHECK(rounds == 1);
+    // 40 ms a frame is too slow for what an assistant writes, and not for what came with somebody's project; 120 ms is for both.
+    const auto at = [](double ms) {
+        return [ms](std::uint32_t w, std::uint32_t, double& best) {
+            best = w == 64 ? 0.2 : 0.2 + ms * (640.0 * 360.0 - 64.0 * 36.0) / (1920.0 * 1080.0);
+            return true;
+        };
+    };
+    const rendering::ShaderProbeOptions arrived = rendering::arrivedProbe();
+    CHECK(options.refuseMsAt1080p == 25.0);
+    CHECK(arrived.refuseMsAt1080p == 100.0);
+    CHECK(arrived.timeoutSeconds == options.timeoutSeconds);
+    CHECK(rendering::shaderCost(at(24.0), options)->tooSlow == false);
+    CHECK(rendering::shaderCost(at(40.0), options)->tooSlow);
+    CHECK(rendering::shaderCost(at(40.0), arrived)->tooSlow == false);
+    CHECK(rendering::shaderCost(at(99.0), arrived)->tooSlow == false);
+    CHECK(rendering::shaderCost(at(120.0), arrived)->tooSlow);
     // A frame that did not finish ends it.
     CHECK_FALSE(rendering::shaderCost([](std::uint32_t, std::uint32_t, double&) { return false; }, options));
 }

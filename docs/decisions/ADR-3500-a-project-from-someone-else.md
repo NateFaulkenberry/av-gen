@@ -28,7 +28,12 @@ documents rather than being "everything else", so that the program's own files a
 
 **Shaders.** One that fails the check is not installed and is kept as written. One that passes is installed but not drawn
 until a short timed run (ADR-3187's) found nothing. A GPU that has just woken makes any layer look slow, so one over
-the limit is timed again, for half a second at most, before it is refused. In a show that run waits for the show to end.
+the limit is timed again, for half a second at most, before it is refused.
+A window tries one a frame, so it answers in between and the effects appear one after another; the footer says how many are left.
+The limit is 100 ms a frame at 1920 x 1080, not the 25 ms of ADR-3187: that one is a rule of quality for what an assistant
+writes. Here the question is whether the effect could freeze this Mac. A Mac with a quarter of the author's graphics speed
+measures 9.5 ms as 38, and would lose harmless effects. What the code may do, and the 3 seconds for one frame, are the same.
+In a show that run waits for the show to end.
 
 **Sending.** Off until the person turns it on. Until then the place is not opened, nor its name looked up.
 

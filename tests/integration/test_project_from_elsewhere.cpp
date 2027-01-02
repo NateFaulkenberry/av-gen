@@ -491,9 +491,16 @@ TEST_CASE("A shader that came with a project is not drawn until its short run fo
         REQUIRE(engine.loadProject(project).has_value());
         const auto& layers = engine.shaderLayers().layers();
         REQUIRE(layers.size() == 2);
-        CHECK(engine.hasUntriedShaders());
+        CHECK(engine.untriedShaders() == 2);
         CHECK_FALSE(layers[0]->shown());
-        engine.tryShaders(trial);
+        engine.tryShaders(trial, 1); // a window's frame: one, and the first is drawn before the next is tried
+        CHECK(runs == 1);
+        CHECK(engine.untriedShaders() == 1);
+        CHECK(layers[0]->shown());
+        CHECK_FALSE(layers[1]->shown());
+        CHECK(engine.leftOut().empty());
+        engine.tryShaders(trial, 1);
+        CHECK(engine.untriedShaders() == 0);
         engine.tryShaders(trial);
         CHECK(runs == 2); // once each
         CHECK(layers[0]->shown());
@@ -510,6 +517,6 @@ TEST_CASE("A shader that came with a project is not drawn until its short run fo
     CHECK(layers[0]->shown());
     CHECK_FALSE(layers[1]->shown()); // saving is not allowing
     REQUIRE(engine.loadProject(write(p.in / "mine.json", own({{"shaders", shaders}}))).has_value());
-    CHECK_FALSE(engine.hasUntriedShaders());
+    CHECK(engine.untriedShaders() == 0);
     CHECK(engine.shaderLayers().layers()[1]->shown());
 }
