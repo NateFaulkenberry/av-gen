@@ -30,9 +30,11 @@ Standard library only; Python 3.9+.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -200,6 +202,42 @@ def plan_processes(args, hosted_excluded: list[str]) -> tuple[list[dict], list[d
     return processes, skipped, warnings
 
 
+GRACE_S = 30   # a stopped shard's time to end by itself
+
+
+def stop_group(proc, sig) -> None:
+    """Signals a shard's whole group. macOS answers EPERM for a group that holds only ended processes, or one it may not
+    signal: then the shard itself is signalled, and nothing here may end the run before its results are written."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, sig)
+    except (PermissionError, ProcessLookupError):
+        try:
+            proc.send_signal(sig)
+        except (PermissionError, ProcessLookupError) as e:
+            print(f"::warning title=A test process could not be stopped::{proc.pid}: {e}", flush=True)
+
+
+def last_case(xml: Path) -> str:
+    """The case a shard was in when it was stopped, from its unfinished XML report."""
+    try:
+        names = re.findall(r'<TestCase name="([^"]*)"', xml.read_text(errors="replace"))
+    except OSError:
+        names = []
+    return html.unescape(names[-1]) if names else "(no case had begun)"
+
+
+def record_stacks(pid: int, out: Path) -> None:
+    """Where every thread of a stuck shard stands, for whoever reads the results."""
+    if shutil.which("sample"):
+        try:
+            subprocess.run(["sample", str(pid), "2", "-file", str(out)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"::warning title=No stacks of a stuck shard::{e}", flush=True)
+
+
 def run_shards(args, processes: list[dict]) -> list[dict]:
     """Starts one binary per entry of `processes` ({'label', 'args'}), all at once, and waits."""
     out = Path(args.out)
@@ -240,22 +278,29 @@ def run_shards(args, processes: list[dict]) -> list[dict]:
             if s["end"] is None and s["proc"].poll() is not None:
                 s["end"] = time.monotonic()
         if time.monotonic() > deadline:
-            for s in procs:
-                if s["proc"].poll() is None:
-                    s["timed_out"] = True
-                    os.killpg(s["proc"].pid, signal.SIGTERM)
-            grace = time.monotonic() + 30
-            while any(s["proc"].poll() is None for s in procs) and time.monotonic() < grace:
+            stuck = [s for s in procs if s["proc"].poll() is None]
+            for s in stuck:
+                s["timed_out"] = True
+                print(f"[catch2_run] shard {s['index']} ran out of time in: {last_case(out / ('shard-%d.xml' % s['index']))}",
+                      flush=True)
+                record_stacks(s["proc"].pid, out / f"shard-{s['index']}.stacks.txt")
+            for s in stuck:
+                stop_group(s["proc"], signal.SIGTERM)
+            grace = time.monotonic() + GRACE_S
+            while any(s["proc"].poll() is None for s in stuck) and time.monotonic() < grace:
                 time.sleep(1)
-            for s in procs:
-                if s["proc"].poll() is None:
-                    os.killpg(s["proc"].pid, signal.SIGKILL)
+            for s in stuck:
+                stop_group(s["proc"], signal.SIGKILL)
             break
         time.sleep(2)
 
     results = []
     for s in procs:
-        rc = s["proc"].wait()   # the BINARY's own status, not a wrapper's (docs/testing.md 18)
+        try:
+            # The BINARY's own status, not a wrapper's (docs/testing.md 18). Bounded only for one that was stopped.
+            rc = s["proc"].wait(timeout=60 if s["timed_out"] else None)
+        except subprocess.TimeoutExpired:
+            rc = -signal.SIGKILL   # asleep inside the system and not to be ended; its results are written all the same
         s["log"].close()
         end = s["end"] or time.monotonic()
         results.append({"index": s["index"], "label": s["label"], "returncode": rc,

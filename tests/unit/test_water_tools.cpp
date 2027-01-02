@@ -30,6 +30,9 @@
 #include <fstream>
 #include <numbers>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 using namespace avgen;
 using nlohmann::json;
@@ -242,6 +245,28 @@ TEST_CASE("scene.create_water puts real water in the scene, in a few lines", "[a
     REQUIRE(got.success);
     CHECK(got.result.at("materials").at(0).at("water").contains("clarity"));
 }
+
+// Guard Malloc cannot be loaded over a sanitizer's allocator; a sanitizer build catches the read in the cases themselves.
+#if defined(__APPLE__) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+// Adding water rebuilds the scene, so anything read from the scene before the rebuild is gone after it. Freed memory
+// usually still reads as it did, and such a fault shows only now and then. The water tool cases are run again under
+// macOS's Guard Malloc, which unmaps what is freed, so a read of the old scene crashes every time.
+TEST_CASE("the water tools never read a scene the edit has already replaced", "[api][water-tools][freed-memory]") {
+    std::array<char, 4096> self{};
+    auto size = static_cast<std::uint32_t>(self.size());
+    REQUIRE(_NSGetExecutablePath(self.data(), &size) == 0);
+    const fs::path log = testsupport::processTempDir() / "water_freed_memory.log";
+    // Set on the command itself: the shell that std::system starts drops inherited DYLD_ variables.
+    const std::string command = std::string("DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib '") + self.data() +
+                                "' '[api][water-tools]~[freed-memory]' > '" + log.string() + "' 2>&1";
+    const int status = std::system(command.c_str());
+    std::ifstream in(log);
+    const std::string said((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    INFO(said.substr(said.size() > 3000 ? said.size() - 3000 : 0));
+    CHECK(said.find("GuardMalloc") != std::string::npos); // it was loaded
+    CHECK(status == 0);
+}
+#endif
 
 TEST_CASE("an outline, a stream path and the look, reflections and water overrides all reach the surface", "[api][water-tools]") {
     Rig rig("shapes");

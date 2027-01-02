@@ -107,7 +107,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check how versions are counted
-        run: python3 tools/ci/test_version.py && python3 tools/ci/test_whats_new.py && python3 tools/ci/test_artifacts.py
+        run: python3 tools/ci/test_version.py && python3 tools/ci/test_whats_new.py && python3 tools/ci/test_artifacts.py && python3 tools/ci/test_catch2_run.py
       - uses: ./.github/actions/cmake-preset
         with:
           preset: release

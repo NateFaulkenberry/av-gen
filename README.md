@@ -46,8 +46,8 @@ Audio -> AnalysisRunner -> SignalBus -> Timeline -> Modulator -> ParameterSet
 
 ## Try it (pre-release)
 
-No installer and no ready-built app is published at the moment. To get AV Gen, build it from its code, below.
-[docs/install.md](docs/install.md) says what to know once it is on your Mac.
+New here? The installer sets up everything on a Mac with Apple silicon: double-click it, or go through it in Terminal, by
+hand or with Claude Code. See [docs/install.md](docs/install.md).
 
 ## Build (macOS, Apple silicon)
 
