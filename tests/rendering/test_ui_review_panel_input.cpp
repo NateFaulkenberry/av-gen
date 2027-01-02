@@ -504,6 +504,7 @@ namespace {
 
 // Whether this frame's draw data holds a vertex in the colour of a person's mark within `tol` points of `p`: the box's outline corner.
 bool personVertexNear(ImVec2 p, float tol = 3.0f) {
+    const OverPicture dark; // a mark on the picture has the dark look's color in both themes
     const ImDrawData* data = ImGui::GetDrawData();
     if (data == nullptr) {
         return false;
