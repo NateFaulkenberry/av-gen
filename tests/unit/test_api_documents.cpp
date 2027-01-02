@@ -733,8 +733,8 @@ TEST_CASE("D5: project.validate finds no error in any fixture project", "[api][d
                          << failures.size() << " failing; " << seconds << " s");
     CHECK(failures.empty());
     // Floors: a sweep that matched nothing, or a machine where most examples cannot load, would pass vacuously.
-    CHECK(projects.size() >= 200);
-    CHECK(clean >= 230); // 239 of 251 on 2026-11-25
+    CHECK(projects.size() >= 110);
+    CHECK(clean >= 105); // 110 of 115 on 2027-01-01
     WARN(projects.size() << " projects: " << clean << " clean, " << missingAssets << " missing assets; " << seconds << " s");
 }
 

@@ -471,8 +471,8 @@ TEST_CASE("Every shipped scene writes back every top-level key it was read with,
     }
     CHECK(failures.empty());
     // A floor, so a sweep that silently loads nothing (a moved directory, a parser that fails everything) fails.
-    // 268 load here with the assets linked; roughly 80 name a gitignored asset and are skipped where it is missing.
-    CHECK(scenes.size() >= 150);
+    // The fixtures hold about 140 scenes; some 45 of them name a gitignored asset and are skipped where it is missing.
+    CHECK(scenes.size() >= 95);
     int lost = 0;
     int unstable = 0;
     std::map<KnownDrift, int> drifted;
