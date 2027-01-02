@@ -51,7 +51,7 @@ constexpr EffectField kFields[] = {
         .tooltip("How many times a second each arc jumps to a new place."),
     storedFloat("hopDistance", "Hop distance", 0.8f, 0.05f, 2.0f, 0.1f, 1.5f).main()
         .tooltip("How far an arc jumps across the owner, as a fraction of its size."),
-    storedColor("color", "Colour", glm::vec3(0.5f, 0.75f, 1.0f)).main().sec("Light"),
+    storedColor("color", "Color", glm::vec3(0.5f, 0.75f, 1.0f)).main().sec("Light"),
     storedFloat("intensity", "Arc brightness", 25.0f, 0.0f, 500.0f, 0.0f, 100.0f).main().floorAt(0.0f),
     storedFloat("coreWidth", "Arc width", 0.03f, 0.002f, 5.0f, 0.005f, 0.3f).fmt("%.3f m").log().sec("Arc shape").floorAt(0.002f),
     storedFloat("glowWidth", "Arc glow", 0.35f, 0.01f, 20.0f, 0.05f, 2.0f).fmt("%.2f m").log().floorAt(0.01f),

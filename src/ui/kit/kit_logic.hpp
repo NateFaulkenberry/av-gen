@@ -99,9 +99,10 @@ private:
 
 // ---- dialog buttons (ADR-2663) --------------------------------------------------------------------------------------
 
-// What a dialog button does, which decides where it goes. The order is macOS's: auxiliary buttons ("Copy Details",
-// "Show in Finder") on the left edge; on the right, destructive ("Don't Save") and secondary actions, then Cancel, then
-// the primary action rightmost. Return presses the primary, Escape the Cancel.
+// What a dialog button does, which decides where it goes and how it looks. Auxiliary buttons ("Don't Save", "Copy
+// Details") are on the left edge; on the right, secondary actions, then Cancel, then the one that does it, rightmost: the
+// primary, or a destructive one, which is red and only for what can't be undone. Return presses the primary and never a
+// destructive one; Escape and the close mark press Cancel.
 enum class ButtonRole : std::uint8_t { Primary, Cancel, Secondary, Destructive, Auxiliary };
 
 // The draw order, left to right, as indices into `roles` (stable within a role).
@@ -121,7 +122,8 @@ struct FooterPlacement {
 
 // Where a form row's label and control go in `available` points. Side by side while the region holds the label column,
 // the spacing and at least `minControl` of control; otherwise STACKED: the label on its own line, the control under it
-// at the region's full width. The control is `want` wide (< 0: fill), never wider than its room and at least 1 pt.
+// at the region's full width. The control is `want` wide, never wider than its room and at least 1 pt. -1: fill. Below
+// that: fill but for that much, which the buttons after it take.
 // `labelClipped`: the label's natural width (`labelText`) does not fit its space (the drawing half ellipsizes it and
 // names it in a tooltip).
 struct FormRowLayout {

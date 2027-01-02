@@ -15,7 +15,7 @@ namespace avgen::ui::shell {
 
 // "Tide Garden" from ".../Tide Garden/tide-garden.json"'s stem; "No project" when none; "Scratch" for unsaved work.
 [[nodiscard]] std::string projectTitle(const studio::SessionSlice& s, bool scratch);
-// "Unsaved · rev 41", "Saved · rev 41", "Scratch: not saved", "No project".
+// "Unsaved changes", "Saved", "Scratch: not saved", "No project".
 [[nodiscard]] std::string saveStateText(const studio::SessionSlice& s, bool scratch);
 // "SHOW · output, share" while a show runs; empty otherwise.
 [[nodiscard]] std::string showChipText(const studio::ShowSlice& show);

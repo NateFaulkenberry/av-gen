@@ -141,7 +141,7 @@ public:
     // effort, and how many may run at once. On by default; with both off the child launches exactly as it did before
     // delegation. Applies to the next message.
     void setAgents(AgentPlan plan);
-    // ADR-3085: the folders the person lets the assistant read (Settings > Claude; entries such as "~/Desktop") and the
+    // ADR-3085: the folders the person lets the assistant read (Settings > Assistant; entries such as "~/Desktop") and the
     // environment the closed places are worked out from. Each launch checks every entry again (ai/file_access.hpp), so
     // a folder made, removed or re-linked since is seen as it is now. Claude Code's own file tools take it at the next
     // message, the engine tools at the next call.
@@ -217,7 +217,7 @@ public:
     // is no job system.
     [[nodiscard]] std::shared_ptr<AgentTask> submit(std::string prompt);
     // C1: with a briefing (the review notes of a revision), set before the task starts so the first turn carries it.
-    [[nodiscard]] std::shared_ptr<AgentTask> submit(std::string prompt, std::string briefing);
+    [[nodiscard]] std::shared_ptr<AgentTask> submit(std::string prompt, std::string briefing, TurnSource source = {});
     // Runs on the calling thread to completion, AwaitingApproval or Paused. **Never from the main thread of a live
     // session**: it waits on the main-thread queue, which the main thread is what services.
     void runTaskBlocking(AgentTask& task);
@@ -226,7 +226,7 @@ public:
     // while only its agents work. It is part of that request: one transaction, one undo. Returns its id, whose fate
     // `AgentTask::messages` tells; empty when the running request takes no message (none runs, or it is paused, waits for
     // an approval, is parked for a show, is being stopped or is ending), and then nothing was sent. `briefing` as `submit`'s.
-    [[nodiscard]] std::string deliver(std::string text, std::string briefing = {});
+    [[nodiscard]] std::string deliver(std::string text, std::string briefing = {}, TurnSource source = {});
     // Whether `deliver` would take one now.
     [[nodiscard]] bool takesMessages() const;
 
@@ -278,7 +278,8 @@ private:
     void runIteration(AgentTask& task, bool resume);
     void drive(AgentTask& task, Drive& d);
     // The next user message: the words, their briefing and the project as it is now. Empty when `task` was cancelled first.
-    [[nodiscard]] std::optional<std::string> compose(AgentTask& task, const std::string& text, const std::string& briefing);
+    [[nodiscard]] std::optional<std::string> compose(AgentTask& task, const TurnSource& source, const std::string& text,
+                                                     const std::string& briefing);
     [[nodiscard]] Result<void> ensureClaude();
     [[nodiscard]] Result<void> ensureGemini();
     void ensureScratchLocked(); // configMutex_ held

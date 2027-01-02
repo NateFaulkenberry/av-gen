@@ -5,9 +5,9 @@
 // alive, toasts and the notification centre, the one app-modal policy, and Go to Anything.
 //
 //   [menus: File Edit Camera View Help]                                                    (the macOS-style menu bar)
-//   [Tide Garden ●   Overview Create Inspect Edit Render Advanced        Go to... ⌘K   SHOW · output   Perform]
+//   [Tide Garden ●     Overview Create Inspect Render Advanced     usage  account  Go to... ⌘K  SHOW · output  Perform|v]
 //   [ workspace body: that workspace's own dock tree ]
-//   [Unsaved · rev 41 | SHOW · output | GPU lock: held | Jobs 2 · rendering 34% | Claude working: ... | 01:23.40 |  🔔 2  60 fps]
+//   [Unsaved changes   SHOW · output   GPU lock: held   Jobs 2 · rendering 34%   Claude working: ...   01:23.40        bell  info]
 //
 // Every word on the bars comes from the store (status_logic.hpp). The shell owns no project state and makes no engine
 // call of its own: a workspace switch is the store's, and everything else is a command.
@@ -33,7 +33,7 @@
 
 namespace avgen::ui::shell {
 
-// The frame's measured numbers (they were the old status bar; now the fps popover's).
+// The frame's measured numbers (what the footer's performance mark opens).
 struct FrameFacts {
     float fps = 0.0f;
     double frameMs = 0.0;
@@ -183,6 +183,7 @@ private:
     std::string paletteInitial_;
     int paletteCursor_ = 0;
     bool notificationsOpen_ = false;
+    float bellRight_ = 0.0f; // where the bell ended when it was last drawn: the list of notifications ends there
     bool accountMenuWanted_ = false;
     std::string menuWanted_;
     bool agentTipForced_ = false;

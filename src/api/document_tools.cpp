@@ -1479,7 +1479,7 @@ const char* ownerOf(const std::string& key) {
         {"control", "midi.add_mapping, midi.set_mapping, midi.remove_mapping, midi.set_channel and midi.remove_channel "
                     "(OSC settings and devices are the person's)"},
         {"composition", "overlay.text, overlay.shape, overlay.picture and overlay.remove"},
-        {"creativeDirection", "project.set_creative_direction (an agent drafts; the person's own text is never changed by an agent)"},
+        {"creativeDirection", "project.set_creative_direction (the person's own text changes only when they ask for it)"},
         {"approved", "project.approve and project.withdraw_approval"},
         {"songAnalysis", "audio.use_analysis (it writes the answers audio.analyze_song found; document.patch cannot)"},
     };
@@ -2375,7 +2375,7 @@ void registerDocumentTools(ai::ToolRegistry& registry) {
                                        return !job.cancelled();
                                    });
                                    if (report.is_null()) {
-                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was cancelled",
+                                       out.error = ai::ToolError{ToolErrorCode::Cancelled, "the validation was canceled",
                                                                  "submit it again", nullptr};
                                        return out;
                                    }

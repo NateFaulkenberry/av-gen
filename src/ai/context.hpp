@@ -21,6 +21,7 @@
 // Everything else the agent needs, it asks for. That is not a limitation being worked around; it
 // is what makes the context cost of a large scene the same as a small one.
 
+#include "ai/agent_task.hpp"
 #include "ai/tool_api.hpp"
 
 #include <nlohmann/json.hpp>
@@ -44,8 +45,12 @@ namespace avgen::ai {
 // The volatile half, small and bounded. Sent with every user message (U-20: the briefing).
 [[nodiscard]] nlohmann::json ambientContext(const app::Engine& engine);
 
+// The words of `source` as the assistant gets them. Claude Code can run a message that begins with "/" as its own command, so
+// what did not come from the person's own typing begins with a line AV Gen wrote, whatever the words or the name begin with.
+// So do the person's typed words when they begin with "/" (ADR-3480); otherwise those are unchanged.
+[[nodiscard]] std::string sourcedText(const TurnSource& source, const std::string& text);
+
 // A user message: the request (and its briefing), plus the ambient context as a compact block.
-[[nodiscard]] std::string composeUserTurn(const std::string& prompt,
-                                          const nlohmann::json& ambient);
+[[nodiscard]] std::string composeUserTurn(const TurnSource& source, const std::string& prompt, const nlohmann::json& ambient);
 
 } // namespace avgen::ai

@@ -462,12 +462,12 @@ std::size_t TriggerClock::proximity(const Trigger& trig, std::string_view owner,
 const char* TriggerClock::silence(const Trigger& trig, std::string_view owner) const {
     switch (trig.source) {
     case TriggerSource::Beat:
-        return beats_.empty() ? "No beats: the trigger fires on the analysed track's beats, and no audio is "
-                                "analysed (or the beat tracker found none)."
+        return beats_.empty() ? "No beats: the trigger fires on the analyzed track's beats, and no audio is "
+                                "analyzed (or the beat tracker found none)."
                               : nullptr;
     case TriggerSource::Onset:
         if (onsets_.empty()) {
-            return "No onsets: the trigger fires on the analysed track's onsets, and no audio is analysed.";
+            return "No onsets: the trigger fires on the analyzed track's onsets, and no audio is analyzed.";
         }
         for (const TriggerOnset& o : onsets_) {
             if (o.strength >= trig.threshold) {
@@ -486,8 +486,8 @@ const char* TriggerClock::silence(const Trigger& trig, std::string_view owner) c
             }
         }
         return moments_.empty() && boundFrames_ == 0
-                   ? "No musical events: no audio is analysed."
-                   : "The analysed track has no musical event of this kind.";
+                   ? "No musical events: no audio is analyzed."
+                   : "The analyzed track has no musical event of this kind.";
     }
     case TriggerSource::TimelineMarker:
         for (const TriggerMarker& m : markers_) {

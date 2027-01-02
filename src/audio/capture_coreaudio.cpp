@@ -385,7 +385,7 @@ Result<CaptureFormat> CoreAudioCapture::open(CaptureSink& sink) {
                               sizeof(callback));
     if (st != noErr) return failWith("installing the input callback", st);
     st = AudioUnitInitialize(s.unit);
-    if (st != noErr) return failWith("initialising the unit", st);
+    if (st != noErr) return failWith("initializing the unit", st);
     s.sink = &sink;
     s.alive.store(true);
     s.changed.store(false);

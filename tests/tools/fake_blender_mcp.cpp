@@ -771,7 +771,7 @@ json executeCode(const std::string& code, const std::string& blendFile, bool& fa
     if (!failed && gResultSet) {
         if (gResultBad && normalised) {
             failed = true;
-            failure = "result is not JSON-serialisable: Object of type set is not JSON serializable";
+            failure = "result is not JSON-serializable: Object of type set is not JSON serializable";
         } else if (gResultBad || (!gResult.is_object() && !normalised)) {
             failed = true;
             failure = "structuredContent must be an object";

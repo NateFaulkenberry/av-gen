@@ -38,14 +38,14 @@ constexpr EffectField kFields[] = {
     storedFloat("bolts", "Bolts", 6.0f, 1.0f, 8.0f, 1.0f, 8.0f).fmt("%.0f").main().sec("Burst").clampTo(1.0f, 8.0f)
         .tooltip("How many bolts leave the owner at each discharge."),
     storedFloat("radius", "Reach", 9.0f, 0.2f, 2000.0f, 1.0f, 60.0f).fmt("%.1f m").log().main().floorAt(0.2f)
-        .tooltip("How far from the owner's centre the bolts end."),
+        .tooltip("How far from the owner's center the bolts end."),
     storedFloat("downward", "Grounding", 0.3f, 0.0f, 1.0f, 0.0f, 1.0f).main()
-        .tooltip("How strongly the bolts bend towards the ground: 0 radiates evenly, 1 mostly strikes\n"
+        .tooltip("How strongly the bolts bend toward the ground: 0 radiates evenly, 1 mostly strikes\n"
                  "down."),
     storedFloat("boltDuration", "Bolt life", 0.4f, 0.03f, 5.0f, 0.1f, 1.5f).fmt("%.2f s").main().floorAt(0.03f),
     storedFloat("jaggedness", "Jaggedness", 0.3f, 0.0f, 1.0f, 0.05f, 0.5f).main(),
     storedFloat("branchProbability", "Branching", 0.35f, 0.0f, 1.0f, 0.0f, 1.0f).main(),
-    storedColor("color", "Colour", glm::vec3(0.5f, 0.72f, 1.0f)).main().sec("Light"),
+    storedColor("color", "Color", glm::vec3(0.5f, 0.72f, 1.0f)).main().sec("Light"),
     storedFloat("intensity", "Bolt brightness", 50.0f, 0.0f, 1000.0f, 0.0f, 150.0f).main().floorAt(0.0f),
     storedFloat("flashIntensity", "Flash", 1200.0f, 0.0f, 10000000.0f, 0.0f, 100000.0f).main().floorAt(0.0f)
         .tooltip("The discharge's light on its surroundings (candela; 0 = none)."),

@@ -207,7 +207,7 @@ Asked ask(const Range& range, const char* tool, ai::ToolContext& ctx) {
                 out.error = ai::ToolError{ToolErrorCode::Unavailable, made.error().message,
                                           "project.validate says what does not load", nullptr};
             } else if (*made == nullptr) {
-                out.error = ai::ToolError{ToolErrorCode::Cancelled, "the scan was cancelled", "ask again to start another", nullptr};
+                out.error = ai::ToolError{ToolErrorCode::Cancelled, "the scan was canceled", "ask again to start another", nullptr};
             } else {
                 scans->put(*made);
                 out.result = scanSummary(**made);
@@ -370,7 +370,7 @@ json crowdJson(const ContactScan& scan, const Range& range) {
                 {"plants", totals.plants.size()},
                 {"plantsByName", kinds},
                 {"area", rounded(totals.area, 10.0)},
-                {"detail", "A crowd's contacts are counted for whole seconds, not listed. The area is in square metres."}};
+                {"detail", "A crowd's contacts are counted for whole seconds, not listed. The area is in square meters."}};
 }
 
 json entityRows(const ContactScan& scan, const Range& range) {
@@ -444,7 +444,7 @@ json head(const ContactScan& scan, const Range& range) {
     json out{{"range", rangeJson(range)}, {"source", "scan"}, {"fps", scan.key.fps}, {"exact", scan.exact}};
     if (scan.steers) {
         out["live"] = "This is what a render has. A live show can differ, because characters here find their own way: one may "
-                      "touch something a moment earlier or later, or take another path and be metres away.";
+                      "touch something a moment earlier or later, or take another path and be meters away.";
     }
     if (!scan.exact) {
         out["inexact"] = "the piece is too heavy to work through from its start, so times and places are close and not exact";
@@ -1545,14 +1545,14 @@ void registerContactTools(ai::ToolRegistry& registry) {
         schema::object(explainArgs, {"entity"}),
         answerSchema({{"answer", schema::string("yes, no, touched, not touched or not attempted")},
                       {"reason", schema::string("Why not")},
-                      {"gap", schema::number("Metres from the ground at its nearest")},
-                      {"tolerance", schema::number("Metres within which a foot counts as on the ground")},
+                      {"gap", schema::number("Meters from the ground at its nearest")},
+                      {"tolerance", schema::number("Meters within which a foot counts as on the ground")},
                       {"lastContact", anything("The part's contact before")},
                       {"nextContact", anything("And after")},
                       {"nearest", anything("{at, gap, point}: the closest it came to the target")},
                       {"carry", anything("For a touch that takes the thing along: {carried, from, to, why, notes, letGo: {lies: rests, in the air or in the "
-                                         "ground, gap in metres (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where "
-                                         "it was thrown to, when that is in the air, lands: {at, place, on}, missed: metres from there, taken: by a hand, rests: {at, place}}}")},
+                                         "ground, gap in meters (under zero: into it), on}, release, when it was to fall or be thrown: {flies, why, passes: the second it is where "
+                                         "it was thrown to, when that is in the air, lands: {at, place, on}, missed: meters from there, taken: by a hand, rests: {at, place}}}")},
                       {"suggest", schema::string("What would change it")}}),
         explain);
 

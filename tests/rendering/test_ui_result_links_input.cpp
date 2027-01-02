@@ -5,6 +5,7 @@
 // `[.result-links-look]` (hidden) draws the chat in both themes into PNGs, for looking at:
 // AVGEN_LOOK_DIR=<folder> avgen_render_tests '[result-links-look]'.
 
+#include "rendering/imgui_errors.hpp"
 #include "app/workspace_journal.hpp"
 #include "assets/image.hpp"
 #include "gpu/context.hpp"
@@ -116,7 +117,7 @@ struct Studio {
                     "- For the second half I would keep the slow drift from the first pass, warm the horizon a little "
                     "and compare it with renders/looks/" + kLong + " before we decide.\n"
                     "- The longer one I dropped, after listening through the whole song twice with the lights turned down, "
-                    "the cold blue pass with the hard edged water and the flat grey "
+                    "the cold blue pass with the hard edged water and the flat gray "
                     "sky that did not suit the song at all.png" + ", is not coming back.");
         } else {
             message(orchestratorMessageId(it.id), "orchestrator",
@@ -140,7 +141,7 @@ struct Studio {
                        {"night_reed.png", true},
                        {"paper_moth.png", false},
                        {kLong, true},
-                       {"the cold blue pass with the hard edged water and the flat grey sky that did not suit the song "
+                       {"the cold blue pass with the hard edged water and the flat gray sky that did not suit the song "
                         "at all.png",
                         false}};
         } else {
@@ -172,6 +173,7 @@ struct Studio {
             rows.insert(rows.begin(), row);
         }
 
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1400.0f, full ? 1000.0f : 800.0f);
         io.IniFilename = nullptr;
@@ -372,6 +374,21 @@ TEST_CASE("Create: a click on a result named in the chat scrolls the list to its
     REQUIRE(s.resultsScroll() == 0.0f);
     s.click((found[0].x0 + found[0].x1) * 0.5f, (found[0].y0 + found[0].y1) * 0.5f);
     CHECK(s.resultsScroll() > 0.0f);
+}
+
+TEST_CASE("Create: a long name on the picture ends before the pencil", "[ui][result-links]") {
+    Studio s(true);
+    const std::string job = "job-" + fs::path(kLong).stem().string();
+    const auto found = s.words(job);
+    REQUIRE_FALSE(found.empty());
+    s.click((found[0].x0 + found[0].x1) * 0.5f, (found[0].y0 + found[0].y1) * 0.5f);
+    const ResultViewer& viewer = s.ws.viewer();
+    REQUIRE(viewer.state().a == job);
+    REQUIRE(viewer.panes().size() == 1);
+    REQUIRE(viewer.pencilRect().w > 0.0f);
+    const ViewRect name = viewer.panes().front().nameRect;
+    CHECK(name.w > 100.0f);
+    CHECK(name.x + name.w <= viewer.pencilRect().x);
 }
 
 TEST_CASE("Create: a result that is gone is struck through its middle and a click does nothing", "[ui][result-links]") {

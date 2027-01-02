@@ -1,4 +1,5 @@
 #include "ui/style.hpp"
+#include "ui/kit/menu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +83,7 @@ void drawProcessingIndicator(ImDrawList* draw, ImVec2 topLeft, ImVec2 bottomRigh
         return;
     }
     opacity = std::clamp(opacity, 0.0f, 1.0f);
+    const OverPicture dark; // it lies on the picture
     const Palette& p = palette();
     const char* label = (stage != nullptr && *stage != '\0') ? stage : "Updating world";
 
@@ -141,14 +143,7 @@ ContextMenu::ContextMenu(const char* id) {
     // `BeginPopupContextItem` both opens (on a right-click over the item just submitted) and
     // begins. That is the right shape everywhere a right-drag means nothing -- which is everywhere
     // except the sequencer strip, and the strip uses the other constructor.
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 3.0f));
-    styled_ = true;
     open_ = ImGui::BeginPopupContextItem(id);
-    if (!open_) {
-        ImGui::PopStyleVar(2);
-        styled_ = false;
-    }
 }
 
 ContextMenu::ContextMenu(const char* id, bool openNow) {
@@ -159,22 +154,12 @@ ContextMenu::ContextMenu(const char* id, bool openNow) {
 }
 
 void ContextMenu::begin(const char* id) {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 3.0f));
-    styled_ = true;
     open_ = ImGui::BeginPopup(id);
-    if (!open_) {
-        ImGui::PopStyleVar(2);
-        styled_ = false;
-    }
 }
 
 ContextMenu::~ContextMenu() {
     if (open_) {
         ImGui::EndPopup();
-    }
-    if (styled_) {
-        ImGui::PopStyleVar(2);
     }
 }
 

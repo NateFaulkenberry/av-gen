@@ -1,5 +1,6 @@
 // ADR-3445: the sound level meters. The shared ballistics, and where each panel uses them. No window and no device.
 
+#include "rendering/imgui_errors.hpp"
 #include "app/engine.hpp"
 #include "audio/synthetic_capture.hpp"
 #include "core/time.hpp"
@@ -63,6 +64,7 @@ TEST_CASE("a level meter's number changes at most five times a second", "[ui][me
 
 TEST_CASE("the number beside a level bar stays where it is, in a narrow window too", "[ui][meters][adr3445]") {
     ImGuiContext* context = ImGui::CreateContext();
+    testui::failOnImGuiErrors();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(800.0f, 600.0f);
@@ -108,6 +110,7 @@ TEST_CASE("Show setup's input meter rises with the sound, is stepped once a fram
     REQUIRE(engine.setLiveSonic(true).has_value());
 
     ImGuiContext* context = ImGui::CreateContext();
+    testui::failOnImGuiErrors();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = ImVec2(800.0f, 600.0f);
@@ -156,6 +159,7 @@ struct MeterPage {
         REQUIRE(engine.useAudioInputBackend(std::move(backend)).has_value());
         REQUIRE(engine.setLiveSonic(true).has_value());
         context = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;

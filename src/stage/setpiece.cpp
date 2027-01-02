@@ -322,9 +322,9 @@ std::vector<ScenarioParam> parametersOf(const Plan& p, const std::vector<BeatDes
     out.push_back(ScenarioParam{p.moment + "At", static_cast<float>(spec.atSeconds), 0.0f, 100000.0f,
                                 fmt::format("{} at (s)", p.moment)});
     if (spec.beamColor) {
-        out.push_back(ScenarioParam{"beamRed", spec.beamColor->r, 0.0f, 64.0f, "beam colour: red"});
-        out.push_back(ScenarioParam{"beamGreen", spec.beamColor->g, 0.0f, 64.0f, "beam colour: green"});
-        out.push_back(ScenarioParam{"beamBlue", spec.beamColor->b, 0.0f, 64.0f, "beam colour: blue"});
+        out.push_back(ScenarioParam{"beamRed", spec.beamColor->r, 0.0f, 64.0f, "beam color: red"});
+        out.push_back(ScenarioParam{"beamGreen", spec.beamColor->g, 0.0f, 64.0f, "beam color: green"});
+        out.push_back(ScenarioParam{"beamBlue", spec.beamColor->b, 0.0f, 64.0f, "beam color: blue"});
     }
     const std::vector<std::string> read = referencedParams(beats);
     std::erase_if(out, [&](const ScenarioParam& q) { return std::find(read.begin(), read.end(), q.name) == read.end(); });
@@ -750,7 +750,7 @@ Result<void> validateSetPieceSpec(const SetPieceSpec& spec) {
         }
     }
     if (spec.kind == SetPieceKind::Flyby && spec.beamColor) {
-        return fail("set piece '{}': a flyby shows no beam, so it has no beam colour", spec.id);
+        return fail("set piece '{}': a flyby shows no beam, so it has no beam color", spec.id);
     }
     if (spec.kind != SetPieceKind::Flyby && !spec.beamPart) {
         return fail("set piece '{}': a {} lights the craft's beam, and craft '{}' has no part called 'beam'", spec.id,
@@ -759,7 +759,7 @@ Result<void> validateSetPieceSpec(const SetPieceSpec& spec) {
     if (spec.beamColor && (!std::isfinite(spec.beamColor->r) || !std::isfinite(spec.beamColor->g) ||
                            !std::isfinite(spec.beamColor->b) || spec.beamColor->r < 0.0f || spec.beamColor->g < 0.0f ||
                            spec.beamColor->b < 0.0f)) {
-        return fail("set piece '{}': a beam colour is three non-negative numbers", spec.id);
+        return fail("set piece '{}': a beam color is three non-negative numbers", spec.id);
     }
     if (spec.place.kind == SetPiecePlace::Kind::Region && !(spec.place.radius > 0.0f)) {
         return fail("set piece '{}': a region needs a radius", spec.id);

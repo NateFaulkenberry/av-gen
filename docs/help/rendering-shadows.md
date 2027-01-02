@@ -16,7 +16,7 @@ features: subsystem.rendering
 
 A directional light's shadow is split into up to four **cascades**: near geometry gets a small,
 detailed map and distant geometry a large, coarse one. The splits follow a practical scheme
-weighted towards the camera, and each cascade fits the bounding sphere of its slice of the frustum
+weighted toward the camera, and each cascade fits the bounding sphere of its slice of the frustum
 — a sphere rather than a box, so the fit does not change as the camera turns.
 
 The number of cascades comes from the quality tier (3 for preview and realtime, 4 for high and
@@ -25,7 +25,7 @@ below the tier's changes nothing, so a composition cannot lower its own final re
 view can still use fewer. Each cascade costs about half a millisecond.
 
 Leave `shadowCascades`, `shadowRange` and `shadowSplitLambda` unset unless something is wrong. A far cascade's texels are
-several centimetres wide, so shadows of small things are softer and thinner there, and with too few cascades one can fade
+several centimeters wide, so shadows of small things are softer and thinner there, and with too few cascades one can fade
 in as the camera comes closer. `shadowSplitLambda` (0 to 1) moves detail between the near and the far cascades;
 `shadowRange` sets how far shadows reach, and a longer reach makes all of them coarser.
 

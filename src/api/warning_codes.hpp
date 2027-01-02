@@ -90,7 +90,7 @@ inline constexpr std::array<FindingCodeInfo, 21> kFindingCodes = {{
      "The engine refused the project document (Engine::loadProject failed); the message is the loader's."},
     {FindingCode::ProjectUnknownKey, "project.unknownKey", FindingSeverity::Info,
      "A top-level project key this build does not read. It is kept verbatim on save (ADR-2132), so this is "
-     "not a fault, but it is where a misspelt key shows up."},
+     "not a fault, but it is where a misspelled key shows up."},
     {FindingCode::ProjectWarning, "project.warning", FindingSeverity::Warning,
      "A load warning with no more specific code (Engine::projectWarnings); the message is the engine's."},
     {FindingCode::AssetMissing, "asset.missing", FindingSeverity::Error,

@@ -588,7 +588,7 @@ api::CallResult addMotion(const json& args, const Project& project, const Charac
     for (const char* key : {"source", "licence", "credit"}) {
         if (!args.contains(key)) {
             bad(fmt::format("the motion has no `{}`", key),
-                "say where it came from, under which licence and who to credit; without a licence that allows it, a motion may not be used");
+                "say where it came from, under which license and who to credit; without a license that allows it, a motion may not be used");
         }
     }
     const std::string source = text(args, "source", 200, true);
@@ -1615,7 +1615,7 @@ const std::vector<CharacterToolSpec>& characterToolSpecs() {
          false, true},
         {"motion.add", "Add a motion to the project",
          "Take a clip from a motion file in the project (GLB, FBX or BVH, with any two-legged skeleton) as a motion performances can use on any character. "
-         "Needs where it came from, its licence and who to credit. With `character`, also a picture of it on that body, how far it travels and its pace.",
+         "Needs where it came from, its license and who to credit. With `character`, also a picture of it on that body, how far it travels and its pace.",
          false, true},
         {"performance.build", "Make a take of a performance",
          "Turn a performance (poses with the second each is arrived at, clips, a path, layers of breath and laughter; the character-performance skill has every field) "
@@ -1663,15 +1663,15 @@ std::vector<Tool> characterToolDefinitions() {
                                        {"clip", schema::string("Which clip, when the file has several")},
                                        {"name", schema::string("What to call the motion. Letters, digits, - and _.")},
                                        {"source", schema::string("Where it came from: the page or the collection")},
-                                       {"licence", schema::string("The licence, by name (\"CC0 1.0\", \"CC BY 4.0\", \"the marketplace's standard licence\")")},
-                                       {"credit", schema::string("Who made it, and the credit line the licence asks for")},
+                                       {"licence", schema::string("The license, by name (\"CC0 1.0\", \"CC BY 4.0\", \"the marketplace's standard license\")")},
+                                       {"credit", schema::string("Who made it, and the credit line the license asks for")},
                                        {"character", schema::string("Optional: an inspected character to try it on")},
                                        {"roles", roles}},
                                       {"file", "name", "source", "licence", "credit"})},
         {"performance.build", schema::object({{"character", who}, {"name", what},
                                               {"performance", json{{"type", "object"}, {"description", "The performance: seconds, why, poses, clips, path, layers, style, loop, loose"}}},
                                               {"cast", json{{"type", "object"}, {"description", "Instead of character and performance: {\"<character>\": performance, ...} for 2 to 4 characters on one clock"}}},
-                                              {"place", json{{"type", "object"}, {"description", "With cast: where each stands. {\"<character>\": {\"at\": [x, z], \"heading\": 90, \"scale\": 1}}, metres and degrees as in performance.actor (0 looks along +Z, 90 along +X)"}}},
+                                              {"place", json{{"type", "object"}, {"description", "With cast: where each stands. {\"<character>\": {\"at\": [x, z], \"heading\": 90, \"scale\": 1}}, meters and degrees as in performance.actor (0 looks along +Z, 90 along +X)"}}},
                                               {"meets", json{{"type", "object"}, {"description", "With cast: {\"clap\": {\"from\": 2.3, \"to\": 2.43, \"hands\": [\"one.R\", \"two.L\"], \"point\": [x, y, z], \"normal\": [x, y, z]}}. The second may be one of `things`: [\"one.R\", \"wall\"]"}}},
                                               {"things", json{{"type", "object"}, {"description", "With cast (then one character is enough): boxes hands can rest on. {\"wall\": {\"at\": [x, z], \"size\": [wide, high, deep], \"up\": 0, \"heading\": 0}}. One that is caught also has \"gives\": {\"from\": 2.6, \"to\": 2.9, \"by\": [x, y, z]}: it goes on by that much, slowing to a stop, and the hands go with it"}}}},
                                              {"name"})},
@@ -1700,7 +1700,7 @@ std::vector<Tool> characterToolDefinitions() {
                                               {"things", json{{"type", "object"}, {"description", "For a performance whose hands rest on things: the scene's node that is there, {\"wall\": \"<node>\"}. The scene then records each touch, and light, sound or particles can answer it"}}},
                                               {"carry", schema::array(schema::string("The scene's node"), "Which of the nodes in `things` go with the hand from its first touch to its last: picked up, carried and put down, or handed over")},
                                               {"release", json{{"type", "object"}, {"description", "For nodes in `carry` that are dropped or thrown instead of put down: {\"<node>\": {\"at\": 2.4}} lets it fall from the hand at that second of the take, "
-                                                                                                   "with the hand's speed. With \"to\": [x, y, z], a place in the scene, it is thrown and first comes down there; \"height\" is how many metres it "
+                                                                                                   "with the hand's speed. With \"to\": [x, y, z], a place in the scene, it is thrown and first comes down there; \"height\" is how many meters it "
                                                                                                    "rises over the hand, \"bounce\" 0 to 1 (default 0.25), \"spin\" turns a second, forwards"}}},
                                               {"partners", json{{"type", "object"}, {"description", "Only when the others of a take made together have ids of their own: {\"<character>\": \"<actor id>\"}"}}}},
                                              {"character", "name", "node"})},

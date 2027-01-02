@@ -72,6 +72,8 @@ struct ViewerPane {
     double clipFps = 0.0;
     std::string label; // "Final" or "Preview: why", as drawn under the name; "" when it is not known
     ViewRect labelRect;
+    ViewRect nameRect; // the result's name, above it
+    std::string facts; // its size, speed and history, in one line: the picture's menu says them
 };
 
 // Where the clip transport's controls were drawn (screen rectangles; w == 0 for a control not drawn). For the real-input
@@ -123,6 +125,7 @@ public:
     [[nodiscard]] bool hovered() const { return hovered_; }
     // D is held over the viewer (the pencil is in hand): the app's own D shortcuts, if any, leave it.
     [[nodiscard]] bool pencilHeld() const { return pencilHeld_; }
+    [[nodiscard]] const ViewRect& pencilRect() const { return pencilRect_; } // its button (w == 0: not drawn)
     // The result in the first pane of the last `draw` ("" for none). A job, not a card: the cards are the caller's per frame.
     [[nodiscard]] const std::string& shownJob() const { return shownJob_; }
     // A project switch: forget the pair, the view and the clips.
@@ -170,6 +173,7 @@ private:
     void drawTransport(kit::ClipPlayer& player, const ResultCard& card, float width);
     // The card the transport drives for the mode now shown: A, or the one the flip shows, or B when A is not a clip.
     const ResultCard* activeClipCard(const ResultCard* a, const ResultCard* b, ViewMode mode) const;
+    [[nodiscard]] static ViewRect captionArea(const ViewRect& pane, const ViewRect& image);
     void drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card,
                   const ResultCard* other, char role,
                   bool rightAlign);
@@ -195,6 +199,9 @@ private:
     bool marking_ = false;
     SpaceGesture pencil_; // D held over the viewer: a stroke with a press, nothing on a tap (ADR-3271)
     bool pencilHeld_ = false;
+    bool pencilOn_ = false; // by its button: a drag draws until it is pressed again
+    ViewRect pencilRect_;
+    std::string menuFacts_;
     std::string shownJob_;
     bool drawLatched_ = false; // a stroke began on a left press and the button is still down
     bool drawing_ = false;

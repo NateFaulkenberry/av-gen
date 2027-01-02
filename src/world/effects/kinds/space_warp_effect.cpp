@@ -53,10 +53,10 @@ constexpr EffectField kFields[] = {
                  "The bend starts at the owner's edge and fades out at this size.\n"
                  "Ignored on the World, which uses Radius."),
     storedFloat("radius", "Radius", 8.0f, 0.1f, 5000.0f, 0.5f, 80.0f).main().fmt("%.1f m")
-        .tooltip("On the World (or an owner with no drawn geometry): the field's radius in metres.\n"
+        .tooltip("On the World (or an owner with no drawn geometry): the field's radius in meters.\n"
                  "Ignored on an entity with bounds, which uses Size over owner."),
     storedFloat("radialWeight", "Lens pull", 0.3f, 0.0f, 1.0f, 0.0f, 1.0f).main()
-        .tooltip("A lens pull toward the centre: background lines bow around the owner."),
+        .tooltip("A lens pull toward the center: background lines bow around the owner."),
     storedFloat("bowWeight", "Bow wave", 0.8f, 0.0f, 1.0f, 0.0f, 1.0f).main()
         .tooltip("Space compressed ahead of the owner and stretched behind it, along its motion.\n"
                  "Only moving owners have a bow wave: it grows with speed."),
@@ -66,8 +66,8 @@ constexpr EffectField kFields[] = {
         .tooltip("A slow, swirling break-up of the field (a curl flow, so it drifts rather than\n"
                  "boils). 0 is a perfectly smooth lens."),
     storedFloat("chroma", "Chroma", 0.2f, 0.0f, 1.0f, 0.0f, 1.0f).main()
-        .tooltip("Splits the colours along the bend, strongest where the bend is steepest."),
-    storedColor("rimColor", "Edge glow colour", glm::vec3(0.55f, 0.85f, 1.0f)).main().sec("Edge glow"),
+        .tooltip("Splits the colors along the bend, strongest where the bend is steepest."),
+    storedColor("rimColor", "Edge glow color", glm::vec3(0.55f, 0.85f, 1.0f)).main().sec("Edge glow"),
     storedFloat("rimIntensity", "Edge glow", 0.35f, 0.0f, 60.0f, 0.0f, 8.0f).main()
         .tooltip("A thin emissive ring at the field's edge, in HDR: it reaches the bloom.\n"
                  "0 is no ring."),
@@ -90,8 +90,8 @@ constexpr EffectField kFields[] = {
     storedFloat("rimWidth", "Edge glow width", 0.08f, 0.01f, 0.5f, 0.02f, 0.3f).sec("Edge glow")
         .tooltip("The ring's width as a fraction of the field's radius."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the warp stands. On an entity: an offset from the centre of\n"
-                 "the owner's bounds, in world metres."),
+        .tooltip("On the World: where the warp stands. On an entity: an offset from the center of\n"
+                 "the owner's bounds, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
 };
@@ -235,7 +235,7 @@ EffectSchema buildSchema() {
     s.displayName = "Space Warp";
     s.description =
         "The view bends around its owner: a lens pull toward it, a bow wave along its motion and an "
-        "optional swirl, with a faint colour fringe and an optional glowing edge. The owner itself stays "
+        "optional swirl, with a faint color fringe and an optional glowing edge. The owner itself stays "
         "crisp while what is behind it bends. On an entity it follows the entity and stretches with its "
         "speed; on the World it stands at a point.";
     s.performance = PerformanceClass::Medium;

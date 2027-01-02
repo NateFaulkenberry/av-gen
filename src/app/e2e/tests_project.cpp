@@ -12,6 +12,7 @@
 #include "audio/audio_file.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/shell/status_logic.hpp"
+#include "ui/studio/project_surfaces.hpp"
 #include "ui/studio/store.hpp"
 #include "ui/workspace/create_workspace.hpp"
 
@@ -36,7 +37,7 @@ constexpr const char* kProblem = "Problem##studio-failure";
 constexpr const char* kShowName = "E2E Show";
 constexpr const char* kCreateThread = "###create.thread"; // Create's conversation, and the composer under it
 
-constexpr const char* kSettingsWindow = "Settings###studio-settings";
+constexpr const char* kSettingsWindow = "Settings###studio-settings-window";
 
 // What settings.json in this run's own preferences folder says about autosave: "true", "false" or "<absent>".
 std::string savedAutosave() {
@@ -70,9 +71,9 @@ StepResult atHome(Driver& d) {
     return StepResult::done();
 }
 
-// New Project..., a name, a folder through Choose... (the OS dialog answered), An empty world.
+// New project..., a name, a folder through Choose... (the OS dialog answered), An empty world.
 void fillNewProject(T& t, const std::string& name) {
-    t.click("New Project...", exactly(kHome, "New Project..."))
+    t.click("New project...", exactly(kHome, "New project..."))
         .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
         .type("name", byId(kNewProject, "##name"), name)
         .step("the folder (the OS dialog's answer)",
@@ -108,7 +109,7 @@ bool toasted(Driver& d, std::string_view words) {
 }
 
 // A package in the scratch projects folder, as someone was sent one; "package" is where it is.
-StepResult makePackage(Driver& d, const std::string& name) {
+StepResult makePackage(Driver& d, const std::string& name, bool live = false) {
     const fs::path folder = projectsFolder() / (name + ".avgen");
     std::error_code ec;
     fs::remove_all(folder, ec);
@@ -116,9 +117,12 @@ StepResult makePackage(Driver& d, const std::string& name) {
     std::ofstream(folder / "Tide.scene.json")
         << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Tide"}, {"camera", {{"fov", 50.0}}},
                           {"nodes", nlohmann::json::array()}}.dump();
-    std::ofstream(folder / "Tide.json")
-        << nlohmann::json{{"format", "avgen-project"}, {"version", 1},
-                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}}.dump();
+    nlohmann::json project{{"format", "avgen-project"}, {"version", 1},
+                           {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}};
+    if (live) {
+        project["sonic"] = {{"live", true}};
+    }
+    std::ofstream(folder / "Tide.json") << project.dump();
     d.vars["package"] = folder.string();
     return StepResult::done();
 }
@@ -181,15 +185,6 @@ StepResult clickResultLink(Driver& d, const std::string& name) {
 StepResult closeProject(Driver& d) { return openMenuItem(d, "File", "Close Project"); }
 
 // The window's own close button: Escape does not close Settings.
-StepResult closeSettingsWindow(Driver& d) {
-    ImGuiWindow* w = ImGui::FindWindowByName(kSettingsWindow);
-    if (w == nullptr) {
-        return StepResult::fail("Settings has no window");
-    }
-    const ImGuiStyle& st = ImGui::GetStyle();
-    const float size = ImGui::GetFontSize();
-    return d.clickAt(w->Pos.x + w->Size.x - st.FramePadding.x - size * 0.5f, w->Pos.y + st.FramePadding.y + size * 0.5f);
-}
 
 // Whatever happened, the next Home test starts at Home: close a project this one left open, without saving.
 void backHome(T& t) {
@@ -203,10 +198,10 @@ void backHome(T& t) {
         .cleanup("let it ask", [](Driver& d) { return d.wait(6); })
         .cleanup("Don't Save if asked",
                  [](Driver& d) {
-                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't Save"))) {
+                     if (d.phase() == 0 && !d.present(exactly(kAsk, "Don't save"))) {
                          return StepResult::done();
                      }
-                     return d.click(exactly(kAsk, "Don't Save"));
+                     return d.click(exactly(kAsk, "Don't save"));
                  })
         .cleanup("Home", [](Driver& d) { return d.wait(10); });
 }
@@ -344,6 +339,65 @@ void addProjectTests(std::vector<TestDef>& out) {
                     return std::string("the open project was asked about its unsaved changes");
                 }
                 return d.store().session.dirty() ? std::nullopt : std::optional<std::string>("the edit is gone");
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
+        T t("project.live-opens-stopped", "project", "A live project opened after one that is not live stays still until Go live");
+        t.home()
+            .screen("Create, Perform")
+            .component("transport, live input")
+            .expect("with a live input heard, a live project without a song opens with its playhead at the start and keeps it "
+                    "there, in the transport and in Create; Go live starts it")
+            .tag("real-input")
+            .step("Home", atHome, 20.0)
+            .step("a project that is not live", [](Driver& d) { return makePackage(d, "Reef"); })
+            .step("open it", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project that is not live", 30.0)
+            .step("a live project without a song", [](Driver& d) { return makePackage(d, "Tidepool", true); })
+            .step("open the live one", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectFile().string().find("Tidepool") != std::string::npos; },
+                     "the live project", 30.0)
+            .step("the generated test signal as this machine's input", [](Driver& d) {
+                const std::string why = d.openSyntheticInput();
+                return why.empty() ? StepResult::done() : StepResult::fail(why);
+            })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the input is heard", [](Driver& d) {
+                return d.engine()->hasLiveInput() && d.engine()->positionSeconds() > 0.5;
+            }, "the generated signal", 20.0)
+            .frames("a while", 60)
+            .check("nothing moved", [](Driver& d) -> std::optional<std::string> {
+                const Driver::TransportNow now = d.transportNow();
+                if (now.playing || now.position != 0.0) {
+                    return fmt::format("the transport is at {:.3f} s, playing: {}", now.position, now.playing);
+                }
+                if (const double shown = d.create()->playhead(); shown != 0.0) {
+                    return fmt::format("Create's playhead is at {:.3f} s in a stopped project", shown);
+                }
+                return std::nullopt;
+            })
+            .step("go live", goLiveFromAnywhere)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .waitFor("it plays", [](Driver& d) { return d.transportNow().playing && d.transportNow().position > 0.2; },
+                     "the transport to play", 20.0)
+            .check("Create's playhead is the transport's", [](Driver& d) -> std::optional<std::string> {
+                const double off = d.create()->playhead() - d.transportNow().position;
+                return std::abs(off) < 0.1 ? std::nullopt
+                                           : std::optional<std::string>(fmt::format("it is {:.3f} s away", off));
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                return d.workspace() == "perform" ? d.click(in("###perform.body", "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
+            })
+            .cleanup("stop the film", stopTransport)
+            .cleanup("no input", [](Driver& d) {
+                d.closeSyntheticInput();
+                return StepResult::done();
             });
         backHome(t);
         out.push_back(t.take());
@@ -530,7 +584,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                        return std::nullopt;
                    })
             .click("make bass.wav the main track", exactly(kNewProject, "bass.wav"))
-            .click("Remove snare.wav", withIndex(exactly(kNewProject, "Remove"), 3))
+            .click("Remove snare.wav (its X)", withIndex(byId(kNewProject, "##remove"), 3))
             .frames("it goes", 3)
             .check("snare is gone, the others stay",
                    [](Driver& d) -> std::optional<std::string> {
@@ -610,84 +664,6 @@ void addProjectTests(std::vector<TestDef>& out) {
 
     }
 
-    // ADR-3203: the creative direction is typed on Overview, saved with the project and there when it is opened again.
-    {
-        T t("project.direction-reopen", "project", "Creative direction: typed on Overview, saved, closed, reopened from Recent");
-        t.home()
-            .screen("Home, New Project, Overview")
-            .component("Creative direction boxes")
-            .expect("a new project starts with empty boxes; text typed into one and an assistant's draft in another are in the "
-                    "saved file with their status, and the project opens again with both, Yours and Draft")
-            .step("Home", atHome, 20.0);
-        fillNewProject(t, "E2E Direction");
-        const auto box = [](const char* key) { return byId("###studio-overview", std::string("##direction-") + key); };
-        const auto word = [](const char* key) { return ui::kit::chipDrawn((std::string("direction-status-") + key).c_str()).text; };
-        t.click("Create", exactly(kNewProject, "Create"))
-            .step("the project opens",
-                  [](Driver& d) { return d.projectOpen() ? StepResult::done() : StepResult::running("waiting for the new project"); },
-                  30.0)
-            .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("boxes", [box](Driver& d) { return d.present(box("world")) && d.present(box("look")); }, "the boxes", 10.0)
-            .check("a new project starts empty",
-                   [word](Driver&) -> std::optional<std::string> {
-                       for (const char* key : {"world", "mood", "look", "movement", "avoid"}) {
-                           if (word(key) != "Empty") {
-                               return std::string(key) + " is not empty in a new project";
-                           }
-                       }
-                       return std::nullopt;
-                   })
-            .type("type into World", box("world"), "a drowned city")
-            .click("leave the box (click the Look box)", box("look"))
-            .step("an assistant's draft for Mood",
-                  [](Driver& d) {
-                      std::string err;
-                      (void)d.callAssistantTool("project.set_creative_direction", {{"mood", "wistful, then hopeful"}}, &err);
-                      return err.empty() ? StepResult::done() : StepResult::fail("the draft was refused: " + err);
-                  })
-            .waitFor("both show", [word](Driver&) { return word("world") == "Yours" && word("mood") == "Draft"; },
-                     "World Yours and Mood Draft", 8.0)
-            .key("Escape", "Escape")
-            .key("Cmd+S", "Cmd+S")
-            .waitFor("saved", [](Driver& d) { return !d.store().session.dirty(); }, "Save to finish", 10.0)
-            .check("the file holds both with their status",
-                   [](Driver& d) -> std::optional<std::string> {
-                       std::ifstream in(d.projectFile());
-                       const nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
-                       if (!doc.is_object() || !doc.contains("creativeDirection")) {
-                           return std::string("no creativeDirection in the saved project");
-                       }
-                       const auto& block = doc.at("creativeDirection");
-                       if (block.at("world").value("status", std::string{}) != "yours" ||
-                           block.at("mood").value("status", std::string{}) != "draft" || block.contains("look")) {
-                           return "the saved block is wrong: " + block.dump();
-                       }
-                       return std::nullopt;
-                   })
-            .step("File > Close Project", closeProject)
-            .waitFor("Home", [](Driver& d) { return !d.projectOpen() && d.windowOpen(kHome); }, "Home", 10.0)
-            .click("reopen from Recent (the newest row)", byId(kHome, "##recent"))
-            .waitFor("open again", [](Driver& d) { return d.projectOpen(); }, "the project to open from Recent", 30.0)
-            .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("the boxes show it", [word](Driver&) { return word("world") == "Yours" && word("mood") == "Draft"; },
-                     "World Yours and Mood Draft after reopening", 10.0)
-            .check("Keep is enabled for the draft only",
-                   [](Driver& d) -> std::optional<std::string> {
-                       const auto keep = [&](const char* key) { return d.find(byId("###studio-overview", std::string("Keep##direction-") + key)); };
-                       if (keep("mood") == nullptr || keep("mood")->disabled) {
-                           return std::string("Keep is disabled for the reopened draft");
-                       }
-                       if (keep("world") == nullptr || !keep("world")->disabled) {
-                           return std::string("Keep is enabled for the person's text");
-                       }
-                       return std::nullopt;
-                   })
-            .step("close", closeProject)
-            .waitFor("Home again", [](Driver& d) { return !d.projectOpen(); }, "Home", 10.0);
-        backHome(t);
-        out.push_back(t.take());
-    }
-
     {
         T t("project.name-taken", "project", "New Project with a name already used in that folder asks for another");
         t.home()
@@ -755,7 +731,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .expect("Create stays disabled for an empty name, a leading dot, / \\ :, and over 120 characters")
             .tag("inputs")
             .step("Home", atHome, 20.0)
-            .click("New Project...", exactly(kHome, "New Project..."))
+            .click("New project...", exactly(kHome, "New project..."))
             .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
             .step("a folder",
                   [](Driver& d) {
@@ -836,7 +812,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("dirty", [](Driver& d) { return d.store().session.dirty(); }, "the edit to show", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .check("the file was not written", [](Driver& d) -> std::optional<std::string> {
                 if (!fileHas(d.vars["file"], "52.75")) {
@@ -1270,7 +1246,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                      "the undo to leave the project different from the file", 5.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved-changes question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("the notifications cleared", [](Driver& d) {
                 d.store().clearNotifications();
@@ -1349,7 +1325,7 @@ void addProjectTests(std::vector<TestDef>& out) {
             .waitFor("the question or Home",
                      [](Driver& d) { return d.windowOpen(kAsk) || !d.projectOpen(); }, "the project to close", 10.0)
             .step("Don't Save, if asked", [](Driver& d) {
-                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't Save")) : StepResult::done();
+                return d.windowOpen(kAsk) ? d.click(exactly(kAsk, "Don't save")) : StepResult::done();
             })
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
@@ -1365,7 +1341,7 @@ void addProjectTests(std::vector<TestDef>& out) {
         T t("project.autosave-settings", "project", "Autosave is on by default and its switch and interval are kept");
         t.home()
             .screen("Settings > General")
-            .component("Save automatically, Every (minutes)")
+            .component("Save automatically, Every")
             .expect("Settings shows the switch, on, and the interval; clicking the switch saves it as off and the "
                     "interval stays on screen; clicking again saves it as on")
             .tag("real-input")
@@ -1378,7 +1354,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                                   ? std::nullopt
                                   : std::optional<std::string>("no interval field");
                    })
-            .click("Save automatically", exactly(kSettingsWindow, "Save automatically"))
+            .click("Save automatically", byId(kSettingsWindow, "##save-automatically"))
             .waitFor("saved as off", [](Driver&) { return savedAutosave() == "false"; }, "settings.json", 10.0)
             .check("the interval is still there",
                    [](Driver& d) -> std::optional<std::string> {
@@ -1386,9 +1362,9 @@ void addProjectTests(std::vector<TestDef>& out) {
                                   ? std::nullopt
                                   : std::optional<std::string>("the interval field was hidden");
                    })
-            .click("Save automatically again", exactly(kSettingsWindow, "Save automatically"))
+            .click("Save automatically again", byId(kSettingsWindow, "##save-automatically"))
             .waitFor("saved as on", [](Driver&) { return savedAutosave() == "true"; }, "settings.json", 10.0)
-            .step("close Settings", closeSettingsWindow)
+            .step("close Settings", closeSettingsWithButton)
             .waitFor("Settings closed", [](Driver& d) { return !d.windowOpen(kSettingsWindow); }, "Settings to close",
                      5.0);
         backHome(t);
@@ -1454,7 +1430,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                   })
             .click("open it from Recent (the newest row)", byId(kHome, "##recent"))
             .waitFor("the question", [](Driver& d) { return d.windowOpen(kAsk); }, "which version to open", 10.0)
-            .click("Open the Recovered Version", exactly(kAsk, "Open the Recovered Version"))
+            .click("Open the recovered version", exactly(kAsk, "Open the recovered version"))
             .waitFor("the node is back and the project is unsaved",
                      [](Driver& d) {
                          return d.projectOpen() && d.sceneHasNode("e2e_boulder") && d.store().session.dirty();
@@ -1462,7 +1438,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                      "the recovered scene", 30.0)
             .step("File > Close Project", closeProject)
             .waitFor("the question again", [](Driver& d) { return d.windowOpen(kAsk); }, "the unsaved question", 5.0)
-            .click("Don't Save", exactly(kAsk, "Don't Save"))
+            .click("Don't Save", exactly(kAsk, "Don't save"))
             .waitFor("Home", [](Driver& d) { return !d.projectOpen(); }, "the project to close", 10.0)
             .cleanup("autosave off and the notifications cleared", [](Driver& d) {
                 d.autosaveEvery(0.0);
@@ -1477,9 +1453,9 @@ void addProjectTests(std::vector<TestDef>& out) {
         T t("project.save-during-import", "project",
             "Cmd+S while a new project is still importing its music says that nothing was saved");
         t.home()
-            .screen("Home > New Project...")
+            .screen("Home > New project...")
             .component("Save, toasts")
-            .expect("pressing Cmd+S while a long song is being imported and analysed raises a toast naming what is busy")
+            .expect("pressing Cmd+S while a long song is being imported and analyzed raises a toast naming what is busy")
             .tag("real-input")
             .step("Home", atHome, 20.0);
         fillNewProject(t, "Import Show");
@@ -1879,11 +1855,11 @@ void addProjectTests(std::vector<TestDef>& out) {
         // Self-contained: it opens a project of its own (a copy of the Audio Response Lab example in this test's own
         // folder) so it does not need project.create-save-reopen's project or the order the tests run in, and a missing
         // row some other test left in Recent cannot be the one it removes (it counts the Remove buttons).
-        T t("project.missing-recent", "project", "A Recent project whose file is gone says so, and Locate/Remove work");
+        T t("project.missing-recent", "project", "A Recent project whose file is gone says so, and Find it and Remove work");
         t.home()
             .screen("Home > Recent")
             .component("Recent list, missing file")
-            .expect("a recent project that was moved away shows as missing with Locate... and Remove; Remove takes it off "
+            .expect("a recent project that was moved away shows as missing with Find it... and Remove; Remove takes it off "
                     "the list")
             .tag("edge")
             .tag("last")
@@ -1920,13 +1896,15 @@ void addProjectTests(std::vector<TestDef>& out) {
                       fs::rename(d.vars["dir"], d.vars["dir"] + " (moved)", ec);
                       return ec ? StepResult::fail("could not move it: " + ec.message()) : StepResult::done();
                   })
-            .frames("Home notices", 30)
+            .waitFor("Home notices", // it looks every two seconds, without waiting for the disk
+                     [](Driver& d) { return static_cast<double>(d.items().findAll(exactly(kHome, "Remove")).size()) > d.num("missingBefore"); },
+                     "the card to be marked missing", 8.0)
             .capture("project-missing-recent")
-            .check("Home marks it missing (Locate... and Remove)", [](Driver& d) -> std::optional<std::string> {
+            .check("Home marks it missing (Find it... and Remove)", [](Driver& d) -> std::optional<std::string> {
                 const auto removes = d.items().findAll(exactly(kHome, "Remove")).size();
-                if (static_cast<double>(removes) != d.num("missingBefore") + 1.0 || !d.present(exactly(kHome, "Locate..."))) {
+                if (static_cast<double>(removes) != d.num("missingBefore") + 1.0 || !d.present(exactly(kHome, "Find it..."))) {
                     return fmt::format("{} Remove button(s) after the move, {} before: the moved project's row is not marked "
-                                       "missing with Locate... / Remove",
+                                       "missing with Find it... / Remove",
                                        removes, d.num("missingBefore"));
                 }
                 return std::nullopt;

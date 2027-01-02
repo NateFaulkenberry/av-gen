@@ -1,8 +1,11 @@
 #include "ui/studio/overview_model.hpp"
 
 #include <algorithm>
+#include <string_view>
 
+#include "app/project_package.hpp"
 #include "ui/studio/home_model.hpp"
+#include "ui/warning_words.hpp"
 
 #include <utility>
 
@@ -16,38 +19,85 @@ std::string count(std::int64_t n, const char* one, const char* many) {
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
-} // namespace
-
-std::vector<DirectionRow> directionRows(const json& projectState) {
-    struct Named {
-        const char* key;
-        const char* label;
-    };
-    static constexpr Named kFields[] = {{"world", "World"},
-                                        {"mood", "Mood and story"},
-                                        {"look", "Look"},
-                                        {"movement", "Movement"},
-                                        {"avoid", "Avoid"}};
-    const json* block = nullptr;
-    if (projectState.is_object()) {
-        if (const auto it = projectState.find("creativeDirection"); it != projectState.end() && it->is_object()) {
-            block = &*it;
-        }
-    }
-    std::vector<DirectionRow> rows;
-    for (const Named& f : kFields) {
-        DirectionRow row{f.key, f.label, {}, "Empty"};
-        if (block != nullptr) {
-            if (const auto it = block->find(f.key); it != block->end() && it->is_object()) {
-                row.text = it->value("text", std::string{});
-                const std::string status = it->value("status", std::string("empty"));
-                row.status = row.text.empty() ? "Empty" : status == "draft" ? "Draft" : "Yours";
-            }
-        }
-        rows.push_back(std::move(row));
-    }
-    return rows;
+std::int64_t number(const json& object, const char* key) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_number_integer() ? it->get<std::int64_t>() : 0;
 }
+
+// What a reference of this kind is called on the page.
+std::string kindName(const std::string& kind) {
+    if (kind == "audio") {
+        return "The music";
+    }
+    if (kind == "audioClip") {
+        return "A sound";
+    }
+    if (kind == "stem") {
+        return "A stem";
+    }
+    if (kind == "scene") {
+        return "The scene file";
+    }
+    if (kind == "environment") {
+        return "The sky's picture";
+    }
+    if (kind == "picture") {
+        return "A picture";
+    }
+    if (kind == "shader") {
+        return "An effect";
+    }
+    return "A file";
+}
+
+AttentionRow attentionRow(std::string line, const std::vector<AssetItem>& unresolved) {
+    AttentionRow row;
+    for (const AssetItem& u : unresolved) {
+        if (line != unresolvedLine(u)) {
+            continue;
+        }
+        row.title = kindName(u.kind) + (u.reason == "missing"       ? " is missing"
+                                        : u.reason == "undecodable" ? " can't be read"
+                                        : u.reason == "refused"     ? " can't be used"
+                                                                    : " has a problem");
+        std::string why = u.reason == "missing" ? std::string() : fileTroubleInWords(u.message);
+        if (why.starts_with("It needs")) {
+            why[0] = 'i';
+        }
+        row.under = u.path + (why.empty() ? std::string() : ": " + why);
+        row.text = std::move(line);
+        return row;
+    }
+    if (auto said = warningWords(line)) {
+        row.title = std::move(said->title);
+        row.under = std::move(said->under);
+        row.text = std::move(line);
+        return row;
+    }
+    if (line.starts_with("This project's assets folder is missing")) {
+        row.title = "The assets folder is missing";
+        row.under = "assets";
+    } else if (const auto colon = line.find(": "); colon != std::string::npos && colon >= 3 && colon <= 48 && colon + 2 < line.size()) {
+        row.title = line.substr(0, colon);
+        row.under = line.substr(colon + 2);
+    } else if (line.size() <= 40) {
+        row.title = line;
+    } else {
+        row.title = "Warning";
+        row.under = line;
+    }
+    if (row.title[0] >= 'a' && row.title[0] <= 'z') {
+        row.title[0] = static_cast<char>(row.title[0] - 'a' + 'A');
+    }
+    row.text = std::move(line);
+    return row;
+}
+
+std::string fixLabel(const std::string& kind, const std::string& given) {
+    return kind == "assets_folder" ? "Make it" : kind == "relink" ? "Use the one found" : given;
+}
+
+} // namespace
 
 std::vector<ApprovedRow> approvedRows(const json& projectState) {
     std::vector<ApprovedRow> rows;
@@ -71,54 +121,64 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
                             bool manualOnly) {
     OverviewModel m;
     m.title = state.name;
-    m.location = state.file.empty() ? std::string{} : displayLocation(state.file, home);
-    m.saveState = state.saving     ? "Saving..."
-                  : state.gone     ? "Moved"
-                  : state.readOnly ? "Read-only"
-                  : state.dirty    ? "Unsaved changes"
-                                   : "Saved";
+    m.location = state.file.empty() ? std::string{} : displayLocation(app::package::shownFolder(state.file), home);
+    m.state = state.saving     ? "saving..."
+              : state.gone     ? "moved"
+              : state.readOnly ? "read-only"
+              : state.dirty    ? "unsaved changes"
+                               : "";
 
     if (ps.is_object()) {
-        if (const auto n = ps.find("nodeCount"); n != ps.end() && n->is_number_integer()) {
-            m.facts.push_back(count(n->get<std::int64_t>(), "node in the scene", "nodes in the scene"));
-        } else if (!state.hasComposition) {
-            m.facts.push_back("No scene yet");
-        }
-        m.facts.push_back(ps.value("hasAudio", false) ? std::string("Music: yes") : std::string("No music yet"));
-        if (const auto r = ps.find("modulationRoutes"); r != ps.end() && r->is_number_integer()) {
-            m.facts.push_back(count(r->get<std::int64_t>(), "audio route", "audio routes"));
-        }
-        if (const auto l = ps.find("lights"); l != ps.end() && l->is_number_integer()) {
-            m.facts.push_back(count(l->get<std::int64_t>(), "light", "lights"));
-        }
-        if (const auto t = ps.find("timelineTracks"); t != ps.end() && t->is_number_integer() && t->get<int>() > 0) {
-            m.facts.push_back(count(t->get<std::int64_t>(), "timeline track", "timeline tracks"));
-        }
+        const auto add = [&m](const char* label, bool some, std::string value, const char* none) {
+            m.facts.push_back({label, some ? std::move(value) : std::string(none), !some});
+        };
+        const bool counted = ps.contains("nodeCount");
+        const std::int64_t objects = number(ps, "nodeCount");
+        add("Scene", counted ? objects > 0 : state.hasComposition, counted ? count(objects, "object", "objects") : std::string("Yes"), "Empty");
+        const bool music = ps.value("hasAudio", false);
+        add("Music", music, "Yes", "None");
+        const std::int64_t routes = number(ps, "modulationRoutes");
+        add("Reactions", routes > 0, routes == 1 ? "1 follows the music" : std::to_string(routes) + " follow the music", "None");
+        const std::int64_t lights = number(ps, "lights");
+        add("Lights", lights > 0, std::to_string(lights), "None");
+        const std::int64_t tracks = number(ps, "timelineTracks");
+        add("Timeline", tracks > 0, count(tracks, "track", "tracks"), "None");
+        // Not the reactions or the lights: the engine puts a few in every new project.
+        m.fresh = (counted ? objects == 0 : !state.hasComposition) && !music && tracks == 0;
     }
     for (const AssetItem& item : state.external) {
         const bool importable = item.kind == "audio" || item.kind == "audioClip" || item.kind == "stem";
-        m.elsewhere.push_back({item.path, item.path, importable});
+        const std::filesystem::path path = item.path;
+        m.elsewhere.push_back({path.filename().string(), displayLocation(path.parent_path(), home), item.path, importable});
     }
+    m.outside = std::max(state.external.size(), state.externalCount.value_or(0));
     if (state.externalCount && *state.externalCount > state.external.size()) {
-        m.elsewhere.push_back({"and " + std::to_string(*state.externalCount - state.external.size()) + " more", {}, false});
+        m.elsewhere.push_back({"and " + std::to_string(*state.externalCount - state.external.size()) + " more", {}, {}, false});
     }
 
-    m.attention = state.issues;
+    std::vector<std::string> lines = state.issues;
     if (ps.is_object()) {
         if (const auto w = ps.find("warnings"); w != ps.end() && w->is_array()) {
             for (const json& line : *w) {
                 // The open's warnings (state.issues) and the project state's warnings are the engine's one list
                 // seen twice; a line already shown is not shown again (owner report, 2026-11-30).
                 // And a line the structured report already covers (same kind, same path) is not shown twice.
-                if (line.is_string() && std::ranges::find(m.attention, line.get<std::string>()) == m.attention.end() &&
+                if (line.is_string() && std::ranges::find(lines, line.get<std::string>()) == lines.end() &&
                     !coveredByUnresolved(line.get<std::string>(), state.unresolved)) {
-                    m.attention.push_back(line.get<std::string>());
+                    lines.push_back(line.get<std::string>());
                 }
             }
         }
     }
-    m.attentionFix.assign(m.attention.size(), OverviewFix{});
-    m.direction = directionRows(ps);
+    for (std::string& line : lines) {
+        AttentionRow row = attentionRow(std::move(line), state.unresolved);
+        const auto same = std::ranges::find_if(m.attention, [&](const AttentionRow& r) { return r.title == row.title && r.under == row.under; });
+        if (same == m.attention.end()) {
+            m.attention.push_back(std::move(row));
+        } else if (!same->text.contains(row.text)) {
+            same->text += "\n" + row.text; // said once; a repair is still found by either line
+        }
+    }
     m.approved = approvedRows(ps);
     if (ps.is_object()) {
         if (const auto f = ps.find("fixes"); f != ps.end() && f->is_array()) {
@@ -127,31 +187,27 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
                 const std::string kind = fix.value("kind", std::string{});
                 const std::string warning = fix.value("warning", std::string{});
                 const std::string target = fix.value("target", std::string{});
-                for (std::size_t i = 0; i < m.attention.size(); ++i) {
-                    const std::string& line = m.attention[i];
-                    const bool hit = !warning.empty()                  ? line.find(warning) != std::string::npos
-                                     : kind == "assets_folder"         ? line.starts_with("This project's assets folder is missing")
-                                     : kind == "relink"                ? line.find(": " + target) != std::string::npos
+                for (AttentionRow& row : m.attention) {
+                    const bool hit = !warning.empty()                  ? row.text.find(warning) != std::string::npos
+                                     : kind == "assets_folder"         ? row.text.starts_with("This project's assets folder is missing")
+                                     : kind == "relink"                ? row.text.find(": " + target) != std::string::npos
                                                                          : false;
-                    if (hit && m.attentionFix[i].id.empty()) {
-                        m.attentionFix[i] = {id, fix.value("label", std::string{"Fix"}), fix.value("detail", std::string{})};
+                    if (hit && row.fix.id.empty()) {
+                        row.fix = {id, fixLabel(kind, fix.value("label", std::string{"Fix"})), fix.value("detail", std::string{})};
                     }
                 }
             }
         }
     }
-    m.resultsNote = "Latest results are not available.";
 
     if (!manualOnly) {
-        m.next.push_back({"describe", "Describe a Change...", true, {}});
+        m.next.push_back({"describe", m.fresh ? "Describe your world..." : "Describe a change...", true, {}});
     }
-    m.next.push_back({"inspect", "Inspect", true, {}});
-    m.next.push_back({"render", "Render...", true, {}});
-    m.next.push_back({"perform", "Perform...", false, "Perform is not available"});
-    m.next.push_back({"save", "Save", state.save.enabled, state.save.reason});
-    m.next.push_back({"check", "Check This Project", state.phase == AppPhase::Project && !state.scratch,
+    m.saved = state.save.enabled && !state.dirty;
+    m.next.push_back({"save", "Save", state.save.enabled && !m.saved, m.saved ? std::string("Everything is saved") : state.save.reason});
+    m.next.push_back({"check", "Check this project", state.phase == AppPhase::Project && !state.scratch,
                       state.scratch ? std::string("Save it as a project first") : std::string{}});
-    m.next.push_back({"import", "Import into Project...", state.import.enabled, state.import.reason});
+    m.next.push_back({"import", "Import into the project...", state.import.enabled, state.import.reason});
     return m;
 }
 

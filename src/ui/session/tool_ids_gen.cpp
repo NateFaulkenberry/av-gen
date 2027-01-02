@@ -30,14 +30,14 @@ const char* execEnumerator(const std::string& cls) {
     if (cls == "structural") return "Structural";
     if (cls == "session") return "Session";
     if (cls == "job") return "Job";
-    throw std::runtime_error("tool catalogue: unknown execution class '" + cls + "'");
+    throw std::runtime_error("tool catalog: unknown execution class '" + cls + "'");
 }
 
 const char* tierEnumerator(const std::string& tier) {
     if (tier == "safe") return "Safe";
     if (tier == "paused") return "Paused";
     if (tier == "never") return "Never";
-    throw std::runtime_error("tool catalogue: unknown liveShow tier '" + tier + "'");
+    throw std::runtime_error("tool catalog: unknown liveShow tier '" + tier + "'");
 }
 
 std::string quoted(const std::string& s) {
@@ -66,7 +66,7 @@ std::string renderToolIdsHeader(const json& catalogue) {
     out += "// tool, then run tools/gen_api.sh. tests/unit/test_ui_tool_ids.cpp fails while this file is stale.\n\n";
     out += "#include \"ui/session/tool_id.hpp\"\n\n#include <array>\n\n";
     out += "namespace avgen::ui::session::tool {\n\n";
-    out += "// The API level of the catalogue this header was generated from (`api::kApiLevel` then).\n";
+    out += "// The API level of the catalog this header was generated from (`api::kApiLevel` then).\n";
     out += "inline constexpr int kCatalogueApiLevel = " + std::to_string(catalogue.at("api").get<int>()) + ";\n\n";
     std::set<std::string> names;
     std::string all;
@@ -74,7 +74,7 @@ std::string renderToolIdsHeader(const json& catalogue) {
         const std::string name = t.at("name").get<std::string>();
         const std::string id = toolConstantName(name);
         if (!names.insert(id).second) {
-            throw std::runtime_error("tool catalogue: two tools map to the C++ name '" + id + "'");
+            throw std::runtime_error("tool catalog: two tools map to the C++ name '" + id + "'");
         }
         const json& a = t.at("annotations");
         std::string line = "inline constexpr ToolId " + id + "{.name = \"" + name + "\", .domain = \"" +
@@ -105,7 +105,7 @@ std::string renderToolIdsHeader(const json& catalogue) {
         }
         if (const auto when = a.find("liveShowWhen"); when != a.end()) {
             if (when->size() != 1 || !when->front().at("equals").is_string()) {
-                throw std::runtime_error("tool catalogue: '" + name +
+                throw std::runtime_error("tool catalog: '" + name +
                                          "' has a liveShowWhen the UI cannot read (one string clause)");
             }
             const json& c = when->front();
@@ -118,7 +118,7 @@ std::string renderToolIdsHeader(const json& catalogue) {
         out += line;
         all += (all.empty() ? "    " : ",\n    ") + id;
     }
-    out += "\n// Every tool, in catalogue order.\n";
+    out += "\n// Every tool, in catalog order.\n";
     out += "inline constexpr std::array<ToolId, " + std::to_string(tools.size()) + "> kAll{\n" + all + "};\n\n";
     out += "} // namespace avgen::ui::session::tool\n";
     return out;

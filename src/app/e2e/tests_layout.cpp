@@ -69,7 +69,7 @@ void addSizeTest(std::vector<TestDef>& out, const std::string& id, const std::st
         const std::string key = ws.key;
         T t(fmt::format("layout.{}-{}", id, key), "layout", fmt::format("{} at {}: {}", label, title, "nothing cut off"));
         t.screen(label).component("every panel").expect(fmt::format(
-            "at {}x{} every labelled control in {} is fully inside its panel, and no two controls overlap", w, h, label));
+            "at {}x{} every labeled control in {} is fully inside its panel, and no two controls overlap", w, h, label));
         t.tag("visual");
         for (const auto& tg : tags) {
             t.tag(tg);
@@ -114,16 +114,16 @@ void addLayoutTests(std::vector<TestDef>& out) {
                       .frames("settle", 30)
                       .capture("layout-small-inspect-editor-view")
                       .check("nothing cut off", [](Driver& d) { return describeClipping(d, "Inspect at 1280x800"); })
-                      .check("the movement keys' x is in reach", [](Driver& d) -> std::optional<std::string> {
+                      .check("the movement keys' close mark is in reach", [](Driver& d) -> std::optional<std::string> {
                           for (const Item& it : d.items().items()) {
-                              if (it.labelled && it.label.starts_with("x##keys-tip")) {
+                              if (it.labelled && it.label.starts_with("Close##keys-tip")) {
                                   if (it.reachable() && it.clip.x1 >= it.rect.x1) {
                                       return std::nullopt;
                                   }
-                                  return "the x that puts the movement keys away is cut off";
+                                  return "the mark that puts the movement keys away is cut off";
                               }
                           }
-                          return "the x that puts the movement keys away is not drawn";
+                          return "the mark that puts the movement keys away is not drawn";
                       })
                       .cleanup("the film's camera", [](Driver& d) {
                           d.setViewportMode("film");

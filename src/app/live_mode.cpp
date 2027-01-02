@@ -11,6 +11,71 @@
 
 namespace avgen::app {
 
+// ---- ADR-3389: what may start the transport ----------------------------------------------------------------------------
+
+namespace {
+void startTransport(Engine& engine, const char* why) {
+    if (!engine.isPlaying()) {
+        if (auto r = engine.play(); !r) {
+            log::warn("{}: transport: {}", why, r.error().message);
+        }
+    }
+}
+} // namespace
+
+bool serviceLiveInput(Engine& engine, LiveShow& show, bool performing, bool projecting, bool& wasOn,
+                      const std::string& midiFilter, float smoothing) {
+    // ADR-3444: a show (Perform, or projection of a project with no song) opens what it needs and puts it back.
+    const bool wasShowing = show.active();
+    show.service(performing, projecting);
+    if (show.active() || wasShowing) {
+        // The show did the opening and the closing; nothing below is to repeat or undo it.
+        wasOn = engine.liveSonic() && !engine.liveSonicFromEdit();
+        return false;
+    }
+    // ADR-3320: live input an edit switched on (the assistant's live mode, or its undo) is signals only: no MIDI input is
+    // chosen and no capture device opened. A person's own switch still does both.
+    if (engine.liveSonicFromEdit() && !wasOn) {
+        engine.setLiveSonicSmoothing(smoothing);
+    }
+    const bool on = engine.liveSonic() && !engine.liveSonicFromEdit();
+    const bool justOn = on && !wasOn;
+    if (justOn) {
+        // Just turned on (by a live project or --live): this machine's rig. The MIDI filter goes into the hub's map,
+        // where the Control tab shows it too.
+        auto& hub = engine.control();
+        if (!hub.map().midiEnabled || hub.map().midiFilter != midiFilter) {
+            hub.map().midiEnabled = true;
+            hub.map().midiFilter = midiFilter;
+            hub.applyIo();
+        }
+        engine.setLiveSonicSmoothing(smoothing);
+    }
+    wasOn = on;
+    return justOn;
+}
+
+void playOnLaunch(Engine& engine, bool autoplay) {
+    if (autoplay) {
+        startTransport(engine, "autoplay");
+    }
+}
+
+void playOnStartProjection(Engine& engine) {
+    if (engine.projectIsLive()) {
+        startTransport(engine, "projection");
+    }
+}
+
+bool switchKeepsPlaying(const Engine& engine, bool projecting) { return engine.isPlaying() || projecting; }
+
+void resumeAfterSwitch(Engine& engine, std::optional<std::filesystem::path>& resume, bool loaded) {
+    if (resume && loaded) {
+        startTransport(engine, "live scene switch");
+    }
+    resume.reset(); // once: the open finished (or failed)
+}
+
 // ---- LiveShow (ADR-3444) ------------------------------------------------------------------------------------------------
 
 LiveShow::LiveShow(Engine& engine, AppSettings& settings, Hooks hooks)
@@ -52,25 +117,29 @@ void LiveShow::answer(bool liveInput) {
 }
 
 void LiveShow::service(bool performing, bool projecting) {
+    const std::uint64_t generation = engine_->projectGeneration();
+    // A show that begins because another project was opened was not started by the person.
+    const bool opened = seenGeneration_.has_value() && *seenGeneration_ != generation;
+    seenGeneration_ = generation;
     const bool wanted = performing || (projecting && !engine_->hasSong());
     if (wanted && !active_) {
-        begin();
+        begin(!opened);
     } else if (!wanted && active_) {
         end();
-    } else if (active_ && generation_ != engine_->projectGeneration()) {
+    } else if (active_ && generation_ != generation) {
         answered_.reset(); // another project of the set: its own answer
-        apply();
+        apply(false);
     }
 }
 
-void LiveShow::begin() {
+void LiveShow::begin(bool startTransport) {
     active_ = true;
     inputBefore_ = engine_->hasLiveInput() ? engine_->audioInput()->deviceName() : std::string();
     startedTransport_ = false;
-    apply();
+    apply(startTransport);
 }
 
-void LiveShow::apply() {
+void LiveShow::apply(bool startTransport) {
     generation_ = engine_->projectGeneration();
     problem_.clear();
     const bool live = !engine_->hasSong() || answered_.value_or(songAnswer().value_or(false));
@@ -99,7 +168,7 @@ void LiveShow::apply() {
         problem_ = "macOS is not letting AV Gen hear audio inputs. Allow it in System Settings, Privacy & Security, "
                    "Microphone.";
     }
-    if (!engine_->isPlaying()) {
+    if (startTransport && !engine_->isPlaying()) {
         if (auto r = engine_->play(); r) {
             startedTransport_ = true;
         } else {

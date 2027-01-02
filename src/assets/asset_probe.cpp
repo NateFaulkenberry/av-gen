@@ -108,7 +108,7 @@ Result<ImageHeader> readImageHeader(const fs::path& path) {
     if (stbi_info(file.c_str(), &w, &h, &n) == 0) {
         const char* reason = stbi_failure_reason();
         return fail("'{}' is not an image this engine can decode ({})", path.filename().string(),
-                    reason != nullptr ? reason : "unrecognised format");
+                    reason != nullptr ? reason : "unrecognized format");
     }
     ImageHeader out;
     out.width = static_cast<std::uint32_t>(w);

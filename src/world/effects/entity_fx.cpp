@@ -188,7 +188,7 @@ bool claimSubBlocks(Group& g, const EntityLaneContribution& c, std::uint32_t at,
         busy(c.hasClip, g.clipHolder, "clip");
     }
     busy(c.hasInflate, g.inflateHolder, "inflate");
-    busy(c.hasTravel, g.travelHolder, "travelling bulge");
+    busy(c.hasTravel, g.travelHolder, "traveling bulge");
     busy(c.hasSmear, g.smearHolder, "smear");
     busy(c.hasBio, g.bioHolder, "bioluminescent pattern");
     busy(c.hasVeins, g.veinsHolder, "vein network");
@@ -745,7 +745,7 @@ void buildEntityFxFrame(std::span<const EffectInstance> effects, const EffectCon
                 setStatus(at, EffectStatus::Dropped);
                 ++out.dropped;
                 sayReason(reasons, at,
-                          "'{}' already has a travelling band from '{}'; an owner carries one band. "
+                          "'{}' already has a traveling band from '{}'; an owner carries one band. "
                           "Use the whole-object mode, or put the band on one effect.",
                           e.owner.name, effects[group.bandHolder].name);
                 continue;

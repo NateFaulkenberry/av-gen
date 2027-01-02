@@ -124,7 +124,7 @@ const std::vector<std::pair<std::string, std::string>>& noticeText() {
         {"Turning that off", "Run agy in Terminal, type /config and switch off Enable Telemetry. Google still uses your data to run the "
                              "service, handle feedback and keep it safe. Google doesn't say whether people can still view it."},
         {"Folders it can read", "Your project and Documents/AV Gen. You can add or "
-                                "remove folders in Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed."},
+                                "remove folders in Settings > Folders and files. Passwords, keys and sign-in folders stay closed."},
         {"Changes it makes", "It edits the open project and writes 3D files into that project. It has no general file editing and no "
                              "Terminal. Undo works, but keep copies."},
         {"Scripts", "It writes and runs scripts in Blender and Houdini, closed off from your other files and the internet. If you have "
@@ -398,7 +398,7 @@ std::string GeminiAccount::problem() const {
         return "Antigravity CLI is getting ready. This takes a few seconds.";
     }
     if (firstRun_ == FirstRun::Failed) {
-        return "Antigravity CLI could not set itself up. Open Terminal, run agy once and quit it. Then open Settings > Gemini and press Check Again.";
+        return "Antigravity CLI could not set itself up. Open Terminal, run agy once and quit it. Then open Settings > Assistant and press Check again.";
     }
     return state_ == SignIn::SignedOut ? "Antigravity CLI is not signed in." : std::string{};
 }

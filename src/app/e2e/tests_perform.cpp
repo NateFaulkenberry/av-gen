@@ -36,7 +36,7 @@ std::vector<StepFn> confirmGoLiveParts() {
     return {[](Driver& x) {
                 // The sheet takes a few frames to appear after the chord; until its Go Live button is drawn there is
                 // nothing to decide.
-                if (x.workspace() != "perform" && x.find(in(kGoLive, "Go Live")) == nullptr) {
+                if (x.workspace() != "perform" && x.find(exactly(kGoLive, "Go live")) == nullptr) {
                     return StepResult::running("waiting for the sheet");
                 }
                 return StepResult::done();
@@ -49,7 +49,7 @@ std::vector<StepFn> confirmGoLiveParts() {
             },
             [](Driver& x) { return x.wait(6); },
             [](Driver& x) {
-                return x.workspace() == "perform" ? StepResult::done("live") : x.click(in(kGoLive, "Go Live"));
+                return x.workspace() == "perform" ? StepResult::done("live") : x.click(exactly(kGoLive, "Go live"));
             }};
 }
 // A show plays the film, and leaving it does not stop the transport (the person chooses). The next test in a full run
@@ -196,7 +196,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                      "the toast", 5.0)
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .cleanup("leave the show", [](Driver& d) {
                 d.store().clearNotifications();
@@ -236,7 +236,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .frames("the show runs", 30)
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .waitFor("out of Perform", [](Driver& d) { return d.workspace() != "perform"; }, "the workspace", 10.0)
             .key("Cmd+S", "Cmd+S")
@@ -266,7 +266,7 @@ void addPerformTests(std::vector<TestDef>& out) {
         T("perform.midi-sync-rows", "perform", "The tempo row and the clock device are where a person looks for them")
             .screen("Show setup, Perform, MIDI")
             .component("Tempo, Tap, Beat 1 now, Clock from")
-            .expect("Show setup and Perform draw the tempo, Tap and Beat 1 now, and the MIDI panel's Devices tab draws "
+            .expect("Show setup and Perform draw the tempo, Tap and Beat 1 now, and the MIDI panel's Devices page draws "
                     "the Clock from box; nothing is pressed that changes a setting")
             .tag("real-input")
             .step("project", needProject, 20.0)
@@ -284,15 +284,15 @@ void addPerformTests(std::vector<TestDef>& out) {
             .step("Advanced", [](Driver& d) { return goToWorkspace(d, "Advanced", "advanced"); })
             .step("View, MIDI", [](Driver& d) { return openMenuItem(d, "View", "MIDI"); })
             .frames("the panel opens", 20)
-            .step("the Devices tab", [](Driver& d) { return clickInnerTab(d, "Devices"); })
+            .step("the Devices page", [](Driver& d) { return clickSwitch(d, "MIDI", "Devices"); })
             .frames("settle", 10)
-            // A combo reports no label to the hooks, and this one is inside a tab: the panel says where it drew it.
-            .check("the Devices tab has Clock from",
+            // A combo reports no label to the hooks, and this one is on a page of its own: the panel says where it drew it.
+            .check("the Devices page has Clock from",
                    [](Driver& d) -> std::optional<std::string> {
                        const std::array<float, 2> size = d.clockFromSize();
                        return size[0] > 0.0f && size[1] > 0.0f
                                   ? std::nullopt
-                                  : std::optional<std::string>("the Devices tab drew no Clock from box");
+                                  : std::optional<std::string>("the Devices page drew no Clock from box");
                    })
             .capture("midi-sync-clock-device")
             .key("go live", "Cmd+Shift+L")
@@ -309,7 +309,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .capture("midi-sync-perform")
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .cleanup("leave the show", [](Driver& d) {
                 return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
@@ -379,7 +379,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .capture("perform-output")
             .click("leave", in(kPerform, "Leave Perform"))
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .step("back in Inspect", [](Driver& d) { return goToWorkspace(d, "Inspect", "inspect"); })
             .frames("settle", 30)
@@ -423,7 +423,7 @@ void addPerformTests(std::vector<TestDef>& out) {
     };
     const auto leaveShow = [](Driver& d) {
         if (d.anyModal()) {
-            return d.click(in("###perform.rides", "Keep These Values"));
+            return d.click(in("###perform.rides", "Keep these values"));
         }
         return d.workspace() == "perform" ? d.click(in(kPerform, "Leave Perform")) : StepResult::done();
     };
@@ -436,7 +436,7 @@ void addPerformTests(std::vector<TestDef>& out) {
 
     // Leaving a show stops playback and returns the playhead to the start, by the button and by the held chord.
     const auto rides = [](Driver& d) {
-        return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+        return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
     };
     const auto atTheStart = [](Driver& d) -> std::optional<std::string> {
         const Driver::TransportNow now = d.transportNow();
@@ -558,7 +558,7 @@ void addPerformTests(std::vector<TestDef>& out) {
                 return d.workspace() == "perform" ? std::optional<std::string>("still in Perform") : std::nullopt;
             })
             .step("answer the question", [](Driver& d) {
-                return d.anyModal() ? d.click(in("###perform.rides", "Keep These Values")) : StepResult::done("no question");
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
             })
             .check("still projecting", [](Driver& d) -> std::optional<std::string> {
                 return d.projecting() ? std::nullopt : std::optional<std::string>("leaving closed the projection");
@@ -570,7 +570,7 @@ void addPerformTests(std::vector<TestDef>& out) {
             .check("Show setup is offered while projecting", [](Driver& d) -> std::optional<std::string> {
                 const Item* item = d.find(in("##Popup_", "Show setup"));
                 if (item == nullptr || item->disabled) {
-                    return std::string("Show setup is greyed out while a projection is running");
+                    return std::string("Show setup is grayed out while a projection is running");
                 }
                 return std::nullopt;
             })

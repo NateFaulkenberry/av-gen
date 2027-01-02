@@ -73,7 +73,7 @@ If a point light needs to throw a shadow, replace it with a spot.
 Up to eight shadow views exist in total, shared between the directional cascades and the spot
 lights.
 
-## Temperature and colour
+## Temperature and color
 
 `temperature` is applied on top of `color`, so a warm practical is usually `color` white with a
 temperature around 2700 K rather than a hand-picked orange. `tint` moves the result along the

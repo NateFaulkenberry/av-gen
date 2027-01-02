@@ -15,6 +15,7 @@
 #include "ui/workspace/edit_tab_env.hpp"
 
 #include <chrono>
+#include <functional>
 #include <string>
 
 namespace avgen::ui::workspace {
@@ -33,6 +34,9 @@ public:
     // A number that commits once when its drag or typing ends. Returns true when a value is due (in `committed`).
     bool number(const std::string& id, const char* format, double current, double speed, double lo, double hi, float width,
                 const session::Gate& gate, Clock::time_point now, double& committed);
+    // The same with the kit's slider, over the rest of the row.
+    bool slider(const std::string& id, const char* format, double current, double lo, double hi, const session::Gate& gate,
+                Clock::time_point now, double& committed);
     // A checkbox; true when it was clicked (the new state in `value`).
     bool checkbox(const std::string& id, const char* label, bool& value, const session::Gate& gate);
     // The last outcome, faded after a few seconds; draws nothing when there is none.
@@ -41,6 +45,10 @@ public:
     void reset();
 
 private:
+    // `draw` draws the control over its value and says whether it moved.
+    bool held(const std::string& id, double current, const session::Gate& gate, Clock::time_point now, double& committed,
+              const std::function<bool(float&)>& draw);
+
     const session::AvailabilityCache* availability_;
     edit::DocumentEditor editor_;
     edit::FieldEdit fields_;

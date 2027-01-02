@@ -158,7 +158,7 @@ void Application::fillLiveProfileConditions(LiveProfileRecord& record, bool live
     c.deep = o.deep;
     c.audioState = !o.audio                  ? "off (the audio file was not played)"
                    : engine_->hasLiveInput() ? "live input"
-                   : engine_->hasAudio()     ? (live ? "file, playing to the output device" : "file, analysed offline")
+                   : engine_->hasAudio()     ? (live ? "file, playing to the output device" : "file, analyzed offline")
                                              : "none";
     c.midi = options_.midi ? fmt::format("open ('{}')", *options_.midi) : std::string("off");
     {

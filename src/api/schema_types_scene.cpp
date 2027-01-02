@@ -120,7 +120,7 @@ json contactsBlock() {
 // ---- the navigated crowd (crowd::crowdFromJson) ----------------------------------------------------------
 
 json crowdBlock() {
-    const json xz = numbers(2, "[x, z] in metres");
+    const json xz = numbers(2, "[x, z] in meters");
     const json area = object({{"center", xz}, {"halfExtents", numbers(2, "Half the area's size, [x, z]")}}, "drop", {"center"});
     json surface = object({{"backend", oneOfNames(std::vector<std::string>{"grid", "navmesh"},
                                                   "grid: the terrain's NavGrid; navmesh: built from the scene's static geometry (ADR-2221)")},
@@ -135,9 +135,9 @@ json crowdBlock() {
                            {"threads", range(integer(), 1, 64)}},
                           "warn");
     json portal = object({{"a", xz}, {"b", xz},
-                          {"approach", atLeast(number("metres either side within which agents are managed"), 1)},
+                          {"approach", atLeast(number("meters either side within which agents are managed"), 1)},
                           {"slice", atLeast(number("seconds one direction may keep the door"), 0.5)},
-                          {"holdBack", atLeast(number("metres from the door a held agent waits"), 0.5)}},
+                          {"holdBack", atLeast(number("meters from the door a held agent waits"), 0.5)}},
                          "drop", {"a", "b"});
     json wall = object({{"points", described({{"type", "array"}, {"items", xz}, {"minItems", 2}}, "The polyline, [x, z] points")},
                         {"thickness", atLeast(number(), 0.05)},
@@ -169,9 +169,9 @@ json crowdBlock() {
                          {"dwell", numbers(2, "wander: seconds at each point, [min, max]")},
                          {"clip", string("what members do at the destination: a clip name; empty releases them to cues")},
                          {"clips", arrayOf(string("a clip name"), "what members do at the destination: one drawn per member (seeded)")},
-                         {"layer", number("the walkable layer (a height, metres) the destination is on; unset: the surface's default")},
+                         {"layer", number("the walkable layer (a height, meters) the destination is on; unset: the surface's default")},
                          {"formation", object({{"shape", oneOfNames(std::vector<std::string>{"line", "column", "wedge", "cluster"})},
-                                               {"spacing", range(number("metres between slots"), 0.5, 10)}},
+                                               {"spacing", range(number("meters between slots"), 0.5, 10)}},
                                               "drop")}},
                         "drop", {"group"});
     json block = object({{"surface", surface},
@@ -199,9 +199,9 @@ void rootEntries(std::vector<TypingEntry>& e) {
         "written back as environment.lightRig, which the parser also reads");
     add(e, "/lights", arrayOf(ref("light"), "Authored lights (ADR-278); each registers lights/<id>/* parameters."),
         false, "an empty list is written as absent, which means the same");
-    add(e, "/navBodyRadius", range(number("Metres; 0 keeps the navigator's default."), 0, 40));
-    add(e, "/navCellSize", range(number("Metres; 0 disables pathfinding."), 0, 64));
-    add(e, "/navWadeDepth", range(number("Metres; 0 stops walkers at the water."), 0, 8));
+    add(e, "/navBodyRadius", range(number("Meters; 0 keeps the navigator's default."), 0, 40));
+    add(e, "/navCellSize", range(number("Meters; 0 disables pathfinding."), 0, 64));
+    add(e, "/navWadeDepth", range(number("Meters; 0 stops walkers at the water."), 0, 8));
     add(e, "/wind", described(object({}, "drop"), "The weather (ADR-055); its keys are not typed yet."));
     e.back().fragment["x-avgen-untyped"] = true;
     add(e, "/post", ref("post"));
@@ -210,9 +210,9 @@ void rootEntries(std::vector<TypingEntry>& e) {
     add(e, "/heroes", untyped("Hero points (world::HeroPoint)."), false,
         "an empty list is written as absent, which means the same");
     add(e, "/effects",
-        untyped("Authored world effects (ADR-702). A `volume` effect is a box holding a grid, with its own colour, glow and "
+        untyped("Authored world effects (ADR-702). A `volume` effect is a box holding a grid, with its own color, glow and "
                 "shadow beside the scene's fog (ADR-3176): `parameters.grid` names a field that reads a grid "
-                "(`parameters.temperatureGrid` an optional second), and the box, density, colour, glow and self shadow are "
+                "(`parameters.temperatureGrid` an optional second), and the box, density, color, glow and self shadow are "
                 "its other parameters."));
     add(e, "/entityProfiles", string("An entity profile file, relative to the scene file."));
     add(e, "/entities", untyped("Entities (entity::entitiesFromJson)."), false,
@@ -256,7 +256,7 @@ void environmentEntries(std::vector<TypingEntry>& e) {
         env(key, number());
     }
     env("fogSky", range(number("Clamped to 0..1."), 0, 1));
-    env("fogSkyDistance", atLeast(number("Metres; 0 is automatic."), 0));
+    env("fogSkyDistance", atLeast(number("Meters; 0 is automatic."), 0));
     env("fogSkyBeyond", atLeast(number(), 0));
     env("dayNight", untyped("The day/night cycle (ADR-343)."));
     env("skyTint", vec3("ADR-2103."));
@@ -279,7 +279,7 @@ void environmentEntries(std::vector<TypingEntry>& e) {
         env(key, number());
     }
     env("shadowRange",
-        number("How far from the camera the sun's or moon's shadows reach, in metres. Leave it unset (0): the engine picks a "
+        number("How far from the camera the sun's or moon's shadows reach, in meters. Leave it unset (0): the engine picks a "
                "reach that keeps far shadows sharp enough. Set it only when the whole subject is farther away than the "
                "shadows reach. A longer reach makes every shadow coarser."));
     env("shadowSplitLambda",
@@ -289,14 +289,14 @@ void environmentEntries(std::vector<TypingEntry>& e) {
     env("tileDynamics", untyped("ADR-1953."));
     env("volumetricLight",
         described(object({{"enabled", boolean()},
-                          {"distance", range(number("Metres the froxel grid carries the air; clamped to 1..20000."), 1,
+                          {"distance", range(number("Meters the froxel grid carries the air; clamped to 1..20000."), 1,
                                              20000)},
                           {"intensity", atLeast(number("Multiplies the light the air scatters."), 0)},
                           {"region",
                            described(object({{"shape", oneOfNames(std::vector<std::string>{"none", "box", "ellipsoid"})},
-                                             {"center", vec3("World metres.")},
+                                             {"center", vec3("World meters.")},
                                              {"halfExtent", vec3("Half the box's size, or the ellipsoid's semi-axes.")},
-                                             {"edge", atLeast(number("Metres over which the air fades out inward from "
+                                             {"edge", atLeast(number("Meters over which the air fades out inward from "
                                                                      "the boundary; 0 is a hard edge."),
                                                               0)}},
                                             "warn-drop"),
@@ -540,15 +540,15 @@ json gltfMaterialTextures() {
     json set{{"type", "object"},
              {"additionalProperties", false},
              {"properties",
-              {{"baseColor", described(file, "Colour, sRGB")},
+              {{"baseColor", described(file, "Color, sRGB")},
                {"normal", described(file, "Tangent-space normal map")},
                {"orm", described(file, "Packed: R occlusion, G roughness, B metallic. Not with occlusion, roughness or metallic")},
                {"occlusion", described(file, "Single-channel; packed with roughness and metallic at load (one size)")},
                {"roughness", described(file, "Single-channel")},
                {"metallic", described(file, "Single-channel")},
-               {"emissive", described(file, "Emission colour, sRGB")},
+               {"emissive", described(file, "Emission color, sRGB")},
                {"height", described(file, "Height map, white high and black low: the surface is drawn with parallax (ADR-3147)")},
-               {"heightDepth", range(number("Metres from the height map's white to its black; default 0.02 when a height map is set"),
+               {"heightDepth", range(number("Meters from the height map's white to its black; default 0.02 when a height map is set"),
                                      0, scene::kMaxHeightDepth)},
                {"uvScale", anyOf({range(number(), 0, 1024), numbers(2)}, "Tiles per UV unit: a number or [u, v], above 0, at most 1024")},
                {"normalConvention", oneOfNames(std::vector<std::string>{"opengl", "directx"}, "directx flips the green channel on load")}}}};
@@ -562,15 +562,15 @@ json terrainMaterialTextures() {
               {"additionalProperties", false},
               {"properties", {{"asset", string("An 8-bit PNG, JPEG or TGA in the project, relative to the scene file or an asset:// id")}}},
               {"required", json::array({"asset"})}};
-    json common{{"baseColor", described(file, "Colour, sRGB, triplanar in world space")},
+    json common{{"baseColor", described(file, "Color, sRGB, triplanar in world space")},
                 {"normal", described(file, "Tangent-space normal map")},
                 {"orm", described(file, "Packed: R occlusion, G roughness, B metallic")},
-                {"height", described(file, "Height map, white high and black low; needs baseColor (it rides in the colour "
+                {"height", described(file, "Height map, white high and black low; needs baseColor (it rides in the color "
                                            "map). Rock meets ground by height, and the ground is drawn with depth up close")},
-                {"heightDepth", range(number("Metres from the height map's white to its black; default 0.02"), 0,
+                {"heightDepth", range(number("Meters from the height map's white to its black; default 0.02"), 0,
                                       scene::kMaxHeightDepth)},
                 {"normalConvention", oneOfNames(std::vector<std::string>{"opengl", "directx"}, "directx flips the green channel on load")},
-                {"tileMetres", range(number("One tile's size in metres; default 4"), 0.1, 1000)},
+                {"tileMetres", range(number("One tile's size in meters; default 4"), 0.1, 1000)},
                 {"antiTiling", range(number("How strongly repetition is hidden; default 0.6, 0 a plain repeat"), 0, 1)}};
     json rock = common;
     rock["slope"] = described(numbers(2), "[low, high] steepness over which ground gives way to rock; default [0.28, 0.5], "
@@ -594,7 +594,7 @@ json nodeDef() {
     using scene::NodeKind;
     // Keys every kind reads. Typed where the PoC needs them; the rest are named and untyped.
     json common = {
-        {"name", string("Sanitised (`.`, `/` and space become `_`) and made unique.")},
+        {"name", string("Sanitized (`.`, `/` and space become `_`) and made unique.")},
         {"kind", namesOf(scene::allNodeKinds(), scene::nodeKindName)},
         {"asset", string("A path relative to the scene file, or an asset:// id.")},
         {"parent", string("Another node's name.")},
@@ -654,18 +654,18 @@ json nodeDef() {
                      object({{"name", string()},
                              {"seed", atLeast(integer("Unsigned"), 0)},
                              {"size", anyOf({atLeast(number(), 1e-6), numbers(2)},
-                                            "Metres the world covers, centred on the node's origin: a number or [x, z]")},
+                                            "Meters the world covers, centered on the node's origin: a number or [x, z]")},
                              {"erosion", range(number(), 0, 1)},
                              {"moistureReach", number()},
                              {"lowlandMoisture", range(number(), 0, 1)},
-                             {"baseHeight", number("Metres added to every height; with a height image, the world height of black")},
-                             {"seaLevel", number("Metres; the global water plane")},
+                             {"baseHeight", number("Meters added to every height; with a height image, the world height of black")},
+                             {"seaLevel", number("Meters; the global water plane")},
                              {"heightImage",
-                              string("A greyscale image in the project (16-bit PNG, or EXR: its R channel) read as the "
+                              string("A grayscale image in the project (16-bit PNG, or EXR: its R channel) read as the "
                                      "ground over the whole `size`, row 0 at -Z and column 0 at -X. 0..1 spans "
-                                     "`imageHeight` metres above `baseHeight`. Terrain heights, materials, ecology, the "
+                                     "`imageHeight` meters above `baseHeight`. Terrain heights, materials, ecology, the "
                                      "camera floor and the fog all follow it. A file that cannot be read refuses the load")},
-                             {"imageHeight", range(number("Metres the image's 0..1 spans"), 0.001, 100000)},
+                             {"imageHeight", range(number("Meters the image's 0..1 spans"), 0.001, 100000)},
                              {"imageBlend", range(number("0 ignores the image, 1 replaces the noise layers with it"), 0, 1)},
                              {"layers", untyped("Noise layers; at imageBlend 1 they no longer shape the ground.")},
                              {"features", untyped("Rivers, lakes, clearings, hills: still applied over a height image.")},
@@ -794,7 +794,7 @@ json proceduralDef() {
         {json{{"type", "object"},
               {"properties",
                withOtherKinds({{"kind", constant(scene::primitiveKindName(PrimitiveKind::Box))},
-                               {"size", vec3("Metres.")},
+                               {"size", vec3("Meters.")},
                                {"subdivisions", integer()},
                                {"bevel", number()},
                                {"bevelSegments", integer()}},
@@ -830,7 +830,7 @@ json proceduralDef() {
                   {"castsShadow", boolean()},
                   {"emissiveField", string()},
                   {"emissiveFieldAmount", number()},
-                  {"normalStep", atLeast(number("Metres."), 0)},
+                  {"normalStep", atLeast(number("Meters."), 0)},
                   {"motion", ref("motion")}};
     for (const char* key : {"flatFarRungs", "slabs", "slabFarPixels", "slabSidePixels", "slabEdgeOn",
                             "slabDebugFaces", "sourceTransform", "distributionTransform", "extraLane", "variation",

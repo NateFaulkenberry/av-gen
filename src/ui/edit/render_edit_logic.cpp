@@ -78,8 +78,7 @@ std::string aovsWith(const std::string& aovs, const std::string& name, bool on) 
 
 std::string aovSupersampleConflict(const std::string& aovs, double supersample) {
     if (supersample > 1.0 && !aovsSelected(aovs).empty()) {
-        return "Auxiliary passes cannot be exported while supersampling is above 1.00x: an identifier, a normal and a depth "
-               "edge have no correct downsample.";
+        return "The extra passes can't be made while supersampling is above 1.00x.";
     }
     return {};
 }
@@ -94,19 +93,22 @@ std::string renderAovLabel(const std::string& name, bool on) {
 std::vector<std::string> drawDistanceChoices() { return {"tier", "live", "unlimited"}; }
 std::string drawDistanceName(const std::string& limits) {
     if (limits == "live") {
-        return "live (kept)";
+        return "As in the viewport";
     }
     if (limits == "unlimited") {
-        return "unlimited (lifted)";
+        return "No limit";
     }
-    return "tier's own";
+    return "As the detail level";
+}
+std::string videoBackendName(const std::string& backend) {
+    return backend == "native" ? "Built in" : backend == "ffmpeg" ? "FFmpeg" : "Automatic";
 }
 std::vector<std::string> videoBackendChoices() { return {"auto", "native", "ffmpeg"}; }
 int clampEncoderThreads(double value) { return std::clamp(static_cast<int>(std::lround(value)), 0, kMaxEncoderThreads); }
 
-std::string renderDrawDistanceLabel(const std::string& limits) { return "Render draw distance: " + limits; }
-std::string renderBackendLabel(const std::string& backend) { return "Render video backend: " + backend; }
-std::string renderMuxAudioLabel(bool on) { return std::string("Render mux audio: ") + (on ? "on" : "off"); }
+std::string renderDrawDistanceLabel(const std::string& limits) { return "Render draw distance: " + drawDistanceName(limits); }
+std::string renderBackendLabel(const std::string& backend) { return "Render encoder: " + videoBackendName(backend); }
+std::string renderMuxAudioLabel(bool on) { return std::string("Render with the song: ") + (on ? "on" : "off"); }
 std::string renderEncoderThreadsLabel(int threads) { return fmt::format("Render encoder threads: {}", threads); }
 
 std::vector<std::string> renderRowPointers() {

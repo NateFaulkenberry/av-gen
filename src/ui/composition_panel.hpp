@@ -3,10 +3,10 @@
 // The Composition panel (ADR-083): the layer stack, and an inspector for the selected layer.
 //
 // The authoring loop this exists to make fast: Add Text, type the words, drag it where you want
-// it, pick a font, move the playhead, press the key dot, move the playhead, change the value,
-// press the key dot again, play. No dialogs, no modes, no Apply button.
+// it, pick a font, move the playhead, press the key mark, move the playhead, change the value,
+// press it again, play. No dialogs, no modes, no Apply button.
 //
-// Every animatable row carries a key dot on its left. It records a key for that parameter at the
+// Every animatable row carries a key mark at its end. It records a key for that parameter at the
 // playhead on the engine's own timeline -- the same timeline the camera and the scene are on --
 // and it is lit when the parameter is already automated, so "is this animated?" is answerable by
 // looking rather than by opening the timeline.
@@ -43,8 +43,10 @@ private:
     void drawShapeInspector(app::Engine& engine, comp::ShapeLayer& shape);
     void drawPictureInspector(app::Engine& engine, comp::PictureLayer& picture);
     void drawFontPicker(comp::TextLayer& text);
-    // The key dot for one parameter path. Returns true when it recorded a key this frame.
-    bool keyDot(app::Engine& engine, const std::string& path);
+    void drawName(comp::Layer& layer);
+    template <typename Draw>
+    void keyed(app::Engine& engine, const char* label, const std::string& path, const Draw& draw, const char* tip = nullptr);
+    static void withColour(const char* id, float& value, float most, const char* colourId, float* rgba);
 
     // A file the person chose, waiting for the next frame: 0 makes a layer, else the layer that takes it.
     std::shared_ptr<std::pair<std::uint32_t, std::string>> chosen_;

@@ -134,7 +134,7 @@ Result<void> GroundIllumination::validate() const {
     if (!(radius > 0.0f) || !finite(radius)) { return fail("ground illumination radius must be positive"); }
     if (!(falloff > 0.0f) || !finite(falloff)) { return fail("ground illumination falloff must be positive"); }
     if (!finite(color.x) || !finite(color.y) || !finite(color.z)) {
-        return fail("the ground illumination colour is not finite");
+        return fail("the ground illumination color is not finite");
     }
     return {};
 }
@@ -248,7 +248,7 @@ Result<void> Vortex::validate() const {
     // members it always was -- the struct composes `vortex::VortexField` rather than copying it,
     // so this list no longer has to be kept in step with a second one.
     if (!finite(field.center.x) || !finite(field.center.y) || !finite(field.center.z)) {
-        return fail("the vortex centre is not finite");
+        return fail("the vortex center is not finite");
     }
     for (const float f : {field.radius, field.thickness, field.swirl, field.rotationSpeed,
                           field.innerVoid, field.contrast, field.turbulence, field.turbulenceScale,

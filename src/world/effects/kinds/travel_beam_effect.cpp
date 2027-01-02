@@ -74,11 +74,11 @@ EffectSchema buildSchema() {
     s.key = "travelBeam";
     s.enumName = "TravelBeam";
     s.displayName = "Travel Beam";
-    s.description = "A front of light sweeping ahead of the camera towards the subject it is travelling to.";
+    s.description = "A front of light sweeping ahead of the camera toward the subject it is traveling to.";
     s.performance = PerformanceClass::VeryLow;
     s.primaryCost = CostFragment;
     s.addLabel = "Travel Beam";
-    s.addTip = "A front that sweeps ahead of the camera towards the subject it is travelling to.\n"
+    s.addTip = "A front that sweeps ahead of the camera toward the subject it is traveling to.\n"
                "Fires while the cut is moving between subjects: the Auto-director's travels, or for\n"
                "2.5 s after a camera-track cut to a camera that aims at or follows a subject.";
     s.targets = targetBit(EffectTarget::World) | targetBit(EffectTarget::Camera);

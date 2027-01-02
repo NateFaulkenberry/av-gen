@@ -28,7 +28,7 @@ entry point. You write the body.
 
 ## Loading one
 
-Four ways: **File ▸ Add Background Shader...** or **Add Post Shader...**, the Shaders tab's **Add
+Four ways: **File ▸ Add Background Shader...** or **Add Post Shader...**, the Shaders page's **Add
 background...** and **Add post...** buttons, dropping a `.wgsl` file on the window (it becomes a
 background layer), or `--shader file.wgsl` / `--post file.wgsl` on the command line. Both flags are
 repeatable.

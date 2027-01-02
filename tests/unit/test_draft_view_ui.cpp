@@ -431,7 +431,7 @@ TEST_CASE("The forced chip names each audience, and clears when Draft is asked f
 // ---- D2-2 and D2-3: Render this view, and the staleness rule ----------------------------------------------------------
 
 TEST_CASE("D2-2: Render this view submits the viewport camera at Full, shows the load and the render, and the still "
-          "is marked FULL · offline path",
+          "is marked as the final picture",
           "[ui][draft][d2]") {
     const fs::path folder = fs::temp_directory_path() / ("avgen-draft-capture-" + std::to_string(::getpid()));
     fs::remove_all(folder);
@@ -473,7 +473,7 @@ TEST_CASE("D2-2: Render this view submits the viewport camera at Full, shows the
     REQUIRE(cap.phase() == dr::ViewCapture::Phase::Ready);
     REQUIRE(cap.still());
     CHECK(cap.still()->file == file);
-    CHECK(dr::stillChipText(std::chrono::seconds(14)) == "FULL \xC2\xB7 offline path \xC2\xB7 14 s ago");
+    CHECK(dr::stillChipText(std::chrono::seconds(14)) == "Final picture, 14 s ago");
     fs::remove_all(folder);
 }
 

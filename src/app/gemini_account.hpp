@@ -61,7 +61,6 @@ struct GeminiSettings {
 
 // ---- what goes to Google -------------------------------------------------------------------------------------------------
 
-inline constexpr const char* kNoticeTitle = "What Gemini can see and do inside AV Gen";
 // (heading, words), in order.
 [[nodiscard]] const std::vector<std::pair<std::string, std::string>>& noticeText();
 

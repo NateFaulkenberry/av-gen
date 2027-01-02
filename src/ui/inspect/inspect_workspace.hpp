@@ -182,8 +182,11 @@ private:
     std::string selectedReference_; // the picked row in the References group (its path)
     std::optional<Bottom> bottomWanted_;
     std::string status_;
+    bool lightsOpen_ = false; // the outline's other sections
+    bool camerasOpen_ = false;
+    bool stemsOpen_ = false;
     bool tipShown_ = true; // the movement-keys line over the viewport
-    float toolbarRest_ = 0.0f; // the toolbar's width after the viewpoint button, as last drawn
+    float toolbarRest_ = 0.0f; // the controls' width after the viewpoint, with every word, as last drawn
     ContextClickTracker contextClick_; // a right-click on the picture opens the menu; a right-drag does not
     ImVec2 menuAt_{};                   // where that right-click landed
     std::map<std::string, double, std::less<>> meters_; // what each stem bar shows now (smoothed)

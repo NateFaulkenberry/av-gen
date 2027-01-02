@@ -1,4 +1,4 @@
-// ADR-2275: Home's data -- Recent (missing kept), Continue, and Start here.
+// ADR-2275: Home's data: the recent projects, the missing ones kept.
 
 #include "ui/studio/home_model.hpp"
 
@@ -58,14 +58,15 @@ TEST_CASE("Home: last-opened text and locations", "[studio][home]") {
     CHECK(lastOpenedText(kNow - 7200, kNow) == "2 hours ago");
     CHECK(lastOpenedText(kNow - 90000, kNow) == "yesterday");
     CHECK(lastOpenedText(kNow - 3 * 86400, kNow) == "3 days ago");
-    CHECK(lastOpenedText(kNow - 30 * 86400, kNow).size() == 10); // a date, YYYY-MM-DD
+    CHECK(lastOpenedText(kNow - 20 * 86400, kNow) == "Nov 7");
+    CHECK(lastOpenedText(kNow - 365 * 86400, kNow) == "Nov 27, 2024");
     CHECK(displayLocation("/home/someone/Documents/AV Gen", "/home/someone") == "~/Documents/AV Gen");
     CHECK(displayLocation("/home/someone", "/home/someone") == "~");
     CHECK(displayLocation("/Volumes/Work", "/home/someone") == "/Volumes/Work");
     CHECK(displayLocation("/home/someoneelse/x", "/home/someone") == "/home/someoneelse/x");
 }
 
-TEST_CASE("Home: Recent keeps missing entries, marked, and Continue skips them", "[studio][home]") {
+TEST_CASE("Home: Recent keeps missing entries, marked", "[studio][home]") {
     const std::vector<app::RecentEntry> recent = {
         {"/Volumes/Drive/Feline/Feline.json", kNow - 60},
         {"/home/someone/Documents/AV Gen/Tide Garden/Tide Garden.json", kNow - 90000},
@@ -81,10 +82,6 @@ TEST_CASE("Home: Recent keeps missing entries, marked, and Continue skips them",
     CHECK(m.recent[1].location == "~/Documents/AV Gen/Tide Garden");
     CHECK(m.recent[1].lastOpened == "yesterday");
     CHECK(m.recent[2].lastOpened.empty()); // carried from a version 1 list
-    REQUIRE(m.continueCard.has_value());
-    CHECK(m.continueCard->name == "Tide Garden");
-    CHECK(m.continueCard->lastOpened == "yesterday");
-    CHECK_FALSE(m.firstRun);
 }
 
 TEST_CASE("Home: two projects with one name are told apart by their folders", "[studio][home]") {
@@ -99,18 +96,12 @@ TEST_CASE("Home: two projects with one name are told apart by their folders", "[
     CHECK(m.recent[2].name == "day");
 }
 
-TEST_CASE("Home: a first run explains what a project is and that the person chooses where it goes", "[studio][home]") {
+TEST_CASE("Home: a first start has no projects, and no world to describe with agents off", "[studio][home]") {
     const HomeModel m = buildHome({}, options());
-    CHECK(m.firstRun);
-    CHECK_FALSE(m.continueCard.has_value());
-    CHECK_THAT(m.firstRunText, ContainsSubstring("You choose where each one lives"));
-    CHECK(m.firstRunText.find("Documents") == std::string::npos); // ADR-2660: no default projects folder
-    REQUIRE(m.startHere.size() == 2);
-    CHECK(m.startHere[0].id == "describe");
+    CHECK(m.recent.empty());
+    CHECK(m.describe);
 
     HomeOptions manual = options();
     manual.manualOnly = true;
-    const HomeModel n = buildHome({}, manual);
-    REQUIRE(n.startHere.size() == 1);
-    CHECK(n.startHere[0].id == "basics"); // no "Describe a world" with agents off
+    CHECK_FALSE(buildHome({}, manual).describe);
 }

@@ -188,7 +188,7 @@ Result<WorldRecipe> WorldRecipe::fromJson(const json& j) {
         }
         if (a.contains("palette")) {
             if (!a.at("palette").is_array()) {
-                return fail("art.palette must be an array of colour names");
+                return fail("art.palette must be an array of color names");
             }
             for (const auto& c : a.at("palette")) {
                 if (!c.is_string()) {
@@ -421,7 +421,7 @@ PaletteRoles paletteRoles(const ArtDirection& art) {
         if (auto c = paletteColor(name)) {
             resolved.push_back(*c);
         } else {
-            log::warn("art direction '{}': unknown palette colour '{}', ignored", art.name, name);
+            log::warn("art direction '{}': unknown palette color '{}', ignored", art.name, name);
         }
     }
     if (resolved.empty()) {

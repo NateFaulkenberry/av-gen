@@ -411,7 +411,7 @@ json common() {
             {"rotation", schema::number("Degrees, counter-clockwise", -3600.0, 3600.0)},
             {"color", colour("[r, g, b] or [r, g, b, a], 0 to 1, as on screen")},
             {"opacity", schema::number("0 to 1", 0.0, 1.0)},
-            {"glowColor", colour("The glow's colour")},
+            {"glowColor", colour("The glow's color")},
             {"blend", schema::string("How it mixes with the picture", {"normal", "add", "screen", "multiply"})},
             {"start", schema::number("Shown from this second of the timeline", 0.0)},
             {"end", schema::number("Shown until this second (0: to the end)", 0.0)},
@@ -457,7 +457,7 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
             {"tracking", schema::number("Space added between letters, in em", -0.3, 2.0)},
             {"lineSpacing", schema::number("Times the font's own", 0.2, 4.0)},
             {"outlineWidth", schema::number("In em; 0 for none", 0.0, kSpread)},
-            {"outlineColor", colour("The outline's colour")},
+            {"outlineColor", colour("The outline's color")},
             {"glow", schema::number("How far it glows, in em; 0 for none", 0.0, kSpread)},
             {"shadowOpacity", schema::number("0 for no shadow", 0.0, 1.0)},
             {"shadowOffset", pair("[x, y] in em, up positive")}});
@@ -483,7 +483,7 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
                                {"size", pair("[width, height] as fractions of the picture's height; a 16:9 picture is 1.78 wide")},
                                {"cornerRadius", schema::number("As a fraction of the picture's height", 0.0, 4.0)},
                                {"strokeWidth", schema::number("As a fraction of the picture's height; 0 for no stroke", 0.0, 1.0)},
-                               {"strokeColor", colour("The stroke's colour")},
+                               {"strokeColor", colour("The stroke's color")},
                                {"glow", schema::number("How far it glows, as a fraction of the picture's height", 0.0, 1.0)}});
         tool.definition.inputSchema = schema::object(std::move(properties));
         tool.definition.outputSchema = putOutput();
@@ -499,7 +499,7 @@ void registerOverlayTools(ai::ToolRegistry& registry) {
         tool.definition.name = "overlay.picture";
         tool.definition.title = "Put a logo or picture file over the picture";
         tool.definition.description =
-            "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colours reach the screen as they "
+            "Put a PNG with transparency (or a JPEG) over the finished picture: a logo, a wordmark, a badge. Its colors reach the screen as they "
             "are in the file. `size` is its height as a fraction of the picture's; its width follows the file's shape. `file` is one of the "
             "project's own files, by path or asset://project/ id: asset.import brings one in. `color` tints it, white leaving it alone. Works as overlay.text does: a "
             "new name makes one, a name made before changes it, its values are parameters, and a shader of the stage over can redraw it. "

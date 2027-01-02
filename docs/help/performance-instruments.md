@@ -81,7 +81,7 @@ frame minus the median of every phase.
 
 | You want | Look at |
 |---|---|
-| frame rate, frame time, CPU work, GPU frame | the status bar |
+| frame rate, frame time, CPU work, GPU frame | the information mark at the right end of the footer |
 | the same plus per-subsystem costs | **Control ▸ Performance**, at the foot of the panel |
 | the per-pass GPU breakdown | a `--headless` run's log, every thirtieth frame |
 | the main thread's phase distribution | `--profile-cpu` |

@@ -3,8 +3,10 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/kit/widgets.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_compose_logic.hpp"
 #include "ui/workspace/notes_overlay.hpp"
@@ -38,52 +40,39 @@ ViewRect lastItem() {
     return {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
 }
 
-// A square button that is only its icon: no box at rest. The middle of the icon's own square is put in
-// the button's. Every Lucide glyph starts at that square's lower left corner, with an empty strip beside the strokes, so
-// neither the glyph's box nor its text cell has the strokes in its middle.
-bool bareIcon(const char* id, const char* glyph, float side) {
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const bool pressed = ImGui::InvisibleButton(id, ImVec2(side, side), ImGuiButtonFlags_EnableNav);
-    const Palette& p = palette();
-    ImDrawList& dl = *ImGui::GetWindowDrawList();
-    const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive(); // never while disabled
-    if (hot) {
-        dl.AddRectFilled(at, ImVec2(at.x + side, at.y + side), ImGui::IsItemActive() ? p.active : p.hover, kit::metrics().radiusFrame);
-    }
-    const int first = dl.VtxBuffer.Size;
-    dl.AddText(at, ImGui::GetColorU32(hot ? p.text : p.textMuted), glyph);
-    if (dl.VtxBuffer.Size == first + 4) { // on the screen's pixels, so the strokes stay sharp
-        const float half = ImGui::GetFontSize() * 0.5f;
-        const ImVec2 mid(dl.VtxBuffer[first].pos.x + half, dl.VtxBuffer[first + 2].pos.y - half);
-        const float pixel = 1.0f / std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1.0f);
-        const float dx = std::round((at.x + side * 0.5f - mid.x) / pixel) * pixel;
-        const float dy = std::round((at.y + side * 0.5f - mid.y) / pixel) * pixel;
-        for (int i = first; i < first + 4; ++i) {
-            dl.VtxBuffer[i].pos.x += dx;
-            dl.VtxBuffer[i].pos.y += dy;
-        }
-    }
-    return pressed;
-}
-
 std::string shortHash(const std::string& sha) { return sha.size() > 8 ? sha.substr(0, 8) : sha; }
 
 // A caption chip drawn on the image: a translucent plate with text; `rightAlign` anchors it to the pane's right edge.
-// `below` moves it that far from its edge, for a second one there. Returns where it was drawn.
+// `below` moves it that far from its edge, for a second one there. `role`: the letter A or B before the words. Returns where it was drawn.
 ViewRect caption(ImDrawList& dl, const ViewRect& pane, const std::string& text, ImU32 colour, bool top, bool rightAlign,
-                 float inset, float below = 0.0f) {
+                 float inset, float below = 0.0f, char role = 0) {
     const Palette& p = palette();
     const ImVec2 sz = ImGui::CalcTextSize(text.c_str());
-    const float padX = 6.0f;
-    const float padY = 3.0f;
-    const float w = sz.x + padX * 2.0f;
-    const float h = sz.y + padY * 2.0f;
+    const float padX = 8.0f;
+    const float letter = role != 0 ? ImGui::CalcTextSize("A").x + 7.0f : 0.0f;
+    const float w = sz.x + letter + padX * 2.0f;
+    const float h = ImGui::GetTextLineHeight() + 8.0f;
     const float x = rightAlign ? pane.x + pane.w - w - inset : pane.x + inset;
     const float y = top ? pane.y + inset + below : pane.y + pane.h - h - inset - below;
-    dl.AddRectFilled(toIm(x, y), toIm(x + w, y + h), withAlpha(p.ground, 0.92f), 3.0f);
-    dl.AddText(toIm(x + padX, y + padY), colour, text.c_str());
+    dl.AddRectFilled(toIm(x, y), toIm(x + w, y + h), withAlpha(p.ground, 0.92f), 4.0f);
+    if (role != 0) {
+        const kit::StrongScope strong;
+        kit::textAt(&dl, x + padX, y + h * 0.5f, std::string_view(&role, 1), role == 'A' ? p.accent : p.agent);
+    }
+    kit::textAt(&dl, x + padX + letter, y + h * 0.5f, text, colour);
     return {x, y, w, h};
 }
+
+// The button on the picture's corner that turns drawing on, and how wide it is with the ground under it.
+kit::ButtonLook pencilLook(bool on) {
+    return {.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::View, .icon = kit::icon::kEdit,
+            .tooltip = "Draw on the picture (or hold D). Shift draws an arrow.", .wordless = true, .on = on, .ink = palette().text};
+}
+float pencilWidth(const kit::ButtonLook& look) {
+    const ImVec2 box = kit::buttonSize("Draw", look);
+    return box.x + kit::overHeight() - box.y;
+}
+bool pencilShown(ViewMode mode) { return mode == ViewMode::Single || mode == ViewMode::Flip; }
 
 // The pencil where the pointer is while D is held over the picture: its tip at the pointer, drawn over everything (a
 // slanted body in the pen's red with a dark outline); an arrow's pencil carries a small arrowhead at its foot.
@@ -183,10 +172,17 @@ void ResultViewer::picker(const char* id, char role, const std::vector<ResultGro
                           float width) {
     const bool isA = role == 'A';
     const ResultCard* now = findCard(groups, current);
-    // The role letter leads the preview, so the pair reads "A #2 rock  B #1 rock" with no separate labels.
-    const std::string preview = fmt::format("{}  {}", role, now != nullptr ? cardLabel(*now) : std::string("pick a result"));
+    const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::SetNextItemWidth(width);
-    if (ImGui::BeginCombo(id, preview.c_str())) {
+    // The letter leads the preview, in its colour: the spaces are its room.
+    const std::string preview = fmt::format("     {}", now != nullptr ? cardLabel(*now) : std::string("Pick a result"));
+    const bool open = kit::beginCombo(id, preview);
+    {
+        ImGuiWindow* under = open ? ImGui::GetCurrentWindow()->ParentWindow : ImGui::GetCurrentWindow();
+        const kit::StrongScope strong;
+        kit::textAt(under->DrawList, at.x + 9.0f, at.y + ImGui::GetFrameHeight() * 0.5f, std::string_view(&role, 1), isA ? palette().accent : palette().agent);
+    }
+    if (open) {
         if (!isA && ImGui::Selectable("(none)", current.empty())) {
             pickB(state_, {});
         }
@@ -208,7 +204,7 @@ void ResultViewer::picker(const char* id, char role, const std::vector<ResultGro
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", isA ? "The result shown as A. Clicking a result below also shows it as A."
+        ui::tooltip("%s", isA ? "The result shown as A. Clicking a result below also shows it as A."
                                     : "The result compared against A. Shift-clicking a result below also picks it.");
     }
 }
@@ -220,7 +216,7 @@ bool ResultViewer::atWork() const {
     if (state_.view != ViewTransform{} || personComparing(state_)) {
         return true;
     }
-    if (spaceHeld(space_) || spaceHeld(pencil_) || drag_ != Drag::None || markLatched_ || drawLatched_ || scrubbing_) {
+    if (spaceHeld(space_) || spaceHeld(pencil_) || pencilOn_ || drag_ != Drag::None || markLatched_ || drawLatched_ || scrubbing_) {
         return true;
     }
     return std::any_of(players_.begin(), players_.end(), [](const auto& p) {
@@ -229,8 +225,12 @@ bool ResultViewer::atWork() const {
 }
 
 void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
-    // ADR-2671: one row with the panel's title. The mode is a compact segmented control; the A and B pickers show only
-    // while comparing; the zoom is one button whose menu holds Fit and 1:1.
+    // One row with the panel's title: how many are shown, and the zoom at its end. While comparing, A and B share the row
+    // under it.
+    const float high = kit::metrics().pageButton;
+    const ImVec2 row = ImGui::GetCursorScreenPos();
+    const float lineEnd = ImGui::GetCurrentWindow()->WorkRect.Max.x;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, (high - ImGui::GetFontSize()) * 0.5f));
     static const char* tips[] = {"Show A alone",
                                  "A left of the divider, B right of it: drag the divider",
                                  "A and B next to each other",
@@ -250,50 +250,19 @@ void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
             setMode(state_, static_cast<ViewMode>(clicked));
         }
     }
-    const float zoomW = ImGui::CalcTextSize("1000%").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
     compareRects_ = {};
-    if (state_.mode != ViewMode::Single) {
-        // Comparing: the pair, sharing what is left of the row (the zoom keeps its place at the right). When the row has
-        // no room for two readable pickers they go to the next line.
-        const float swapW = ImGui::GetFrameHeight();
-        const float gap = kit::metrics().gapGroup; // on both sides of the swap button
-        const float between = swapW + gap * 2.0f;
-        const float lineEnd = ImGui::GetCurrentWindow()->WorkRect.Max.x;
-        float room = lineEnd - ImGui::GetItemRectMax().x - spacing - zoomW - reserveRight - between - spacing * 2.0f;
-        if (room >= 2.0f * 96.0f) {
-            ImGui::SameLine();
-        } else {
-            room = ImGui::GetContentRegionAvail().x - zoomW - reserveRight - between - spacing * 2.0f;
-        }
-        const float each = std::clamp(room * 0.5f, 60.0f, 190.0f);
-        picker("##a", 'A', groups, state_.a, each);
-        compareRects_.a = lastItem();
-        ImGui::SameLine(0.0f, gap);
-        const bool hasB = !state_.b.empty() && !state_.a.empty();
-        ImGui::BeginDisabled(!hasB);
-        if (bareIcon("##swap", kit::icon::kSwap, swapW)) {
-            swapAB(state_);
-        }
-        ImGui::EndDisabled();
-        compareRects_.swap = lastItem();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Swap A and B");
-        }
-        ImGui::SameLine(0.0f, gap);
-        picker("##b", 'B', groups, state_.b, each);
-        compareRects_.b = lastItem();
-    }
     // The zoom: a reading that is also the button for Fit and 1:1 (F and 1 on the picture).
-    const std::string zoom = fmt::format("{:.0f}%###zoom", state_.view.zoom * 100.0f);
-    kit::sameLineRight(zoomW, reserveRight);
-    if (ImGui::Button(zoom.c_str(), ImVec2(zoomW, 0.0f))) {
+    const bool fits = state_.view == ViewTransform{};
+    const std::string zoom = fits ? std::string("Fit###zoom") : fmt::format("{:.0f}%###zoom", state_.view.zoom * 100.0f);
+    const kit::ButtonLook zoomLook{.kind = kit::ButtonKind::Quiet, .size = kit::ButtonSize::Page, .after = kit::icon::kChevronDown,
+                                   .tooltip = "Zoom. The wheel zooms at the pointer, a drag pans; F fits and 1 is 1:1.",
+                                   .width = kit::buttonSize("1000%", {.size = kit::ButtonSize::Page, .after = kit::icon::kChevronDown}).x};
+    const ImVec2 zoomSize = kit::buttonSize(zoom.c_str(), zoomLook);
+    ImGui::SetCursorScreenPos(ImVec2(lineEnd - reserveRight - zoomSize.x, row.y + (high - zoomSize.y) * 0.5f));
+    if (kit::button(zoom.c_str(), zoomLook)) {
         ImGui::OpenPopup("##zoom-menu");
     }
     compareRects_.zoom = lastItem();
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Zoom. The wheel zooms at the pointer, a drag pans; F fits and 1 is 1:1.");
-    }
     if (ImGui::BeginPopup("##zoom-menu")) {
         if (ImGui::MenuItem("Fit", "F")) {
             state_.view = {};
@@ -303,6 +272,29 @@ void ResultViewer::drawControls(const std::vector<ResultGroup>& groups) {
         }
         ImGui::EndPopup();
     }
+    const float left = ImGui::GetCurrentWindow()->WorkRect.Min.x; // the pair has the whole width, under the title too
+    ImGui::SetCursorScreenPos(ImVec2(left, row.y + high + ImGui::GetStyle().ItemSpacing.y));
+    if (state_.mode != ViewMode::Single) {
+        ImGui::SetCursorScreenPos(ImVec2(left, row.y + high + kit::metrics().cardGap));
+        const float gap = kit::metrics().gapGroup; // on both sides of the swap button
+        const kit::ButtonLook swap{.kind = kit::ButtonKind::Quiet, .icon = kit::icon::kSwap, .tooltip = "Swap A and B", .wordless = true};
+        const ImVec2 swapSize = kit::buttonSize("##swap", swap);
+        const float each = std::max(60.0f, std::floor((lineEnd - left - swapSize.x - gap * 2.0f) * 0.5f));
+        picker("##a", 'A', groups, state_.a, each);
+        compareRects_.a = lastItem();
+        ImGui::SetCursorScreenPos(ImVec2(compareRects_.a.x + compareRects_.a.w + gap, compareRects_.a.y + (high - swapSize.y) * 0.5f));
+        const bool hasB = !state_.b.empty() && !state_.a.empty();
+        if (kit::button("##swap", swap, hasB ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "Pick a result as B first", {}})) {
+            swapAB(state_);
+        }
+        compareRects_.swap = lastItem();
+        ImGui::SetCursorScreenPos(ImVec2(compareRects_.swap.x + compareRects_.swap.w + gap, compareRects_.a.y));
+        picker("##b", 'B', groups, state_.b, each);
+        compareRects_.b = lastItem();
+        ImGui::SetCursorScreenPos(ImVec2(left, compareRects_.a.y + high + ImGui::GetStyle().ItemSpacing.y));
+    }
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::PopStyleVar();
 }
 
 void ResultViewer::oneToOneView() {
@@ -332,6 +324,16 @@ PictureSize ResultViewer::pictureSize(const ResultCard* card) {
 PictureSize ResultViewer::layoutFor(const ResultCard* card, const ResultCard* other) {
     const bool comparing = effectiveMode(state_) != ViewMode::Single;
     return layoutSize(pictureSize(card), comparing ? pictureSize(other) : PictureSize{});
+}
+
+// Where a picture's name goes: over the picture when the bar above it is high enough for it, else on the picture, never across
+// its edge.
+ViewRect ResultViewer::captionArea(const ViewRect& pane, const ViewRect& image) {
+    const float above = image.y - pane.y;
+    if (image.h <= 0.0f || above <= 0.0f || above >= 62.0f) {
+        return pane;
+    }
+    return {pane.x, image.y, pane.w, pane.h - above};
 }
 
 void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect& visible, const ResultCard* card,
@@ -410,38 +412,37 @@ void ResultViewer::drawPane(ImDrawList& dl, const ViewRect& pane, const ViewRect
         dl.AddText(toIm(info.pane.x + (info.pane.w - sz.x) * 0.5f, info.pane.y + (info.pane.h - sz.y) * 0.5f),
                    card->present ? p.textMuted : p.warning, message.c_str());
     }
-    // Captions: which result this is, and where it came from; always on the pane's visible part.
+    // Captions: which result this is, and where it came from; always on the pane's visible part, and on dark in both themes.
+    const OverPicture dark;
     const bool right = rightAlign;
     const ImVec2 lo(info.pane.x, info.pane.y);
     const ImVec2 hi(info.pane.x + info.pane.w, info.pane.y + info.pane.h);
     dl.PushClipRect(lo, hi, true);
-    std::string head = fmt::format("{}  {}", role, cardLabel(*card));
+    const ViewRect area = captionArea(info.pane, info.image);
+    std::string head = cardLabel(*card);
     if (const std::string note = cardNote(*card); !note.empty()) {
-        head += "  \xc2\xb7  " + note;
+        head += ", " + note;
     }
-    const ViewRect name = caption(dl, info.pane, head, card->older || !card->present ? p.warning : p.text, true, right, 8.0f);
+    // A long name ends before the pencil, or before the pane's edge.
+    const ViewMode mode = effectiveMode(state_);
+    const char letter = mode == ViewMode::Single ? char(0) : role;
+    const float taken = 20.0f + 16.0f + (letter != 0 ? ImGui::CalcTextSize("A").x + 7.0f : 0.0f) +
+                        (pencilShown(mode) ? pencilWidth(pencilLook(pencilOn_)) + 6.0f : 0.0f);
+    head = fitLine(head, std::max(info.pane.w - taken, 40.0f));
+    const ViewRect name = caption(dl, area, head, card->older || !card->present ? p.warning : p.text, true, right, 10.0f, 0.0f, letter);
+    info.nameRect = name;
     if (info.label = finalLabel(*card); !info.label.empty()) { // ADR-3448: always here, over any picture
         const std::string shown = fitLine(info.label, std::max(info.pane.w - 28.0f, 40.0f));
-        info.labelRect = caption(dl, info.pane, shown, card->isFinal.value_or(false) ? p.text : p.draft, true, right, 8.0f,
-                                 name.h + 4.0f);
+        info.labelRect = caption(dl, area, shown, card->isFinal.value_or(false) ? p.text : p.warning, true, right, 10.0f,
+                                 name.h + 5.0f);
     }
-    std::string facts;
-    if (img.sourceWidth > 0) {
-        facts = fmt::format("{}x{}", img.sourceWidth, img.sourceHeight);
-    }
-    if (info.clip && info.clipFps > 0.0) {
-        facts += fmt::format("  \xc2\xb7  {:.3g} fps", info.clipFps);
-    }
-    for (const std::string& f : {card->tier, card->history, shortHash(card->imageHash)}) {
+    // Its size, speed and history are in the picture's menu (the right button).
+    for (const std::string& f : {img.sourceWidth > 0 ? fmt::format("{} x {}", img.sourceWidth, img.sourceHeight) : std::string(),
+                                 info.clip && info.clipFps > 0.0 ? fmt::format("{:.3g} fps", info.clipFps) : std::string(),
+                                 card->review() ? fmt::format("moment {}", card->moment) : std::string(), card->tier, card->history, shortHash(card->imageHash)}) {
         if (!f.empty()) {
-            facts += (facts.empty() ? "" : "  \xc2\xb7  ") + f;
+            info.facts += (info.facts.empty() ? "" : ", ") + f;
         }
-    }
-    if (card->review()) {
-        facts = fmt::format("moment {}  \xc2\xb7  {}", card->moment, facts);
-    }
-    if (!facts.empty()) {
-        caption(dl, info.pane, facts, p.textMuted, false, right, 8.0f);
     }
     dl.PopClipRect();
     panes_.push_back(info);
@@ -500,8 +501,9 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     }
     // The transport's bar: its buttons' full height, the item spacing above and below the row (the stage, the spacer, the
     // row), and a gap before whatever is under the viewer (the Notes row).
-    const float barH = active != nullptr ? ImGui::GetFrameHeight() + 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f + 8.0f : 0.0f;
+    const float barH = active != nullptr ? kit::metrics().fieldHeight + 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f + 8.0f : 0.0f;
     avail.y = std::max(avail.y - barH, 8.0f);
+    ImGui::SetNextItemAllowOverlap(); // the pencil's button is on it
     ImGui::InvisibleButton("##stage", ImVec2(std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)),
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
@@ -510,9 +512,10 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     const ViewRect stage{at.x, at.y, std::max(avail.x, 8.0f), std::max(avail.y, 8.0f)};
     dl.AddRectFilled(toIm(stage.x, stage.y), toIm(stage.x + stage.w, stage.y + stage.h), p.ground, 4.0f);
 
-    panes_.clear();
     shownJob_.clear();
     if (a == nullptr) {
+        panes_.clear();
+        pencilOn_ = false;
         const char* text = "No stills yet. Review frames and renders appear here as they finish.";
         const ImVec2 sz = ImGui::CalcTextSize(text);
         dl.AddText(toIm(stage.x + (stage.w - sz.x) * 0.5f, stage.y + (stage.h - sz.y) * 0.5f), p.textMuted, text);
@@ -575,7 +578,10 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     // ADR-3271: D is the pencil, held over the viewer, never while typing or with Cmd, Ctrl or Alt; a tap does nothing.
     (void)spaceStep(pencil_, pencilScope && ImGui::IsKeyDown(ImGuiKey_D), pencilScope,
                     ImGui::IsMouseDown(ImGuiMouseButton_Left));
-    const bool pencilNow = spaceHeld(pencil_);
+    if (pencilOn_ && keysScope && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        pencilOn_ = false;
+    }
+    const bool pencilNow = spaceHeld(pencil_) || pencilOn_;
     pencilHeld_ = pencilNow;
     if (!drawLatched_) {
         arrow_ = io.KeyShift;
@@ -620,9 +626,17 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         menuJob_ = card != nullptr ? card->job : std::string();
         menuFile_ = card == nullptr ? std::filesystem::path() : std::filesystem::path(card->image.empty() ? card->video : card->image);
         menuAt_ = io.MousePos;
+        menuFacts_.clear();
+        for (const ViewerPane& was : panes_) {
+            menuFacts_ = was.card != nullptr && was.card->job == menuJob_ ? was.facts : menuFacts_;
+        }
         ImGui::OpenPopup("##viewer-menu");
     }
     if (ImGui::BeginPopup("##viewer-menu")) {
+        if (!menuFacts_.empty()) {
+            kit::caption(menuFacts_);
+            ImGui::Separator();
+        }
         if (ImGui::MenuItem("Add note here", "Cmd+Click", false, !menuJob_.empty() && static_cast<bool>(addNote))) {
             addNote(menuJob_, menuAt_.x, menuAt_.y);
         }
@@ -683,6 +697,7 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
     }
 
     // ---- drawing ----
+    panes_.clear();
     const float wipeX = stage.x + stage.w * state_.wipe;
     switch (mode) {
     case ViewMode::Single:
@@ -704,11 +719,29 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         const ImU32 line = withAlpha(0xFFFFFFFF, 0.9f);
         dl.AddLine(toIm(wipeX, stage.y), toIm(wipeX, stage.y + stage.h), line, 2.0f);
         const float cy = stage.y + stage.h * 0.5f;
-        dl.AddCircleFilled(toIm(wipeX, cy), 9.0f, p.panel, 20);
-        dl.AddCircle(toIm(wipeX, cy), 9.0f, line, 20, 2.0f);
-        dl.AddText(toIm(wipeX - 4.0f, cy - 7.0f), p.text, "\xe2\x86\x94");
+        dl.AddCircleFilled(toIm(wipeX, cy), 14.0f, withAlpha(line, 2.0f), 28);
+        kit::markAt(&dl, toIm(wipeX, cy), kit::icon::kSwap, p.penOutline);
         break;
     }
+    }
+    // The pencil, on the picture's corner: on, a drag draws (as it does while D is held), until it is pressed again or Escape.
+    // While two are side by side or wiped the corner is B's name, and D draws.
+    if (pencilShown(mode)) {
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        const OverPicture dark;
+        const kit::ButtonLook look = pencilLook(pencilOn_);
+        const ViewRect area = panes_.empty() ? stage : captionArea(stage, panes_.front().image);
+        kit::Over over(ImVec2(stage.x + stage.w - 10.0f - pencilWidth(look), area.y + 10.0f));
+        if (kit::button("Draw", look)) {
+            pencilOn_ = !pencilOn_;
+        }
+        pencilRect_ = lastItem();
+        (void)over.end();
+        ImGui::SetCursorScreenPos(after);
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    } else {
+        pencilOn_ = false;
+        pencilRect_ = {};
     }
     // ---- the clip's transport (ADR-2730) ----
     if (active != nullptr && clipCard_ != nullptr) {
@@ -732,11 +765,6 @@ void ResultViewer::draw(const std::vector<ResultGroup>& groups, ImVec2 size) {
         }
     }
     serviceSound(clipCard_ != nullptr ? active : nullptr);
-    if (mode == ViewMode::Flip) {
-        const char* hint = "Space flips A and B";
-        const ImVec2 sz = ImGui::CalcTextSize(hint);
-        dl.AddText(toIm(stage.x + stage.w - sz.x - 8.0f, stage.y + stage.h - sz.y - 8.0f), p.textMuted, hint);
-    }
     ImGui::EndChild();
 }
 
@@ -747,93 +775,54 @@ namespace avgen::ui::workspace {
 void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, float width) {
     const Palette& p = palette();
     ImDrawList& dl = *ImGui::GetWindowDrawList();
-    const float h = ImGui::GetFrameHeight();
+    const float h = kit::metrics().fieldHeight;
     ImGui::Dummy(ImVec2(0.0f, 2.0f));
-    enum class Icon { Back, Play, Pause, Forward, Sound, Muted };
-    const auto button = [&](const char* id, Icon icon, const char* tip, ViewRect& where, bool enabled = true) {
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const bool clicked = ImGui::InvisibleButton(id, ImVec2(h, h));
-        where = ViewRect{at.x, at.y, h, h};
-        const bool hot = ImGui::IsItemHovered();
-        dl.AddRectFilled(at, ImVec2(at.x + h, at.y + h), ImGui::IsItemActive() ? p.accent : hot ? p.borderStrong : p.control,
-                         4.0f);
-        const ImU32 ink = !enabled ? withAlpha(p.text, 0.35f) : ImGui::IsItemActive() ? p.ground : p.text;
-        const float cx = at.x + h * 0.5f;
-        const float cy = at.y + h * 0.5f;
-        const float r = h * 0.2f;
-        const auto triangle = [&](float x) { dl.AddTriangleFilled(ImVec2(x - r, cy - r * 1.3f), ImVec2(x - r, cy + r * 1.3f), ImVec2(x + r * 1.1f, cy), ink); };
-        const auto leftTriangle = [&](float x) { dl.AddTriangleFilled(ImVec2(x + r, cy - r * 1.3f), ImVec2(x + r, cy + r * 1.3f), ImVec2(x - r * 1.1f, cy), ink); };
-        switch (icon) {
-        case Icon::Back:
-            dl.AddRectFilled(ImVec2(cx - r * 1.5f, cy - r * 1.3f), ImVec2(cx - r * 0.9f, cy + r * 1.3f), ink);
-            leftTriangle(cx + r * 0.5f);
-            break;
-        case Icon::Forward:
-            dl.AddRectFilled(ImVec2(cx + r * 0.9f, cy - r * 1.3f), ImVec2(cx + r * 1.5f, cy + r * 1.3f), ink);
-            triangle(cx - r * 0.5f);
-            break;
-        case Icon::Play: triangle(cx); break;
-        case Icon::Sound:
-        case Icon::Muted:
-            // A speaker: its body and cone, then two waves, or a cross when it is off.
-            dl.AddRectFilled(ImVec2(cx - r * 1.6f, cy - r * 0.6f), ImVec2(cx - r * 0.8f, cy + r * 0.6f), ink);
-            dl.AddQuadFilled(ImVec2(cx - r * 0.9f, cy - r * 0.6f), ImVec2(cx + r * 0.1f, cy - r * 1.4f),
-                             ImVec2(cx + r * 0.1f, cy + r * 1.4f), ImVec2(cx - r * 0.9f, cy + r * 0.6f), ink);
-            if (icon == Icon::Sound) {
-                for (const float radius : {0.8f, 1.5f}) {
-                    dl.PathArcTo(ImVec2(cx + r * 0.2f, cy), r * radius, -0.8f, 0.8f);
-                    dl.PathStroke(ink, 0, 1.5f);
-                }
-            } else {
-                dl.AddLine(ImVec2(cx + r * 0.6f, cy - r * 0.6f), ImVec2(cx + r * 1.8f, cy + r * 0.6f), ink, 1.5f);
-                dl.AddLine(ImVec2(cx + r * 0.6f, cy + r * 0.6f), ImVec2(cx + r * 1.8f, cy - r * 0.6f), ink, 1.5f);
-            }
-            break;
-        case Icon::Pause:
-            dl.AddRectFilled(ImVec2(cx - r * 1.1f, cy - r * 1.3f), ImVec2(cx - r * 0.3f, cy + r * 1.3f), ink);
-            dl.AddRectFilled(ImVec2(cx + r * 0.3f, cy - r * 1.3f), ImVec2(cx + r * 1.1f, cy + r * 1.3f), ink);
-            break;
-        }
-        if (hot || (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))) {
-            ImGui::SetTooltip("%s", tip);
-        }
+    const bool ready = pl.opened();
+    const session::Gate opening = ready ? session::Gate::ok() : session::Gate{session::GateState::Busy, "The clip is opening", {}};
+    const auto button = [&](const char* id, const char* icon, const char* tip, ViewRect& where, const session::Gate& gate) {
+        const bool clicked = kit::button(id, {.kind = kit::ButtonKind::Quiet, .icon = icon, .tooltip = tip, .wordless = true}, gate);
+        where = lastItem();
+        ImGui::SameLine(0.0f, 4.0f);
         return clicked;
     };
-    const bool ready = pl.opened();
-    ImGui::BeginDisabled(!ready);
-    if (button("##clip-back", Icon::Back, "Back one frame (Left; Shift: ten)", transportRects_.back)) {
+    if (button("##clip-back", kit::icon::kStepBack, "Back one frame (Left; Shift: ten)", transportRects_.back, opening)) {
         pl.step(-1);
     }
-    ImGui::SameLine(0.0f, 4.0f);
-    if (button("##clip-play", pl.playing() ? Icon::Pause : Icon::Play, "Play or pause (Space)", transportRects_.play)) {
+    if (button("##clip-play", pl.playing() ? kit::icon::kPause : kit::icon::kPlay, "Play or pause (Space)", transportRects_.play, opening)) {
         pl.toggle();
     }
-    ImGui::SameLine(0.0f, 4.0f);
-    if (button("##clip-forward", Icon::Forward, "Forward one frame (Right; Shift: ten)", transportRects_.forward)) {
+    if (button("##clip-forward", kit::icon::kStepForward, "Forward one frame (Right; Shift: ten)", transportRects_.forward, opening)) {
         pl.step(1);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine(0.0f, 4.0f);
     const bool hasSound = ready && pl.hasAudio();
-    ImGui::BeginDisabled(!hasSound);
-    if (button("##clip-sound", soundOn && (hasSound || !ready) ? Icon::Sound : Icon::Muted,
-               !ready ? "Sound" : !hasSound ? "This clip has no sound" : soundOn ? "Turn sound off" : "Turn sound on",
-               transportRects_.speaker, hasSound)) {
+    if (button("##clip-sound", soundOn && (hasSound || !ready) ? kit::icon::kSound : kit::icon::kSoundOff, soundOn ? "Turn sound off" : "Turn sound on",
+               transportRects_.speaker, !ready ? opening : hasSound ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "This clip has no sound", {}})) {
         soundOn = !soundOn;
         if (soundChanged) {
             soundChanged(soundOn);
         }
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::SameLine(0.0f, 10.0f);
     const std::string label =
-        ready ? fmt::format("{} / {}  \xc2\xb7  frame {} / {}", clockText(pl.seconds()), clockText(pl.durationSeconds()),
-                            pl.frame() + 1, pl.frames())
+        ready ? fmt::format("{} / {}", clockText(pl.seconds()), clockText(pl.durationSeconds()))
               : std::string("Opening...");
-    const std::string widest = "00:00.00 / 00:00.00  \xc2\xb7  frame 000000 / 000000";
-    const float labelW = std::max(ImGui::CalcTextSize(label.c_str()).x, ImGui::CalcTextSize(widest.c_str()).x);
-    const float noteW = timeNote ? ImGui::CalcTextSize("Time note").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x : 0.0f;
-    const float trackW = std::max(40.0f, ImGui::GetContentRegionAvail().x - labelW - noteW - ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    const auto monoWidth = [](const std::string& words) {
+        const kit::MonoScope mono;
+        return ImGui::CalcTextSize(words.c_str()).x;
+    };
+    const float labelW = std::max(monoWidth(label), monoWidth("0:00.00 / 0:00.00"));
+    kit::ButtonLook noteLook{.kind = kit::ButtonKind::Quiet, .icon = kit::icon::kTimeNote, .tooltip = "A note on this moment"};
+    bool noteShown = static_cast<bool>(timeNote);
+    const auto room = [&] { // what the slider gets
+        return ImGui::GetContentRegionAvail().x - labelW - 14.0f - (noteShown ? kit::buttonSize("Time note", noteLook).x + 8.0f : 0.0f);
+    };
+    constexpr float kLeast = 40.0f;
+    if (noteShown && room() < kLeast) {
+        noteLook.wordless = true; // a narrow panel: its mark alone, whole, with the words in its tooltip
+        noteLook.tooltip = "Time note: a note on this moment";
+        noteShown = room() >= kLeast; // narrower still: the panel's menu has it
+    }
+    const float trackW = std::max(kLeast, room());
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##clip-scrub", ImVec2(trackW, h));
     transportRects_.scrub = ViewRect{at.x, at.y, trackW, h};
@@ -857,7 +846,7 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
         }
     }
     const float cy = at.y + h * 0.5f;
-    dl.AddRectFilled(ImVec2(at.x, cy - 2.0f), ImVec2(at.x + trackW, cy + 2.0f), p.control, 2.0f);
+    dl.AddRectFilled(ImVec2(at.x, cy - 2.0f), ImVec2(at.x + trackW, cy + 2.0f), p.track, 2.0f);
     const float frac = last > 0 ? static_cast<float>(pl.frame()) / static_cast<float>(last) : 0.0f;
     const float tx = at.x + trackW * frac;
     dl.AddRectFilled(ImVec2(at.x, cy - 2.0f), ImVec2(tx, cy + 2.0f), p.accent, 2.0f);
@@ -869,15 +858,22 @@ void ResultViewer::drawTransport(kit::ClipPlayer& pl, const ResultCard& card, fl
     }
     dl.AddCircleFilled(ImVec2(tx, cy), ImGui::IsItemActive() ? 7.0f : 6.0f, p.text);
     if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-        ImGui::SetTooltip("Drag to scrub through the clip");
+        ui::tooltip("Drag to scrub through the clip");
     }
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label.c_str());
-    if (timeNote) {
+    ImGui::SameLine(0.0f, 14.0f);
+    {
+        const kit::MonoScope mono;
+        const ImVec2 where = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(labelW, h));
+        kit::textAt(&dl, where.x, cy, label, ready ? p.text : p.textMuted);
+    }
+    if (ready && ImGui::IsItemHovered()) {
+        ui::tooltip("Frame %llu of %llu", static_cast<unsigned long long>(pl.frame() + 1), static_cast<unsigned long long>(pl.frames()));
+    }
+    if (noteShown) {
         // A note on the moment under the playhead, in the row that shows it.
-        ImGui::SameLine();
-        if (ImGui::Button("Time note")) {
+        ImGui::SameLine(0.0f, 8.0f);
+        if (kit::button("Time note", noteLook)) {
             timeNote();
         }
     }

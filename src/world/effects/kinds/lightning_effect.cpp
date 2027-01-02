@@ -74,13 +74,13 @@ constexpr EffectField kFields[] = {
     storedFloat("scatter", "Scatter", 0.0f, 0.0f, 5000.0f, 0.0f, 300.0f).fmt("%.0f m").main().floorAt(0.0f)
         .tooltip("How far each strike lands from the Source: 0 always hits it, 200 wanders a storm\n"
                  "over a valley."),
-    storedColor("coreColor", "Core colour", glm::vec3(0.86f, 0.9f, 1.0f)).main().sec("Light"),
+    storedColor("coreColor", "Core color", glm::vec3(0.86f, 0.9f, 1.0f)).main().sec("Light"),
     storedFloat("coreIntensity", "Core brightness", 60.0f, 0.0f, 1000.0f, 0.0f, 200.0f).main().floorAt(0.0f)
         .tooltip("HDR brightness of the white-hot channel (20-200 is lightning)."),
     storedFloat("coreWidth", "Core width", 0.3f, 0.005f, 20.0f, 0.02f, 2.0f).fmt("%.2f m").log().main().floorAt(0.005f)
         .tooltip("Never drawn thinner than 1.5 pixels, so a distant strike is a thread, not dashes, and\n"
                  "held to a fine line when the camera is close. Branches are hair-thin beside it."),
-    storedColor("glowColor", "Glow colour", glm::vec3(0.42f, 0.58f, 1.0f)).main(),
+    storedColor("glowColor", "Glow color", glm::vec3(0.42f, 0.58f, 1.0f)).main(),
     storedFloat("glowIntensity", "Glow brightness", 1.5f, 0.0f, 200.0f, 0.0f, 20.0f).main().floorAt(0.0f),
     storedFloat("glowWidth", "Glow width", 5.0f, 0.05f, 200.0f, 0.2f, 20.0f).fmt("%.1f m").log().main().floorAt(0.05f),
     storedFloat("flashIntensity", "Flash", 20000.0f, 0.0f, 10000000.0f, 0.0f, 200000.0f).main().floorAt(0.0f)

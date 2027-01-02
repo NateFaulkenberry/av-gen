@@ -51,9 +51,9 @@ using E = EffectInstance;
 // are in panel order -- `.main()` above the fold, the rest behind Advanced -- because the panel
 // walks this list and there is no second list for it to disagree with.
 constexpr EffectField kFields[] = {
-    colorField("coreColor", "Core colour", GET(e.comet.appearance.coreColor),
+    colorField("coreColor", "Core color", GET(e.comet.appearance.coreColor),
                SETC(e.comet.appearance.coreColor)).json("appearance/coreColor").main(),
-    colorField("tailColor", "Tail colour", GET(e.comet.appearance.tailColor),
+    colorField("tailColor", "Tail color", GET(e.comet.appearance.tailColor),
                SETC(e.comet.appearance.tailColor)).json("appearance/tailColor").main(),
     // Every radiance's hard ceiling is far above its soft one: a route driving the core on a drop is
     // the reason this system exists, and a hard clamp at the slider's end would make the route do
@@ -99,7 +99,7 @@ constexpr EffectField kFields[] = {
     floatField("curvature", "Curvature", -4000.0f, 4000.0f, -800.0f, 800.0f, GET(e.comet.path.curvature),
                SETF(e.comet.path.curvature)).json("path/curvature").fmt("%.0f m"),
 
-    colorField("haloColor", "Halo colour", GET(e.comet.appearance.haloColor),
+    colorField("haloColor", "Halo color", GET(e.comet.appearance.haloColor),
                SETC(e.comet.appearance.haloColor)).json("appearance/haloColor").sec("Appearance"),
     floatField("haloIntensity", "Halo brightness", 0.0f, 60.0f, 0.0f, 10.0f,
                GET(e.comet.appearance.haloIntensity), SETF(e.comet.appearance.haloIntensity))

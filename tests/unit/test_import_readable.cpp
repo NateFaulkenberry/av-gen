@@ -1,4 +1,4 @@
-// ADR-3192: Studio's assistant looks at and imports from the folders the person lists in Settings > Claude > Readable
+// ADR-3192: Studio's assistant looks at and imports from the folders the person lists in Settings > Folders and files
 // folders. The real ControlPlane and its session, a home folder made here, and another project in it: what is allowed,
 // every way out of the folders, what stays closed whatever the setting says, and the tools that must not widen.
 
@@ -224,9 +224,9 @@ TEST_CASE("Outside the readable folders nothing is read, and a file there cannot
         return ai::toolErrorCodeName(r.error->code) + std::string(" ") + m + " " + r.error->recovery;
     };
     CHECK(message((s.secret / "there.glb").string()) == message((s.secret / "never.glb").string()));
-    CHECK(message((s.secret / "there.glb").string()).find("under Readable folders in Settings") != std::string::npos);
+    CHECK(message((s.secret / "there.glb").string()).find("in Settings > Folders and files") != std::string::npos);
     // What the person is to be told: where to add the folder, or to attach the file instead.
-    CHECK(message((s.secret / "there.glb").string()).find("Add folder...") != std::string::npos);
+    CHECK(message((s.secret / "there.glb").string()).find("Add a folder...") != std::string::npos);
     CHECK(message((s.secret / "there.glb").string()).find("attach") != std::string::npos);
     CHECK(message((s.home / ".ssh" / "id_test").string()) == message((s.home / ".ssh" / "id_none").string()));
     // `..` is resolved first, from inside a readable folder and from the project.
@@ -625,7 +625,7 @@ TEST_CASE("Downloads, the Desktop and any other folder are the assistant's only 
         // What it can tell the person, whether or not the file is there.
         const auto there = s.call("asset.get", json{{"id", file.string()}});
         const auto gone = s.call("asset.get", json{{"id", (s.home / place / "none.png").string()}});
-        for (const char* words : {"move the file into the project's folder or into Documents/AV Gen", "Add folder...", "import"}) {
+        for (const char* words : {"move the file into the project's folder or into Documents/AV Gen", "Add a folder...", "import"}) {
             CHECK(there.error->recovery.find(words) != std::string::npos);
         }
         CHECK(there.error->recovery == gone.error->recovery);

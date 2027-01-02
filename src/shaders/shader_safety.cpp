@@ -268,7 +268,7 @@ private:
                 error(t_[i], "a surface shader may not discard; return an opacity (a see-through material fades by it)");
             } else if (name.starts_with("dpdx") || name.starts_with("dpdy") || name.starts_with("fwidth")) {
                 error(t_[i], fmt::format("'{}' is not available in a surface shader; p.pixel is the size of a pixel on the "
-                                         "surface in metres, for fading detail finer than it",
+                                         "surface in meters, for fading detail finer than it",
                                          name));
             } else if (name.starts_with("texture") || name == "inputImage" || name == "audioSpectrum" || name == "audioWaveform" ||
                        name == "linearSampler") {

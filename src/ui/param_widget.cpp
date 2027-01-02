@@ -3,6 +3,8 @@
 #include "app/engine.hpp"
 #include "ui/kit/kit_logic.hpp"
 #include "ui/kit/property_row_logic.hpp"
+#include "ui/kit/controls.hpp"
+#include "ui/kit/page.hpp"
 
 #include <imgui.h>
 
@@ -47,10 +49,11 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
         values[i] = param.baseComponent(i);
     }
     bool changed = false;
-    switch (param.kind()) {
+    const ParamKind kind = kit::isColourValue({}, param.path(), n) ? ParamKind::Color : param.kind();
+    switch (kind) {
     case ParamKind::Bool: {
         bool b = values[0] >= 0.5f;
-        changed = ImGui::Checkbox(text, &b);
+        changed = kit::check(text, &b);
         values[0] = b ? 1.0f : 0.0f;
         break;
     }
@@ -58,7 +61,7 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
         int v = static_cast<int>(std::lround(values[0]));
         if (const auto& choices = param.choices(); !choices.empty()) {
             const auto now = std::find_if(choices.begin(), choices.end(), [&](const ParamChoice& c) { return c.value == v; });
-            if (ImGui::BeginCombo(text, now != choices.end() ? now->name.c_str() : std::to_string(v).c_str())) {
+            if (kit::beginCombo(text, now != choices.end() ? now->name.c_str() : std::to_string(v).c_str())) {
                 for (const ParamChoice& c : choices) {
                     ImGui::PushID(c.value);
                     if (ImGui::Selectable(c.name.c_str(), c.value == v) && c.value != v) {
@@ -71,23 +74,22 @@ bool drawParameterValue(app::Engine& engine, params::IParameter& param, const ch
             }
             break;
         }
-        changed = ImGui::SliderInt(text, &v, static_cast<int>(param.softMin(0)),
-                                   static_cast<int>(param.softMax(0)));
         values[0] = static_cast<float>(v);
+        changed = kit::slider(text, values, std::round(param.softMin(0)), std::round(param.softMax(0)), "%.0f", 0, {param.hardMin(0), param.hardMax(0)});
+        values[0] = std::round(values[0]);
         break;
     }
     case ParamKind::Color:
-        changed = n == 4 ? ImGui::ColorEdit4(text, values, ImGuiColorEditFlags_Float)
-                         : ImGui::ColorEdit3(text, values, ImGuiColorEditFlags_Float);
+        changed = kit::colour(text, values, n == 4, param.hardMax(0));
         break;
     case ParamKind::Float:
-        changed = ImGui::SliderFloat(text, values, param.softMin(0), param.softMax(0));
+        changed = kit::slider(text, values, param.softMin(0), param.softMax(0), "%.3f", 0, {param.hardMin(0), param.hardMax(0)});
         break;
     default: {
-        // ImGui dereferences the range pointers; use the component-0 soft range for all lanes.
+        // The first part's range, for all of them.
         const float lo = param.softMin(0);
         const float hi = param.softMax(0);
-        changed = ImGui::SliderScalarN(text, ImGuiDataType_Float, values, static_cast<int>(n), &lo, &hi);
+        changed = kit::numbers(text, values, static_cast<int>(std::min<std::size_t>(n, 4)), param.hardMin(0), param.hardMax(0), "%.2f", std::max(0.001f, (hi - lo) / 300.0f));
         break;
     }
     }

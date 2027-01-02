@@ -2,7 +2,7 @@
 
 // What Studio's Claude roles may read beyond the project (ADR-3085, ADR-3086).
 //
-// The person lists folders the assistant may READ (Settings > Claude > Readable folders; `~/Documents/AV Gen` by default). Each is
+// The person lists folders the assistant may READ (Settings > Folders and files; `~/Documents/AV Gen` by default). Each is
 // passed to Claude Code as `--add-dir <folder>` and allowed as `Read(//<folder>/**)`; Claude Code applies a Read rule to
 // Glob and Grep as well, and a folder's rule covers everything under it, so a subfolder made later needs no new grant.
 // Nothing here grants a write: no role has Edit, Write or Bash.

@@ -34,7 +34,7 @@ constexpr float kThreshold = 0.0f;
 constexpr float kSoftness = 0.3f;
 
 constexpr EffectField kFields[] = {
-    storedColor("color", "Colour", kColor).main(),
+    storedColor("color", "Color", kColor).main(),
     storedFloat("intensity", "Brightness", kIntensity, 0.0f, 500.0f, 0.0f, 30.0f).main().floorAt(0.0f),
     storedFloat("azimuth", "From the side", kAzimuth, -180.0f, 180.0f, -180.0f, 180.0f).fmt("%.0f deg").main()
         .tooltip("Where the kicker sits around the entity, seen from the camera: 0 directly\n"
@@ -120,7 +120,7 @@ EffectSchema buildSchema() {
     s.key = "rimLight";
     s.enumName = "RimLight";
     s.displayName = "Rim Light";
-    s.description = "A stylised back-light on one side of the entity's silhouette, as if a kicker light sat behind "
+    s.description = "A stylized back-light on one side of the entity's silhouette, as if a kicker light sat behind "
                     "and to the side of it. Fixed relative to the camera, so it frames well from anywhere.";
     s.performance = PerformanceClass::VeryLow;
     s.primaryCost = CostFragment;

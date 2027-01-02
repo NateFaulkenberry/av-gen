@@ -291,40 +291,19 @@ void addDialogTests(std::vector<TestDef>& out) {
                                  }
                                  return std::nullopt;
                              })
-                      .click("go to Rendering", exactly(kSettings, "Rendering"))
-                      .check("Rendering fits",
+                      .click("go to Live picture", exactly(kSettings, "Live picture"))
+                      .check("Live picture fits",
                              [](Driver& d) {
-                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings"), "Rendering");
+                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings-window"), "Live picture");
                              })
-                      .capture("dialogs-settings-rendering")
+                      .capture("dialogs-settings-live-picture")
                       .click("go to General", exactly(kSettings, "General"))
                       .check("General fits",
                              [](Driver& d) {
-                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings"), "General");
+                                 return insideWindow(d, ImGui::FindWindowByName("Settings###studio-settings-window"), "General");
                              })
                       .capture("dialogs-settings")
-                      .step("close it",
-                            [](Driver& d) {
-                                // Its title bar's close box, as a person closes a window.
-                                ImGuiWindow* w = ImGui::FindWindowByName("Settings###studio-settings");
-                                if (w == nullptr) {
-                                    return StepResult::fail("Settings has no window");
-                                }
-                                // ImGui's close button is not a labelled item; it sits where ImGui puts it: the title bar's
-                                // right end, inside the frame padding, one font-size square.
-                                if (d.phase() == 0) {
-                                    if ((w->Flags & ImGuiWindowFlags_NoTitleBar) != 0 || !w->HasCloseButton) {
-                                        return StepResult::fail("Settings has no close box");
-                                    }
-                                    const ImGuiStyle& st = ImGui::GetStyle();
-                                    const ImRect bar = w->TitleBarRect();
-                                    const float sz = ImGui::GetFontSize();
-                                    d.setNum("_closeX", bar.Max.x - st.FramePadding.x - sz * 0.5f);
-                                    d.setNum("_closeY", bar.Min.y + st.FramePadding.y + sz * 0.5f);
-                                }
-                                const ImVec2 c(static_cast<float>(d.num("_closeX")), static_cast<float>(d.num("_closeY")));
-                                return d.clickAt(c.x, c.y);
-                            })
+                      .click("close it", exactly(kSettings, "Close"))
                       .waitFor("hidden", [](Driver& d) { return !d.windowOpen(kSettings); }, "Settings to close", 3.0)
                       .take());
 
@@ -340,7 +319,7 @@ void addDialogTests(std::vector<TestDef>& out) {
                       .waitFor("About is shown", [](Driver& d) { return d.windowOpen("About AV Gen##about"); }, "About", 3.0)
                       .check("it fits", [](Driver& d) { return insideWindow(d, ImGui::FindWindowByName("About AV Gen##about"), "About"); })
                       .capture("dialogs-about")
-                      .click("Copy Details", exactly("About AV Gen##about", "Copy Details"))
+                      .click("Copy details", exactly("About AV Gen##about", "Copy details"))
                       .check("the clipboard holds the version",
                              [](Driver&) -> std::optional<std::string> {
                                  const char* text = ImGui::GetClipboardText();

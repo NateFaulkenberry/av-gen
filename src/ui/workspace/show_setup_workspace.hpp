@@ -1,22 +1,17 @@
 #pragma once
 
-// The Show setup page (ADR-2426; plan Phase F, piece F-8): the development side of a show, drawn into `ws/setup`.
+// The Show setup page (ADR-2426, ADR-3453): the development side of a show, drawn into `ws/setup`.
 //
-//   ┌ Show setup ────────────────────────────────────────────────────────────────────────────────┐
-//   │ Devices     audio input, the inputs table, response, MIDI, OSC                               │
-//   │ Outputs     output windows and the Syphon / NDI share.  Opening one starts a show            │
-//   │ Projection  Start projection, display, size, scaling                                         │
-//   │ Quality     live quality (profile, target, lowest rung), smoothing and anti-aliasing         │
-//   │ Set list    the performer's projects in play order: up, down, remove, add; cold or missing   │
-//   │                                                                          [ Go live... ]      │
-//   └──────────────────────────────────────────────────────────────────────────────────────────────┘
+//   Show setup   4 projects in the set list                        [Start projection] [Go live...]
+//   +- Sound in --------+  +- MIDI in ---------+  +- Projection ------+  +- Set list --------+
+//   +-------------------+  +- Tempo -----------+  +- More outputs ----+  +- Takes -----------+
+//                          +- OSC -------------+  +- Share ...        +
 //
-// The sections are the legacy Live panel's, hosted in place through `ShowSetupHost` (one implementation of each, so the
-// page and the panel cannot come to disagree); the page adds what the panel never said: which sections a running show
-// closes, what opening an output does, the set list's order, and the way into Perform. `show_setup_logic.hpp` decides.
+// Cards in as many columns as there is room for. The cards of the devices, the outputs and the quality are the
+// ControlPanel's, drawn through `ShowSetupHost`; the set list and the takes are this page's. Which of them a running show
+// locks is `show_setup_logic.hpp`'s.
 
 #include "ui/studio/set_list_view.hpp"
-#include "ui/studio/store.hpp"
 #include "ui/workspace/show_setup_logic.hpp"
 #include "ui/workspace/takes_list.hpp"
 
@@ -30,15 +25,19 @@ namespace avgen::ui::workspace {
 struct ShowSetupHost : TakesHost {
     // The facts the decisions read, from the engine and the machine's live state.
     std::function<SetupFacts()> facts;
-    // The legacy sections, drawn in place. Each draws its own controls and tooltips.
-    std::function<void()> drawAudio;
-    std::function<void()> drawMidi;
-    std::function<void()> drawOsc;
-    std::function<void()> drawOutputs;
-    std::function<void()> drawProjectionButton; // Start or Stop, in the fixed top row
-    std::function<void()> drawProjection;
-    std::function<void()> drawQuality;
-    std::function<void()> drawFeel;
+    // Called once a frame before the cards: the devices looked for again now and then.
+    std::function<void()> refresh;
+    // One card each, or more. `locked`: shown, and nothing in it can be changed.
+    using DrawCards = std::function<void(bool locked)>;
+    DrawCards drawSound;
+    DrawCards drawControl; // MIDI, the tempo, OSC
+    DrawCards drawProjection;
+    DrawCards drawOutputs; // more outputs, and the shared picture
+    DrawCards drawQuality;
+    // The projection, started and stopped from the page's bar.
+    std::function<bool()> projecting;
+    std::function<void()> startProjection;
+    std::function<void()> stopProjection;
     // The set list.
     std::function<studio::SetListView()> setList;
     std::function<void(std::size_t index, int delta)> moveEntry;
@@ -47,24 +46,19 @@ struct ShowSetupHost : TakesHost {
     std::function<void()> addFromFile; // a file dialog
     // The Go-live gate (Perform's sheet).
     std::function<void()> goLive;
-    // Brackets the hosted legacy sections: the host sets the panel's compact flag for the call.
-    std::function<void(bool compact)> setCompact;
 };
 
 class ShowSetupWorkspace {
 public:
-    explicit ShowSetupWorkspace(studio::StudioStore& store) : store_(&store) {}
     ShowSetupHost host;
 
     void draw(ImGuiID dockspace);
 
 private:
-    static constexpr float kColumnWidth = 900.0f; // a readable column, left with a margin, not the whole window
-    void section(const char* title, const SectionState& state);
-    void drawSetList(const SectionState& state);
-    void drawGoLive(const SetupFacts& facts);
+    void drawBar(const SetupFacts& facts);
+    void drawSetList(bool locked);
+    void drawTakes();
 
-    studio::StudioStore* store_;
     TakesList takes_;
 };
 

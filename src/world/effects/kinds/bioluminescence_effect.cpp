@@ -45,15 +45,15 @@ constexpr EffectField kFields[] = {
     storedChoice("pattern", "Pattern", 0, kPatternNames).main()
         .tooltip("Spots: scattered photophores. Stripes: bands round the body, like a comb\n"
                  "jelly's rows. Cells: glowing cell walls."),
-    storedColor("color", "Colour", kColor).main(),
+    storedColor("color", "Color", kColor).main(),
     storedFloat("intensity", "Brightness", kIntensity, 0.0f, 500.0f, 0.0f, 30.0f).main().floorAt(0.0f)
         .tooltip("The pattern's light. Blooms as a light source."),
     storedFloat("scale", "Scale", kScale, 0.25f, 128.0f, 1.0f, 30.0f).fmt("%.1f").main()
         .tooltip("How many cells across the entity. Higher is finer."),
     storedFloat("coverage", "Coverage", kCoverage, 0.0f, 1.0f, 0.0f, 1.0f).main()
         .tooltip("How much of the surface the pattern covers: spot size, stripe or wall width."),
-    storedFloat("colorVariation", "Colour variation", kVariation, 0.0f, 1.0f, 0.0f, 0.5f).sec("Life")
-        .tooltip("How far each cell's hue wanders from the colour."),
+    storedFloat("colorVariation", "Color variation", kVariation, 0.0f, 1.0f, 0.0f, 0.5f).sec("Life")
+        .tooltip("How far each cell's hue wanders from the color."),
     storedFloat("breatheRate", "Breathe rate", kBreatheRate, 0.0f, 10.0f, 0.0f, 2.0f).fmt("%.2f Hz")
         .tooltip("How fast each cell brightens and dims, each on its own phase."),
     storedFloat("breatheDepth", "Breathe depth", kBreatheDepth, 0.0f, 1.0f, 0.0f, 1.0f)

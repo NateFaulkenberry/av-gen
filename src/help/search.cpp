@@ -1,5 +1,6 @@
 #include "help/search.hpp"
 
+#include "core/american.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -38,6 +39,9 @@ std::string foldToken(std::string_view token) {
             out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
         }
     }
+
+    // "colour" finds what is written about color. The pages themselves are in American spelling.
+    out = american(out);
 
     // A light suffix fold. It is not a stemmer and does not try to be linguistically right; it
     // tries to be *consistent*, because over-merging only ever costs a false positive while folding

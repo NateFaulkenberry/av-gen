@@ -1,6 +1,7 @@
 // Pictures of the results panel's Final and Preview labels (ADR-3448), over a bright and a dark picture, in both themes:
 // AVGEN_LOOK_DIR=<folder> avgen_render_tests '[final-label-look]'. The pictures in it are made here.
 
+#include "rendering/imgui_errors.hpp"
 #include "assets/image.hpp"
 #include "gpu/context.hpp"
 #include "gpu/readback.hpp"
@@ -85,6 +86,7 @@ TEST_CASE("Results: pictures of the Final and Preview labels", "[.final-label-lo
     for (const bool light : {false, true}) {
         for (const bool labelled : {false, true}) {
             ImGuiContext* ctx = ImGui::CreateContext();
+            testui::failOnImGuiErrors();
             ImGuiIO& io = ImGui::GetIO();
             io.DisplaySize = ImVec2(kW, kH);
             io.DisplayFramebufferScale = ImVec2(2.0f, 2.0f);

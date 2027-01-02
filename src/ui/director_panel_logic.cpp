@@ -378,7 +378,7 @@ Result<directing::Plan> editSetPiece(const directing::Plan& plan, std::string_vi
     }
     if (edit.beamColor) {
         if (*edit.beamColor && *kind == stage::SetPieceKind::Flyby) {
-            return fail("a flyby shows no beam, so it has no beam colour");
+            return fail("a flyby shows no beam, so it has no beam color");
         }
         sp.beamColor = *edit.beamColor;
     }
@@ -442,7 +442,7 @@ std::string setPieceEditLabel(std::string_view key, const SetPieceEdit& edit) {
     for (const auto& [name, value] : edit.slots) {
         what.push_back(name);
     }
-    if (edit.beamColor) what.push_back("beam colour");
+    if (edit.beamColor) what.push_back("beam color");
     if (edit.framingMetres) what.push_back("framing");
     return fmt::format("UFO set piece '{}': {}", key, what.empty() ? std::string("edit") : fmt::format("{}", fmt::join(what, ", ")));
 }

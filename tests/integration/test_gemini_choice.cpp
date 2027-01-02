@@ -343,7 +343,7 @@ TEST_CASE("What goes to Google is said in full, and claims nothing Google doesn'
     }
     for (const char* part : {"are sent to Google", "improve its products and AI", "staff and contractors may view it", "On personal plans, free or paid",
                              "On Workspace and Team plans", "Google keeps this until you ask it to delete it.", "confidential", "Enable Telemetry",
-                             "Google doesn't say whether people can still view it", "18 or older", "usage limits", ".gemini", "Readable folders", "antigravity.google/terms", "A free account works", "administrator"}) {
+                             "Google doesn't say whether people can still view it", "18 or older", "usage limits", ".gemini", "Settings > Folders and files", "antigravity.google/terms", "A free account works", "administrator"}) {
         INFO(part);
         CHECK(has(all, part));
     }
@@ -373,7 +373,7 @@ TEST_CASE("What goes to Anthropic, and what Claude can do, claim what was checke
         CHECK_FALSE(has(sent, never));
     }
     const std::string can = joined(ui::anthropic::abilitiesText());
-    for (const char* part : {"Documents/AV Gen", "Readable folders", "web", "download", "mistakes", "allowance"}) {
+    for (const char* part : {"Documents/AV Gen", "Settings > Folders and files", "web", "download", "mistakes", "allowance"}) {
         INFO(part);
         CHECK(has(can, part));
     }

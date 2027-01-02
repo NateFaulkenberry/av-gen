@@ -1568,7 +1568,7 @@ Result<MaterialProgram> MaterialProgram::fromJson(const json& j) {
             tex.name = *texName;
             tex.path = *texPath;
             if (*space != "srgb" && *space != "linear") {
-                return fail("texture '{}': colorSpace must be \"srgb\" (colour) or \"linear\" (normal, roughness, "
+                return fail("texture '{}': colorSpace must be \"srgb\" (color) or \"linear\" (normal, roughness, "
                             "masks), not '{}'",
                             tex.name, *space);
             }
@@ -1588,7 +1588,7 @@ Result<MaterialProgram> MaterialProgram::fromJson(const json& j) {
     if (j.contains("gate")) {
         const json& g = j.at("gate");
         if (!g.is_object()) {
-            return fail("'gate' must be an object: 'lane' (0..3) and 'below', and/or 'near' and 'far' metres");
+            return fail("'gate' must be an object: 'lane' (0..3) and 'below', and/or 'near' and 'far' meters");
         }
         auto lane = readInt(g, "lane", -1);
         auto below = readFloat(g, "below", 1.0f);
