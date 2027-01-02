@@ -79,6 +79,9 @@ constexpr double kAudioLookaheadSeconds = 0.5;
 // An input that accepts nothing for this long is stuck (an encoder never takes seconds per frame);
 // report it instead of hanging the render thread forever.
 constexpr std::chrono::seconds kReadyTimeout{30};
+// Closing a movie moves its index to the front, so a very long one may take minutes. Past this the encoder service is gone
+// (two hosted test runs waited forever on it, 2027-01-01) and the export says so instead of never ending.
+constexpr std::chrono::minutes kFinishTimeout{10};
 
 enum class Ready { Yes, WriterFailed, TimedOut };
 
@@ -494,7 +497,11 @@ private:
         [writer_ finishWritingWithCompletionHandler:^{
           dispatch_semaphore_signal(done);
         }];
-        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        const auto limit = std::chrono::duration_cast<std::chrono::nanoseconds>(kFinishTimeout).count();
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, limit)) != 0) {
+            return fail("video: '{}' was not finished within {} minutes; the file is not complete", path_.string(),
+                        kFinishTimeout.count());
+        }
         if (writer_.status != AVAssetWriterStatusCompleted) {
             return fail("video: finishing '{}' failed: {}", path_.string(), errorText(writer_.error));
         }
