@@ -167,6 +167,7 @@ private:
     studio::GoLiveGate gate_;
     studio::PerformMonitor monitor_;
     studio::ShowRides rides_;
+    std::uint64_t ridesProject_ = 0; // the store's session generation rides_ began in
     studio::HeldChord chord_;
     studio::MonitorView view_;
     std::optional<studio::RideQuestion> question_;

@@ -138,6 +138,7 @@ StepResult makeArrived(Driver& d, const std::string& name) {
     std::error_code ec;
     fs::remove_all(folder, ec);
     fs::create_directories(folder / "shaders", ec);
+    fs::create_directories(folder / "assets", ec); // without one, a second line about that has its own Dismiss
     fs::create_directories(outside, ec);
     std::ofstream(outside / "Harbor.scene.json")
         << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Harbor"}, {"camera", {{"fov", 50.0}}},

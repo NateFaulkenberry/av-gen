@@ -198,6 +198,9 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
                                    if (worldPreparing && rect.valid()) {
                                        drawWorldPreparing(rect);
                                    }
+                                   if (projection.active && rect.valid()) {
+                                       drawProjectingNote(rect);
+                                   }
                                    drawViewportEditor(engine, rect, frame);
                                },
                                placement, outside);
@@ -212,13 +215,6 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     } else {
         previewRender_ = PreviewRender{};
     }
-    if (projection.active && canvas_.valid()) {
-        ImDrawList* list = ImGui::GetForegroundDrawList();
-        const char* note = "Projecting -- the picture is on the projection window";
-        const ImVec2 sz = ImGui::CalcTextSize(note);
-        list->AddText(ImVec2(canvas_.x + (canvas_.width - sz.x) * 0.5f, canvas_.y + (canvas_.height - sz.y) * 0.5f),
-                      IM_COL32(200, 200, 200, 255), note);
-    }
     drawPanels(engine, stats);
     serviceLayoutStore();
 }
@@ -232,6 +228,15 @@ void ControlPanel::drawWorldPreparing(const CanvasRect& image) {
                         IM_COL32(0, 0, 0, 255));
     list->AddText(ImVec2(image.x + (image.width - size.x) * 0.5f, image.y + (image.height - size.y) * 0.5f),
                   IM_COL32(200, 200, 200, 255), note);
+}
+
+// In the canvas's own window, so a question or a menu over the canvas covers it.
+void ControlPanel::drawProjectingNote(const CanvasRect& canvas) {
+    const char* note = "Projecting -- the picture is on the projection window";
+    const ImVec2 size = ImGui::CalcTextSize(note);
+    ImGui::GetWindowDrawList()->AddText(
+        ImVec2(canvas.x + (canvas.width - size.x) * 0.5f, canvas.y + (canvas.height - size.y) * 0.5f),
+        IM_COL32(200, 200, 200, 255), note);
 }
 
 void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
@@ -260,6 +265,9 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             if (worldPreparing) {
                 drawWorldPreparing(image);
             }
+            if (projection.active) {
+                drawProjectingNote(rect);
+            }
             // ADR-2751: Inspect's clean view draws and answers nothing of the editor (Edit's canvas is not Inspect's).
             const bool inspectCanvas = windowName != nullptr && std::string_view(windowName).find("inspect.canvas") != std::string_view::npos;
             if (!(editor.cleanView && inspectCanvas)) {
@@ -280,13 +288,6 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
         canvas_.hovered = false;
     }
     previewRender_ = PreviewRender{}; // the canvas's own size: Inspect shows no output frame
-    if (projection.active && canvas_.valid()) {
-        ImDrawList* list = ImGui::GetForegroundDrawList();
-        const char* note = "Projecting -- the picture is on the projection window";
-        const ImVec2 sz = ImGui::CalcTextSize(note);
-        list->AddText(ImVec2(canvas_.x + (canvas_.width - sz.x) * 0.5f, canvas_.y + (canvas_.height - sz.y) * 0.5f),
-                      IM_COL32(200, 200, 200, 255), note);
-    }
 }
 
 // ---- ADR-2294: this panel's menu items, as registry commands -------------------------------------------------------
