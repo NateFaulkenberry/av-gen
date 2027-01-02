@@ -28,6 +28,7 @@
 #include "app/offline_render.hpp"
 #include "api/version.hpp"
 #include "ui/kit/image_cache_gpu.hpp"
+#include "ui/shell/status_logic.hpp"
 #include "ui/shell/command_table.hpp"
 #include "ui/shell/keys.hpp"
 #include "ui/workspace/create_claude.hpp"
@@ -54,7 +55,6 @@
 
 #include "app/camera_director.hpp"
 #include "app/world_director.hpp"
-#include "app/examples.hpp"
 #include "app/open_history.hpp"
 #include "app/project_users.hpp"
 #include "assets/video_writer.hpp"
@@ -72,6 +72,7 @@
 
 #include "assets/image.hpp"
 #include "rendering/shader_layer.hpp"
+#include "rendering/shader_probe.hpp"
 #include "core/rng.hpp"
 #include "scene/procedural.hpp"
 #include "core/time.hpp"
@@ -86,6 +87,8 @@
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
 #include "assets/texture_cache_store.hpp"
+#include "platform/opening_layer.hpp"
+#include "platform/system_quit.hpp"
 #include "platform/window.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
@@ -307,7 +310,6 @@ std::string usageText() {
            "  --lab-case <lab>:<n>                open a lab case: its fixture, second, size, tier,\n"
            "                                      arms and overlays (docs/engineering-labs.md)\n"
            "  --output <d>[:fullscreen|:WxH]      add an output window on display index <d> (repeatable)\n"
-           "  --example <name>    open a built-in example by name (see examples/index.json)\n"
            "  --syphon <name>     publish the frame as a Syphon server (macOS)\n"
            "  --ndi <name>        publish the frame as an NDI source (needs the NDI runtime installed)\n"
            "  --shader <file>     add a user shader layer behind the scene (repeatable)\n"
@@ -330,7 +332,7 @@ std::string usageText() {
            "                      proposal (routes at three levels with the reason for each, their\n"
            "                      liveness verdicts and the JSON to install them) to <f> (\"-\" = stdout),\n"
            "                      and exit. Headless, no GPU; the project file is not changed\n"
-           "  --generate <file>   compose a world from a recipe (see examples/recipes/) at start-up\n"
+           "  --generate <file>   compose a world from a recipe (see tests/fixtures/recipes/) at start-up\n"
            "  --direct            cut the camera to the loaded track: folds the audio into\n"
            "                      musical sections and shoots the world's heroes\n"
            "  --director <k=v,..> --direct with the Auto-director panel's settings:\n"
@@ -705,11 +707,6 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             options.noOsc = true;
         } else if (arg == "--drop-pinned-overrides") {
             options.dropPinnedOverrides = true;
-        } else if (arg == "--example") {
-            auto v = need(i, "--example");
-            if (!v) return std::unexpected(v.error());
-            options.example = *v;
-            ++i;
         } else if (arg == "--syphon" || arg == "--ndi") {
             auto v = need(i, arg.c_str());
             if (!v) return std::unexpected(v.error());
@@ -1579,6 +1576,10 @@ Application::~Application() {
     if (const auto compiles = gpu::pipelineCompileProgress(); window_ != nullptr && compiles.started > compiles.landed) {
         window_->hide();
     }
+    if (opening_.running()) { // ADR-3459: nor does the logo go on moving on the projector through all that follows
+        outputs_.remove(kProjectionOutputName);
+        openingMix_.reset();
+    }
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
@@ -1593,7 +1594,9 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
     if (autosaver_ != nullptr) {
-        autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
+        if (!keepRecovery_) {
+            autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
+        }
         autosaver_.reset();   // before the engine it watches
     }
     e2e_.reset();      // ADR-2690: it holds hooks on the window and the ImGui layer
@@ -1683,10 +1686,10 @@ Application::~Application() {
 }
 
 namespace {
-// The app's own content (its examples, its looks, and its source tree's assets/ in a development build), absolute and normal: the
+// The app's own content (its looks, and its source tree's assets/ in a development build), absolute and normal: the
 // person's session reads it; Studio's agents are offered none of it (ADR-3101 amendment).
 std::vector<std::filesystem::path> appContentFolders(const std::filesystem::path& executablePath) {
-    std::vector<std::filesystem::path> folders = exampleSearchDirs(executablePath);
+    std::vector<std::filesystem::path> folders;
     folders.push_back(executablePath.parent_path() / ".." / "Resources" / "assets"); // the app bundle's library
     for (const std::filesystem::path& looks : lookSearchDirs(executablePath)) {
         folders.push_back(looks);
@@ -2473,6 +2476,10 @@ void Application::initPerformWorkspace() {
         return panel_ != nullptr && context_ != nullptr && shaders_ != nullptr && store_->session.projectOpen();
     };
     h.startProjection = [this] { startProjection(); };
+    h.openingView = [this] {
+        const ShowOpening::View v = opening_.view();
+        return ui::workspace::OpeningView{v.preparing, v.done, v.total, v.text, v.warning};
+    };
     h.toggleRecord = [this] { toggleRecording(); };
     h.recordFacts = [this] { return recordFacts(); };
     h.takes = takesHost();
@@ -4140,7 +4147,8 @@ void Application::drawStudioShell(const ::avgen::ui::FrameStats& stats) {
     const app::TransportSnapshot snapshot = engine_->transport().snapshot();
     facts.playhead = panel_->transport.format(snapshot, snapshot.positionSeconds);
     facts.playing = snapshot.playing();
-    facts.message = panel_->statusMessage();
+    const std::size_t untried = currentShowState().active ? 0 : engine_->untriedShaders();
+    facts.message = untried > 0 ? ui::shell::loadingEffectsText(untried) : panel_->statusMessage();
     facts.pausedForSpeed = profilePaused_;
     facts.playingLine = playingStatusLine();
     playingLineShown_ = facts.playingLine;
@@ -4199,6 +4207,16 @@ void Application::initProjectExperience() {
         }
         return {};
     };
+    hooks.leftOut = [this] { // ADR-3500
+        std::vector<ui::studio::LeftOut> out;
+        if (engine_->arrivedFromElsewhere()) {
+            for (Engine::LeftOut& l : engine_->leftOut(currentShowState().active)) {
+                out.push_back({std::move(l.kind), std::move(l.name), std::move(l.file), std::move(l.detail)});
+            }
+        }
+        return out;
+    };
+    hooks.allowLeftOut = [this](const std::string& kind) { return allowLeftOut(kind); };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
     hooks.newerVersionOf = [](const std::filesystem::path& file) {
@@ -4264,10 +4282,6 @@ void Application::initProjectExperience() {
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
                 .count());
     };
-    std::vector<std::filesystem::path> exampleFiles;
-    for (const ExampleInfo& ex : bundledExamples_) {
-        exampleFiles.push_back(ex.file);
-    }
     homeFiles_ = std::make_unique<ui::studio::HomeFiles>(platform::preferencesDirectory() / "project-pictures");
     {
         std::vector<std::filesystem::path> known;
@@ -4280,7 +4294,7 @@ void Application::initProjectExperience() {
     hooks.recentMoved = [this](const std::filesystem::path& from, const std::filesystem::path& to) { homeFiles_->moved(from, to); };
     hooks.recentRemoved = [this](const std::filesystem::path& file) { homeFiles_->removed(file); };
     projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_,
-                                                                 std::move(exampleFiles), std::move(settings),
+                                                                 std::vector<std::filesystem::path>{}, std::move(settings),
                                                                  std::move(hooks));
     shell_.landing.setRule(projectUi_->landingRule());
 
@@ -5266,6 +5280,12 @@ Result<void> Application::validateRendererOptions() const {
 Result<void> Application::init(const AppOptions& options, const std::filesystem::path& executablePath) {
     initStart_ = std::chrono::steady_clock::now(); // ADR-1090: the profile's load time starts here
     executablePath_ = executablePath;              // ADR-1110: the Quality Lab is found beside this build
+    if (const std::filesystem::path prefs = platform::preferencesDirectory(); !prefs.empty()) { // ADR-3500
+        arrival::setRecordFile(prefs / "from-elsewhere.json");
+        if (!options.headless) {
+            arrival::startCounting();
+        }
+    }
     if (!options.headless) {
         recent_ = RecentFiles(platform::preferencesDirectory() / "recent.json", RecentFiles::kOnHome);
         if (auto r = recent_.load(); !r) {
@@ -5380,6 +5400,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             return std::unexpected(window.error());
         }
         window_ = std::move(*window);
+        platform::watchSystemQuit(); // ADR-3455
     }
 
     // ADR-2165: the GPU device and shader library are the host's. A run that draws frames itself -- the editor, the
@@ -5443,7 +5464,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             session.policy = api::HostPolicy::Live;
             // What an assistant may read: the open project's own folder (the session's rule) and the folders the person
             // lists in Settings > Folders and files, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
-            // not the Desktop, nor the app's own examples and its source tree's assets/ (ADR-3449). The engine still loads
+            // not the Desktop, nor the app's own content and its source tree's assets/ (ADR-3449). The engine still loads
             // whatever an open scene references.
             autosaveAppContent_ = appContentFolders(executablePath);
             const std::vector<std::filesystem::path> appContent = autosaveAppContent_;
@@ -5455,7 +5476,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             if (ai_ != nullptr) {
                 ai_->setAppContentFolders(appContent); // closed to Claude Code's Read, Glob and Grep too
             }
-            // The person's own session: the app's examples and assets, and the two places a person keeps the file they are
+            // The person's own session: the app's content and assets, and the two places a person keeps the file they are
             // about to point at. What they pick themselves, from anywhere, is added as they pick it.
             std::vector<std::filesystem::path> operatorRoots = appContent;
             if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
@@ -5829,11 +5850,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // ADR-2270: missing entries stay in the list (Home marks them, with Locate and Remove); the legacy menu, which
         // has neither, shows the present ones.
         panel_->recentProjects = recent_.presentPaths();
-        if (auto examples = loadExamples(exampleSearchDirs(executablePath))) {
-            bundledExamples_ = std::move(*examples);
-        } else {
-            log::warn("examples: {}", examples.error().message);
-        }
         initStudioShell();
         initProjectExperience();
         // Opening a lab is opening its fixture *and* selecting what to look at while it is open.
@@ -5979,25 +5995,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
     }
 
-    if (options.example) {
-        auto examples = loadExamples(exampleSearchDirs(executablePath));
-        bool found = false;
-        if (examples) {
-            for (const auto& ex : *examples) {
-                if (ex.name == *options.example) {
-                    if (auto r = openAny(ex.file); !r) {
-                        log::error("example '{}': {}", ex.name, r.error().message);
-                        if (options.headless) return std::unexpected(r.error());
-                    }
-                    found = true;
-                }
-            }
-        }
-        if (!found) {
-            log::error("example '{}' not found", *options.example);
-            if (options.headless) return fail("example '{}' not found", *options.example);
-        }
-    }
     // The project restores its own audio/scene/environment; explicit flags below override it.
     if (options.project) {
         if (auto r = engine_->loadProject(*options.project); !r) {
@@ -6505,7 +6502,8 @@ void Application::serviceLiveScenes() {
         return;
     }
     // ADR-1342: the scene a switch asked to keep playing has loaded (its load parked the transport): play it.
-    if (resumePlayAfterSwitch_ && !pendingOpen_) {
+    // ADR-3459: one cued under the logo plays when the scene begins to come, not before the audience sees it.
+    if (resumePlayAfterSwitch_ && !pendingOpen_ && !opening_.holds()) {
         const int loaded = setList_.indexOf(engine_->projectPath());
         resumeAfterSwitch(*engine_, resumePlayAfterSwitch_,
                           loaded >= 0 && setList_.indexOf(*resumePlayAfterSwitch_) == loaded);
@@ -6684,12 +6682,40 @@ bool Application::requestClose(ui::CloseIntent intent, std::function<void()> act
     const bool dirty = engine_->projectDirtyOnDemand(dirtyTouches_.touched());
     dirtyTouches_.restart();
     refreshWindowTitle();
-    if (closeGate_.requestClose(intent, dirty, path)) {
+    // ADR-3455: a quit also asks about renders it would cut short, in the same question.
+    if (closeGate_.requestClose(intent, dirty, path, quitRenderWork())) {
         action();
         return true;
     }
     pendingClose_ = std::move(action);
     return false;
+}
+
+ui::RenderWork Application::quitRenderWork() const {
+    ui::RenderWork work;
+    if (host_ != nullptr) {
+        const auto jobs = host_->unfinishedAtQuit(operator_ != nullptr ? operator_->session().jobTable().get() : nullptr);
+        work = {jobs.running, jobs.waiting};
+    }
+    if (render_ != nullptr) {
+        work.waiting += render_->queue().entries().size(); // the Render page's queue goes with the app
+    }
+    return work;
+}
+
+void Application::handleQuitEvent() {
+    stopTakePlayback(); // the prompt is about the person's project, not the take's
+    if (platform::takeSystemQuit()) {
+        // ADR-3455: macOS is logging out or shutting down: nothing is asked. Unsaved work goes to the recovery copy,
+        // which opening the project offers.
+        if (autosaver_ != nullptr && engine_->projectDirtyOnDemand(dirtyTouches_.touched())) {
+            autosaver_->keepForQuit();
+            keepRecovery_ = true;
+        }
+        quitting_ = true;
+        return;
+    }
+    requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
 }
 
 void Application::serviceCloseGate() {
@@ -6710,9 +6736,12 @@ void Application::serviceCloseGate() {
     } else {
         shell_.modals().release("unsaved-changes");
     }
+    if (closeGate_.prompting() && closeGate_.aboutRenders()) {
+        closeGate_.setRenders(quitRenderWork()); // they go on while it asks
+    }
     const ui::UnsavedAnswer answer = ui::drawUnsavedChangesModal(closeGate_, name, &answered);
     if (answered) {
-        if (answer == ui::UnsavedAnswer::Discard && autosaver_ != nullptr) {
+        if (answer == ui::UnsavedAnswer::Discard && closeGate_.dirty() && autosaver_ != nullptr) {
             if (auto r = autosaver_->discard(); !r) {
                 log::error("autosave: your last save could not be put back: {}", r.error().message);
             }
@@ -6931,18 +6960,6 @@ void Application::serviceOpenSequence(int framesRendered) {
         }
         log::info("open-sequence: lab {}", labs::lab(*id).title);
         openLab_(labs::lab(*id));
-    } else if (item.starts_with("example:")) {
-        const std::string name = item.substr(8);
-        const auto it = std::find_if(bundledExamples_.begin(), bundledExamples_.end(),
-                                     [&](const ExampleInfo& ex) { return ex.name == name; });
-        if (it == bundledExamples_.end()) {
-            log::error("open-sequence: no example named '{}'", name);
-            return;
-        }
-        // The measurement opens directly, as it always has: the project flows are asynchronous and would let the
-        // next item start before this one had loaded.
-        log::info("open-sequence: example {}", name);
-        loadAny(it->file);
     } else {
         log::info("open-sequence: open {}", item);
         loadAny(std::filesystem::path(item));
@@ -9547,9 +9564,8 @@ int Application::runLive() {
         // `quitting_` carries the answer back here. A project with nothing to lose still leaves on
         // this line, because `requestClose` runs the action immediately when it is not dirty.
         if (events.quit) {
-            stopTakePlayback(); // the prompt is about the person's project, not the take's
             quitting_ = quitting_ || (updates_ != nullptr && updates_->state() == updates::Updates::State::Restarting); // answered
-            requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
+            handleQuitEvent();
         }
         if (quitting_) {
             break;
@@ -9897,8 +9913,7 @@ int Application::runLive() {
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
             if (events.quit) {
-                stopTakePlayback();
-                requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
+                handleQuitEvent();
             }
             if (quitting_) {
                 break;
@@ -10130,6 +10145,9 @@ int Application::runLive() {
         host_->updateShow();
         laps_.lap("show lock");
         enforceViewForShow(); // ADR-2204: an audience sees the final picture
+        if (!currentShowState().active) { // ADR-3500: a show is never held up; they wait undrawn until it is over
+            tryNewShaders(1);
+        }
         // Background render (ADR-2165: Studio's host): a slice per UI frame.
         if (host_->hasJobs()) {
             core::PhaseProfiler::Scope scope(prof, kPhJob);
@@ -10556,17 +10574,20 @@ int Application::runLive() {
         laps_.lap("present");
         const auto outputsStart = std::chrono::steady_clock::now();
         serviceProjection();
+        serviceOpening();
         serviceLiveScenes();
         serviceTakes();
         laps_.lap("projection and takes");
+        const wgpu::Texture openingPicture = this->openingPicture();
         if (outputs_.openCount() > 0) {
-            if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_); !r) {
+            if (auto r = outputs_.presentAll(*context_, finalTexture_, renderWidth_, renderHeight_,
+                                            openingPicture ? &openingPicture : nullptr); !r) {
                 log::warn("outputs: {}", r.error().message);
             }
         }
         laps_.lap("projection present");
         if (share_.isOpen()) {
-            if (auto r = share_.publish(finalTexture_, renderWidth_, renderHeight_); !r) {
+            if (auto r = share_.publish(openingPicture ? openingPicture : finalTexture_, renderWidth_, renderHeight_); !r) {
                 log::warn("share: {}", r.error().message);
             }
             if (fpsFrames % 30 == 0) {
@@ -10600,6 +10621,7 @@ int Application::runLive() {
                                                                                    (workEnd - workAfterAcquire))
                                                  .count() -
                                              paceWaitMs);
+        lastFrameCostMs_ = std::max(stats.gpuFrameMs, stats.cpuFrameMs);
         stats.frameIntervalMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
         prof.count(kPhAllocK,
                    static_cast<double>(core::allocCounters().allocations - allocsAtFrameStart) / 1000.0);
@@ -11252,6 +11274,32 @@ void Application::applyView(const api::ViewRequest& request, api::ViewReason rea
               reason == api::ViewReason::None ? "" : fmt::format(" ({})", api::viewReasonName(reason)));
 }
 
+std::string Application::allowLeftOut(const std::string& kind) {
+    if (currentShowState().active) {
+        return "stop the show first";
+    }
+    if (watching_ != nullptr) {
+        return "a take is playing";
+    }
+    std::error_code ec;
+    const std::filesystem::path scratch =
+        std::filesystem::temp_directory_path(ec) / fmt::format("avgen-allow-{}.json", static_cast<long long>(::getpid()));
+    const auto done = engine_->allowLeftOut(kind, scratch);
+    std::filesystem::remove(scratch, ec);
+    return done ? std::string() : done.error().message;
+}
+
+void Application::tryNewShaders(std::size_t most) {
+    if (engine_->untriedShaders() == 0 || context_ == nullptr || shaders_ == nullptr) {
+        return;
+    }
+    engine_->tryShaders([this](const shaders::ShaderLayer& layer) {
+        const rendering::ShaderProbeResult r = rendering::probeShaderLayer(*context_, *shaders_, layer, rendering::arrivedProbe());
+        return r.passed ? std::string() : r.summary;
+    }, most);
+    ++heldFrameViewVersion_; // the Draft view's held frame is without them
+}
+
 void Application::enforceViewForShow() {
     if (renderer_ == nullptr ||
         (renderer_->viewMode() != rendering::ViewMode::Draft && renderer_->draft().hidden.empty())) {
@@ -11524,7 +11572,6 @@ int Application::runHeadless() {
     shared.scene = options_.composition  ? options_.composition->string()
                    : options_.project    ? options_.project->string()
                    : options_.scene      ? options_.scene->string()
-                   : options_.example    ? *options_.example
                                          : "";
     shared.sceneKind = options_.composition ? "composition" : options_.project ? "project" : "scene";
     shared.width = w;
@@ -11641,6 +11688,7 @@ int Application::runHeadless() {
             if (ai_) {
                 ai_->pump();
             }
+            tryNewShaders(static_cast<std::size_t>(-1)); // ADR-3500: no window waits
             // Debug drawing (ADR-031): build this frame's inspection geometry from the World window's
             // options; an empty set costs nothing.
             {
@@ -12155,15 +12203,120 @@ void Application::startProjection() {
     // input on when it loads, ADR-1025; the Live panel's Scene list opens any live scene, ADR-1341.)
     if (projection_.start() == Projection::Action::OpenWindow) {
         openProjectionWindow();
-        // ADR-1342: Start projection also starts a live scene's transport: one step, not two. Its transport is
-        // endless, so it plays until Stop projection.
-        if (engine_ != nullptr) {
-            playOnStartProjection(*engine_);
+        // ADR-3459: the logo's clock starts with the window there. A measured run has no opening, and its transport
+        // starts at once.
+        if (projection_.active() && !options_.liveProfile.enabled) {
+            opening_.begin(openingFacts(), settings_.projection.showLogo);
+            coverProjection();
+        }
+        // ADR-1342: a live scene's camera and timeline move only while the transport plays, so Start projection
+        // also starts it: one step, not two. Its transport is endless, so it plays until Stop projection. One that
+        // plays already is left alone.
+        playWithScene_ = engine_ != nullptr && engine_->projectIsLive() && !engine_->isPlaying();
+        if (!opening_.running()) {
+            startWithScene();
         }
     }
 }
 
+void Application::startWithScene() {
+    if (std::exchange(playWithScene_, false) && engine_ != nullptr && !engine_->isPlaying()) {
+        playOnStartProjection(*engine_);
+    }
+    if (std::exchange(recordWithScene_, false)) {
+        toggleRecording();
+    }
+}
+
+ShowOpening::Facts Application::openingFacts() const {
+    ShowOpening::Facts f;
+    f.now = platform::OpeningLayer::now();
+    const gpu::PipelineCompileProgress built = gpu::pipelineCompileProgress();
+    f.begun = built.started;
+    f.ended = built.landed;
+    if (renderer_ != nullptr) {
+        f.missing = std::max(renderer_->compiledMaterialsPending(), renderer_->sdfs().pendingCompiles()) +
+                    renderer_->onDemandPipelinesPending();
+    }
+    f.frameMs = lastFrameCostMs_;
+    return f;
+}
+
+void Application::coverProjection() {
+    Output* out = outputs_.find(kProjectionOutputName);
+    if (out == nullptr || !out->open()) {
+        return;
+    }
+    if (!opening_.running()) {
+        if (const platform::OpeningLayer* layer = out->opening(); layer != nullptr) {
+            const platform::OpeningLayer::Counts c = layer->counts();
+            log::info("projection opening: {} pictures, {} late, longest gap {:.1f} ms, longest drawing {:.1f} ms", c.drawn,
+                      c.late, c.longestGapMs, c.longestDrawMs);
+            out->setOpening(nullptr);
+        }
+        return;
+    }
+    if (out->opening() == nullptr) { // the window is new: the start, or the projection moved
+        out->setOpening(platform::OpeningLayer::create(out->window()->metalLayer(), opening_.logo(), opening_.beganAt()));
+    }
+    if (platform::OpeningLayer* layer = out->opening(); layer != nullptr) {
+        layer->resize(out->pixelWidth(), out->pixelHeight());
+        if (opening_.phase() == ShowOpening::Phase::Arriving) {
+            layer->arrive(opening_.logoGoesAt(), opening_.sceneComesAt());
+        }
+    }
+}
+
+void Application::endOpening() {
+    opening_.stop();
+    if (std::exchange(playWithScene_, false)) {
+        resumePlayAfterSwitch_.reset(); // a project cued meanwhile was to start with the scene too
+    }
+    recordWithScene_ = false;
+}
+
+void Application::serviceOpening() {
+    if (!projection_.active() && opening_.running()) {
+        endOpening(); // closed or unplugged
+    }
+    opening_.update(openingFacts());
+    if (opening_.takeSceneStarts()) {
+        const ShowOpening::View v = opening_.view();
+        log::info("projection: the scene comes after {:.1f} s{}", opening_.sceneComesAt() - opening_.beganAt(),
+                  v.warning ? ". " + v.text : std::string());
+        startWithScene();
+    }
+    coverProjection();
+}
+
+wgpu::Texture Application::openingPicture() {
+    if (!opening_.running() || !finalTexture_) {
+        if (openingMix_ != nullptr && !opening_.running()) {
+            openingMix_.reset();
+        }
+        return nullptr;
+    }
+    const Output* projection = outputs_.find(kProjectionOutputName);
+    const bool covered = projection != nullptr && projection->opening() != nullptr;
+    if (!share_.isOpen() && outputs_.openCount() <= (covered ? 1u : 0u)) {
+        return nullptr; // every output has the opening already
+    }
+    if (openingMix_ == nullptr) {
+        openingMix_ = std::make_unique<rendering::OpeningMix>(*context_, *shaders_);
+    }
+    const double now = platform::OpeningLayer::now();
+    auto mixed = openingMix_->draw(finalTexture_, {.seconds = now - opening_.beganAt(),
+                                                   .keep = opening_.logo() ? core::openingLogoKeep(now - opening_.logoGoesAt()) : 0.0,
+                                                   .shown = core::openingSceneShown(now - opening_.sceneComesAt())});
+    if (!mixed) {
+        log::warn("projection opening: {}", mixed.error().message);
+        return nullptr;
+    }
+    return *mixed;
+}
+
 void Application::stopProjection() {
+    endOpening();
     if (projection_.stop() == Projection::Action::CloseWindow) {
         outputs_.remove(kProjectionOutputName);
         log::info("projection stopped");
@@ -12189,6 +12342,11 @@ void Application::toggleRecording() {
     if (!store_->show.performanceMode) {
         return;
     }
+    // ADR-3459: under the logo it is only asked for, and starts with the scene. Pressed again, it is taken back.
+    if (opening_.holds()) {
+        recordWithScene_ = !recordWithScene_;
+        return;
+    }
     if (auto r = takes_->start(); !r) {
         log::warn("record: {}", r.error().message);
     }
@@ -12206,7 +12364,7 @@ ui::workspace::RecordFacts Application::recordFacts() {
     f.noSound = f.recording ? !takes_->hasAudio() : !engine_->hasLiveInput();
     if (!f.recording) {
         f.refusal = takes_->refusal();
-        f.notice = takes_->notice();
+        f.notice = recordWithScene_ ? std::string("Recording starts with the scene") : takes_->notice();
         return f;
     }
     f.countIn = takes_->countIn();
@@ -12368,6 +12526,7 @@ void Application::serviceTakes() {
     if (presses % 2 != 0) {
         toggleRecording();
     }
+    recordWithScene_ = recordWithScene_ && store_ != nullptr && store_->show.performanceMode;
     if (takes_ == nullptr || !takes_->recording()) {
         return;
     }
@@ -12409,6 +12568,7 @@ void Application::openProjectionWindow() {
         return;
     }
     projection_.opened(true, choice.name, {});
+    coverProjection(); // before anything of the scene is in the window
     log::info("projection open on {} ({}): {}x{} px{}{}", choice.name.empty() ? "the default display" : choice.name,
               desc.display, out->pixelWidth(), out->pixelHeight(), desc.fullscreen ? ", fullscreen" : ", windowed",
               choice.fellBack ? fmt::format(" ('{}' is not connected)", settings_.projection.display) : "");

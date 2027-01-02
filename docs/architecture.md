@@ -284,7 +284,7 @@ src/{core,audio,analysis,signals,sonic,params,spatial,scene,world,entity,stage,g
      seq,song,comp,control,ai,labs,help,pathtrace,assets,shaders,share,gpu,rendering,platform,ui,app}
 shaders/           WGSL, loaded at runtime (AVGEN_SHADER_DIR overrides the search path)
 tests/{unit,integration,rendering,support}
+tests/fixtures/    scenes and projects the tests, tools and labs read
 tools/             scripts and probes (tools/ci/: CI's build and suite runners; tools/gpu-lock.sh)
-examples/          shipped projects and scenes; examples/index.json is the File > Examples menu
 docs/{decisions,help,development,prototypes,...}   docs/decisions/README.md is the ADR index
 ```

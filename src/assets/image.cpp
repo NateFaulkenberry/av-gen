@@ -1,4 +1,6 @@
 #include "api/open_for_write.hpp"
+
+#include "core/file_fence.hpp"
 #include "assets/image.hpp"
 
 #include "assets/exr.hpp"
@@ -137,6 +139,9 @@ void appendToVector(void* context, void* data, int size) {
 } // namespace
 
 Result<scene::TextureData> loadImage(const std::filesystem::path& path, bool srgb) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         return fail("image file not found: '{}'", path.string());
@@ -163,6 +168,9 @@ Result<scene::TextureData> loadImage(const std::filesystem::path& path, bool srg
 }
 
 Result<std::shared_ptr<const world::HeightImage>> loadHeightImage(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     constexpr int kMaxSide = 8192;
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });

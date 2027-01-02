@@ -28,7 +28,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path sliceLab() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "motionmatch" / "alien-match-100style-lab.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "motionmatch" / "alien-match-100style-lab.scene.json";
 }
 
 bool slicePresent() {

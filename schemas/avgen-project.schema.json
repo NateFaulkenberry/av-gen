@@ -1901,6 +1901,26 @@
       },
       "type": "array"
     },
+    "arrived": {
+      "additionalProperties": true,
+      "description": "ADR-3500: the project came from someone else. Export for sharing writes it, and a save keeps it. Files outside the project, shaders that fail the check and a sender stay off until the person allows them. Not patchable, and no tool allows them.",
+      "properties": {
+        "from": {
+          "description": "\"elsewhere\".",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random, the project's own: what a person allowed it on this Mac is kept under it.",
+          "type": "string"
+        },
+        "session": {
+          "description": "Only in a copy AV Gen makes of an open project.",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-avgen-unknownKeys": "drop"
+    },
     "assets": {
       "$ref": "#/$defs/assets"
     },

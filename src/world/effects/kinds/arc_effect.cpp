@@ -119,7 +119,7 @@ Step stepOf(const E& e, double seconds, std::uint64_t seed, std::uint32_t strand
 
 BoltParams shapeOf(const E& e) {
     BoltParams p;
-    p.depth = std::clamp(static_cast<int>(kRows.f(e, "depth") + 0.5f), 2, kBoltMaxDepth);
+    p.depth = std::clamp(static_cast<int>(kRows.f(e, "depth") + 0.5f), 2, kBoltAuthoredDepth);
     p.jaggedness = std::clamp(kRows.f(e, "jaggedness"), 0.0f, 1.0f);
     p.branchProbability = std::clamp(kRows.f(e, "branchProbability"), 0.0f, 1.0f);
     p.branchDecay = 0.35f;
@@ -137,7 +137,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
         }
         return EffectStatus::Dormant;
     }
-    static thread_local std::vector<RibbonPoint> scratch;
+    static thread_local std::vector<RibbonLight> scratch;
     static thread_local BoltPath blended;
     const std::uint64_t seed = instanceSeed(e, kRows.f(e, "seed"));
     const int strands = std::clamp(static_cast<int>(kRows.f(e, "strands") + 0.5f), 1, 4);

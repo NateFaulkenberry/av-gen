@@ -218,6 +218,7 @@ void PerformWorkspace::begin() {
     live_ = true;
     afterShow_ = {};
     rides_.begin(*port_);
+    ridesProject_ = store_->session.generation;
     port_->quiet = true; // rides do not mark the project unsaved
     const studio::MonitorInputs in = host.monitorInputs ? host.monitorInputs() : studio::MonitorInputs{};
     monitor_.beginShow(in.controllerMissedDeadlines, now_);
@@ -281,6 +282,15 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
     now_ += dtSeconds;
     (void)controller_->sync();
     const bool on = controller_->active();
+    if (rides_.active() && ridesProject_ != store_->session.generation) {
+        // Another project (the set list): what was remembered is the last one's, and is not asked about or written here.
+        question_.reset();
+        rides_.end();
+        if (live_) {
+            rides_.begin(*port_);
+        }
+        ridesProject_ = store_->session.generation;
+    }
     if (on && !live_) {
         begin(); // something else turned it on: the same bookkeeping
     } else if (!on && live_) {
@@ -628,10 +638,24 @@ void PerformWorkspace::drawMonitor(float height) {
     const float under = kNumbers + kPad + kRung + kPad + devices;
     // On the heading's own line, so nothing moves when it comes and goes.
     playingShown_ = host.playingLine ? host.playingLine() : std::string();
-    if (kit::beginCard({.id = "Monitor", .title = "Monitor",
-                        .state = playingShown_.empty() ? kit::Heading{.text = fmt::format("Last {:.0f} seconds", v.graphSeconds)}
-                                                       : kit::Heading{.text = playingShown_, .tone = kit::Tone::Warning},
-                        .folds = false})) {
+    const OpeningView opening = host.openingView ? host.openingView() : OpeningView{};
+    kit::Heading said{.text = fmt::format("Last {:.0f} seconds", v.graphSeconds)};
+    if (!opening.text.empty()) {
+        said = {.text = playingShown_.empty() ? opening.text : playingShown_ + ". " + opening.text,
+                .tone = opening.warning || !playingShown_.empty() ? kit::Tone::Warning : kit::Tone::Plain};
+    } else if (!playingShown_.empty()) {
+        said = {.text = playingShown_, .tone = kit::Tone::Warning};
+    }
+    if (kit::beginCard({.id = "Monitor", .title = "Monitor", .state = said, .folds = false})) {
+        if (opening.preparing && opening.total > 0) { // ADR-3459: a line under the heading, so nothing moves
+            const float y = ImGui::GetCursorScreenPos().y - 4.0f;
+            const float x = corner.x + m.cardPad;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + inner, y + 2.0f), p.line);
+            dl->AddRectFilled(ImVec2(x, y),
+                              ImVec2(x + inner * std::clamp(static_cast<float>(opening.done) / static_cast<float>(opening.total), 0.0f, 1.0f), y + 2.0f),
+                              p.accent);
+        }
         drawGraph(std::max(120.0f, height - under - m.cardGap - m.cardHead - 12.0f));
     }
     kit::endCard();
@@ -981,7 +1005,12 @@ void PerformWorkspace::drawGoLiveSheet() {
 }
 
 void PerformWorkspace::drawQuestion() {
-    if (!question_ || !kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 480.0f, question_->title)) {
+    if (!kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, question_.has_value(), 480.0f,
+                          question_ ? std::string_view(question_->title) : std::string_view())) {
+        return;
+    }
+    if (!question_) { // another project came while it was up
+        kit::endDialog(host.modals, kQuestionModal, true);
         return;
     }
     ImGui::TextWrapped("You moved these while the show ran. They did not mark the project unsaved.");

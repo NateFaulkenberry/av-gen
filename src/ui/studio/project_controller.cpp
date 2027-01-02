@@ -504,6 +504,36 @@ bool ProjectController::applyFix(const std::string& id) {
     return repair(tool::project_apply_fix, json{{"ids", json::array({id})}}, "Couldn't make that repair");
 }
 
+bool ProjectController::allowLeftOut(const std::string& kind) {
+    if (!hooks_.allowLeftOut || runner_.busy() || repairInFlight_ || saving() || !appState().allow.enabled) {
+        return false;
+    }
+    allowing_ = kind;
+    return true;
+}
+
+// At the start of a frame: what is allowed is put in place by reading the project again, and the frame that was being
+// drawn when the button was pressed still points into what that replaces.
+void ProjectController::serviceAllowed() {
+    if (allowing_.empty()) {
+        return;
+    }
+    const std::string why = hooks_.allowLeftOut(std::exchange(allowing_, {}));
+    if (!why.empty()) {
+        store_->notify({.severity = Severity::Error, .title = "Couldn't allow that: " + why, .source = "Project"}, Clock::now());
+        return;
+    }
+    arrivedDismissed_ = true; // the person is at the list
+    leftOut_ = hooks_.leftOut ? hooks_.leftOut() : std::vector<LeftOut>{};
+    if (lastOpen_ && !lastOpen_->error && hooks_.currentOpenRecord) { // what the open said is older than this
+        OpenRecord rec = hooks_.currentOpenRecord();
+        rec.file = lastOpen_->file;
+        lastOpen_ = std::move(rec);
+    }
+    assetReport_ = nullptr;
+    stateKey_ = 0;
+}
+
 bool ProjectController::repair(const session::ToolId& toolId, json args, const char* failedTitle) {
     if (repairInFlight_ || runner_.busy() || !store_->session.projectOpen()) {
         return false;
@@ -713,6 +743,7 @@ void ProjectController::finished(const FlowStep& step) {
                 rec.unresolved = d.unresolved;
                 lastOpen_ = rec;
                 degradedDismissed_ = false;
+                arrivedDismissed_ = false;
                 landOn(d.file, d.created);
             }
         } else if (what == "save" && hooks_.becameCurrent && !store_->session.project.file.empty()) {
@@ -796,6 +827,8 @@ void ProjectController::lookForProject() {
 
 void ProjectController::service() {
     serviceWriting();
+    serviceAllowed();
+    leftOut_ = hooks_.leftOut ? hooks_.leftOut() : std::vector<LeftOut>{};
     if (Clock::now() - askedGone_ >= (followsWhen_.empty() ? std::chrono::milliseconds(1000) : std::chrono::milliseconds(100))) {
         lookForProject();
     }
@@ -823,6 +856,7 @@ void ProjectController::service() {
                 lastOpen_ = std::move(rec);
             }
             degradedDismissed_ = false;
+            arrivedDismissed_ = false;
 
             if (hooks_.otherActor) {
                 if (std::string who = hooks_.otherActor(); !who.empty()) {
@@ -870,6 +904,8 @@ StudioFacts ProjectController::studioFacts() const {
     }
     f.lastOpen = lastOpen_;
     f.degradedDismissed = degradedDismissed_;
+    f.leftOut = leftOut_;
+    f.arrivedDismissed = arrivedDismissed_;
     f.gone = toldGone_;
     f.followsWhen = followsWhen_;
     f.saving = running_ == "save" || running_ == "saveAs";

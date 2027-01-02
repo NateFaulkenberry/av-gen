@@ -182,7 +182,7 @@ void requirePathParity(const fs::path& project, double t, const std::string& tag
 
 TEST_CASE("headless paths: the crowd lab's e01 is one frame through the CLI, the API seeking and the API playing",
           "[gpu][headless-paths][adr2233][crowd]") {
-    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0, "crowd-e01", false);
+    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/crowd/e01-flat-plaza.json", 6.0, "crowd-e01", false);
 }
 
 TEST_CASE("headless paths: the integration lab's e01 is one frame through the CLI, the API seeking and the API playing",
@@ -191,7 +191,7 @@ TEST_CASE("headless paths: the integration lab's e01 is one frame through the CL
     // scene from the one the cases describe.
     AVGEN_REQUIRE_GENERATED(testsupport::generatedInput("assets/audio/lab-groove-120.wav"),
                             "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60");
-    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration/e01-crowd-in-light.json", 12.0,
+    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/integration/e01-crowd-in-light.json", 12.0,
                       "integration-e01", false);
 }
 
@@ -207,7 +207,7 @@ TEST_CASE("headless paths: the integration lab's e01 is one frame through the CL
 
 TEST_CASE("headless paths: the crowd lab's e01 frame is the same played as sought (ADR-2218)",
           "[gpu][headless-paths][adr2233][adr2218][crowd]") {
-    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0, "crowd-e01-play", true);
+    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/crowd/e01-flat-plaza.json", 6.0, "crowd-e01-play", true);
 }
 
 // ADR-2239: after ADR-2218 the integration lab's e01 still drew a different frame at 12 s after a play than after a
@@ -218,7 +218,7 @@ TEST_CASE("headless paths: the integration lab's e01 frame is the same played as
           "[gpu][headless-paths][adr2233][adr2239][generated]") {
     AVGEN_REQUIRE_GENERATED(testsupport::generatedInput("assets/audio/lab-groove-120.wav"),
                             "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60");
-    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration/e01-crowd-in-light.json", 12.0,
+    requirePathParity(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/integration/e01-crowd-in-light.json", 12.0,
                       "integration-e01-play", true);
 }
 
@@ -237,13 +237,13 @@ fs::path wrapScene(const char* scene, const std::string& tag) {
 
 TEST_CASE("headless paths: the lighting lab's fixture is the same frame played as sought (ADR-2218)",
           "[gpu][headless-paths][adr2218][lighting]") {
-    requirePathParity(wrapScene("examples/labs/lighting-lab.scene.json", "lighting-lab"), 0.5, "lighting-play", true,
+    requirePathParity(wrapScene("tests/fixtures/labs/lighting-lab.scene.json", "lighting-lab"), 0.5, "lighting-play", true,
                       false);
 }
 
 TEST_CASE("headless paths: the shadow lab's fixture is the same frame played as sought (ADR-2218)",
           "[gpu][headless-paths][adr2218][shadow]") {
-    requirePathParity(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-lab"), 0.5, "shadow-play", true, false);
+    requirePathParity(wrapScene("tests/fixtures/labs/shadow-lab.scene.json", "shadow-lab"), 0.5, "shadow-play", true, false);
 }
 
 namespace {
@@ -295,15 +295,15 @@ void requireRangeEqualsFull(const fs::path& project, double t, const std::string
 TEST_CASE("headless paths: a range render from mid-film matches the full render's frame, at the project's tier (ADR-2218)",
           "[gpu][headless-paths][adr2218]") {
     SECTION("lighting lab") {
-        requireRangeEqualsFull(wrapScene("examples/labs/lighting-lab.scene.json", "lighting-range"), 15.0 / kFps,
+        requireRangeEqualsFull(wrapScene("tests/fixtures/labs/lighting-lab.scene.json", "lighting-range"), 15.0 / kFps,
                                "lighting-range", "");
     }
     SECTION("shadow lab") {
-        requireRangeEqualsFull(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range"), 15.0 / kFps,
+        requireRangeEqualsFull(wrapScene("tests/fixtures/labs/shadow-lab.scene.json", "shadow-range"), 15.0 / kFps,
                                "shadow-range", "");
     }
     SECTION("crowd e01 at 6 s") {
-        requireRangeEqualsFull(fs::path(AVGEN_SOURCE_DIR) / "examples/labs/crowd/e01-flat-plaza.json", 6.0,
+        requireRangeEqualsFull(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/crowd/e01-flat-plaza.json", 6.0,
                                "crowd-range", "");
     }
 }
@@ -314,14 +314,14 @@ TEST_CASE("headless paths: a range render of the integration lab's e01 matches t
           "[gpu][headless-paths][adr2239][generated]") {
     AVGEN_REQUIRE_GENERATED(testsupport::generatedInput("assets/audio/lab-groove-120.wav"),
                             "python3 tools/make_test_audio.py assets/audio/lab-groove-120.wav --seconds 60");
-    const fs::path e01 = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration/e01-crowd-in-light.json";
+    const fs::path e01 = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/integration/e01-crowd-in-light.json";
     SECTION("30 fps") { requireRangeEqualsFull(e01, 12.0, "integration-range-30", "", 30.0); }
     SECTION("24 fps") { requireRangeEqualsFull(e01, 12.0, "integration-range-24", "", 24.0); }
 }
 
 TEST_CASE("headless paths: the range rule holds for a render job at the High tier too (ADR-2218: the job, not the tier)",
           "[gpu][headless-paths][adr2218]") {
-    requireRangeEqualsFull(wrapScene("examples/labs/shadow-lab.scene.json", "shadow-range-high"), 15.0 / kFps,
+    requireRangeEqualsFull(wrapScene("tests/fixtures/labs/shadow-lab.scene.json", "shadow-range-high"), 15.0 / kFps,
                            "shadow-range-high", "high");
 }
 
@@ -329,7 +329,7 @@ TEST_CASE("headless paths: a seek capture records its pre-roll, and an opted-out
           "[gpu][headless-paths][adr2235]") {
     // The job result must say what the range was given: the frames played before it (and their seconds), or that the
     // request skipped them -- a quick preview's frames are not the film's, and that is never silent.
-    ApiRig rig(wrapScene("examples/labs/lighting-lab.scene.json", "preroll-result"), "preroll-result-api");
+    ApiRig rig(wrapScene("tests/fixtures/labs/lighting-lab.scene.json", "preroll-result"), "preroll-result-api");
     const auto capture = [&](bool preRoll, const std::string& file) {
         const api::CallResult r = rig.session->call(
             "render.capture", json{{"time", 0.5}, {"fps", kFps}, {"width", kW}, {"height", kH}, {"history", "seek"},
@@ -503,14 +503,14 @@ void coldStartNeverHoldsACall(const char* scene, const std::string& tag) {
 
 TEST_CASE("render job: starting on programs the machine has never compiled never holds a call for the compile",
           "[gpu][render-job][yielding][first-render]") {
-    coldStartNeverHoldsACall("examples/labs/lighting-lab.scene.json", "cold-start");
+    coldStartNeverHoldsACall("tests/fixtures/labs/lighting-lab.scene.json", "cold-start");
 }
 
 // The unlit fast path's pipelines are made the first time a frame draws an unlit surface, not at start-up: a scene of
 // them (the HDR lab's emissive panels) used to hold the warm-up frame for the whole compile on the calling thread.
 TEST_CASE("render job: starting on a scene of unlit surfaces never holds a call for their pipelines",
           "[gpu][render-job][yielding][first-render][unlit]") {
-    coldStartNeverHoldsACall("examples/labs/hdr-lab.scene.json", "cold-start-unlit");
+    coldStartNeverHoldsACall("tests/fixtures/labs/hdr-lab.scene.json", "cold-start-unlit");
 }
 
 // ADR-3386: a rehearsal's takes hand on what their passes cost, and the next take may start at another moment, in front of
@@ -518,7 +518,7 @@ TEST_CASE("render job: starting on a scene of unlit surfaces never holds a call 
 TEST_CASE("render job: costs handed over by another job are doubted, once", "[gpu][render-job][adr3386]") {
     auto ctx = makeCtx();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path project = wrapScene("examples/labs/lighting-lab.scene.json", "handed-costs");
+    const fs::path project = wrapScene("tests/fixtures/labs/lighting-lab.scene.json", "handed-costs");
     const auto book = std::make_shared<gpu::SliceBook>();
     std::uint32_t again = 0; // warm-ups that drew once more after a compile, which counts as a change of its own
     const auto measuredBy = [&](const std::string& out) {

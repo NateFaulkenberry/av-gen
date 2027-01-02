@@ -181,7 +181,7 @@ TEST_CASE("on the benchmark, a slowed run stays a run, slowed", "[motion][retime
     const auto run = [](bool keepWarp) {
         app::Engine engine(app::EngineMode::Offline);
         REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) /
-                                   "examples/world/glowmere-valley-2-multicam.json"));
+                                   "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
         const entity::Entity* rook = engine.composition()->entityWorld().find("rook");
         REQUIRE(rook != nullptr);
         const glm::vec3 start = rook->state().position();

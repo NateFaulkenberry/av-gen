@@ -1,4 +1,5 @@
 #include "scene/ecosystem.hpp"
+#include "core/file_fence.hpp"
 
 #include "params/parameter_set.hpp"
 
@@ -90,6 +91,9 @@ Result<std::vector<EmitterPoint>> emitterTemplateFromJson(const json& j) {
 }
 
 Result<std::vector<EmitterPoint>> loadEmitterTemplate(const std::filesystem::path& file) {
+    if (auto may = fence::admit(file); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(file);
     if (!in) {
         return fail("cannot open emitter template '{}'", file.string());

@@ -1,6 +1,6 @@
 // Aurora Borealis (docs/prototypes/aurora-borealis/): the committed live projects, checked as files, and their signals
 // checked against the songs' stems (pass 3: 21-research-pass3-audio.md, 23-plan-pass3.md). The scene they name is
-// generated and gitignored (examples/aurora-borealis/build.py); nothing here needs it.
+// generated and gitignored (tests/fixtures/night-river/build.py); nothing here needs it.
 //
 //   * every musical input is a conditioned signal (ADR-1602); routes read only signals and the two subset sources
 //     (lfo, random), never a stem, the mix's response or a macro;
@@ -36,7 +36,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path projectPath(const char* name = "aurora-borealis.json") {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "aurora-borealis" / name;
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "night-river" / name;
 }
 
 json loadProject(const char* name = "aurora-borealis.json") {
@@ -455,7 +455,7 @@ TEST_CASE("Aurora Borealis: no fish breaks the lake's surface", "[examples][auro
     if (std::system("python3 --version >/dev/null 2>&1") != 0) {
         SKIP("python3 is not available");
     }
-    const std::filesystem::path script = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/aurora-borealis/world.py";
+    const std::filesystem::path script = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/night-river/world.py";
     const std::string cmd = "python3 \"" + script.string() + "\" --check-fish >/dev/null 2>&1";
     CHECK(std::system(cmd.c_str()) == 0);
 }

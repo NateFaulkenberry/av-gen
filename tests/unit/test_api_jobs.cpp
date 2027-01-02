@@ -3067,3 +3067,43 @@ TEST_CASE("Studio's own host finishes a still, a clip, an image sequence and an 
     }
     (*session)->close();
 }
+
+// ---- ADR-3455: what a quit would cut short --------------------------------------------------------------------------
+
+TEST_CASE("engine host jobs: a quit counts the person's jobs and anyone's sequence or video, not another's capture",
+          "[api][jobs][quit]") {
+    Rig rig("quit_counts");
+    const api::JobTable* mine = rig.session->jobTable().get();
+    CHECK(rig.host->unfinishedAtQuit(mine).running + rig.host->unfinishedAtQuit(mine).waiting == 0);
+    const api::CallResult shot = rig.call("render.capture", json{{"path", "renders/still.png"}, {"time", 0.0}});
+    INFO(shot.toWire().dump());
+    REQUIRE(shot.success);
+    CHECK(rig.host->unfinishedAtQuit(mine).waiting == 1);
+    CHECK(rig.host->unfinishedAtQuit(nullptr).waiting == 0); // someone else's still
+    const std::string seq = rig.start(json{{"range", "0:0.5"}, {"fps", 8}, {"output", "png"}, {"path", "renders/seq"}});
+    CHECK(rig.host->unfinishedAtQuit(mine).waiting == 2);
+    CHECK(rig.host->unfinishedAtQuit(nullptr).waiting == 1);
+    REQUIRE(rig.call("job.cancel", json{{"id", seq}}).success);
+    CHECK(rig.host->unfinishedAtQuit(mine).waiting == 1);
+}
+
+TEST_CASE("engine host jobs: quitting mid-render leaves no manifest that says an output is there", "[api][jobs][quit]") {
+    Rig rig("quit_manifest");
+    const json args{{"range", "0:0.5"}, {"fps", 8}, {"output", "png"}, {"path", "renders/seq"}};
+    CHECK(rig.wait(rig.start(args)).at("state") == "succeeded");
+    const fs::path manifest = rig.root / "proj" / "renders" / "seq" / "avgen-render.json";
+    REQUIRE(fs::exists(manifest));
+    // The same folder again, and the app goes while it renders.
+    rig.stats.frameSleepMs = 20;
+    const std::string again = rig.start(args);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (rig.call("job.status", json{{"id", again}}).result.at("state") != "running") {
+        REQUIRE(std::chrono::steady_clock::now() < until);
+        (void)rig.host->stepJobs();
+    }
+    CHECK(rig.host->unfinishedAtQuit(nullptr).running == 1);
+    rig.session->close();
+    rig.session.reset();
+    rig.host.reset();
+    CHECK_FALSE(fs::exists(manifest));
+}

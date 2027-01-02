@@ -206,7 +206,7 @@ TEST_CASE("the live conductor builds phrases from the beats it hears and collaps
 }
 
 TEST_CASE("MIDI reaches the astral controls through the live project's control map", "[astral][adr1222][midi]") {
-    std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/examples/astral-forge/astral-forge-live.json");
+    std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/tests/fixtures/particle-figure/astral-forge-live.json");
     REQUIRE(in.good());
     const nlohmann::json project = nlohmann::json::parse(in);
     auto map = control::ControlMap::fromJson(project.at("control"));

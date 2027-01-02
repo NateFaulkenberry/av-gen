@@ -34,7 +34,7 @@ namespace fs = std::filesystem;
 namespace {
 
 // The Song project of the examples whose cut is saved in the file: 6 camera tracks, 13 shot spans, mode song.
-fs::path songProject() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-song.json"; }
+fs::path songProject() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-song.json"; }
 
 std::string codeOf(const api::CallResult& r) {
     if (r.error) {

@@ -485,7 +485,7 @@ TEST_CASE("the alien's clips actually move the rig", "[assets][gltf][skeleton]")
 // ---- the scene declaration ------------------------------------------------------------------
 
 TEST_CASE("a scene file declares an animated character end to end", "[scene][composition][skeleton]") {
-    const auto sceneFile = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "characters" /
+    const auto sceneFile = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" /
                            "alien.scene.json";
     if (!std::filesystem::is_regular_file(sceneFile) || !std::filesystem::is_regular_file(alienPath())) {
         SKIP("the character example or its asset is not present");
@@ -586,7 +586,7 @@ TEST_CASE("a scene file declares an animated character end to end", "[scene][com
 }
 
 TEST_CASE("the animation block survives a save and reload", "[scene][composition][skeleton]") {
-    const auto sceneFile = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "characters" /
+    const auto sceneFile = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" /
                            "alien.scene.json";
     if (!std::filesystem::is_regular_file(sceneFile) || !std::filesystem::is_regular_file(alienPath())) {
         SKIP("the character example or its asset is not present");

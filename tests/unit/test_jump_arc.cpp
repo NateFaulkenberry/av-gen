@@ -276,7 +276,7 @@ TEST_CASE("on the benchmark, a performed jump keeps the arc's height and the gro
           "[motion][jump][handoff][benchmark]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const entity::Entity* rook = engine.composition()->entityWorld().find("rook");
     REQUIRE(rook != nullptr);
     CHECK(rook->desc().jump.apexLimit() == Approx(1.1f)); // unchanged until the owner says otherwise
@@ -290,7 +290,7 @@ TEST_CASE("on the benchmark, a performed jump keeps the arc's height and the gro
 
     const auto peakHeight = [&](bool declareAirborne) {
         app::Engine e(app::EngineMode::Offline);
-        REQUIRE(e.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+        REQUIRE(e.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
         seq::Sequence piece = e.sequence();
         seq::Actor actor;
         actor.id = "rook";

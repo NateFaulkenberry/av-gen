@@ -291,7 +291,7 @@ namespace {
 
 fs::path filmProject() {
 #ifdef AVGEN_SOURCE_DIR
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
 #else
     return {};
 #endif

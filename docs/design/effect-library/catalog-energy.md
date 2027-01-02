@@ -70,20 +70,24 @@ sky flash and scene relighting.
 
 **2.4 Implementation.**
 
-**Shape (BOLT).** For each strike index `i`, the seed is `seed ⊕ i`. The main channel is built by
-midpoint displacement between endpoints to depth 6–8 (64–256 segments). Branches spawn at vertices
-with probability `p·(1 − depth/maxDepth)`, deviate 20–60°, and have length and intensity decaying by
-~0.5 per generation. The result is cached per strike index, so it is generated once per strike. That
-is at most a few hundred vertices.
+**Shape (BOLT, ADR-3462).** For each strike index `i`, the seed is `seed ⊕ i`. The main channel is refined
+between its endpoints to depth 7 by default (128 segments), up to 3 levels more when it is close to the
+camera and fewer when it is small. Each refinement kinks a stretch in proportion to the stretch's own
+length, so the channel is as crooked at 1 m as at 100 m. Branches leave 25–65° wide and turn to follow the
+channel: a few long ones and many twigs, hair-thin, dimmer per generation and tapering to nothing. The
+result is cached per strike index, so it is generated once per strike: some hundreds of vertices, 3072 at most.
 
-**Rendering (RIBBON).** Every segment is a camera-facing quad strip with two layers:
+**Rendering (RIBBON).** Two strips of lines of light: straight pieces whose kernel the shader integrates
+exactly, so there is no seam or fold at a kink.
 
-- The core, with width ≥ 1.5 px clamped in the vertex stage so a thin core never aliases away.
-- The glow, a wide Gaussian profile.
+- The core, never under 1.5 px and held to a fine line up close.
+- The glow in three sizes, strong close in and faint far out, the lit cloud at the top, and the small bloom
+  where the strike lands.
 
-Both use additive blending, depth testing and no depth write, and write HDR and emission.
+Both are additive, depth-tested, write no depth, and write HDR and emission. With clouds in the frame they
+are drawn after the cloud composite, dimmed by the cloud in front of them.
 
-The leader reveal is an arc-length cutoff: `s ≤ reveal(age)`.
+The leader reveal is an arc-length cutoff: `s ≤ reveal(age)`, bright at the tips.
 
 **Light (LIGHTMOD).** A transient pool point light sits at the channel's lower third, with intensity
 following the stroke envelope. For a distant strike, a short boost of sky/ambient exposure sells the
@@ -116,7 +120,7 @@ targets snap to terrain through `src/scene/ground_query.*`.
 | `glowWidth` | |
 | `coreIntensity` | |
 | `glowColor` | |
-| `restrikes` | 0–4 |
+| `restrikes` | 0 or 1: a strike flashes at most twice |
 | `strokeDuration` | |
 | `afterglow` | |
 | `flashIntensity` | |
@@ -132,8 +136,9 @@ targets snap to terrain through `src/scene/ground_query.*`.
   bars, or a timeline marker.
 - Continuous: `audio.rms → randomRate`, and `audio.treble → jaggedness`.
 
-**2.8 Animation model.** The phases are idle, leader, return stroke, restrikes, afterglow, then
-complete. Each is a function of `age = t − t0`, and the strike index is `i = count(triggers ≤ t)`.
+**2.8 Animation model.** The phases are idle, leader, return stroke, one restrike, afterglow, then
+complete. All the lightning of a scene flashes at most twice in any second (ADR-3462, `flash_limit.hpp`): a
+stroke past that is drawn faint, with a faint light. Each is a function of `age = t − t0`, and the strike index is `i = count(triggers ≤ t)`.
 There is no state. The random schedule places a strike in grid cell `k` when
 `hash(seed, k) < rate·cell`, with its time offset hashed too. That is pure.
 

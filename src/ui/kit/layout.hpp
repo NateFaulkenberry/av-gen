@@ -93,6 +93,7 @@ struct DialogButton {
     const char* label = "OK";
     ButtonRole role = ButtonRole::Secondary;
     session::Gate gate = session::Gate::ok();
+    bool dismisses = false; // the close mark and Escape press this one, as they do a Cancel
 };
 // The dialog's button row, gapSection below the content: auxiliary buttons on the left, the rest right-aligned in
 // macOS order (kit_logic's footerLayout), each the same height and at least the minimum width. Return presses the

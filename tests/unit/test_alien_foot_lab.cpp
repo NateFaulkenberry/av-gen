@@ -4,7 +4,7 @@
 // ADR-543 found that no Glowmere alien had ever had a foot planted, because its leg is three
 // detached branches and `PoseLayerStack::bind` refused the chain by name. ADR-544 found that even
 // once the chain binds the leg has 0.0098 of slack, so the feet can only be pushed *up* without a
-// body stage. `examples/labs/footik/alien-foot-lab.scene.json` is those two findings as a scene a
+// body stage. `tests/fixtures/labs/footik/alien-foot-lab.scene.json` is those two findings as a scene a
 // person can open, and this is its assertion.
 //
 // The lab stands three aliens on the same uneven ground:
@@ -40,7 +40,7 @@ namespace fs = std::filesystem;
 
 fs::path labScene() {
 #ifdef AVGEN_SOURCE_DIR
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "footik" / "alien-foot-lab.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "footik" / "alien-foot-lab.scene.json";
 #else
     return {};
 #endif

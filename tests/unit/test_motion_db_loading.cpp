@@ -32,7 +32,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path root() { return fs::path(AVGEN_SOURCE_DIR); }
-fs::path lab() { return root() / "examples" / "labs" / "motionmatch" / "alien-match-lab.scene.json"; }
+fs::path lab() { return root() / "tests" / "fixtures" / "labs" / "motionmatch" / "alien-match-lab.scene.json"; }
 fs::path pack() { return root() / "assets" / "aliens" / "scout-pack"; }
 fs::path database() { return pack() / "databases" / "scout.motiondb"; }
 bool present() { return fs::exists(database()) && fs::exists(root() / "assets" / "aliens" / "alien-scout.glb"); }

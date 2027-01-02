@@ -136,7 +136,7 @@ TEST_CASE("a crowd with a window starts that far back; without one it runs from 
     if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
         SKIP("the crowd lab's model is not here");
     }
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd";
     fs::path file;
     for (const auto& e : fs::directory_iterator(lab)) {
         if (e.path().string().ends_with(".scene.json") && (file.empty() || e.path() < file)) {

@@ -236,7 +236,7 @@ struct Bridge {
     std::set<std::string> named;
 
     Bridge() {
-        REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+        REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                     .has_value());
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
         plane.setTransactionSink(sink.get());

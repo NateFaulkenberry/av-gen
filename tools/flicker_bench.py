@@ -26,7 +26,7 @@ number is then the baseline's wearing a different name -- the exact shape of the
 A vacuous arm is reported as VACUOUS and its number is withheld.
 
 Usage:
-    tools/flicker_bench.py --scene examples/world/glowmere-stylized.scene.json \\
+    tools/flicker_bench.py --scene tests/fixtures/landscape/glowmere-stylized.scene.json \\
         --arms particles,water,volume,post --out /tmp/flicker
 
 The GPU lock is taken around the whole run (ADR-170), so arms cannot interleave with another agent's
@@ -253,7 +253,7 @@ def main(argv):
         print(f"{name:<14}{pct:>10.3f}%{share:>8.0f}%{stats['peak']:>8.1f}  {why}")
 
     # The arm scenes have to live beside the original -- a composition resolves its assets relative
-    # to its own directory -- so they are removed rather than left in `examples/world` for someone to
+    # to its own directory -- so they are removed rather than left in `tests/fixtures/landscape` for someone to
     # find later and wonder about. A copy of each is already in the result directory.
     for stray in os.listdir(os.path.dirname(os.path.abspath(args.scene))):
         if stray.startswith("_flicker_") and stray.endswith(".scene.json"):

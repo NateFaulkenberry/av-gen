@@ -1,9 +1,9 @@
-# Generates examples/labs/character/pasture.scene.json: Phase D §77's second creature in a new world.
+# Generates tests/fixtures/labs/character/pasture.scene.json: Phase D §77's second creature in a new world.
 # No alien, no mushroom, no saucer, no Glowmere word: cows, grass, a hay bale, and a dog that barks.
 import json, copy
 import os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..') + '/'
-base = json.load(open(root + 'examples/labs/character/guard-post.scene.json'))
+base = json.load(open(root + 'tests/fixtures/labs/character/guard-post.scene.json'))
 hero_t = base['heroes'][0]
 def hero(name, pos, r):
     h = copy.deepcopy(hero_t); h['name'] = name; h['position'] = pos; h['radius'] = r; return h
@@ -16,11 +16,11 @@ d['camera'] = {'mode': 1, 'position': [0.0, 40.0, -70.0], 'target': [0.0, 0.0, 0
 ground = copy.deepcopy(base['nodes'][0]); ground['world']['name'] = 'pasture-flat'
 d['heroes'] = [hero('fence-post', [25.0, 0.0, 25.0], 1.0), hero('trough', [-25.0, 0.0, 20.0], 1.5)]
 d['nodes'] = [ground,
-    gltf('bess', '../../../assets/farm/cow.glb', [-10.0, 0.0, -10.0], 1.94, 30.0),
-    gltf('daisy', '../../../assets/farm/cow.glb', [-4.0, 0.0, -14.0], 1.94, -20.0),
-    gltf('grass-1', '../../../assets/kenney/rock_smallFlatA.glb', [8.0, 0.0, 6.0], 1.0),
-    gltf('grass-2', '../../../assets/kenney/rock_smallFlatB.glb', [-18.0, 0.0, 8.0], 1.0),
-    gltf('rex', '../../../assets/farm/goat.glb', [30.0, 0.0, -20.0], 1.5)]
+    gltf('bess', '../../../../assets/farm/cow.glb', [-10.0, 0.0, -10.0], 1.94, 30.0),
+    gltf('daisy', '../../../../assets/farm/cow.glb', [-4.0, 0.0, -14.0], 1.94, -20.0),
+    gltf('grass-1', '../../../../assets/kenney/rock_smallFlatA.glb', [8.0, 0.0, 6.0], 1.0),
+    gltf('grass-2', '../../../../assets/kenney/rock_smallFlatB.glb', [-18.0, 0.0, 8.0], 1.0),
+    gltf('rex', '../../../../assets/farm/goat.glb', [30.0, 0.0, -20.0], 1.5)]
 cow_clips = {'idle': 'Walk', 'run': 'Walk', 'turn': 'Walk', 'walk': 'Walk', 'graze': 'Walk'}
 def cow(name, seed, personality):
     return {'name': name, 'node': name, 'seed': seed, 'tags': ['animal', 'cow'], 'capabilities': ['can_walk', 'can_graze'],
@@ -51,5 +51,5 @@ d['entities'] = [
      'actions': [{'kind': 'wait', 'duration': 40.0}, {'kind': 'set', 'onComplete': 'bark'}]},
 ]
 d['worldEvents'] = [{'name': 'bark', 'radius': 80.0, 'magnitude': 1.0}]
-json.dump(d, open(root + 'examples/labs/character/pasture.scene.json', 'w'), indent=1)
+json.dump(d, open(root + 'tests/fixtures/labs/character/pasture.scene.json', 'w'), indent=1)
 print('ok')

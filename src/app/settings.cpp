@@ -154,7 +154,8 @@ json AppSettings::toJson() const {
         json pj{{"display", projection.display},
                 {"windowWidth", projection.windowWidth},
                 {"windowHeight", projection.windowHeight},
-                {"scaling", projectionScalingName(projection.scaling)}};
+                {"scaling", projectionScalingName(projection.scaling)},
+                {"showLogo", projection.showLogo}};
         if (projection.fullscreen.has_value()) {
             pj["fullscreen"] = *projection.fullscreen;
         }
@@ -368,6 +369,9 @@ Result<AppSettings> AppSettings::fromJson(const json& doc) {
     if (const auto pj = doc.find("projection"); pj != doc.end() && pj->is_object()) {
         // Lenient like `live`: a projector preference is never worth refusing the settings file over.
         out.projection.display = pj->value("display", out.projection.display);
+        if (const auto logo = pj->find("showLogo"); logo != pj->end() && logo->is_boolean()) {
+            out.projection.showLogo = logo->get<bool>();
+        }
         if (const auto fs = pj->find("fullscreen"); fs != pj->end() && fs->is_boolean()) {
             out.projection.fullscreen = fs->get<bool>();
         }

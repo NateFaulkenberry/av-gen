@@ -6,7 +6,7 @@ and without the four `foot` pose layers. That pair is the arm. A single frame of
 nothing on its own -- a bull standing on a slope looks like a bull standing on a slope -- and the
 difference between the two is the only thing that shows whether the hooves found the ground.
 
-The terrain is lifted verbatim out of `examples/world/glowmere-valley-2.scene.json` so the hillside
+The terrain is lifted verbatim out of `tests/fixtures/landscape/glowmere-valley-2.scene.json` so the hillside
 is the shipped one and not a ramp built to flatter the solver.
 """
 import json
@@ -15,8 +15,8 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT / "examples" / "world" / "glowmere-valley-2.scene.json"
-OUT = ROOT / "examples" / "labs" / "footik"
+SRC = ROOT / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json"
+OUT = ROOT / "tests" / "fixtures" / "labs" / "footik"
 
 # The four legs, and no pole on any of them -- which is a correction, not an omission.
 #
@@ -84,8 +84,8 @@ def layers():
 def deepen(value):
     """Re-root every relative asset path one directory further down.
 
-    The terrain, the environment and the material programs are copied out of `examples/world/`, and
-    this lab lives in `examples/labs/footik/` -- one level deeper. A path that is not re-rooted does
+    The terrain, the environment and the material programs are copied out of `tests/fixtures/landscape/`, and
+    this lab lives in `tests/fixtures/labs/footik/` -- one level deeper. A path that is not re-rooted does
     not fail loudly; it fails as a missing material program, which is the shape of an afternoon.
     """
     if isinstance(value, str):
@@ -104,7 +104,7 @@ def build(with_layers):
     bull = {
         "name": "bull",
         "kind": "gltf",
-        "asset": "../../../assets/farm/bull.glb",
+        "asset": "../../../../assets/farm/bull.glb",
         "position": [BULL_XZ[0], BULL_Y, BULL_XZ[1]],
         "rotation": [0.0, BULL_YAW, 0.0],
         "scale": [1.94, 1.94, 1.94],

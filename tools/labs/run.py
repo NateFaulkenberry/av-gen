@@ -2,7 +2,7 @@
 """The lab runner (ADR-2232): lab cases and benchmarks through avgen's public flags only, one record per run.
 
     python3 tools/labs/run.py cases volumetric --cases 1-6 --out <dir>             # render each case, hash it
-    python3 tools/labs/run.py bench cel=examples/sonic-abstract/cel-dream.json \\
+    python3 tools/labs/run.py bench cel=tests/fixtures/live-stages/cel-dream.json \\
         lab=volumetric:3 --reps 3 --out <dir>                                       # interleaved GPU benchmark
     python3 tools/labs/run.py noise <specs...> --reps 3 --out <dir>                 # the same, read as a noise floor
     python3 tools/labs/run.py stats <dir>/results.json                              # re-read a run
@@ -200,7 +200,7 @@ def parse_range(text):
 
 
 def load_cases(lab):
-    path = os.path.join(ROOT, "examples", "labs", lab, "cases.json")
+    path = os.path.join(ROOT, "tests/fixtures", "labs", lab, "cases.json")
     with open(path) as f:
         doc = json.load(f)
     if doc.get("format") != "avgen-lab-cases":
@@ -501,24 +501,26 @@ def cmd_paths(args):
     return 0 if row["offlineAgree"] and row["liveClean"] else 1
 
 
+# Neon Dreams is a private project, not in the repository; unset, its rows fail as a missing file.
+ND_PROJECT = os.path.join(os.environ.get("AVGEN_NEON_DREAMS_DIR", "neon-dreams"), "scene", "neon-dreams.json")
 # ---- set R: the Stage C merge gate's reference scenes (Stage A report 3.8) ---------------------------------------------
 #
 # Film md5s, main against branch, at 960x540 and 30 fps: Neon Dreams over three ranges plus Liminal, Cel Dream and the
 # Audio Response Lab (the Draft addendum's A6 set). `[generated]` entries are skipped with a reason when absent.
 SET_R = [
-    ("nd-8", "examples/neon-dreams/scene/neon-dreams.json", "8:9", True),
-    ("nd-25", "examples/neon-dreams/scene/neon-dreams.json", "25:26.5", True),
-    ("nd-45", "examples/neon-dreams/scene/neon-dreams.json", "45:46.5", True),
-    ("liminal", "examples/liminal/liminal.json", "10:12", False),
-    ("cel", "examples/sonic-abstract/cel-dream.json", "10:12", False),
-    ("arl", "examples/audio-response-lab/audio-response-lab.json", "2:4", False),
+    ("nd-8", ND_PROJECT, "8:9", True),
+    ("nd-25", ND_PROJECT, "25:26.5", True),
+    ("nd-45", ND_PROJECT, "45:46.5", True),
+    ("liminal", "tests/fixtures/rooms/liminal.json", "10:12", False),
+    ("cel", "tests/fixtures/live-stages/cel-dream.json", "10:12", False),
+    ("arl", "tests/fixtures/response-board/audio-response-lab.json", "2:4", False),
 ]
 # The noise-floor set: name=project@start, as `noise` takes them.
-SET_R_NOISE = ["nd=examples/neon-dreams/scene/neon-dreams.json@45", "liminal=examples/liminal/liminal.json@20",
-               "arl=examples/audio-response-lab/audio-response-lab.json@20",
-               "cel=examples/sonic-abstract/cel-dream.json@20", "glowmere=examples/world/terrain.json@20",
-               "rainbow=examples/rainbow-world/rainbow-world.json@60",
-               "mg=examples/musical-geography/musical-geography-live.json@60"]
+SET_R_NOISE = [f"nd={ND_PROJECT}@45", "liminal=tests/fixtures/rooms/liminal.json@20",
+               "arl=tests/fixtures/response-board/audio-response-lab.json@20",
+               "cel=tests/fixtures/live-stages/cel-dream.json@20", "glowmere=tests/fixtures/landscape/terrain.json@20",
+               "rainbow=tests/fixtures/painted-sky/rainbow-world.json@60",
+               "mg=tests/fixtures/beat-terrain/musical-geography-live.json@60"]
 
 
 def frame_md5s(folder):
@@ -956,7 +958,7 @@ def main(argv=None):
     rt.add_argument("--out", required=True)
     rt.set_defaults(func=cmd_rt)
     dr = sub.add_parser("draft", help="the Draft view's acceptance numbers A1-A5 (scaffold; see DRAFT_TARGETS)")
-    dr.add_argument("--project", default="examples/neon-dreams/scene/neon-dreams.json")
+    dr.add_argument("--project", default=ND_PROJECT)
     dr.add_argument("--start", type=float, default=45.0)
     dr.add_argument("--quality", default="ultra")
     dr.add_argument("--max-load", type=float, default=8.0)

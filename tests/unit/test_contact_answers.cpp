@@ -227,7 +227,7 @@ TEST_CASE("the contacts block goes into a scene file and comes back", "[contact]
 }
 
 TEST_CASE("a crowd's feet are answered the same after a play and a scrub", "[contact][crowd][seek][determinism][adr3239]") {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd" / "e03-bottleneck.scene.json";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd" / "e03-bottleneck.scene.json";
     if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
         SKIP("the crowd lab's model is not here");
     }

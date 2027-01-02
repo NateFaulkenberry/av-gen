@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates examples/liminal/ -- the engineering example of the Liminal POC (ADR-1040 to 1044).
+"""Generates tests/fixtures/rooms/ -- the engineering example of the Liminal POC (ADR-1040 to 1044).
 
 About 48 s that exercise every piece the art direction builds on. It is a test bed, not a look: the art
 direction replaces the palette, the light and the air.
@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from liminal_sdf import (box, breathing, corridor, doorway, landing, opening, room, screw, screw_apply,  # noqa: E402
                          sdf_node, slab, stairway, surface, translate, tremble, union)
 
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "liminal")
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests/fixtures", "liminal")
 
 PLASTER, FLOOR, ACCENT, LAMP = 0, 1, 2, 3  # the world's surfaces
 
@@ -136,7 +136,7 @@ nodes = [
     sdf_node("stairwell", tree_b, surfaces=SURFACES, step_scale=0.8, max_distance=120.0, position=B_OFFSET,
              look={"aoStrength": 0.7, "aoDistance": 1.6}),
     # The figure: a small human walking the journey ahead of the camera (Quaternius UAL1, CC0, local-only).
-    {"name": "figure", "kind": "gltf", "asset": "../../assets/quaternius/animations/UAL1_Standard.glb",
+    {"name": "figure", "kind": "gltf", "asset": "../../../assets/quaternius/animations/UAL1_Standard.glb",
      "position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0],
      "journey": {"distance": 6.0},
      "animation": {"state": "Walk_Loop", "blend": 0.3, "updateHz": 0.0, "cullDistance": 0.0}},
@@ -273,7 +273,7 @@ palette = {
 
 project = {
     "format": "avgen-project", "version": 4, "app": {"name": "avgen", "version": "0.1.0"},
-    "assets": {"audio": {"path": "../../assets/audio/all-you-got.wav"},
+    "assets": {"audio": {"path": "../../../assets/audio/all-you-got.wav"},
                "scene": {"kind": "composition", "path": "liminal.scene.json"}},
     "parameters": {
         "camera/exposure/mode": 0, "camera/exposure/compensation": 0.0, "post/tonemap/operator": 1,

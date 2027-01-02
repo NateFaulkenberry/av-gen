@@ -27,6 +27,7 @@ namespace avgen::world {
 
 class TriggerClock; // effect_trigger.hpp (Wave 2, TRIGGER)
 struct EffectContext;
+struct FlashSchedule;
 
 // When the effect exists at all. §15 of the brief: an effect that is permanently on is scenery, and
 // the two shipped effects are both *events* -- one belongs to a camera move, one to a held subject.
@@ -275,6 +276,9 @@ struct EffectContext {
     // (`TriggerClock::lastTriggers`). Null when the host has none, in which case a Trigger-activated
     // effect is dormant -- the honest answer for a context nobody bound events to.
     const TriggerClock* triggers = nullptr;
+    // ADR-3462: how strong each lightning stroke of the scene may be (flash_limit.hpp). The frame builders fill
+    // it in from the effects they are given; null outside them.
+    const FlashSchedule* flashes = nullptr;
 };
 
 } // namespace avgen::world

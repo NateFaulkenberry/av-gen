@@ -181,7 +181,7 @@ struct Env {
         plane.setTransactionSink(sink.get());
         fs::create_directories(dir / "proj");
         plane.setProject(dir / "proj");
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         plane.setStudioPluginDir(pluginSource());
         plane.session().pump();
     }

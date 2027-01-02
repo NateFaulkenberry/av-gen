@@ -6,7 +6,7 @@ PREAMBLE = """
 ## The input material
 
 The thirteen classes are synthesized at 120 BPM by `tools/sonic_vfx/make_test_material.py`. The WAVs go to
-`assets/audio` (gitignored) and the MIDI to `examples/sonic-vfx/test/`. A scene hears the drums from the audio, as it
+`assets/audio` (gitignored) and the MIDI to `tests/fixtures/live-effects/test/`. A scene hears the drums from the audio, as it
 would from a kit's output: the drum-only classes run with no MIDI at all (their hits are written separately, on
 channel 10, as `<class>-drums.mid`, for reference).
 

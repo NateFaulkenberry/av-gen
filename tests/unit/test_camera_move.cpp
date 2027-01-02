@@ -130,7 +130,7 @@ TEST_CASE("a move is refused with the field named, and round-trips through its n
 TEST_CASE("an engine pinned to a move draws every frame through that frame's pose, and its parameters are untouched",
           "[camera][move][adr2770]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                 .has_value());
     const std::string documentBefore = ai::SnapshotStore::captureDocument(engine).dump();
     const std::uint64_t revisionBefore = engine.revisions().project;

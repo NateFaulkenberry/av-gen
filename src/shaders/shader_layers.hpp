@@ -52,7 +52,9 @@ struct ShaderLayer {
     float keptOpacity = 1.0f;     // its base while the parameter is away (a reload, a scene swap)
     float opacity = 1.0f;         // this frame's; `update` writes it
     // Whether this frame draws it at all. At opacity 0 no pass of it runs.
-    [[nodiscard]] bool shown() const { return enabled && opacity > 0.0f; }
+    [[nodiscard]] bool shown() const { return enabled && !untried && opacity > 0.0f; }
+    // ADR-3500: it came with somebody else's project and has not had its short timed run yet. Nothing of it is drawn.
+    bool untried = false;
     std::vector<std::vector<float>> savedValues;   // base values captured by detach()
     std::vector<std::uint8_t> packedInputs;       // this frame's uniform bytes
     StdUniforms std;                              // this frame's standard uniforms (pass fields patched by GPU side)

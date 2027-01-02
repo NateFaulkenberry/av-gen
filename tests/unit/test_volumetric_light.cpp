@@ -211,7 +211,7 @@ TEST_CASE("The volumetricLight block and volumetricShadow round-trip, and absent
 }
 
 TEST_CASE("The volumetric lab's environments are exactly what build.py writes", "[volumetric][light][lab]") {
-    const fs::path script = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric" / "build.py";
+    const fs::path script = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "volumetric" / "build.py";
     REQUIRE(fs::exists(script));
     const std::string cmd = "python3 \"" + script.string() + "\" --check >/dev/null 2>&1";
     CHECK(std::system(cmd.c_str()) == 0);
@@ -219,7 +219,7 @@ TEST_CASE("The volumetric lab's environments are exactly what build.py writes", 
     for (const char* stem : {"e01-light-shafts", "e02-dense-atmosphere", "e06-coloured-scattering", "e07-local-volume",
                              "e08-cloud-depth"}) {
         INFO(stem);
-        auto b = build(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric" /
+        auto b = build(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "volumetric" /
                        (std::string(stem) + ".scene.json"));
         CHECK(rendering::volumetricLightActive(b->comp->scene()));
     }

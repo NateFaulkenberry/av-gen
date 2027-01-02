@@ -187,3 +187,20 @@ TEST_CASE("the touch window records a touch until the baseline moves", "[unsaved
     w.restart();
     CHECK_FALSE(w.touched());
 }
+
+TEST_CASE("Quit with renders under way asks, saved or not; nothing else asks about them", "[ui][unsaved][quit]") {
+    avgen::ui::UnsavedChangesGate gate;
+    CHECK_FALSE(gate.requestClose(CloseIntent::Quit, false, {}, {1, 0}));
+    CHECK(gate.prompting());
+    CHECK(gate.aboutRenders());
+    CHECK_FALSE(gate.dirty());
+    gate.reset();
+    CHECK_FALSE(gate.requestClose(CloseIntent::Quit, false, {}, {0, 1}));
+    gate.reset();
+    CHECK(gate.requestClose(CloseIntent::NewProject, false, {}, {1, 0}));
+    CHECK(gate.requestClose(CloseIntent::OpenProject, false, {}, {1, 0}));
+    CHECK_FALSE(gate.requestClose(CloseIntent::NewProject, true, {}, {1, 0}));
+    CHECK_FALSE(gate.aboutRenders());
+    gate.reset();
+    CHECK(gate.requestClose(CloseIntent::Quit, false, {}, {}));
+}

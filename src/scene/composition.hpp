@@ -1722,7 +1722,7 @@ public:
     //
     // Procedural regeneration is legitimate work -- change the knob, the geometry changes -- but it
     // is done inside the frame, so while a slider is being dragged the editor's frame rate becomes
-    // the regeneration rate. Measured on examples/world/glowmere-stylized.json: dragging
+    // the regeneration rate. Measured on tests/fixtures/landscape/glowmere-stylized.json: dragging
     // `procedural/elder-stem/hierarchy/depth` to 4 put every following frame at 145-216 ms, i.e.
     // 5-7 fps, for as long as the drag continued.
     //

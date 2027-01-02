@@ -17,7 +17,7 @@ BIN=./build/release/src/avgen
 OUT=$(mktemp -d)
 printf "%-10s %10s %10s %10s %10s %9s %9s\n" scene ms/frame volumeMs shadowMs aoMs draws instances
 for v in $VARIANTS; do
-  S=examples/world/_bench/$v.scene.json
+  S=tests/fixtures/landscape/_bench/$v.scene.json
   [ -f "$S" ] || { echo "missing $S"; exit 1; }
   P=$($BIN --headless --composition "$S" --frames "$FRAMES" --fps 30 --size "$SIZE" --capture "$OUT/$v.png" 2>&1 | grep -E "passes:" | tail -1)
   # The renderer's own per-frame median, not the process wall clock divided by the frame count.

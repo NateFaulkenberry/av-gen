@@ -429,6 +429,7 @@ TEST_CASE("The bars say only what the engine reported", "[ui][shell][status]") {
     st::SessionSlice s;
     CHECK(saveStateText(s, false) == "No project");
     CHECK(saveStateText(s, true) == "Scratch: not saved");
+    CHECK(loadingEffectsText(5) == "Loading effects: 5 left");
     CHECK(projectTitle(s, true) == "Scratch");
     s.project.state = "open";
     s.project.file = "/x/Tide Garden/tide-garden.json";

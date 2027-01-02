@@ -376,6 +376,8 @@ TEST_CASE("Settings: the live picture and the art programs", "[ui][settings-wind
     CHECK_FALSE(s.app.liveAntialias);
     CHECK(s.press("##suspend-viewport-during-render") == 1);
     CHECK_FALSE(s.app.suspendViewportDuringRender);
+    CHECK(s.press("##projection-logo") == 1); // ADR-3459
+    CHECK_FALSE(s.app.projection.showLogo);
     const auto* line = s.page.find("##canvas-render-scale");
     REQUIRE(line != nullptr);
     s.page.click(ImVec2(line->rect.x0 + 3.0f, (line->rect.y0 + line->rect.y1) * 0.5f));

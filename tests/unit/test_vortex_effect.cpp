@@ -285,7 +285,7 @@ TEST_CASE("the Tree panel is gone", "[ui][panels][vortex]") {
 TEST_CASE("the shipped project drives the vortex through a path that exists",
           "[vortex][atmospherics][migration][routes]") {
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "treeisland" / "tree-of-life-floating-island.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "island-tree" / "tree-of-life-floating-island.json";
     REQUIRE(std::filesystem::exists(project));
     std::ifstream in(project);
     const json doc = json::parse(in, nullptr, false);

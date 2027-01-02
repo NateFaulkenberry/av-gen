@@ -49,7 +49,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json"; }
 
 // A private parent folder, short enough for AF_UNIX.
 struct ParentDir {

@@ -11,8 +11,8 @@ Run it from the repository root:
 
     python3 tools/make_glowmere_valley_2.py
 
-It rewrites examples/world/glowmere-valley-2.{scene.json,json} from
-examples/world/glowmere-stylized.{scene.json,json}. It is idempotent and it never writes to the
+It rewrites tests/fixtures/landscape/glowmere-valley-2.{scene.json,json} from
+tests/fixtures/landscape/glowmere-stylized.{scene.json,json}. It is idempotent and it never writes to the
 scene it reads from -- the original Glowmere Valley is not this script's to change.
 
 Every hardcoded Y below is a ground height the probe in tests/unit/test_glowmere_valley_2.cpp
@@ -222,8 +222,8 @@ print("world: %d features, river descends %.1f -> %.1f over %d control points"
       % (len(features), RIVER[0][1], RIVER[-1][1], len(RIVER)))
 
 
-SRC = 'examples/world/glowmere-stylized.scene.json'
-DST = 'examples/world/glowmere-valley-2.scene.json'
+SRC = 'tests/fixtures/landscape/glowmere-stylized.scene.json'
+DST = 'tests/fixtures/landscape/glowmere-valley-2.scene.json'
 
 d = json.load(open(SRC), object_pairs_hook=collections.OrderedDict)
 
@@ -470,7 +470,7 @@ print("staged; camera", CAM_EYE, "->", CAM_TGT)
 # The geometry is `PrimitiveKind::Generated` (ADR-175): the scene stores the 18 parameter values and
 # the generator builds from them, so a hero can be nudged in the editor and regenerate rather than
 # being a frozen mesh. `index` rides along as provenance -- which candidate of the search it was.
-HERO_RECORD = 'examples/organisms/glowmere2-heroes.json'
+HERO_RECORD = 'tests/fixtures/organisms/glowmere2-heroes.json'
 heroes_doc = json.load(open(HERO_RECORD))
 
 PALETTE = {
@@ -758,8 +758,8 @@ print("heroes placed: %d nodes, %d spore emitters, %d hero points"
       % (len(hero_nodes), len(spore_nodes), len(hero_points)))
 
 # ---- the project ------------------------------------------------------------------------------
-PSRC = 'examples/world/glowmere-stylized.json'
-PDST = 'examples/world/glowmere-valley-2.json'
+PSRC = 'tests/fixtures/landscape/glowmere-stylized.json'
+PDST = 'tests/fixtures/landscape/glowmere-valley-2.json'
 
 # **Rebase on the project if there is one; only build it from the stylized world the first time.**
 #

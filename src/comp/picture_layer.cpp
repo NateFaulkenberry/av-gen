@@ -1,4 +1,5 @@
 #include "comp/picture_layer.hpp"
+#include "core/file_fence.hpp"
 
 #include "assets/image.hpp"
 
@@ -116,6 +117,9 @@ std::vector<std::uint8_t> smaller(const std::vector<std::uint8_t>& from, std::ui
 }
 
 Result<std::shared_ptr<const Picture>> decode(const std::filesystem::path& file) {
+    if (auto may = fence::admit(file); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(file, std::ios::binary);
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     if (!in.good() && !in.eof()) {

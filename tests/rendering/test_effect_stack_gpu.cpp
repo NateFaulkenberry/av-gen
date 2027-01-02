@@ -435,7 +435,7 @@ TEST_CASE("World -> two fog banks: two placed media of one type are both marched
 TEST_CASE("Glowmere Valley 2 multicam: World -> Tornado + Aurora render together, and the hero pulse "
           "still fires",
           "[gpu][effects][acceptance][glowmere]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
@@ -518,7 +518,7 @@ TEST_CASE("Glowmere Valley 2 multicam: World -> Tornado + Aurora render together
 // no effects at all, over the same span of `Engine::update`s. Hidden (`[.perf]`): a wall-clock
 // number is evidence for a document, not a pass/fail gate (docs/testing.md). No GPU is used.
 TEST_CASE("PERF the effect evaluator's CPU cost on the Glowmere film", "[.perf][effects]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     const auto run = [&](bool withEffects) {
         app::Engine engine(app::EngineMode::Offline);
         REQUIRE(engine.loadProject(project).has_value());

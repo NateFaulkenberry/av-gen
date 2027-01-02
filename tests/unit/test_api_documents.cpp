@@ -19,6 +19,8 @@
 #include "support/project_round_trip.hpp"
 #include "support/synth.hpp"
 
+#include "../support/fixture_projects.hpp"
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -660,43 +662,29 @@ TEST_CASE("project.validate with no path validates the session's project as it i
 // Measured 2026-11-25 on a worktree with the asset links (tools/link-worktree-assets.sh): every entry's missing file
 // is gitignored -- a generated scene (`scene/`, the build scripts' output) or the CHRONOS souls.
 const std::set<std::string> kMissingAssetsAllowed = {
-    "examples/aurora-borealis/aurora-borealis.json",          // scene/aurora-borealis.scene.json, generated
-    "examples/bioluminescent/rift-live.json",                 // rift.scene.json, generated
-    "examples/bioluminescent/rift.json",                      // rift.scene.json, generated
-    "examples/chronos/singularity/singularity-b.json",        // assets/chronos/build/souls/*.glb
-    "examples/chronos/singularity/singularity-c.json",
-    "examples/chronos/singularity/singularity-d.json",
-    "examples/chronos/singularity/singularity-e.json",
-    "examples/chronos/singularity/singularity-f.json",
-    "examples/labs/integration/e01-crowd-in-light.json",      // assets/audio/lab-groove-120.wav, generated (ADR-2230)
-    "examples/musical-geography/musical-geography-live.json", // scene/release-live.scene.json, generated
-    "examples/musical-geography/musical-geography.json",      // scene/release-offline.scene.json, generated
-    "examples/rainbow-world/rainbow-world-offline.json",      // scene/rainbow-world-offline.scene.json, generated
-    "examples/rainbow-world/rainbow-world.json",              // scene/rainbow-world.scene.json, generated
+    "tests/fixtures/night-river/aurora-borealis.json",          // scene/aurora-borealis.scene.json, generated
+    "tests/fixtures/night-canyon/rift-live.json",                 // rift.scene.json, generated
+    "tests/fixtures/night-canyon/rift.json",                      // rift.scene.json, generated
+    "tests/fixtures/labs/integration/e01-crowd-in-light.json",      // assets/audio/lab-groove-120.wav, generated (ADR-2230)
+    "tests/fixtures/beat-terrain/musical-geography-live.json", // scene/release-live.scene.json, generated
+    "tests/fixtures/beat-terrain/musical-geography.json",      // scene/release-offline.scene.json, generated
+    "tests/fixtures/painted-sky/rainbow-world-offline.json",      // scene/rainbow-world-offline.scene.json, generated
+    "tests/fixtures/painted-sky/rainbow-world.json",              // scene/rainbow-world.scene.json, generated
 };
 
-TEST_CASE("D5: project.validate finds no error in any shipped example project", "[api][documents][examples][adr2157]") {
+TEST_CASE("D5: project.validate finds no error in any fixture project", "[api][documents][examples][adr2157]") {
     // Examples whose assets are gitignored (commercial or third-party models, large audio) cannot validate on a
     // machine without them, and the only errors allowed are those `asset.missing` / `scene.missing` findings.
     const auto start = std::chrono::steady_clock::now();
-    std::vector<fs::path> projects;
-    for (const fs::directory_entry& e : fs::recursive_directory_iterator(kRoot / "examples")) {
-        if (!e.is_regular_file() || e.path().extension() != ".json" || e.path().string().find("/_bench/") != std::string::npos ||
-            e.path().filename().string().ends_with(".scene.json")) {
-            continue;
-        }
-        std::ifstream in(e.path());
-        const json doc = json::parse(in, nullptr, false);
-        if (!doc.is_discarded() && doc.is_object() && doc.value("format", std::string{}) == "avgen-project") {
-            projects.push_back(e.path());
-        }
-    }
-    std::sort(projects.begin(), projects.end());
+    const std::vector<fs::path> projects = avgen::testsupport::fixtureProjects();
     Rig rig("d5");
     // A session that may read the examples.
     api::SessionOptions o;
     o.client = api::ClientInfo{api::ClientKind::Test, "d5", "1"};
-    o.permissions.readRoots = {fs::weakly_canonical(kRoot / "examples")};
+    o.permissions.readRoots = {fs::weakly_canonical(kRoot / "tests/fixtures")};
+    if (const char* own = std::getenv("AVGEN_PRIVATE_CORPUS"); own != nullptr && *own != '\0') {
+        o.permissions.readRoots.push_back(fs::weakly_canonical(own));
+    }
     auto made = api::Session::create(std::move(o), rig.host);
     REQUIRE(made.has_value());
     auto& s = **made;
@@ -745,8 +733,8 @@ TEST_CASE("D5: project.validate finds no error in any shipped example project", 
                          << failures.size() << " failing; " << seconds << " s");
     CHECK(failures.empty());
     // Floors: a sweep that matched nothing, or a machine where most examples cannot load, would pass vacuously.
-    CHECK(projects.size() >= 200);
-    CHECK(clean >= 230); // 239 of 251 on 2026-11-25
+    CHECK(projects.size() >= 110);
+    CHECK(clean >= 105); // 110 of 115 on 2027-01-01
     WARN(projects.size() << " projects: " << clean << " clean, " << missingAssets << " missing assets; " << seconds << " s");
 }
 

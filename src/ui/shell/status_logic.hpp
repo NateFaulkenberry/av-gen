@@ -8,6 +8,7 @@
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/store.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -17,6 +18,8 @@ namespace avgen::ui::shell {
 [[nodiscard]] std::string projectTitle(const studio::SessionSlice& s, bool scratch);
 // "Unsaved changes", "Saved", "Scratch: not saved", "No project".
 [[nodiscard]] std::string saveStateText(const studio::SessionSlice& s, bool scratch);
+// "Loading effects: 5 left" while the effects of a project from someone else are tried one by one (ADR-3500).
+[[nodiscard]] std::string loadingEffectsText(std::size_t left);
 // "SHOW · output, share" while a show runs; empty otherwise.
 [[nodiscard]] std::string showChipText(const studio::ShowSlice& show);
 // "Waiting for the GPU: another render is using it" while another process holds the lock this Studio wants (no agent

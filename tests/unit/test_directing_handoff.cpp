@@ -140,7 +140,7 @@ TEST_CASE("on the benchmark, a DirectorMotion holds Rook exactly, and he resumes
     // a stage mark, he is drawn there -- on the ground: `ground` still decides the height -- and
     // after release his decider carries on from THAT place rather than snapping back.
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     testsupport::stepFrames(engine, 60);
     entity::Entity* rook = engine.composition()->entityWorld().find("rook");
     REQUIRE(rook != nullptr);
@@ -173,7 +173,7 @@ TEST_CASE("on the benchmark, an actor's clip cue wins Rook's rig", "[directing][
     // What drives Rook's rig while an actor's clip cue is active: `seq::applyAnimation` runs after the
     // behaviours every frame, so the cue wins the rig (engine.cpp, Engine::update).
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     seq::Sequence piece = engine.sequence();
     seq::Actor rook;
     rook.id = "rook";
@@ -191,7 +191,7 @@ TEST_CASE("on the benchmark, an actor's clip cue wins Rook's rig", "[directing][
 TEST_CASE("Rook performs a run across the valley on the benchmark, and is handed back where it ends",
           "[directing][handoff][benchmark]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const entity::Entity* rookEntity = engine.composition()->entityWorld().find("rook");
     REQUIRE(rookEntity != nullptr);
     const glm::vec3 anchor = rookEntity->state().anchor;

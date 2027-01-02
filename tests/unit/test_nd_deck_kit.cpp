@@ -1,6 +1,8 @@
 // A kit mesh whose two parts have a top face in the same plane over the same ground flickers when the camera
 // moves: the depth test cannot tell the two apart, so the pixel is the deck's colour in one frame and the trim's
 // in the next (the Neon Dreams pier, the right-hand edge of the deck as the camera passes).
+#include "../support/generated_input.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
@@ -130,7 +132,8 @@ std::size_t coplanarOverlaps(std::vector<UpTriangle> t, float minArea = 0.05f) {
 
 TEST_CASE("no Neon Dreams kit mesh has two parts with a top face in one plane over the same ground",
           "[nd][kit][adr2830][adr2884]") {
-    const std::filesystem::path root = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "neon-dreams" / "meshes";
+    AVGEN_REQUIRE_NEON_DREAMS_DIR();
+    const std::filesystem::path root = avgen::testsupport::neonDreamsDir() / "meshes";
     REQUIRE(std::filesystem::exists(root / "decks" / "pier_span_22m.glb"));
     std::size_t scanned = 0;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {

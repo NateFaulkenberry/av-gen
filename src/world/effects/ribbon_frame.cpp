@@ -2,6 +2,7 @@
 
 #include "world/effects/effect_instance.hpp"
 #include "world/effects/effect_registry.hpp"
+#include "world/effects/flash_limit.hpp"
 #include "world/effects/history_bank.hpp"
 
 #include <algorithm>
@@ -165,6 +166,41 @@ RibbonFit RibbonSink::write(std::span<const RibbonPoint> src, int subdivisions, 
     return RibbonFit::Written;
 }
 
+RibbonFit RibbonSink::appendLight(std::span<const RibbonLight> pieces) {
+    if (pieces.empty()) {
+        return RibbonFit::Nothing;
+    }
+    if (frame_.strips.size() >= kMaxRibbonStrips || lightVerticesFor(pieces.size()) > remaining()) {
+        return RibbonFit::NoFit;
+    }
+    const auto first = static_cast<std::uint32_t>(frame_.vertices.size());
+    for (const RibbonLight& p : pieces) {
+        const glm::vec4 along(p.b - p.a, std::max(p.radius, 0.0f));
+        const float opacity = std::clamp(p.opacity, 0.0f, 1.0f);
+        std::array<RibbonVertex, 4> quad;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const bool end = i >= 2;
+            quad[i].positionSide = glm::vec4(end ? p.b : p.a, (i & 1u) != 0u ? 1.0f : -1.0f);
+            quad[i].tangentWidth = along;
+            quad[i].color = glm::vec4(end ? p.colorB : p.colorA, opacity);
+            quad[i].profile = glm::vec4(end ? 1.0f : 0.0f, 0.0f, 0.0f, 2.0f);
+        }
+        if (frame_.vertices.size() > first) {
+            // Two repeats join the quads: triangles of no area.
+            frame_.vertices.push_back(frame_.vertices.back());
+            frame_.vertices.push_back(quad[0]);
+        }
+        frame_.vertices.insert(frame_.vertices.end(), quad.begin(), quad.end());
+    }
+    RibbonStrip strip;
+    strip.firstVertex = first;
+    strip.vertexCount = static_cast<std::uint32_t>(frame_.vertices.size()) - first;
+    strip.blend = RibbonBlend::Additive;
+    strip.light = 1;
+    frame_.strips.push_back(strip);
+    return RibbonFit::Written;
+}
+
 void registerRibbonProducer(EffectKind kind, RibbonProducer producer) {
     producers()[static_cast<std::size_t>(kind)] = producer;
 }
@@ -184,9 +220,10 @@ float ribbonHistorySeconds(const EffectInstance& effect) {
     return p != nullptr && p->historySeconds != nullptr ? p->historySeconds(effect) : 0.0f;
 }
 
-void buildRibbonFrame(std::span<const EffectInstance> effects, const EffectContext& ctx,
+void buildRibbonFrame(std::span<const EffectInstance> effects, const EffectContext& given,
                       const HistoryBank& history, RibbonFrame& out, std::span<const std::uint32_t> order,
                       std::span<EffectStatus> status, std::span<std::string> reasons) {
+    const EffectContext ctx = withFlashSchedule(effects, given);
     out.vertices.clear();
     out.strips.clear();
     out.dropped = 0;

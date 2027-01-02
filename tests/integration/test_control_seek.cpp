@@ -183,7 +183,7 @@ TEST_CASE("A project whose routes integrate is replayed by the control replay", 
 // ADR-1168's cost: a seek late in a real song. `AVGEN_BENCH_PROJECT` names the project (DIGITAL MOSH by default).
 TEST_CASE("the cost of a seek that replays the control layer", "[.bench][seek][states][adr1168]") {
     const char* env = std::getenv("AVGEN_BENCH_PROJECT");
-    const std::filesystem::path project = env != nullptr ? env : "examples/digital-mosh/digital-mosh.json";
+    const std::filesystem::path project = env != nullptr ? env : "tests/fixtures/paint-feedback/digital-mosh.json";
     app::Engine e(app::EngineMode::Offline);
     REQUIRE(e.loadProject(project).has_value());
     for (const double t : {30.0, 100.0, 200.0}) {

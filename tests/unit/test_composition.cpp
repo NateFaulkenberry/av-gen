@@ -735,7 +735,7 @@ TEST_CASE("Composition rejects malformed files and skips missing assets", "[scen
 
 TEST_CASE("Composition takes material programs inline or from a file", "[scene][composition][material]") {
     Fixture fx;
-    // A library material as its own file, the way examples/materials/*.material.json ship.
+    // A library material as its own file, the way tests/fixtures/materials/*.material.json ship.
     const auto lib = fx.json("library_material", R"({"name": "libIron",
         "ops": [{"kind": "constant", "dst": 1, "constant": [0.2, 0.1, 0.05, 1]}],
         "baseColor": 1, "roughness": -1})");
@@ -2263,13 +2263,13 @@ TEST_CASE("An invalid hero names itself and refuses the scene rather than vanish
     CHECK(comp.heroes().empty());
 }
 
-TEST_CASE("examples/world/glowmere-stylized.scene.json declares the elder as its hero",
+TEST_CASE("tests/fixtures/landscape/glowmere-stylized.scene.json declares the elder as its hero",
           "[scene][composition][json][hero]") {
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path path =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
     REQUIRE(std::filesystem::exists(path));
     std::ifstream in(path);
     REQUIRE(in.good());
@@ -2340,7 +2340,7 @@ TEST_CASE("examples/world/glowmere-stylized.scene.json declares the elder as its
 //
 // `dirty_` is not a request to re-read a file. It is a request to flatten the whole world again --
 // every terrain chunk, every scatter layer, every procedural cloud -- and on
-// examples/world/terrain.scene.json that is about 390 ms of frozen main thread. So anything that
+// tests/fixtures/landscape/terrain.scene.json that is about 390 ms of frozen main thread. So anything that
 // sets it has to have actually changed something.
 //
 // The load path set it for nothing. `attach()` flattens once (it fits the camera to the resulting
@@ -2742,7 +2742,7 @@ TEST_CASE("every procedural in the shipped scenes resolves to its node", "[scene
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
     if (!std::filesystem::exists(scene)) {
         SKIP("Glowmere Valley 2 is not present");
     }

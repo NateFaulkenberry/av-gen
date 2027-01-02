@@ -434,6 +434,7 @@ public:
             first_.cancelled = out.cancelled;
             return true;
         }
+        drawn_ += static_cast<std::uint64_t>(pictures_.takes[next_].frames);
         // Out of time: a take not yet started is left out and named. A take's twin is always drawn with it.
         if (next_ < rest_.size() && std::chrono::steady_clock::now() > drawBy_ &&
             !pictures_.takes[next_ + 1].name.ends_with("-without")) {
@@ -482,6 +483,12 @@ public:
         g.note = comparing_.valid() ? std::string("putting the pictures together")
                                     : fmt::format("drawing picture {} of {} ({})", std::min(next_ + 1, of), of,
                                                   pictures_.takes[std::min(next_, of - 1)].name);
+        // ADR-3456: the frames of every picture, so that a finished job says it drew them.
+        g.framesDone += drawn_;
+        g.framesTotal = 0;
+        for (const RehearsalTake& t : pictures_.takes) {
+            g.framesTotal += static_cast<std::uint64_t>(t.frames);
+        }
         g.overall = std::min(1.0, 0.5 + 0.5 * (static_cast<double>(next_) + within) / static_cast<double>(of));
         return g;
     }
@@ -501,6 +508,7 @@ private:
     std::unique_ptr<api::GpuRenderJob> job_;
     std::vector<Load> rest_;
     std::size_t next_ = 0;
+    std::uint64_t drawn_ = 0; // frames of the takes already drawn
     std::future<Result<std::unique_ptr<api::GpuRenderJob>>> loading_;
     std::future<ConcludedPictures> comparing_;
     api::CompileWaitFn compile_;

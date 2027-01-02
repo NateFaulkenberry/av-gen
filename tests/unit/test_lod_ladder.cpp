@@ -40,7 +40,7 @@ namespace fs = std::filesystem;
 namespace {
 
 // Glowmere's thirteen scatter layers, as `src/scene/composition.cpp` builds them from
-// `examples/world/glowmere-valley-2*.scene.json`: the asset, and the height the layer normalises it
+// `tests/fixtures/landscape/glowmere-valley-2*.scene.json`: the asset, and the height the layer normalises it
 // to. The ladder is the same 28 / 11 / 4 px for every one of them, which is the point.
 struct Layer {
     const char* name;

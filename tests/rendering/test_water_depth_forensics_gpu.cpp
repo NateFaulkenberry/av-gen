@@ -177,7 +177,7 @@ struct Shore {
     FrameTime time{};
 
     static fs::path scenePath() {
-        return fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa-water.scene.json";
+        return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa-water.scene.json";
     }
 
     // `shaderDirs` go before the source tree, for a test that compares the live shader with a variant

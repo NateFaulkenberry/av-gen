@@ -1,4 +1,4 @@
-// The permanent GPU architectural regression scenes (examples/gpu-regression/: Echo Field, Endless
+// The permanent GPU architectural regression scenes (tests/fixtures/gpu-regression/: Echo Field, Endless
 // Meadow, Mycelium), on the production systems, through the product path (app::Engine + SceneRenderer).
 //
 // Default run ([gpu][gpu-regression]): each scene loads, hears audio, renders a non-empty frame with
@@ -60,7 +60,7 @@ std::unique_ptr<gpu::Context> makeContext() {
 }
 
 fs::path scenePath(const char* name) {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "gpu-regression" / name;
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "gpu-regression" / name;
 }
 
 // A 64 s groove (120 bpm, kicks on every beat), written once per process.
@@ -84,7 +84,7 @@ struct Rig {
         REQUIRE(engine.loadAudio(grooveWav()).has_value());
         // The composition's four default routes move the whole world with the music: scale, an
         // integrated SPIN (a function of the frame history, not of t), brightness and an impulse. The
-        // regression projects zero them (examples/gpu-regression/*.json); a bare composition gets them,
+        // regression projects zero them (tests/fixtures/gpu-regression/*.json); a bare composition gets them,
         // so they go here too. What is left to compare is what the GPU systems decide.
         engine.modulator().clearRoutes();
         REQUIRE(renderer.init().has_value());
@@ -395,7 +395,7 @@ TEST_CASE("The regression scenes' parameter paths", "[.list-params]") {
 TEST_CASE("a new renderer finds the unlit pipelines the last one made", "[gpu][first-render][unlit][retained-pipelines]") {
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path scene = fs::path(AVGEN_SOURCE_DIR) / "examples/audio-response-lab/audio-response-lab.scene.json";
+    const fs::path scene = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/response-board/audio-response-lab.scene.json";
     const std::size_t before = gpu::retainedPipelines();
     double firstMs = 0.0;
     {

@@ -54,7 +54,7 @@ void put(const fs::path& p, const std::string& text) {
 // Studio's assistant session as Application::init builds it: the shipped examples and assets readable, no write root.
 api::SessionOptions studioLike() {
     api::SessionOptions o = ai::studioSessionOptions();
-    o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
+    o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures", fs::path(AVGEN_SOURCE_DIR) / "assets"};
     return o;
 }
 
@@ -100,7 +100,15 @@ TEST_CASE("Studio's agents: every default listing, and every page of one, fits o
         CHECK(wireSize(one) <= api::kMcpAnswerBudgetChars);
         REQUIRE_FALSE(one.result.at("domain").at("operations").empty());
         CHECK(one.result.at("domain").at("operations").at(0).contains("description"));
-        CHECK(s.call("capability.list", json{{"domain", "no-such"}}).error->code == ai::ToolErrorCode::NotFound);
+        const api::CallResult none = s.call("capability.list", json{{"domain", "no-such"}});
+        CHECK(none.error->code == ai::ToolErrorCode::NotFound);
+        CHECK(none.error->recovery.find("asset") != std::string::npos); // it names the domains there are
+        for (const char* asked : {"effect", "effects"}) { // effects have no tools; the answer says where to look
+            const api::CallResult effects = s.call("capability.list", json{{"domain", asked}});
+            REQUIRE(effects.success);
+            CHECK(effects.result.at("domain").at("description").get<std::string>().find("document.patch") !=
+                  std::string::npos);
+        }
     }
     SECTION("asset.list pages: nextOffset continues where the page stopped, and the pages cover every match") {
         const api::CallResult first = s.call("asset.list", json{{"source", "builtin"}, {"limit", 200}});

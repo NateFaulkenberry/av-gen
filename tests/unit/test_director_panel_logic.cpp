@@ -32,7 +32,7 @@ bool anyLine(const PlanItemRow& r, std::string_view text) {
 
 TEST_CASE("the benchmark proposal, as the Director panel shows it", "[directing][panel]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const nlohmann::json golden =
         testsupport::readJson(fs::path(AVGEN_SOURCE_DIR) / "tests/data/directing/golden/rook_backflip.json");
     directing::PlanParse parsed = directing::parsePlan(golden.at("plan"));

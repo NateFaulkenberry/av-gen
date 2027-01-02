@@ -7,7 +7,8 @@
 //   2. builds the pipelines and draws the layer alone, off-screen, into a tiny target first (64x36), waiting with a
 //      timeout rather than forever: a layer that cannot finish that frame in `timeoutSeconds` is refused;
 //   3. times it at two sizes and estimates its cost at 1920x1080 from the difference (the fixed cost of a submit and
-//      wait cancels out), and refuses a layer over `refuseMsAt1080p`. A layer that reads scene depth is given a
+//      wait cancels out), and refuses a layer over `refuseMsAt1080p`. A GPU that was idle, or that compiles something
+//      else at that moment, makes any layer look slow, so one that looks too slow is timed again before it is refused. A layer that reads scene depth is given a
 //      stand-in depth picture of the frame's size, so the reads are in the estimate and in every limit, and is then
 //      timed once more without it: the difference is what the depth costs.
 //
@@ -21,6 +22,8 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,7 +39,28 @@ struct ShaderProbeOptions {
     double refuseMsAt1080p = 25.0;  // estimated cost over this: refused
     double warnMsAt1080p = 4.0;     // over this: a warning
     std::uint32_t frames = 3;       // timed frames per size (the fastest is kept)
+    double againMs = 500.0;         // how long a layer that looks too slow is timed again before it is refused
 };
+
+// For a layer that came with somebody's project (ADR-3500). The 25 ms above is a rule of quality for what an assistant
+// writes; this asks only whether the layer could hold this Mac up. A Mac with a quarter of its author's speed measures four
+// times the cost, and an effect that is merely slow there is the person's to keep.
+[[nodiscard]] inline ShaderProbeOptions arrivedProbe() {
+    ShaderProbeOptions o;
+    o.refuseMsAt1080p = 100.0;
+    return o;
+}
+
+// The cost at 1920x1080 from the fastest frame at each size. `time(w, h, best)` times `frames` frames and says the fastest;
+// false ends it. Nothing when a run was ended.
+struct ShaderCost {
+    double smallMs = 0.0;
+    double largeMs = 0.0;
+    double msAt1080p = 0.0;
+    bool tooSlow = false; // over `refuseMsAt1080p`, also when timed again
+};
+[[nodiscard]] std::optional<ShaderCost> shaderCost(const std::function<bool(std::uint32_t, std::uint32_t, double&)>& time,
+                                                   const ShaderProbeOptions& options);
 
 struct ShaderProbeResult {
     bool passed = false;

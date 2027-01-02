@@ -167,7 +167,7 @@ def clean(project):
 if __name__ == "__main__":
     targets = sys.argv[1:]
     if not targets:
-        targets = [p for p in sorted(glob.glob(os.path.join(REPO, "examples/**/*.json"), recursive=True))
+        targets = [p for p in sorted(glob.glob(os.path.join(REPO, "tests/fixtures/**/*.json"), recursive=True))
                    if not p.endswith(".scene.json")]
     touched = 0
     for project in targets:

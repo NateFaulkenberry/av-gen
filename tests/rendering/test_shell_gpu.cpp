@@ -605,7 +605,7 @@ TEST_CASE("VISUAL Energy Shield around the UFO saucer, with hits", "[.visual][sh
     if (std::getenv("AVGEN_EFFECT_DUMP") == nullptr) {
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "effects" / "ufo-stack.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "effects" / "ufo-stack.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
@@ -682,7 +682,7 @@ TEST_CASE("VISUAL Plasma orbs over Glowmere at night", "[.visual][shell-review][
     if (std::getenv("AVGEN_EFFECT_DUMP") == nullptr) {
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);
@@ -734,7 +734,7 @@ TEST_CASE("VISUAL Force Field wall across the Glowmere river", "[.visual][shell-
     if (std::getenv("AVGEN_EFFECT_DUMP") == nullptr) {
         SKIP("set AVGEN_EFFECT_DUMP to a directory to write the review frames");
     }
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     rendering::SceneRenderer renderer(*ctx, shaders);

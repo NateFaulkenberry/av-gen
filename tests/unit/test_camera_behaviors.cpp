@@ -36,7 +36,7 @@ namespace {
 constexpr double kShotSeconds = 4.0;
 
 std::filesystem::path project() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "night-shift.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "night-shift.json";
 }
 
 // A performer walking +X, facing the way they are going.
@@ -431,7 +431,7 @@ TEST_CASE("Clearance lifts the camera over the ground, and only upwards", "[came
 
 // ---- the visual fixture, checked numerically ---------------------------------------------------
 //
-// `examples/camera/behaviors` is the permanent scene the mandate's section 23 asks for: six shots,
+// `tests/fixtures/camera/behaviors` is the permanent scene the mandate's section 23 asks for: six shots,
 // six seconds each, one per behaviour, so a render puts the differences side by side in time.
 //
 // A scene meant to make differences *visually* obvious is worth nothing if the differences are not
@@ -440,7 +440,7 @@ TEST_CASE("Clearance lifts the camera over the ground, and only upwards", "[came
 // the performer, that one circles a subject that stands still, that one is standing where they are.
 
 TEST_CASE("The camera-behaviour fixture shows what it claims to", "[camera][behavior][fixture]") {
-    const auto fixture = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "camera" /
+    const auto fixture = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "camera" /
                          "behaviors.json";
     if (!std::filesystem::exists(fixture)) {
         SKIP("the camera behaviour fixture is not present");

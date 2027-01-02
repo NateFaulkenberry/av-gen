@@ -240,7 +240,7 @@ TEST_CASE("a crowd's contacts are counted", "[contact][api][tools][crowd][adr323
     if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
         SKIP("the crowd lab's model is not here");
     }
-    Rig rig(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd" / "e03-bottleneck.scene.json");
+    Rig rig(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd" / "e03-bottleneck.scene.json");
     const json all = rig.ask("contact.summary", json{{"end", 6.0}});
     const json& crowd = all.at("crowd");
     INFO(crowd.dump());
@@ -328,7 +328,7 @@ TEST_CASE("the moss lab answers its visitor, its crowd and its pool", "[contact]
     if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
         SKIP("the lab's visitor is not here");
     }
-    Rig rig(fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "contact" / "contact-moss.scene.json");
+    Rig rig(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "contact" / "contact-moss.scene.json");
     const json said = rig.ask("contact.responses", json{{"end", 16.0}, {"limit", 500}});
     INFO(said.at("rules").dump(1));
     REQUIRE(said.at("rules").size() == 4);

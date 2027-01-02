@@ -37,7 +37,6 @@
 #include "app/render_source.hpp"
 #include "app/output_manager.hpp"
 #include "ui/studio/perform_target.hpp"
-#include "app/examples.hpp"
 #include "app/live_scenes.hpp"
 #include "app/set_list.hpp"
 #include "app/project_switch.hpp"
@@ -47,10 +46,12 @@
 #include "app/render_settings.hpp"
 #include "app/render_state.hpp"
 #include "app/settings.hpp"
+#include "app/show_opening.hpp"
 #include "app/updates/updates.hpp"
 #include "labs/case.hpp"
 #include "labs/lab.hpp"
 #include "ai/control_plane.hpp"
+#include "rendering/opening_mix.hpp"
 #include "rendering/composition_renderer.hpp"
 #include "app/ui_script.hpp"
 #include "core/frame_laps.hpp"
@@ -451,7 +452,6 @@ struct AppOptions {
     bool traceFinals = false; // ADR-1602: --trace-finals, with --sonic-trace: every route target's final value too
     std::vector<std::string> outputs; // --output <display>[:fullscreen|:WxH]
     std::optional<std::string> syphon; // --syphon <name>
-    std::optional<std::string> example; // --example <name>
     std::optional<std::string> ndi;    // --ndi <name>
     std::uint32_t width = 1440;
     std::uint32_t height = 900;
@@ -615,6 +615,10 @@ private:
                       const std::filesystem::path& path = {});
     // Draws the modal and applies the answer. Called from inside the ImGui frame.
     void serviceCloseGate();
+    // ADR-3455: the renders a quit would cut short, and what a quit from the system or the window does.
+    [[nodiscard]] ui::RenderWork quitRenderWork() const;
+    void handleQuitEvent();
+    bool keepRecovery_ = false; // the system took Studio down with unsaved work
     // True when opening `path` would replace the current project rather than add to it. A .wav, a
     // .hdr or a .wgsl modifies the open project; a project document replaces it.
     [[nodiscard]] static bool opensADifferentProject(const std::filesystem::path& path);
@@ -689,6 +693,8 @@ private:
     // Applies a view request to the renderer and the parked clock (Studio's own switch calls it too).
     void applyView(const api::ViewRequest& request, api::ViewReason reason);
     // Every frame: an audience opening (output, share, performance mode) forces Full while in Draft.
+    void tryNewShaders(std::size_t most); // ADR-3500: the short timed run of shaders that came with a project
+    std::string allowLeftOut(const std::string& kind); // ADR-3500: the person's Allow; "" when done
     void enforceViewForShow();
     [[nodiscard]] Result<void> initLiveRenderer();
     [[nodiscard]] Result<void> validateRendererOptions() const;
@@ -768,6 +774,14 @@ private:
     void stopProjection();
     void openProjectionWindow();
     void serviceProjection();
+    // ADR-3459: the projection is black with the logo until the scene is ready. Once a frame, after serviceProjection.
+    void serviceOpening();
+    void endOpening(); // the projection ended first: what waited for the scene does not start
+    void coverProjection();
+    void startWithScene();
+    [[nodiscard]] ShowOpening::Facts openingFacts() const;
+    // The frame as an output that is given a texture shows it now: the scene's, or with the opening mixed in.
+    [[nodiscard]] wgpu::Texture openingPicture();
     // Takes (ADR-3336): Record and Stop are the person's, in Perform. A take ends and is kept when the show does.
     void toggleRecording();
     void serviceTakes();
@@ -780,6 +794,11 @@ private:
     [[nodiscard]] std::optional<QualityProfile> liveQualityProfile() const;
     void serviceLiveQuality();
     Projection projection_;
+    ShowOpening opening_;
+    bool playWithScene_ = false;   // a transport Start projection starts, and a recording asked for under the logo:
+    bool recordWithScene_ = false; // both begin when the scene begins to come
+    double lastFrameCostMs_ = 0.0;
+    std::unique_ptr<rendering::OpeningMix> openingMix_;
     SetList setList_;                               // ADR-2425: the performer's own projects, in play order
     ui::workspace::TakesShelf takesShelf_;
     std::unique_ptr<TakePlayback> watching_;        // a take being played in Studio
@@ -1072,7 +1091,6 @@ private:
     std::unique_ptr<ui::studio::ProjectController> projectUi_;
     // The bundled examples index (empty without an examples folder). Not offered in the interface: it tells the project
     // flows which files are examples, so a save over one asks first, and serves `--open-sequence example:`.
-    std::vector<ExampleInfo> bundledExamples_;
     // Opens a lab's fixture with its overlay profile (`--open-sequence lab:`).
     std::function<void(const labs::LabDescriptor&)> openLab_;
     ui::studio::SurfaceState projectSurfaces_;

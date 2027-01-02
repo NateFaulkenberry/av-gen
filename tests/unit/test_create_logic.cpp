@@ -317,7 +317,7 @@ TEST_CASE("Steps hide the bookkeeping; the journal note says when nothing is rec
 TEST_CASE("Create end to end: the journal, the project-switch reset, and the rail rebuilt from the journal",
           "[ui][create][integration]") {
     app::Engine engine{app::EngineMode::Offline};
-    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                 .has_value());
     app::JobSystem jobs{2};
     fake::Rig rig;
@@ -462,7 +462,7 @@ TEST_CASE("Create end to end: the journal, the project-switch reset, and the rai
 TEST_CASE("Create end to end: messages typed while an iteration runs go as the orchestrator's next turn",
           "[ui][create][integration]") {
     app::Engine engine{app::EngineMode::Offline};
-    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                 .has_value());
     app::JobSystem jobs{2};
     fake::Rig rig;
@@ -528,7 +528,7 @@ TEST_CASE("Create through the bound seam: a usage limit and a sign-in pause the 
           "[ui][create][integration][c03]") {
     REQUIRE(claude::bound());
     app::Engine engine{app::EngineMode::Offline};
-    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                 .has_value());
     app::JobSystem jobs{2};
     fake::Rig rig;

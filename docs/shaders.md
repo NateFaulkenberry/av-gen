@@ -85,7 +85,10 @@ What the engine provides to the body:
 
 Rules: identifiers are WGSL identifiers and may not shadow generated names (`sys`, `inputs`,
 `mainImage`, …); `std` is a WGSL reserved word. Passes run in order; a persistent target is
-double-buffered so a pass may sample its own previous frame. The last pass must have no
+double-buffered so a pass may sample its own previous frame. It keeps its contents when the resolution changes
+(live quality): a target of fixed size is untouched, and one that follows the output is scaled, each texel copied from
+the nearest. Keep numbers that live at particular texels in a fixed-size target. A changed shader starts clean
+(ADR-3399). The last pass must have no
 `TARGET` (one is appended with a warning if missing). `uv` runs 0..1 with (0,0) top-left.
 
 **Inputs are parameters** at `shader/<layer>/<input>`: they appear in the Parameters window,
@@ -131,8 +134,8 @@ or compile errors keep the previous pipelines (or show a magenta stripe pattern 
 none) and the message appears in the Shaders tab with Tint's line numbers; `bodyLineOffset` and
 the generated prologue length map them back to the file.
 
-**Examples:** `shaders/examples/plasma.wgsl` (single pass, audio-reactive) and
-`shaders/examples/feedback.wgsl` (persistent half-resolution trail, beat-driven).
+**Examples:** `tests/fixtures/shader-layers/plasma.wgsl` (single pass, audio-reactive) and
+`tests/fixtures/shader-layers/feedback.wgsl` (persistent half-resolution trail, beat-driven).
 
 ### Layers an agent writes
 

@@ -3,7 +3,7 @@
 // ---- why every case here has a control, in this file more than most ---------------------------
 //
 // ADR-182, and this defect is the purest example of it in the tree. A test that loads
-// `examples/labs/lod-geometry-lab.scene.json` and asserts "it has a directional light called 'key'
+// `tests/fixtures/labs/lod-geometry-lab.scene.json` and asserts "it has a directional light called 'key'
 // that casts a shadow" **passes on the bug**: that is a description of `defaultKeyLight()`, which
 // is what the scene was getting instead of the light its own file wrote. The only assertion that
 // can fail when the feature is missing is one that names a quantity where the file and the default
@@ -163,8 +163,8 @@ void requireVec(const glm::vec3& got, const glm::vec3& want) {
 // ------------------------------------------------------------------------------------------------
 
 TEST_CASE("A lab fixture is lit by the light its own file authors", "[scene][lights]") {
-    const std::array<const char*, 2> fixtures{"examples/labs/lod-geometry-lab.scene.json",
-                                              "examples/labs/visibility-culling-lab.scene.json"};
+    const std::array<const char*, 2> fixtures{"tests/fixtures/labs/lod-geometry-lab.scene.json",
+                                              "tests/fixtures/labs/visibility-culling-lab.scene.json"};
     for (const char* relative : fixtures) {
         const fs::path file = lightsRepoRoot() / relative;
         REQUIRE(fs::is_regular_file(file));
@@ -249,7 +249,7 @@ TEST_CASE("Authoring a light replaces the default key; authoring none keeps it",
 TEST_CASE("An authored light survives a save and reload", "[scene][lights]") {
     // ADR-207/230's world-effects bug in a new place: a save that does not write the key deletes
     // the author's lights, and nothing says so until the next load.
-    const fs::path file = lightsRepoRoot() / "examples/labs/lod-geometry-lab.scene.json";
+    const fs::path file = lightsRepoRoot() / "tests/fixtures/labs/lod-geometry-lab.scene.json";
     assets::AssetRegistry registry(file.parent_path());
     auto loaded = scene::Composition::loadFile(file, registry);
     REQUIRE(loaded.has_value());
@@ -582,7 +582,7 @@ TEST_CASE("The scene parser's key list matches what it reads", "[scene][lights][
     // a warning on a file that is correct, and the first such warning is the one that gets the
     // check switched off. Every scene and rig in the repository is loaded, and every key any of
     // them writes must be either read, `_`-prefixed, or a genuine finding named here.
-    const fs::path examples = lightsRepoRoot() / "examples";
+    const fs::path examples = lightsRepoRoot() / "tests/fixtures";
     REQUIRE(fs::is_directory(examples));
     // The one genuine finding was kept as an expectation so that fixing it is what changes this
     // test, and ADR-330 fixed it: fifteen scenes wrote the C++ field name `volumeNoiseAmount` where
@@ -599,7 +599,7 @@ TEST_CASE("The scene parser's key list matches what it reads", "[scene][lights][
             continue;
         }
         // Generated output is not authorship, and sweeping it makes this test answer differently
-        // on different machines. `examples/world/_bench/` is gitignored (`.gitignore:26`) and built
+        // on different machines. `tests/fixtures/landscape/_bench/` is gitignored (`.gitignore:26`) and built
         // by `tools/make_bench_scenes.py` from the scenes beside it, so its fourteen copies inherit
         // whatever the source wrote -- including the `volumeNoiseAmount` this case used to pin. The
         // agent that wrote this test measured 15 in a fresh worktree that had never run the
@@ -673,7 +673,7 @@ TEST_CASE("A light rig's unknown key is reported too", "[scene][lights][json]") 
     int findings = 0;
     int rigs = 0;
     for (const fs::directory_entry& entry :
-         fs::recursive_directory_iterator(lightsRepoRoot() / "examples")) {
+         fs::recursive_directory_iterator(lightsRepoRoot() / "tests/fixtures")) {
         if (!entry.is_regular_file() || !entry.path().filename().string().ends_with(".rig.json")) {
             continue;
         }

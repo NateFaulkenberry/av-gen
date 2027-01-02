@@ -34,10 +34,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from migrate_effects import slug  # noqa: E402  -- the engine's id slug, mirrored once
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_SCENE = os.path.join(REPO, "examples/world/glowmere-valley-2.scene.json")
-SRC_PROJ = os.path.join(REPO, "examples/world/glowmere-valley-2.json")
-OUT_SCENE = os.path.join(REPO, "examples/world/glowmere-atmospherics.scene.json")
-OUT_PROJ = os.path.join(REPO, "examples/world/glowmere-atmospherics.json")
+SRC_SCENE = os.path.join(REPO, "tests/fixtures/landscape/glowmere-valley-2.scene.json")
+SRC_PROJ = os.path.join(REPO, "tests/fixtures/landscape/glowmere-valley-2.json")
+OUT_SCENE = os.path.join(REPO, "tests/fixtures/landscape/glowmere-atmospherics.scene.json")
+OUT_PROJ = os.path.join(REPO, "tests/fixtures/landscape/glowmere-atmospherics.json")
 
 # ---- the demonstration's shape --------------------------------------------------------------------
 #

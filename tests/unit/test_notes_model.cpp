@@ -372,7 +372,7 @@ TEST_CASE("A note's node opens in Inspect through the one selection (openNote)",
 TEST_CASE("Notes end to end: Request revision carries them, they are sent, offered to resolve, and survive a reopen",
           "[ui][notes][create][integration]") {
     app::Engine engine{app::EngineMode::Offline};
-    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+    REQUIRE(engine.loadComposition(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                 .has_value());
     app::JobSystem jobs{2};
     fake::Rig rig;

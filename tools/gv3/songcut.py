@@ -48,7 +48,7 @@ from . import music
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TOOL = ROOT / "build" / "release" / "tools" / "avgen_song_cut"
-WORLD = ROOT / "examples" / "world"
+WORLD = ROOT / "tests" / "fixtures" / "landscape"
 SCRATCH = ROOT / "build" / "gv3" / "director"
 RECORD = pathlib.Path(__file__).resolve().with_name("song_cut.json")
 

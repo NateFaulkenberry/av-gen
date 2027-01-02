@@ -294,6 +294,26 @@ EngineHostJobStats EngineHost::jobStats() const {
 
 std::optional<ShowLockState> EngineHost::showLock() { return showLock_; }
 
+EngineHost::UnfinishedJobs EngineHost::unfinishedAtQuit(const JobTable* operators) const {
+    UnfinishedJobs out;
+    const auto counts = [&](const Pending& p) {
+        if (p.table->cancelRequested(p.id())) {
+            return false;
+        }
+        // Someone else's single capture is a second's work, and a rehearsal is thrown away anyway.
+        return p.local || p.table.get() == operators || (!p.request.capture && !p.request.stop);
+    };
+    if (active_ && counts(*active_)) {
+        ++out.running;
+    }
+    for (const auto& p : pending_) {
+        if (p && counts(*p)) {
+            ++out.waiting;
+        }
+    }
+    return out;
+}
+
 bool EngineHost::jobInLoop() {
     if (!backend_ || (active_ == nullptr && pending_.empty())) {
         return false;
@@ -965,6 +985,12 @@ bool EngineHost::stepJobs() {
             }
         }
         active_->renderBegan = Clock::now();
+        // ADR-3455: an earlier render's manifest at this place no longer describes what is here once this one writes.
+        // If the app goes now, nothing says the half-written output is finished.
+        if (const RenderRequest& q = active_->request; !active_->local && !q.capture) {
+            std::error_code ignored;
+            fs::remove(renderManifestPath(q.format == RenderFormat::Video, q.file, q.outputDir), ignored);
+        }
         active_->table->update(active_->id(), [](JobRecord& r) {
             r.state = JobState::Running;
             r.phase = "rendering";
@@ -1114,7 +1140,7 @@ void EngineHost::finishActive() {
         {"kind", q.capture ? "capture" : "sequence"},
         {"format", renderFormatName(q.format)},
         {"history", renderHistoryName(q.history)},
-        {"range", json{{"start", q.startSeconds}, {"end", q.endSeconds}, {"fps", q.fps}, {"frames", g.framesTotal}}},
+        {"range", json{{"start", q.startSeconds}, {"end", q.endSeconds}, {"fps", q.fps}, {"frames", out.rehearsal.is_null() ? g.framesTotal : out.frameHashes.size()}}},
         {"size", json{{"width", q.width}, {"height", q.height}}},
         // ADR-3274: what it was drawn at inside, and why: the project's render supersample multiplies both sides
         {"drawnSize", out.drawnWidth == 0 ? json(nullptr) : json{{"width", out.drawnWidth}, {"height", out.drawnHeight}}},
@@ -1194,6 +1220,9 @@ void EngineHost::finishActive() {
         r.phase = jobStateName(state);
         r.outputs = outputs;
         r.framesDone = g.framesDone;
+        if (!out.rehearsal.is_null()) {
+            r.framesTotal = g.framesTotal; // a picture there was no time for is not one it still owes
+        }
         r.result = result;
         if (state == JobState::Succeeded) {
             r.progress = 1.0;

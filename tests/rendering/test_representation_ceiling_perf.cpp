@@ -115,7 +115,7 @@ struct Sample {
 TEST_CASE("The ceiling of an impostor and HLOD proxy system on Glowmere",
           "[.perf][representation]") {
     const fs::path sceneFile =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the Glowmere scene is not present");
     }

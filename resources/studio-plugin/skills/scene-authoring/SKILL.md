@@ -21,7 +21,7 @@ are one transaction, so the person undoes all of it with one step. Never begin o
 3. `signal.list` names the signals a route can read (`audio.bass`, `beat.pulse`, ...) and the sources in the project (`noise`, `lfo`, ...). `capability.list` says what the
    engine supports: what each domain is for and its tools' names. Give it a `domain` for that one with every tool described.
 4. **Long answers come in parts.** In a big project a list gives short rows, a page at a time: narrow it (`query`, `name`,
-   `group`), or pass `nextOffset` as `offset`. A finished job answers with `verdict` first: whether it worked, its
+   `group`), or pass `nextOffset` as `offset`. A finished job answers with `verdict` first: `jobRan` (only that the job itself ran, not that the result is good), its
    `problems` with the worst first, the numbers and the files. Where an answer has `leftOut`, or a warning
    ANSWER_TOO_LARGE, read a missing part with `session.read_answer {id, part, offset}`. Never repeat a change to see its result.
 
@@ -157,6 +157,24 @@ as a path, check it against the scene, then mend what it touches.
 
 A path that is `clear` has not been looked at: the check knows surfaces and the ground, not what is in frame. Capture a frame
 or two before calling the move done.
+
+## Lightning
+
+A strike you add with `document.patch {document: project}`, dry run first. It lights the world while it lasts, throws shadows
+(`castsShadows`, on) and brightens the sky, clouds and haze (`skyFlash`, 1; 0 keeps the sky dark). A sky painted by a shader
+layer does not brighten.
+
+```json
+{"op": "add", "path": "/effects/-", "value": {"id": "storm", "name": "Storm", "type": "lightning", "owner": {"kind": "world"},
+  "enabled": true, "activation": "trigger", "trigger": {"source": "repeat", "period": 2.7, "phase": 0.4},
+  "parameters": {"source": {"kind": "world", "position": [0, 0, -40]}, "height": 90, "flashIntensity": 25000}}}
+```
+
+`source.position` is what is struck; `height` is how far above it the bolt starts. To strike a thing, make the `owner`
+`{"kind": "entity", "name": "<node>"}` and the `source` `{"kind": "owner"}`. Other triggers: `beat` (`everyN`), `onset`,
+`musicEvent` (`name`, such as "drop"), `marker` (`name`), `signal` (`name`, `threshold`). Its settings are then parameters,
+`fx/<id>/castsShadows`, `fx/<id>/skyFlash` and the rest; `director.inspect_capabilities` with part `/effects/types` lists every
+kind of effect and its fields. Do not have it strike more than three times in any second: flashing that fast can harm people.
 
 ## Keep the timeline organised
 
@@ -381,7 +399,9 @@ A live scene reacts to what is played into it: audio from an input, and MIDI fro
    soft, hard and held, rolled chords, the sustain pedal and every knob and wheel. Fix keys that answer only a hard or
    a held touch, and dead knobs, or say why they should be so. The keys play over a made-up loop, or over a sound file
    of the project's with `sound: {file}`; `sound.movingWithoutKeys` says how many routes the sound and LFOs move on
-   their own. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
+   their own. `notJudged` names keys and knobs that work through calculated signals, gates or depths and showed nothing
+   this time: that is not a fault and not a reason to rewire them. Play them with `notes` or `knobs` at a moment when
+   what they act on is there, and look at the picture. Routes from sound and the beat are not judged themselves. Read `motion`: fix each hard stop (ease into a
    limit and settle, never arrive at full speed and freeze), and keep some idle motion so the scene does not hold still
    after a phrase. Look at `clip.contactSheet`. Fix what `bright` shows washing out to white, `flashing` steps you
    did not mean, and `hidden` keys (covered, off screen or lost in a glow). For the cost of the loudest moment, set

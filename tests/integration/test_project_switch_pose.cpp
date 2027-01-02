@@ -61,9 +61,9 @@ TEST_CASE("A character's pose does not depend on the project opened before it", 
     if (!fs::exists(root / "assets/aliens/alien-scout.glb")) {
         SKIP("the private character assets are not present");
     }
-    const fs::path probe = root / "examples/characters/alien.json";
-    for (const char* before : {"examples/lab/character-animation-lab.json",
-                               "examples/labs/character/character-intelligence-lab.scene.json"}) {
+    const fs::path probe = root / "tests/fixtures/characters/alien.json";
+    for (const char* before : {"tests/fixtures/lab/character-animation-lab.json",
+                               "tests/fixtures/labs/character/character-intelligence-lab.scene.json"}) {
         INFO(before);
         app::Engine fresh(app::EngineMode::Offline);
         fresh.setLiveControl(false);

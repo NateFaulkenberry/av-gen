@@ -1,5 +1,5 @@
 // The shipped preset library (brief §75): every generator, field and deformer body in
-// examples/library/library.json must parse into the real structs, so the library cannot drift
+// tests/fixtures/library/library.json must parse into the real structs, so the library cannot drift
 // from the code.
 
 #include "scene/procedural.hpp"
@@ -18,7 +18,7 @@ TEST_CASE("The preset library parses into scene data", "[library]") {
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "examples" / "library" / "library.json";
+    const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "library" / "library.json";
     if (!fs::exists(file)) {
         SKIP("library not present");
     }

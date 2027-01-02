@@ -95,11 +95,11 @@ struct CullParams {
 // The frame's shadow views as plane sets, world space. Frame-global rather than per object --
 // every object's cull tests the same volumes -- so it is one buffer written once per frame instead
 // of 768 bytes appended to every object's uniform.
-const kMaxShadowCullViews: u32 = 8u; // rendering::kMaxShadowViews
+const kMaxShadowCullViews: u32 = 10u; // rendering::kMaxShadowViews
 
 struct ShadowVolumes {
     info: vec4<u32>,                    // x = live view count (0 = no shadow maps this frame)
-    planes: array<vec4<f32>, 48>,       // kMaxShadowCullViews * 6, same convention as `planes`
+    planes: array<vec4<f32>, 60>,       // kMaxShadowCullViews * 6, same convention as `planes`
 };
 
 @group(0) @binding(0) var<uniform> cullParams: CullParams;

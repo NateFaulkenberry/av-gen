@@ -39,7 +39,7 @@ using namespace avgen;
 namespace {
 
 std::filesystem::path project() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "night-shift.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "night-shift.json";
 }
 
 // How far the camera travels across a preset's shot, in world units, against a subject of radius 2.

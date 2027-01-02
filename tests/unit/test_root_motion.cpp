@@ -108,7 +108,7 @@ glm::vec3 jointAt(const scene::SkinnedRig& rig, const scene::AnimationClip& clip
 
 // ---- arm C's fixture ---------------------------------------------------------------------------
 //
-// Written to a temp file rather than added to `examples/labs/character/`, and that is a decision
+// Written to a temp file rather than added to `tests/fixtures/labs/character/`, and that is a decision
 // rather than tidiness: `character-intelligence-lab.scene.json` carries six bodies who perceive
 // and score one another, and case 15's golden position trace is taken from it. A body added there
 // to demonstrate root motion would change what the other five see.

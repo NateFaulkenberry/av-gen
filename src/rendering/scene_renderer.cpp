@@ -4250,10 +4250,11 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
                                  float aspect, FrameUniforms& frame) {
     const std::uint32_t directional = orderLightsForShading(scene.lights, lightOrder_);
     // ADR-703 (LIGHTMOD): the effect pool, after authored and ecology lights and before the froxel
-    // build. Point lights, unshadowed, from the 16 slots the ecology cap leaves for them
+    // build. Point lights from the 16 slots the ecology cap leaves for them
     // (composition.cpp) -- so this appends into room that is reserved, and the `kMaxSceneLights`
     // guard below is a backstop, not the budget. Converted into storage this renderer owns so
     // `lightOrder_` can point at it without allocating.
+    const auto poolFirst = static_cast<std::uint32_t>(lightOrder_.size()); // where the pool's lights begin
     {
         const world::EffectLightFrame& pool = scene.entityFx.lights;
         const std::uint32_t count = std::min<std::uint32_t>(pool.count, world::kEffectLightBudget);
@@ -4271,6 +4272,29 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
             out.volumetricStrength = in.volumetric;
             out.enabled = true;
             lightOrder_.push_back(&out);
+        }
+    }
+    // ADR-3461: the strongest flashes that ask for shadows get one view each.
+    std::array<std::uint32_t, kFlashShadowViews> flashes{};
+    std::uint32_t flashCount = 0;
+    {
+        const world::EffectLightFrame& pool = scene.entityFx.lights;
+        const auto candidates = static_cast<std::uint32_t>(lightOrder_.size()) - poolFirst;
+        std::array<bool, world::kEffectLightBudget> taken{};
+        while (flashCount < kFlashShadowViews) {
+            std::uint32_t best = candidates;
+            for (std::uint32_t i = 0; i < candidates; ++i) {
+                if (!taken[i] && pool.lights[i].castsShadow &&
+                    (best == candidates || pool.lights[i].intensity > pool.lights[best].intensity)) {
+                    best = i;
+                }
+            }
+            if (best == candidates) {
+                break;
+            }
+            taken[best] = true;
+            effectLightScratch_[best].castsShadow = true;
+            flashes[flashCount++] = poolFirst + best;
         }
     }
     const auto total = static_cast<std::uint32_t>(lightOrder_.size());
@@ -4307,7 +4331,8 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
     }
     shadows_->update(lightOrder_, shadowCamera, scene.camera.nearPlane, scene.camera.farPlane, sceneRadius,
                      shadowQuality, scene.environment.shadowRange, scene.environment.shadowCasterReach,
-                     scene.environment.shadowSplitLambda);
+                     scene.environment.shadowSplitLambda, std::span(flashes.data(), flashCount),
+                     scene.entityFx.lights.flashShadows);
     stats_.shadows = shadows_->stats();
     stats_.shadows.shadowMs = shadowMs;
 
@@ -4316,6 +4341,10 @@ void SceneRenderer::updateLights(wgpu::CommandEncoder& encoder, const scene::Sce
         bool cube = false;
         const int shadowView = shadows_->viewForLight(i, cascaded, cube);
         lightStaging_[i] = packLight(*lightOrder_[i], shadowView, cascaded, cube);
+        if (shadowView >= 0 &&
+            std::find(flashes.begin(), flashes.begin() + flashCount, i) != flashes.begin() + flashCount) {
+            lightStaging_[i].cone.w += static_cast<float>(kLightFlagAimedFlash); // ADR-3461
+        }
     }
     if (total > 0) {
         gpu::writeBuffer(context_.queue(), lightBuffer_, 0, lightStaging_.data(),
@@ -5005,6 +5034,14 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         frame.corruption7 = corruption[7];
         frame.corruption8 = corruption[8];
         frame.corruption9 = corruption[9];
+        {
+            // ADR-3461
+            const world::EffectLightFrame& pool = scene.entityFx.lights;
+            const glm::vec3 to = pool.skyFlashFrom - glm::vec3(frame.cameraPos);
+            const float distance = glm::length(to);
+            frame.flashSky = glm::vec4(pool.skyFlash, 0.0f);
+            frame.flashFrom = glm::vec4(distance > 1e-3f ? to / distance : glm::vec3(0.0f, 1.0f, 0.0f), 0.0f);
+        }
         frame.portalClip = scene.portalClip; // Gate C 2
         contactMap_->update(qualitySettings_.plantsLean ? scene.presses : scene::Scene::Presses{}, scene.camera.position); // ADR-3235: before the bind groups name its view
         frame.contactMap = contactMap_->lane();
@@ -6185,6 +6222,8 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                    shadowMask_->encoded() || closeCasters_->encoded() || !scene.waters.empty() || shardsWantDepth ||
                                    std::any_of(environments_.begin(), environments_.end(), // ADR-1200: the seam
                                                [&](const EnvironmentRenderer* e) { return e->wants(scene); });
+    const bool lightOverClouds =
+        needsDepthPrepass && clouds_->wants(scene) && RibbonRenderer::hasLight(scene.ribbons); // ADR-3462
     bool seeThroughDrawn = false; // ADR-3446: this frame's see-through layer was made, for the environments
     // ---- water surfaces (ADR-099) ----
     // One uniform slot per authored surface, uploaded once a frame. `flowTime` is the timeline
@@ -6476,7 +6515,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         color.loadOp = wgpu::LoadOp::Clear;
         color.storeOp = wgpu::StoreOp::Store;
         const auto& bg = scene.environment.backgroundColor;
-        color.clearValue = {static_cast<double>(bg.r), static_cast<double>(bg.g), static_cast<double>(bg.b), 1.0};
+        // ADR-3461: a flat background flashes too (a drawn sky covers this and adds its own, by direction).
+        const glm::vec3 clear = glm::vec3(bg) + scene.entityFx.lights.skyFlash * 0.05f;
+        color.clearValue = {static_cast<double>(clear.r), static_cast<double>(clear.g), static_cast<double>(clear.b), 1.0};
         wgpu::RenderPassDescriptor pass{};
         pass.label = "background-pass";
         pass.colorAttachmentCount = 1;
@@ -7141,7 +7182,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         }
         // ADR-703: the camera-facing strips, beside the particles and before the blended meshes.
         // Nothing at all -- no bind, no upload -- when the frame has no strip (the gate).
-        ribbons_->draw(rp, frameBindGroup_, scene.ribbons);
+        // ADR-3462: under clouds, its lines of light (lightning) wait for the cloud composite, which would paint
+        // over them whatever the cloud's distance.
+        ribbons_->draw(rp, frameBindGroup_, scene.ribbons, lightOverClouds);
         stats_.drawCalls += ribbons_->stats().draws;
         // ADR-3238: the specks contacts throw. It binds a group 1 of its own.
         if (contactAnswers_->draw(rp, frameBindGroup_, scene.answers.bursts, scene.camera.position, static_cast<float>(time.deltaTime))) {
@@ -7357,6 +7400,39 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
             (void)particles_->draw(rp, scene, true); // nothing is drawn after it in this pass
         });
+    }
+
+    // ---- ADR-3462: lightning, over the clouds behind it and under the clouds in front ----
+    if (lightOverClouds) {
+        std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> attachments{};
+        attachments[0].view = hdr_.colorView();
+        const std::array<wgpu::TextureView, kAuxTargetCount> auxViews = {normalRough_.view, velocity_.view,
+                                                                         emission_.view, ids_.view};
+        for (std::uint32_t i = 0; i < kAuxTargetCount; ++i) {
+            attachments[i + 1].view = auxViews[i];
+        }
+        for (auto& a : attachments) {
+            a.loadOp = wgpu::LoadOp::Load;
+            a.storeOp = wgpu::StoreOp::Store;
+        }
+        wgpu::RenderPassDepthStencilAttachment depth{};
+        depth.view = hdr_.depthView();
+        depth.depthLoadOp = wgpu::LoadOp::Load;
+        depth.depthStoreOp = wgpu::StoreOp::Store;
+        wgpu::RenderPassDescriptor pass{};
+        pass.label = "light-over-clouds";
+        pass.timestampWrites = timeline_->mark("light.overclouds", gpu::FrameTimeline::PassKind::Render);
+        pass.colorAttachmentCount = kSceneTargetCount;
+        pass.colorAttachments = attachments.data();
+        pass.depthStencilAttachment = &depth;
+        const bool drawn = clouds_->drawn();
+        const std::uint32_t before = ribbons_->stats().draws;
+        gpu::encodePass(timeline_.get(), encoder, pass, hdr_.width(), hdr_.height(), [&](wgpu::RenderPassEncoder& rp, bool) {
+            ribbons_->drawLightOverClouds(rp, frameBindGroup_, scene.ribbons,
+                                          drawn ? clouds_->airColourView() : wgpu::TextureView{},
+                                          drawn ? clouds_->airDepthView() : wgpu::TextureView{});
+        });
+        stats_.drawCalls += ribbons_->stats().draws - before;
     }
 
     splitSubmission(encoder, "environment"); // ADR-2445

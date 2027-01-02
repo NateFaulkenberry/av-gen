@@ -33,6 +33,19 @@ constexpr const char* kInputModule = R"(
     return textureLoad(picture, vec2<i32>(at.xy), 0);
 }
 )";
+// ADR-3399: a persistent target's old picture in its new size. textureLoad, no sampler: a target may hold numbers, and
+// a value between two of them was never one.
+constexpr const char* kScaleModule = R"(
+@group(0) @binding(0) var before: texture_2d<f32>;
+struct Out { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32> }
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> Out {
+    let p = vec2<f32>(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1));
+    return Out(vec4<f32>(p, 0.0, 1.0), vec2<f32>(0.5 + 0.5 * p.x, 0.5 - 0.5 * p.y));
+}
+@fragment fn fs_main(in: Out) -> @location(0) vec4<f32> {
+    return textureLoad(before, vec2<i32>(in.uv * vec2<f32>(textureDimensions(before))), 0);
+}
+)";
 }
 
 ShaderLayerGpu::ShaderLayerGpu(gpu::Context& context, gpu::ShaderLibrary& shaders, std::uint32_t id)
@@ -152,6 +165,8 @@ Result<void> ShaderLayerGpu::compile(const shaders::ShaderLayer& layer) {
     idesc.size = inputsBufferSize_;
     idesc.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
     inputsBuffer_ = context_.device().CreateBuffer(&idesc);
+
+    makeScalePipelines();
 
     sceneCameraBuffer_ = nullptr;
     noDepth_ = nullptr;
@@ -280,10 +295,67 @@ Result<wgpu::RenderPipeline> ShaderLayerGpu::pipelineFor(wgpu::TextureFormat for
     return pipeline;
 }
 
-void ShaderLayerGpu::ensureTargets(const shaders::ShaderLayer& layer, const ShaderFrameContext& ctx) {
-    if (targetsVersion_ == version_ && targetsWidth_ == ctx.width && targetsHeight_ == ctx.height) {
+void ShaderLayerGpu::makeScalePipelines() {
+    for (const auto& pass : description_.passes) {
+        const wgpu::TextureFormat format = pass.floatFormat ? wgpu::TextureFormat::RGBA16Float : wgpu::TextureFormat::RGBA8Unorm;
+        if (pass.target.empty() || !pass.persistent || scalePipelines_.contains(format)) {
+            continue;
+        }
+        auto module = shaders_.compile(kScaleModule, "shader-layer-scale");
+        if (!module) {
+            log::error("shader layers: {}", module.error().message);
+            return;
+        }
+        wgpu::ColorTargetState target{};
+        target.format = format;
+        wgpu::FragmentState fragment{};
+        fragment.module = *module;
+        fragment.entryPoint = "fs_main";
+        fragment.targetCount = 1;
+        fragment.targets = &target;
+        wgpu::RenderPipelineDescriptor desc{};
+        desc.label = "shader-layer-scale";
+        desc.vertex.module = *module;
+        desc.vertex.entryPoint = "vs_main";
+        desc.fragment = &fragment;
+        scalePipelines_[format] = gpu::createRenderPipeline(context_.device(), &desc);
+    }
+}
+
+void ShaderLayerGpu::scaleInto(wgpu::CommandEncoder& encoder, const Target& from, const Target& to) {
+    const auto pipeline = scalePipelines_.find(to.format);
+    if (pipeline == scalePipelines_.end() || !pipeline->second) {
+        return; // it starts black, and the error was said
+    }
+    wgpu::BindGroupEntry entry{};
+    entry.binding = 0;
+    entry.textureView = from.readView();
+    wgpu::BindGroupDescriptor group{};
+    group.label = "shader-layer-scale";
+    group.layout = pipeline->second.GetBindGroupLayout(0);
+    group.entryCount = 1;
+    group.entries = &entry;
+    wgpu::RenderPassColorAttachment color{};
+    color.view = to.readView(); // what the coming frame reads as the frame before it
+    color.loadOp = wgpu::LoadOp::Clear;
+    color.storeOp = wgpu::StoreOp::Store;
+    wgpu::RenderPassDescriptor desc{};
+    desc.label = "shader-layer-scale";
+    desc.colorAttachmentCount = 1;
+    desc.colorAttachments = &color;
+    wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&desc);
+    pass.SetPipeline(pipeline->second);
+    pass.SetBindGroup(0, context_.device().CreateBindGroup(&group));
+    pass.Draw(3);
+    pass.End();
+}
+
+void ShaderLayerGpu::ensureTargets(const ShaderFrameContext& ctx, wgpu::CommandEncoder* encoder) {
+    const bool sameShader = targetsVersion_ == version_;
+    if (sameShader && ((targetsWidth_ == ctx.width && targetsHeight_ == ctx.height) || encoder == nullptr)) {
         return;
     }
+    std::vector<Target> before = std::move(targets_); // of the same passes, in the same order, when it is the same shader
     targets_.clear();
     for (const auto& pass : description_.passes) {
         if (pass.target.empty()) {
@@ -297,6 +369,11 @@ void ShaderLayerGpu::ensureTargets(const shaders::ShaderLayer& layer, const Shad
         auto h = shaders::evaluateSizeExpression(pass.heightExpr, ctx.width, ctx.height);
         t.width = w ? *w : ctx.width;
         t.height = h ? *h : ctx.height;
+        Target* held = sameShader && t.persistent ? &before[targets_.size()] : nullptr; // ADR-3399
+        if (held != nullptr && held->width == t.width && held->height == t.height) {
+            targets_.push_back(std::move(*held)); // both copies, and which one is current
+            continue;
+        }
         const int copies = t.persistent ? 2 : 1;
         for (int i = 0; i < copies; ++i) {
             wgpu::TextureDescriptor desc{};
@@ -308,12 +385,15 @@ void ShaderLayerGpu::ensureTargets(const shaders::ShaderLayer& layer, const Shad
             t.textures[i] = context_.device().CreateTexture(&desc);
             t.views[i] = t.textures[i].CreateView();
         }
+        if (held != nullptr) {
+            t.current = held->current;
+            scaleInto(*encoder, *held, t);
+        }
         targets_.push_back(std::move(t));
     }
     targetsVersion_ = version_;
     targetsWidth_ = ctx.width;
     targetsHeight_ = ctx.height;
-    (void)layer;
 }
 
 wgpu::BindGroup ShaderLayerGpu::makeBindGroup(std::size_t passIndex, const ShaderFrameContext& ctx,
@@ -418,7 +498,7 @@ void ShaderLayerGpu::renderPasses(wgpu::CommandEncoder& encoder, const shaders::
     if (!module_ || ctx.width == 0 || ctx.height == 0) {
         return;
     }
-    ensureTargets(layer, ctx);
+    ensureTargets(ctx, &encoder);
     if (fadedOut_) {
         fadedOut_ = false;
         startOver(encoder, layer.std.frameIndex);
@@ -464,7 +544,7 @@ void ShaderLayerGpu::drawOutput(wgpu::RenderPassEncoder& pass, wgpu::TextureForm
     if (!module_ || description_.passes.empty()) {
         return;
     }
-    ensureTargets(layer, ctx);
+    ensureTargets(ctx, nullptr); // renderPasses made them for this size
     const bool blended = layer.opacity < 1.0f; // ADR-3390
     auto pipeline = pipelineFor(targetFormat, withDepth, blended);
     if (!pipeline) {

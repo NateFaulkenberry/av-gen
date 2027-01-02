@@ -101,8 +101,8 @@ const json kRename = json::array({{{"op", "add"}, {"path", "/name"}, {"value", "
 } // namespace
 
 TEST_CASE("A dry run answers the same with the project's loaded models as with none", "[dry-run-models][documents]") {
-    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "examples";
-    for (const char* name : {"rd-pins/rd-pins.json", "labs/contact/contact-moss.json", "world/glowmere-valley-2-song.json"}) {
+    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
+    for (const char* name : {"pin-field/rd-pins.json", "labs/contact/contact-moss.json", "landscape/glowmere-valley-2-song.json"}) {
         DYNAMIC_SECTION(name) {
             const fs::path file = examples / name;
             app::Engine engine(app::EngineMode::Offline);

@@ -17,8 +17,6 @@ EXCEPTIONS = [
     ("src/api/", "{metres, time", "keys of a tool's answer"),
     ("src/api/", "failed, cancelled)", "states of a job, as an answer spells them"),
     ("src/api/jsonrpc_server.cpp", "| cancelled ", "the same"),
-    ("examples/index.json", "Silk Theatre", "the name of a project"),
-    ("examples/index.json", "Behaviour and Navigation", "the same"),
 ]
 
 PREFIX = r"(?:un|re|mis|dis|multi|over|under|pre|non|water|de|in)?"
@@ -150,7 +148,7 @@ KINDS = [
     (r"cmake/Install\.cmake$", script),
     (r"(install|tools/package_app|tools/film_motion/\w+)\.sh$", script),
     (r"tools/film_motion/licences\.txt$", markdown),
-    (r"(docs/help/features|examples/index|examples/library/library|examples/lightrigs/[-.\w]+|resources/looks/\w+)\.json$", data),
+    (r"(docs/help/features|tests/fixtures/library/library|tests/fixtures/lightrigs/[-.\w]+|resources/looks/\w+)\.json$", data),
 ]
 
 

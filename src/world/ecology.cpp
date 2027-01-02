@@ -397,7 +397,7 @@ spatial::PointCloud scatter(const WorldMap& map, const ScatterLayer& layer,
     // ---- threading -------------------------------------------------------------------------
     //
     // This function was the single most expensive thing in opening a project. Measured on
-    // `examples/world/glowmere-stylized.json` with `sample(1)`: 771 of the 1648 samples taken
+    // `tests/fixtures/landscape/glowmere-stylized.json` with `sample(1)`: 771 of the 1648 samples taken
     // during start-up were inside it -- about 47% of a 2.14-second load, on one core, while the
     // terrain build directly beside it had been threaded since ADR-090. It is item P1-3 of
     // docs/application-performance.md section 14 and it has been recorded and unfixed since.

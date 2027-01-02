@@ -727,7 +727,7 @@ TEST_CASE("the shipped Glowmere Atmospherics scene declares what the demonstrati
     // example somebody opens actually contains the thing it is an example of -- the failure mode
     // being a regenerated scene that quietly lost its effects.
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-atmospherics.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-atmospherics.scene.json";
     if (!std::filesystem::exists(scene)) {
         SKIP("glowmere-atmospherics.scene.json is not in this checkout");
     }

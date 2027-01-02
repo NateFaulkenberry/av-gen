@@ -4,7 +4,7 @@
     python3 tools/make_cosmickey_arms.py
 
 Every file it writes begins with `_ck-` and is a *derivative*: the deliverable
-(`examples/treeisland/tree-of-life-floating-island.{json,scene.json}`) with one thing changed.
+(`tests/fixtures/island-tree/tree-of-life-floating-island.{json,scene.json}`) with one thing changed.
 Regenerate after any edit to the deliverable, or the comparison stops comparing what ships.
 
 Camera arms -- the same lighting, seen from somewhere else (brief §15):
@@ -58,7 +58,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-EX = HERE / "examples" / "treeisland"
+EX = HERE / "tests" / "fixtures" / "island-tree"
 PROJECT = EX / "tree-of-life-floating-island.json"
 SCENE = EX / "tree-of-life-floating-island.scene.json"
 

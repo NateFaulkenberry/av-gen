@@ -84,12 +84,41 @@ json firstOfObject(const json& value, std::size_t budget, const std::string& pla
         ++shown;
     }
     if (shown < entries.size()) {
-        leftOut.push_back(gap(place, shown, entries.size()));
+        json g = gap(place, shown, entries.size());
+        constexpr std::size_t kNamed = 12;
+        if (entries.size() - shown <= kNamed) {
+            for (const Entry& e : entries) {
+                if (!out.contains(*e.key)) {
+                    g["missing"].push_back(*e.key);
+                }
+            }
+        }
+        leftOut.push_back(std::move(g));
     }
     return out;
 }
 
 } // namespace
+
+json onePerPart(const std::vector<json>& leftOut) {
+    json out = json::array();
+    for (const json& g : leftOut) {
+        const auto same = std::find_if(out.begin(), out.end(), [&](const json& o) { return o["part"] == g["part"]; });
+        if (same == out.end()) {
+            out.push_back(g);
+            continue;
+        }
+        (*same)["of"] = std::max((*same)["of"].get<std::size_t>(), g["of"].get<std::size_t>());
+        (*same)["shown"] = std::min((*same)["shown"].get<std::size_t>(), g["shown"].get<std::size_t>());
+        for (const json& name : g.value("missing", json::array())) {
+            (*same)["missing"].push_back(name);
+        }
+        if (same->contains("missing") && (*same)["missing"].size() != (*same)["of"].get<std::size_t>() - (*same)["shown"].get<std::size_t>()) {
+            same->erase("missing"); // not all of them could be named
+        }
+    }
+    return out;
+}
 
 std::size_t jsonCharacters(const json& value) { return value.dump(-1, ' ', false, json::error_handler_t::replace).size(); }
 

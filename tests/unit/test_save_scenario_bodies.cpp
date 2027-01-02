@@ -55,7 +55,7 @@ TEST_CASE("saving a project does not persist the bodies its scenario drives",
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!std::filesystem::exists(project)) {
         SKIP("Glowmere Valley 2 multicam is not present");
     }

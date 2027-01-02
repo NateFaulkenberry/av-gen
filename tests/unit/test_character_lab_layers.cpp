@@ -63,7 +63,7 @@ namespace {
 constexpr float kDegrees = 57.2957795131f;
 
 fs::path fixture() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "character" /
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "character" /
            "character-intelligence-lab.scene.json";
 }
 
@@ -816,7 +816,7 @@ TEST_CASE("an authored layer WEIGHT survives the scene file", "[labs][character]
     // **Teeth-checked**: with the `l["weight"]` write removed from the serialiser, 30 of this
     // test's 55 assertions fail.
     const fs::path scene =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.scene.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.scene.json";
     if (!fs::exists(scene) || !assetsPresent()) {
         SKIP("the Glowmere multicam scene or its assets are not present");
     }

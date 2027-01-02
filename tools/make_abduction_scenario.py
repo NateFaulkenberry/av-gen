@@ -10,7 +10,7 @@ import collections, json, os, sys
 
 od = collections.OrderedDict
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_SCENE = os.path.join(REPO, "examples/world/glowmere-valley-2.scene.json")
+DEFAULT_SCENE = os.path.join(REPO, "tests/fixtures/landscape/glowmere-valley-2.scene.json")
 
 def p(name, value, lo, hi):
     return od([("name", name), ("value", value), ("min", lo), ("max", hi)])

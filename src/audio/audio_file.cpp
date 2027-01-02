@@ -1,5 +1,6 @@
 #include "audio/audio_file.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 
 #include <miniaudio.h>
@@ -11,6 +12,9 @@ namespace avgen::audio {
 
 Result<DecodeFormat> AudioFile::decode(const std::filesystem::path& path,
                                        const std::function<void(const DecodeFormat&, std::span<const float>)>& chunk) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         return fail("audio file not found: {}", path.string());

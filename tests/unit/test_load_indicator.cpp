@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path exampleProject() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab" / "audio-response-lab.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "response-board" / "audio-response-lab.json";
 }
 
 void wire(app::Engine& engine, ui::LoadIndicator& pill) {
@@ -93,7 +93,7 @@ TEST_CASE("Every project load clears the pill on the next frame: a direct engine
         app::Engine engine(app::EngineMode::Offline);
         ui::LoadIndicator pill;
         wire(engine, pill);
-        CHECK_FALSE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples" / "no-such-project.json").has_value());
+        CHECK_FALSE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures" / "no-such-project.json").has_value());
         CHECK(pill.active); // the stage it reached
         pill.frameStarted(false);
         CHECK_FALSE(pill.active);

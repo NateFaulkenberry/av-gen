@@ -34,9 +34,13 @@ struct Page {
 
 // `value` in at most `budget` characters (about: a wide object of long keys may pass it a little). An object keeps its
 // keys where it can, and its warnings, errors and problems before anything else; a list keeps its first items; a long
-// text its beginning. Every place something was left out is added to `leftOut` as {part, shown, of}.
+// text its beginning. Every place something was left out is added to `leftOut` as {part, shown, of}, and of an object with
+// few keys gone, `missing`: their names.
 [[nodiscard]] nlohmann::json firstPart(const nlohmann::json& value, std::size_t budget, const std::string& place,
                                        std::vector<nlohmann::json>& leftOut);
+
+// The places in `leftOut`, each once: a value cut twice says how much is left of all of it.
+[[nodiscard]] nlohmann::json onePerPart(const std::vector<nlohmann::json>& leftOut);
 
 // The value at `part` of `whole`: {part, value, nextOffset, total?, leftOut?}. A list or an object that does not fit comes
 // in pages of its items (`offset` counts them), a long text in pages of its characters. Nothing when there is no such place.

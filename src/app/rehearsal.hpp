@@ -77,6 +77,8 @@ struct RehearsalTake {
 struct RehearsalProbe {
     std::vector<int> keys; // the first is the one pressed
     int frame = 0;
+    // What it moves, it moves only through other signals, which may have had nothing to say at that frame.
+    bool indirect = false;
 };
 
 struct RehearsalPictures {

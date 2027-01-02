@@ -198,7 +198,7 @@ struct Rig {
     Rig() {
         api::SessionOptions o;
         o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
-        o.permissions.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
+        o.permissions.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures", fs::path(AVGEN_SOURCE_DIR) / "assets"};
         o.permissions.writeRoots = {root};
         auto made = api::Session::create(std::move(o), host);
         REQUIRE(made.has_value());
@@ -463,7 +463,7 @@ const std::vector<HandEdit>& handEdits() {
              s.edits.history().push(std::move(*bent));
          }},
         {"generated in the World Builder", [](Studio& s) {
-             const auto world = app::composeFromRecipeFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "recipes" /
+             const auto world = app::composeFromRecipeFile(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "recipes" /
                                                            "glowmere-low.recipe.json");
              REQUIRE(world.has_value());
              s.edits.history().push(ui::measuredEdit(s.engine, "Generate", [&] { REQUIRE(app::installWorld(s.engine, *world).has_value()); }));

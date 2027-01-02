@@ -1,4 +1,5 @@
 #include "scene/motion_database_io.hpp"
+#include "core/file_fence.hpp"
 
 #include "api/open_for_write.hpp"
 
@@ -430,6 +431,9 @@ Result<void> writeMotionDatabase(const MotionDatabase& db, const fs::path& file)
 }
 
 Result<MotionDatabase> readMotionDatabaseHeader(const fs::path& file) {
+    if (auto may = fence::admit(file); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         return fail("motion database '{}': cannot open", file.string());
@@ -442,6 +446,9 @@ Result<MotionDatabase> readMotionDatabaseHeader(const fs::path& file) {
 }
 
 Result<MotionDatabase> readMotionDatabase(const fs::path& file, const MotionDatabaseExpectations& expect) {
+    if (auto may = fence::admit(file); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         return fail("motion database '{}': cannot open", file.string());

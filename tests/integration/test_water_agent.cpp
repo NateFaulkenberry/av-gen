@@ -52,7 +52,7 @@ struct PondRig {
         sink->setAuthor("Claude");
         plane.setTransactionSink(sink.get());
         rig.apply(plane, "acc-a");
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         plane.session().pump();
         REQUIRE(engine.saveProject(dir / "p.json").has_value());
         edits.attach(&engine);

@@ -59,7 +59,7 @@ public:
     HelpDatabase& operator=(const HelpDatabase&) = delete;
 
     // The directories a build looks in, most specific first: $AVGEN_HELP_DIR, then beside the
-    // executable, then the source tree. Same shape as app::exampleSearchDirs, deliberately: a
+    // executable, then the source tree. The same shape as the other searched folders: a
     // second convention for finding runtime content is a second thing to get wrong.
     [[nodiscard]] static std::vector<std::filesystem::path> searchDirs(const std::filesystem::path& executablePath);
 

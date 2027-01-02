@@ -1,5 +1,6 @@
 #include "seq/lyrics.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
@@ -301,6 +302,9 @@ Result<std::vector<LyricLine>> parseLyrics(std::string_view source) {
 }
 
 Result<std::vector<LyricLine>> loadLyrics(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         return fail("cannot open '{}'", path.string());

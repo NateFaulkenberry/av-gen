@@ -327,7 +327,7 @@ TEST_CASE("an offline render is rendered at the offline tier", "[gpu][certificat
     // through the interactive path at each tier, and see which one the batch frame equals.
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path source = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.scene.json";
+    const fs::path source = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.scene.json";
     if (!fs::is_regular_file(source)) {
         SKIP("the RendererQA scene is not present");
     }

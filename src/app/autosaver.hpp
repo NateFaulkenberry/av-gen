@@ -61,6 +61,9 @@ public:
     void keepBeforeRequestSave();
     // The person chose Don't Save: the files an autosave replaced are put back as their last save left them.
     [[nodiscard]] Result<void> discard();
+    // The system is taking Studio down with unsaved changes and nobody to ask (ADR-3455): the recovery copy, now, even
+    // with autosave off.
+    void keepForQuit();
     // The project was closed, or Studio is quitting, in the ordinary way: the recovery copy is not needed.
     void closed();
     // The same project was loaded again (a take was played): keep the recovery copy and what is unsaved.

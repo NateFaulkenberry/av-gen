@@ -443,7 +443,7 @@ TEST_CASE("E-14 effects: an effect added in Edit has the routes Advanced's Add g
     int withRoutes = 0;
     for (const world::EffectKind kind : world::effectKindsFor(world::EffectTarget::World)) {
         app::Engine other{app::EngineMode::Offline};
-        REQUIRE(other.loadFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(other.loadFile(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         // an empty world on both sides: the same list, so the same id
         std::vector<world::EffectInstance> none;
         REQUIRE(other.setEffects(none).has_value());

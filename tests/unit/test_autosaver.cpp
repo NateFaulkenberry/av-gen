@@ -798,3 +798,18 @@ TEST_CASE("the picture of a layer goes with a followed project", "[autosave][eng
     CHECK(reopened.unresolvedReferences().empty());
     CHECK(read(now / "show.json").find("..") == std::string::npos);
 }
+
+TEST_CASE("the system takes Studio down: the recovery copy is written at once, with autosave off too",
+          "[autosave][engine][quit]") {
+    Rig rig("quit");
+    const std::string saved = read(rig.project()) + read(rig.scene());
+    rig.now.enabled = false;
+    rig.edit("unsaved");
+    rig.tick(1.0);
+    rig.saver->keepForQuit();
+    REQUIRE(fs::exists(rig.recovery()));
+    CHECK(read(rig.recovery()).find("unsaved") != std::string::npos);
+    CHECK(read(rig.project()) + read(rig.scene()) == saved);
+    rig.saver.reset();
+    CHECK(fs::exists(rig.recovery()));
+}

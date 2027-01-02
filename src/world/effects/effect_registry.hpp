@@ -580,6 +580,8 @@ struct EffectResolve {
     // and its drops are one decision. False for "no light this frame". An instance whose light
     // loses finds the pool's reason in its reason slot when its own builder runs.
     bool (*light)(const EffectInstance&, const EffectContext&, EffectLight&) = nullptr;
+    // ADR-3461. Whether this instance's light may cast shadows, answered whether or not it is lit now.
+    bool (*lightShadows)(const EffectInstance&) = nullptr;
     // Wave 3 (phase 2). DF proxies an instance adds when its own contribution another builder draws
     // -- a Portal's swirl, a Bubble's rim lensing, a Reality Tear's shear (the shells are SHELL). The DF
     // builder walks these after its own producers' instances in evaluation order, under the same

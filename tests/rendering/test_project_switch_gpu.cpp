@@ -26,7 +26,7 @@
 // THAT to differ, so a pass below is a statement about the switch and not about a comparison that cannot see lines.
 //
 // Which "before" projects. The default run takes every Engineering Lab (its fixture and its overlays), every live
-// scene (examples/index.json `"live": true`), and the Character Animation Lab example: the projects the owner switches
+// scene (`sonic.live`), and the Character Animation Lab: the projects the owner switches
 // between and the ones that own overlays. `[.sweep]` runs the same thing over every project in the index; it is
 // 10-20 minutes of GPU per probe, which is too long a lock to take on every suite run on a GPU two agents share
 // (docs/development/project-switch-state-2026-10.md has the measured cost). AVGEN_SWITCH_STILLS=<dir> writes the
@@ -43,6 +43,8 @@
 #include "labs/overlays.hpp"
 #include "rendering/debug_visualizer.hpp"
 #include "rendering/scene_renderer.hpp"
+
+#include "../support/fixture_projects.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
@@ -218,19 +220,11 @@ std::vector<Before> befores(bool everything) {
             out.push_back({fmt::format("lab {}", lab.key), root() / std::string(lab.fixture), lab.id});
         }
     }
-    std::ifstream in(root() / "examples" / "index.json");
-    const nlohmann::json index = nlohmann::json::parse(in, nullptr, false);
-    if (index.is_object() && index.contains("examples")) {
-        for (const auto& e : index["examples"]) {
-            const std::string project = e.value("project", std::string());
-            if (project.empty()) {
-                continue; // a recipe entry: generated, not opened
-            }
-            const bool live = e.value("live", false);
-            const std::string name = e.value("name", project);
-            if (everything || live || name == "Character Animation Lab") {
-                out.push_back({name, root() / "examples" / project, std::nullopt});
-            }
+    for (const fs::path& project : testsupport::fixtureProjects()) {
+        const std::string name = project.stem().string();
+        if ((everything || testsupport::isLiveProject(project) || name == "character-animation-lab") &&
+            testsupport::projectSceneIsHere(project)) {
+            out.push_back({name, project, std::nullopt});
         }
     }
     return out;
@@ -287,12 +281,12 @@ void runSweep(gpu::Context& ctx, const Probe& probe, bool everything) {
 }
 
 const Probe kProbes[] = {
-    {"Astral Forge - Trench", root() / "examples/astral-forge/astral-forge-trench.json"},
-    {"Hero Metal", root() / "examples/hero/hero.json"},
+    {"Astral Forge - Trench", root() / "tests/fixtures/particle-figure/astral-forge-trench.json"},
+    {"Hero Metal", root() / "tests/fixtures/hero/hero.json"},
     // A project with skinned characters and a procedural floor: the overlays the Character and Animation labs draw
     // (skeletons, origins, bounds) have something to draw on here, and its "floor" shares a name with other examples'
     // floors -- which is how ADR-1394's per-object state was found.
-    {"Alien - Skinned Character", root() / "examples/characters/alien.json"},
+    {"Alien - Skinned Character", root() / "tests/fixtures/characters/alien.json"},
 };
 
 } // namespace
@@ -372,7 +366,7 @@ TEST_CASE("A character project does not inherit the Character and Animation labs
     if (!ctx) {
         SKIP("no GPU adapter available");
     }
-    const fs::path probe = root() / "examples/characters/alien.json";
+    const fs::path probe = root() / "tests/fixtures/characters/alien.json";
     if (!fs::exists(root() / "assets/aliens/alien-scout.glb")) {
         SKIP("the private character assets are not present");
     }

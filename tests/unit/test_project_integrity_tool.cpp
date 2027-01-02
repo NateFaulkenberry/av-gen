@@ -42,14 +42,14 @@ void write(const fs::path& path, const json& doc) {
 }
 } // namespace
 
-TEST_CASE("the project integrity check passes over files under examples/ that are not projects",
+TEST_CASE("the project integrity check passes over files under tests/fixtures/ that are not projects",
           "[tools][integrity]") {
     const fs::path root = fs::temp_directory_path() / ("avgen_integrity_" + std::to_string(::getpid()));
     fs::remove_all(root);
-    write(root / "examples/lists/a-list.json", json::array({1, 2, 3}));
-    write(root / "examples/kit/kit_manifest.json",
+    write(root / "tests/fixtures/lists/a-list.json", json::array({1, 2, 3}));
+    write(root / "tests/fixtures/kit/kit_manifest.json",
           {{"kit", "x"}, {"assets", json::array({{{"asset", "a.glb"}, {"tris", 10}}})}});
-    write(root / "examples/p/project.json", {{"format", "avgen-project"}, {"assets", {{"scene", {{"path", "p.scene.json"}}}}}});
+    write(root / "tests/fixtures/p/project.json", {{"format", "avgen-project"}, {"assets", {{"scene", {{"path", "p.scene.json"}}}}}});
     const Run clean = runTool(root);
     INFO(clean.output);
     CHECK(clean.output.find("Traceback") == std::string::npos);
@@ -57,7 +57,7 @@ TEST_CASE("the project integrity check passes over files under examples/ that ar
     CHECK(clean.output.find("0 problem(s)") != std::string::npos);
 
     // and it still finds what it is for: a parameter that names an effect the project does not have
-    write(root / "examples/p/project.json",
+    write(root / "tests/fixtures/p/project.json",
           {{"format", "avgen-project"}, {"effects", json::array()}, {"parameters", {{"fx/ghost/amount", 1.0}}}});
     const Run orphan = runTool(root);
     INFO(orphan.output);

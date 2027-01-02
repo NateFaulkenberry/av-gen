@@ -23,7 +23,7 @@ sys.path.insert(0, REPO)
 from tools.sonic_vfx import kit  # noqa: E402
 from tools.sonic_vfx.kit import R, hexrgb  # noqa: E402,F401
 
-EXAMPLES = os.path.join(REPO, "examples", "experiments")
+EXAMPLES = os.path.join(REPO, "tests/fixtures", "experiments")
 CATEGORY = "Experiments"
 
 

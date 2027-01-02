@@ -52,8 +52,8 @@ import make_abduction_scenario as prod  # noqa: E402  (the production scenario, 
 
 od = collections.OrderedDict
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCE = os.path.join(REPO, "examples/world/glowmere-valley-2.scene.json")
-OUT = os.path.join(REPO, "examples/world/tractor-beam-lab.scene.json")
+SOURCE = os.path.join(REPO, "tests/fixtures/landscape/glowmere-valley-2.scene.json")
+OUT = os.path.join(REPO, "tests/fixtures/landscape/tractor-beam-lab.scene.json")
 
 # The lab's own timings. Durations only: nothing here changes what a step *does*, only how long it
 # takes, so the lab can walk twenty-two cases in three minutes instead of seven.
@@ -109,7 +109,7 @@ def animal_node(name, asset, x, z, yaw):
     return od([
         ("name", name),
         ("kind", "gltf"),
-        ("asset", "../../assets/farm/%s.glb" % asset),
+        ("asset", "../../../assets/farm/%s.glb" % asset),
         ("position", [x, 0.0, z]),
         ("rotation", [0.0, yaw, 0.0]),
         ("scale", [FARM_SCALE, FARM_SCALE, FARM_SCALE]),

@@ -70,7 +70,7 @@ from pathlib import Path
 # (ADR-578) is recorded in their notes and stays corrected.
 
 HERE = Path(__file__).resolve().parent.parent
-EX = HERE / "examples" / "treeisland"
+EX = HERE / "tests" / "fixtures" / "island-tree"
 PROJECT = EX / "tree-of-life-floating-island.json"
 
 # Where the bank stands and how big it is. The vortex it replaces is centred at (0, -70, 0) with a

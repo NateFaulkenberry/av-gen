@@ -108,7 +108,7 @@ inline void skipUnlessProjectAssetsPresent(const std::filesystem::path& project)
 
 // The Director's and the motion system's benchmark: Glowmere Valley 2 multicam, Rook and Umbra.
 inline std::filesystem::path glowmereBenchmarkProject() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json";
 }
 
 inline void skipUnlessGlowmereBenchmarkAssetsPresent() {

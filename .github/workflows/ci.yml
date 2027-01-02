@@ -76,7 +76,7 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
   CCACHE_DIR: /Users/runner/ccache    # outside the checkout: test_repo_hygiene walks the tree
   # No CCACHE_BASEDIR, deliberately. It makes ccache rewrite source paths to relative ones, so
-  # __FILE__ becomes `../../tests/...`, and test_shader_format.cpp locates shaders/examples from
+  # __FILE__ becomes `../../tests/...`, and test_shader_format.cpp locates the sample shader layers from
   # __FILE__: the case quietly turned into a SKIP (run 36069406479). The workspace path is the
   # same on every hosted run, so absolute paths cost no cache hits.
   CCACHE_COMPRESS: "1"
@@ -223,7 +223,7 @@ jobs:
         # Hyperspace is procedural (no gitignored asset), so its PNG is safe to upload.
         run: |
           set +e
-          build/release/bin/avgen --headless --example Hyperspace --frames 1 --fps 30 --size 320x180 \
+          build/release/bin/avgen --headless --project tests/fixtures/hyperspace/hyperspace.json --frames 1 --fps 30 --size 320x180 \
               --capture "$RESULTS/gpu/headless-smoke.png" > "$RESULTS/gpu/headless-smoke.log" 2>&1
           rc=$?
           tail -30 "$RESULTS/gpu/headless-smoke.log"

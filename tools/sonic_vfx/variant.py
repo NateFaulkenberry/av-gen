@@ -3,7 +3,7 @@
 file) instead of the live inputs, for review renders and the test matrix (ADR-1025: the file path computes the same
 character and context as live).
 
-    python3 tools/sonic_vfx/variant.py examples/sonic-vfx/event-horizon.json --wav a.wav --mid n.mid --out v.json
+    python3 tools/sonic_vfx/variant.py tests/fixtures/live-effects/event-horizon.json --wav a.wav --mid n.mid --out v.json
 
 The scene file is referenced in place (absolute path), so a variant never copies the world.
 """

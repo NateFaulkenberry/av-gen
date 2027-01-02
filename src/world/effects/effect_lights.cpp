@@ -23,6 +23,17 @@ void resolveEffectLights(std::span<EffectLightRequest> requests, const glm::vec3
                          std::span<std::string> reasons) {
     out.count = 0;
     out.dropped = 0;
+    // ADR-3461: the sky takes the strongest flash, whether or not its light fitted the pool.
+    out.skyFlash = glm::vec3(0.0f);
+    out.skyFlashFrom = glm::vec3(0.0f);
+    float strongest = 0.0f;
+    for (const EffectLightRequest& r : requests) {
+        if (r.light.skyFlash > strongest) {
+            strongest = r.light.skyFlash;
+            out.skyFlash = r.light.color * r.light.skyFlash;
+            out.skyFlashFrom = r.light.position;
+        }
+    }
     // Stale slots are cleared rather than left: the renderer reads `count`, but a frame block that
     // carries last frame's light past its count is one refactor from being drawn.
     for (EffectLight& l : out.lights) {

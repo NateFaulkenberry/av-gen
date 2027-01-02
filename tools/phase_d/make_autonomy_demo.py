@@ -1,11 +1,11 @@
-# Generates examples/labs/character/autonomy-demo.scene.json (Phase D Success Demonstration fixture).
+# Generates tests/fixtures/labs/character/autonomy-demo.scene.json (Phase D Success Demonstration fixture).
 import json, copy, sys
 import os
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..') + '/'
-base = json.load(open(root + 'examples/labs/character/river-crossing.scene.json'))
-glow = json.load(open(root + 'examples/world/glowmere-valley-2-multicam.scene.json'))
+base = json.load(open(root + 'tests/fixtures/labs/character/river-crossing.scene.json'))
+glow = json.load(open(root + 'tests/fixtures/landscape/glowmere-valley-2-multicam.scene.json'))
 rook_anim = next(n for n in glow['nodes'] if n['name'] == 'rook')['animation']
-hero_t = json.load(open(root + 'examples/labs/character/guard-post.scene.json'))['heroes'][0]
+hero_t = json.load(open(root + 'tests/fixtures/labs/character/guard-post.scene.json'))['heroes'][0]
 
 def hero(name, pos, radius, height):
     h = copy.deepcopy(hero_t); h['name'] = name; h['position'] = pos; h['radius'] = radius; h['height'] = height
@@ -27,14 +27,14 @@ d['heroes'] = [hero('rock-1', [-48.0, 0.0, -20.0], 3.2, 3.0),
                hero('cairn-north', [-20.0, 0.0, 45.0], 1.0, 3.0)]
 alien_anim = copy.deepcopy(rook_anim)
 d['nodes'] = [ground,
-    gltf('scout', '../../../assets/aliens/alien-scout.glb', [-74.0, 0.0, -30.0], 1.94, 90.0, copy.deepcopy(alien_anim)),
-    gltf('warden', '../../../assets/aliens/alien-pilot.glb', [-6.0, 0.0, -44.0], 1.94, -60.0, copy.deepcopy(alien_anim)),
-    gltf('mushroom-1', '../../../assets/kenney/mushroom_redTall.glb', [-26.0, 0.0, -10.0], 3.0),
-    gltf('mushroom-2', '../../../assets/kenney/mushroom_tanTall.glb', [22.0, 0.0, 6.0], 3.0),
-    gltf('rock-1', '../../../assets/kenney/rock_largeA.glb', [-48.0, 0.0, -20.0], 4.0),
-    gltf('old-tree', '../../../assets/kenney/tree_tall.glb', [-2.0, 0.0, -18.0], 5.0),
+    gltf('scout', '../../../../assets/aliens/alien-scout.glb', [-74.0, 0.0, -30.0], 1.94, 90.0, copy.deepcopy(alien_anim)),
+    gltf('warden', '../../../../assets/aliens/alien-pilot.glb', [-6.0, 0.0, -44.0], 1.94, -60.0, copy.deepcopy(alien_anim)),
+    gltf('mushroom-1', '../../../../assets/kenney/mushroom_redTall.glb', [-26.0, 0.0, -10.0], 3.0),
+    gltf('mushroom-2', '../../../../assets/kenney/mushroom_tanTall.glb', [22.0, 0.0, 6.0], 3.0),
+    gltf('rock-1', '../../../../assets/kenney/rock_largeA.glb', [-48.0, 0.0, -20.0], 4.0),
+    gltf('old-tree', '../../../../assets/kenney/tree_tall.glb', [-2.0, 0.0, -18.0], 5.0),
     {'name': 'saucer', 'kind': 'procedural', 'position': [60.0, 22.0, -5.0], 'rotation': [0.0, 0.0, 0.0], 'scale': [1.0, 1.0, 1.0],
-     'procedural': {'source': {'kind': 'mesh', 'asset': '../../../assets/imported/ufo.gltf'}, 'sourceTransform': {'scale': [0.0347]*3},
+     'procedural': {'source': {'kind': 'mesh', 'asset': '../../../../assets/imported/ufo.gltf'}, 'sourceTransform': {'scale': [0.0347]*3},
                     'distribution': {'kind': 'single'},
                     'material': {'baseColor': [0.052, 0.058, 0.076], 'roughness': 0.3, 'metallic': 0.88, 'emissiveColor': [0.1, 0.52, 1.0], 'emissiveIntensity': 1.5}},
      'visible': True}]
@@ -90,5 +90,5 @@ d['entities'] = [
      'actions': [{'kind': 'wait', 'duration': 150.0}, {'kind': 'set', 'onComplete': 'beam'}, {'kind': 'wait', 'duration': 5.0}, {'kind': 'set', 'onComplete': 'beam'}]},
 ]
 d['worldEvents'] = [{'name': 'inspected', 'radius': 0.0, 'magnitude': 0.0}, {'name': 'crack', 'radius': 80.0, 'magnitude': 1.0}, {'name': 'bloom', 'radius': 45.0, 'magnitude': 0.8}, {'name': 'beam', 'radius': 70.0, 'magnitude': 0.7}]
-json.dump(d, open(root + 'examples/labs/character/autonomy-demo.scene.json', 'w'), indent=1)
+json.dump(d, open(root + 'tests/fixtures/labs/character/autonomy-demo.scene.json', 'w'), indent=1)
 print('ok')

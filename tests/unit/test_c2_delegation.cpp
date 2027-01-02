@@ -215,7 +215,7 @@ TEST_CASE("The agents file: tools is an array, each agent has its own server and
 
 TEST_CASE("Role allowlists: the art agent has no engine writes; nobody is offered transactions", "[ai][delegation][adr2413]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     api::LocalHost host(engine);
     api::SessionOptions o;
     o.client = api::ClientInfo{api::ClientKind::StudioAgent, "avgen-studio", "1"};

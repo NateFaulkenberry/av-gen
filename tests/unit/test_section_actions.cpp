@@ -134,7 +134,7 @@ TEST_CASE("the authored table is what fills the hole, and an empty one still dec
 
 namespace {
 std::filesystem::path glowmereProject() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.json";
 }
 } // namespace
 
@@ -217,7 +217,7 @@ TEST_CASE("the multicam demo's director table is actually read", "[seq][section]
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" /
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" /
         "glowmere-valley-2-multicam.json";
     if (!std::filesystem::exists(project)) {
         SKIP("the Glowmere multi-camera demo is not present");

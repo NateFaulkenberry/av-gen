@@ -505,18 +505,18 @@ def _link(link, target):
 def scratch_copy(project, scene, name):
     """Write a project and its scene where the engine can load them as it would the real files.
     Returns the project's path."""
-    world = SCRATCH / "examples" / "world"
+    world = SCRATCH / "tests" / "fixtures" / "landscape"
     world.mkdir(parents=True, exist_ok=True)
     _link(SCRATCH / "assets", ROOT / "assets")
-    for entry in (ROOT / "examples").iterdir():
+    for entry in (ROOT / "tests/fixtures").iterdir():
         if entry.is_dir() and entry.name != "world":
-            _link(SCRATCH / "examples" / entry.name, entry)
+            _link(SCRATCH / "tests/fixtures" / entry.name, entry)
     scene_path = world / f"{name}.scene.json"
     scene_path.write_text(json.dumps(scene, indent=1) + "\n")
     p = copy.deepcopy(project)
     audio = p["assets"]["audio"]
     if not pathlib.Path(audio["path"]).is_absolute():
-        audio["path"] = str((ROOT / "examples" / "world" / audio["path"]).resolve())
+        audio["path"] = str((ROOT / "tests" / "fixtures" / "landscape" / audio["path"]).resolve())
     p["assets"]["scene"]["path"] = {"path": scene_path.name,
                                     "sha256": hashlib.sha256(scene_path.read_bytes()).hexdigest(),
                                     "size": scene_path.stat().st_size}
@@ -663,7 +663,7 @@ def critic_modulation(project, regions=None):
 
 # ---- the command line: the film as written, audited and exported ---------------------------------------
 def _written():
-    world = ROOT / "examples" / "world"
+    world = ROOT / "tests" / "fixtures" / "landscape"
     project = json.loads((world / "glowmere-valley-3.json").read_text())
     scene = json.loads((world / "glowmere-valley-3.scene.json").read_text())
     return project, scene

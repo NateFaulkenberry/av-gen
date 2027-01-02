@@ -22,7 +22,7 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_SCENE = os.path.join(REPO, 'examples/world/glowmere-valley-2.scene.json')
+DEFAULT_SCENE = os.path.join(REPO, 'tests/fixtures/landscape/glowmere-valley-2.scene.json')
 
 fragment_path = sys.argv[1] if len(sys.argv) > 1 else sys.exit(__doc__)
 scene_path = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_SCENE

@@ -109,7 +109,7 @@ struct Page {
         host = std::make_unique<api::EngineHost>(std::move(o));
         host->bindHostThread();
         app::Engine& engine = host->engine();
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         REQUIRE(engine.saveProject(root / "film" / "film.json").has_value());
         edits.attach(&engine);
         auto made = us::OperatorSession::create(*host, engine, edits, us::operatorSessionOptions({}));

@@ -1,5 +1,6 @@
 #include "assets/asset_library.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 
 #include <nlohmann/json.hpp>
@@ -301,6 +302,9 @@ Result<AssetLibrary> AssetLibrary::fromJson(const json& j, const std::filesystem
 }
 
 Result<AssetLibrary> AssetLibrary::loadFile(const std::filesystem::path& manifest) {
+    if (auto may = fence::admit(manifest); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(manifest);
     if (!in) {
         return fail("asset manifest '{}': cannot open", manifest.string());

@@ -159,6 +159,12 @@ fn vlShadow(index: u32, p: vec3<f32>, viewDepth: f32) -> f32 {
     } else if ((flags & FLAG_CUBE) != 0u) {
         let face = cubeFace(p - light.positionType.xyz);
         visibility = vlTap(base + face, p, shadowBlock.views[base + face].params.y, taps);
+    } else if ((flags & FLAG_AIMED_FLASH) != 0u) {
+        // ADR-3461: the view's depth is hyperbolic and its far texel is coarse, so the constant bias a spot takes here
+        // would step over metres. Half a metre, converted at this point's own depth.
+        let n = -shadowBlock.views[base].params.z;
+        let z = max((shadowBlock.views[base].viewProj * vec4<f32>(p, 1.0)).w, n);
+        visibility = aimedFlashFade(base, p, vlTap(base, p, 0.5 * n / (z * z), taps));
     } else {
         visibility = vlTap(base, p, shadowBlock.views[base].params.y, taps);
     }

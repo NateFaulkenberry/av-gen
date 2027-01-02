@@ -10,7 +10,6 @@
 
 #include "api/asset_root.hpp"
 #include "api/session.hpp"
-#include "app/examples.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
 #include "app/recent_files.hpp"
@@ -214,12 +213,8 @@ TEST_CASE("Overview: a real click on a row's Import, then on Import all, makes t
 }
 
 TEST_CASE("Home and the New Project sheet offer no bundled examples", "[ui][studio][examplesmenu]") {
-    const auto index = app::loadExampleIndex(fs::path(AVGEN_SOURCE_DIR) / "examples" / "index.json");
-    REQUIRE(index.has_value());
-    std::vector<fs::path> files;
-    for (const app::ExampleInfo& e : *index) {
-        files.push_back(e.file);
-    }
+    // Projects handed to Studio as if they shipped with it are still not offered on either page.
+    const std::vector<fs::path> files{fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures" / "helix" / "helix.scene.json"};
     Rig rig(files);
     Screen screen(rig);
     REQUIRE(screen.fontsOk);

@@ -213,7 +213,7 @@ struct SweepScene {
 // returns the ones that loaded. `failures` names the ones that did not and are not on the skip list.
 std::vector<SweepScene> sweep(std::vector<std::string>& failures, int& skipped) {
     std::vector<SweepScene> out;
-    const fs::path examples = repoRoot() / "examples";
+    const fs::path examples = repoRoot() / "tests/fixtures";
     REQUIRE(fs::is_directory(examples));
     std::vector<fs::path> files;
     for (const fs::directory_entry& entry : fs::recursive_directory_iterator(examples)) {
@@ -471,13 +471,13 @@ TEST_CASE("Every shipped scene writes back every top-level key it was read with,
     }
     CHECK(failures.empty());
     // A floor, so a sweep that silently loads nothing (a moved directory, a parser that fails everything) fails.
-    // 268 load here with the assets linked; roughly 80 name a gitignored asset and are skipped where it is missing.
-    CHECK(scenes.size() >= 150);
+    // The fixtures hold about 140 scenes; some 45 of them name a gitignored asset and are skipped where it is missing.
+    CHECK(scenes.size() >= 95);
     int lost = 0;
     int unstable = 0;
     std::map<KnownDrift, int> drifted;
     for (const SweepScene& s : scenes) {
-        const std::string rel = fs::relative(s.path, repoRoot() / "examples").generic_string();
+        const std::string rel = fs::relative(s.path, repoRoot() / "tests/fixtures").generic_string();
         for (const auto& [key, value] : s.input.items()) {
             if (s.once.contains(key) || documentedNormalisations().contains(key)) {
                 continue;
@@ -539,7 +539,7 @@ TEST_CASE("Scene write-back audit, one level down", "[.][scene-audit]") {
         }
     };
     for (const SweepScene& s : scenes) {
-        const std::string rel = fs::relative(s.path, repoRoot() / "examples").generic_string();
+        const std::string rel = fs::relative(s.path, repoRoot() / "tests/fixtures").generic_string();
         for (const auto& [key, value] : s.input.items()) {
             if (!s.once.contains(key)) lostIn["(top)." + key].insert(rel);
         }

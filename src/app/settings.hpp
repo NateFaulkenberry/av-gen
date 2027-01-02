@@ -177,6 +177,7 @@ struct AppSettings {
         std::uint32_t windowWidth = 0;  // windowed size in points; 0 = automatic (the display's size; half on the primary)
         std::uint32_t windowHeight = 0;
         ProjectionScaling scaling = ProjectionScaling::Fit;
+        bool showLogo = true; // ADR-3459: the AV Gen logo until the scene is ready; without it, black
     } projection;
 
     // ---- studio (ADR-2276) ----

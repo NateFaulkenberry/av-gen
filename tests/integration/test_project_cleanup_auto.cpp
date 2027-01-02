@@ -107,7 +107,7 @@ struct Studio {
         host = std::make_unique<api::EngineHost>(std::move(o));
         host->bindHostThread();
         app::Engine& engine = host->engine();
-        REQUIRE((made ? engine.loadProject(file) : engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")).has_value());
+        REQUIRE((made ? engine.loadProject(file) : engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")).has_value());
         api::SessionOptions options = ai::studioSessionOptions();
         options.permissions.readRoots = options.permissions.writeRoots = {rig.root};
         plane = std::make_unique<ai::ControlPlane>(*host, &jobs, std::move(options));

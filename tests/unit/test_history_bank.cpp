@@ -328,7 +328,7 @@ TEST_CASE("a scene with nothing subscribed replays exactly as it did before HIST
 namespace {
 
 fs::path film() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.scene.json";
 }
 bool filmAssetsPresent() {
     return fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets" / "farm" / "cow.glb") &&

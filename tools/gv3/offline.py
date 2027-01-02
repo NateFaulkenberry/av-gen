@@ -21,7 +21,7 @@ import math
 
 from . import world
 
-OUTPUT = "../../build/gv3/final/glowmere-valley-3-2160p.mov"
+OUTPUT = "../../../build/gv3/final/glowmere-valley-3-2160p.mov"
 RENDER = {
     # 3840x2160 through --size's own path, supersampled x2: the ceiling (render_settings.cpp), and the
     # only factor at which the one-tap resolve is an exact 2x2 box. `limits: tier` is the offline

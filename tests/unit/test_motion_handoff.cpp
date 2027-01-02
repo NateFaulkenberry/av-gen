@@ -208,7 +208,7 @@ TEST_CASE("on the benchmark, a performer's clip owns Rook's rig for its span and
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine.loadProject(std::filesystem::path(AVGEN_SOURCE_DIR) /
-                               "examples/world/glowmere-valley-2-multicam.json"));
+                               "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const entity::Entity* rook = engine.composition()->entityWorld().find("rook");
     REQUIRE(rook != nullptr);
     const glm::vec3 start = rook->state().position();

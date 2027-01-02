@@ -44,7 +44,7 @@ TEST_CASE("Rook's card is what his entity and his loaded rig say, and has no bac
           "[directing][capabilities][benchmark]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine engine(app::EngineMode::Offline);
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json";
     auto loaded = engine.loadProject(project);
     INFO((loaded ? std::string() : loaded.error().message));
     REQUIRE(loaded.has_value());

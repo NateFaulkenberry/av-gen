@@ -101,7 +101,7 @@ bool pointInside(const rendering::FrustumPlanes& planes, const glm::vec3& p) {
     return true;
 }
 
-// Glowmere's `canopy` layer: CommonTree_1 normalised to 14 m tall (examples/world/
+// Glowmere's `canopy` layer: CommonTree_1 normalised to 14 m tall (tests/fixtures/landscape/
 // glowmere-valley-2-multicam.scene.json, nodes[0].scatter[0]).
 constexpr float kCanopyHeight = 14.0f;
 constexpr float kCanopyViewDistance = 520.0f;

@@ -486,6 +486,13 @@ Result<void> Autosaver::discard() {
     return {};
 }
 
+void Autosaver::keepForQuit() {
+    finishOrAbandon();
+    recoveryDue_ = false;
+    writeRecovery(last_);
+    finishOrAbandon(); // bounded: a system that is shutting down is not kept waiting
+}
+
 void Autosaver::closed() {
     finishOrAbandon();
     removeRecovery();

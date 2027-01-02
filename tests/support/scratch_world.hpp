@@ -4,12 +4,12 @@
 // shipped ones (a scene names its entity profiles, meshes and audio by relative path, and `Composition::fromJson`
 // has no base to resolve them against).
 //
-// Writing the scratch file into examples/world itself made it visible to every other process: the D5 sweep
+// Writing the scratch file into tests/fixtures/landscape itself made it visible to every other process: the D5 sweep
 // (test_api_documents.cpp) enumerates examples/ recursively, and a sharded run found `_defect-900001-p.json` listed
 // and then gone. The same files, left behind by a killed run, were committed by accident.
 //
 // ScratchWorld builds `<tmp>/<unique>/` as a shadow of the source tree: every top-level entry is a symlink back to
-// the repository, except `examples/`, whose entries are symlinks too, except `examples/world/`, which is a real
+// the repository, except `examples/`, whose entries are symlinks too, except `tests/fixtures/landscape/`, which is a real
 // folder holding a symlink per original entry plus whatever the test writes. Relative references (`../entities`,
 // `../../assets`) resolve exactly as they do in the repository, and nothing the test writes reaches the checkout.
 // Removing the shadow removes the symlinks, never their targets.
@@ -32,11 +32,11 @@ public:
                 ("avgen_scratchworld_" + std::to_string(::getpid()) + "_" + std::to_string(counter++));
         std::error_code ec;
         fs::remove_all(root_, ec);
-        fs::create_directories(root_ / "examples" / "world");
-        link(sourceRoot, root_, "examples");
-        link(sourceRoot / "examples", root_ / "examples", "world");
-        link(sourceRoot / "examples" / "world", root_ / "examples" / "world", "");
-        world_ = root_ / "examples" / "world";
+        fs::create_directories(root_ / "tests" / "fixtures" / "landscape");
+        link(sourceRoot, root_, "tests/fixtures");
+        link(sourceRoot / "tests/fixtures", root_ / "tests/fixtures", "world");
+        link(sourceRoot / "tests" / "fixtures" / "landscape", root_ / "tests" / "fixtures" / "landscape", "");
+        world_ = root_ / "tests" / "fixtures" / "landscape";
     }
     ScratchWorld(const ScratchWorld&) = delete;
     ScratchWorld& operator=(const ScratchWorld&) = delete;
@@ -45,7 +45,7 @@ public:
         std::filesystem::remove_all(root_, ec); // symlinks are removed, never followed
     }
 
-    // The shadow of examples/world: read the shipped files through it, write scratch files into it.
+    // The shadow of tests/fixtures/landscape: read the shipped files through it, write scratch files into it.
     const std::filesystem::path& worldDir() const { return world_; }
 
 private:

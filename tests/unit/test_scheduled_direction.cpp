@@ -182,7 +182,7 @@ TEST_CASE("the section vocabulary has release and goal, and goal needs something
 
 TEST_CASE("a runtime goal sends a character on its own errand, and a scrub lands on it too",
           "[motion][direction][goal][phaseD]") {
-    const fs::path demo = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "character" / "autonomy-demo.scene.json";
+    const fs::path demo = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "character" / "autonomy-demo.scene.json";
     if (!fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets" / "aliens" / "alien-scout.glb")) {
         SKIP("alien assets are not present");
     }
@@ -271,7 +271,7 @@ TEST_CASE("a runtime goal sends a character on its own errand, and a scrub lands
     }
 }
 TEST_CASE("on the multicam film, a scrub replays the section directions a play gave", "[motion][direction][glowmere][seek]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets" / "aliens" / "alien-scout.glb")) {
         SKIP("Glowmere assets are not present");
     }
@@ -382,7 +382,7 @@ TEST_CASE("an Engine seek into an order does not give it again, and lands where 
 // directed body would land elsewhere. Exactly 0, as the ADR-800/870 cases hold.
 TEST_CASE("through the Engine, with audio, a scrub of the film's section directions lands where the play did",
           "[motion][direction][glowmere][seek][adr870]") {
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets" / "aliens" / "alien-scout.glb")) {
         SKIP("Glowmere assets are not present");
     }

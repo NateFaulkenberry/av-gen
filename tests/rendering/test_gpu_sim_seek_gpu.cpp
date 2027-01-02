@@ -218,12 +218,12 @@ const gpu::Image8& at(const std::map<double, gpu::Image8>& frames, double second
 
 // ---- simulated grids (ADR-032, ADR-581) ---------------------------------------------------------
 //
-// examples/labs/grid-catchup-lab.scene.json is the one authored grid scene: smoke injected at the
+// tests/fixtures/labs/grid-catchup-lab.scene.json is the one authored grid scene: smoke injected at the
 // base and carried up by a spiral, rendered through the volume pass. How far the smoke has
 // travelled is a readout of how many sub-steps the grid has taken. Its fields do not vary in time,
 // so the grid's state at t is a pure function of the step count, and a seek CAN be exact.
 TEST_CASE("A simulated grid seeked to T draws the frame played to T", "[gpu][simulation][seek]") {
-    const fs::path scene = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "grid-catchup-lab.scene.json";
+    const fs::path scene = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "grid-catchup-lab.scene.json";
     REQUIRE(fs::is_regular_file(scene));
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
@@ -298,8 +298,8 @@ TEST_CASE("A particle field seeked to T draws the frame played to T", "[.investi
         fs::path file;
     };
     const std::vector<Case> cases = {
-        {"vfx-lab", fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "particle-vfx-lab.scene.json"},
-        {"tree-of-life", fs::path(AVGEN_SOURCE_DIR) / "examples" / "treeisland" / "tree-of-life-floating-island.scene.json"},
+        {"vfx-lab", fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "particle-vfx-lab.scene.json"},
+        {"tree-of-life", fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "island-tree" / "tree-of-life-floating-island.scene.json"},
     };
     const std::vector<double> times = {2.0, 10.0, 30.0};
     for (const Case& c : cases) {

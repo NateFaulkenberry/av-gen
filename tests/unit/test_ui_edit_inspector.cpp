@@ -52,7 +52,7 @@ const ed::Group* groupNamed(const ed::InspectorSection& s, const std::string& ti
     return nullptr;
 }
 
-fs::path lightsScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "chorus-field" / "p1-curl.scene.json"; }
+fs::path lightsScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "fiber-field" / "p1-curl.scene.json"; }
 
 struct Rig {
     app::Engine engine{app::EngineMode::Offline};

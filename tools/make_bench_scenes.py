@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the deterministic benchmark variants into examples/world/_bench.
+"""Writes the deterministic benchmark variants into tests/fixtures/landscape/_bench.
 
 Run this before tools/bench_ab.sh; the variants are derived rather than committed, because a
 benchmark comparing against a stale copy of the world is measuring the copy.
@@ -11,8 +11,8 @@ a scene with no ecology in it, which benchmarks very well.
 """
 import copy, json, os, sys
 
-SRC = 'examples/world/terrain.scene.json'
-OUT = 'examples/world/_bench'
+SRC = 'tests/fixtures/landscape/terrain.scene.json'
+OUT = 'tests/fixtures/landscape/_bench'
 
 
 def rebase(d):
@@ -26,13 +26,13 @@ def rebase(d):
 def main():
     base = json.load(open(SRC))
     os.makedirs(OUT, exist_ok=True)
-    rig = json.load(open('examples/lightrigs/valley-moon.rig.json'))
+    rig = json.load(open('tests/fixtures/lightrigs/valley-moon.rig.json'))
     noshadow = copy.deepcopy(rig)
     # A distinct name: light rigs are validated as a set and two sharing one name fails the shipped
     # rig test for anyone who has run this script. The benchmark should leave no trace but its scenes.
     noshadow['name'] = 'ValleyMoonNoShadow'
     noshadow['lights'][0]['castsShadow'] = False
-    json.dump(noshadow, open('examples/lightrigs/_noshadow.rig.json', 'w'), indent=1)
+    json.dump(noshadow, open('tests/fixtures/lightrigs/_noshadow.rig.json', 'w'), indent=1)
 
     def write(name, fn):
         d = copy.deepcopy(base)

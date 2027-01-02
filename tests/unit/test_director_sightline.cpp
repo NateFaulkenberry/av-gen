@@ -46,7 +46,7 @@ using namespace avgen;
 namespace {
 
 std::filesystem::path projectPath(const char* name) {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / name;
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / name;
 }
 
 // What the hand-written instrument reports about one eye and one subject.

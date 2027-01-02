@@ -204,7 +204,7 @@ std::optional<std::string> closedPlacesProblem(const Launch& l) {
     }
 #ifdef AVGEN_SOURCE_DIR
     // The app's own content: no role may Read, Glob or Grep it (the owner's decision of 2026-12-19).
-    for (const char* rel : {"assets", "examples"}) {
+    for (const char* rel : {"assets", "tests/fixtures"}) {
         const fs::path folder = fs::path(AVGEN_SOURCE_DIR) / rel;
         if (fs::is_directory(folder) && denied.find(rule(folder.lexically_normal())) == std::string::npos) {
             return fmt::format("--disallowedTools does not close the app's {} (it is: {})", rule(folder), denied);

@@ -303,7 +303,7 @@ TEST_CASE("Glowmere's own heroes and score direct a camera that travels between 
     // test -- that camera is a hand-authored path that knows nothing about the heroes, which is
     // precisely the thing directing replaces.
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.json";
     if (!std::filesystem::exists(project)) {
         SKIP("the Glowmere project is not present");
     }
@@ -1111,7 +1111,7 @@ TEST_CASE("how continuous a continuous take of the real project actually is", "[
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.json";
     if (!std::filesystem::exists(project)) {
         SKIP("Glowmere Valley 2 is not present");
     }
@@ -1156,7 +1156,7 @@ TEST_CASE("the previewed camera does not step at a shot boundary", "[.probe][dir
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.json";
     if (!std::filesystem::exists(project)) {
         SKIP("Glowmere Valley 2 is not present");
     }

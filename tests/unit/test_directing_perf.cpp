@@ -89,7 +89,7 @@ TEST_CASE("the Director's costs on the golden plans", "[.perf][directing]") {
     REQUIRE_FALSE(files.empty());
 
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     std::uint64_t frame = 0;
     const auto step = [&] {
         engine.update(FrameTime{static_cast<double>(frame) / 60.0, frame == 0 ? 0.0 : 1.0 / 60.0, frame});
@@ -176,7 +176,7 @@ TEST_CASE("what a preview seek costs on the benchmark, with and without a Direct
     // seek is cold -- nothing checkpointed yet -- and the second, to the same instant, is what a
     // repeated preview costs.
     const auto load = [](app::Engine& engine) {
-        REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+        REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
         scene::DetailLimits limits = engine.detailLimits();
         limits.entityDistanceCull = false;
         engine.setDetailLimits(limits);
@@ -219,7 +219,7 @@ TEST_CASE("what the live paths cost: watching the film and recording a goal", "[
     // milliseconds on a shared machine.
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine live(app::EngineMode::Offline);
-    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     fmt::print("\nLive-path costs on Glowmere Valley 2 multicam (scratch play, audio off, cull lifted)\n");
     for (const double until : {30.0, 60.0, 120.0}) {
         auto w = app::watchWorldEvents(live, until);

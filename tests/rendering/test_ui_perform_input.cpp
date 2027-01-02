@@ -595,6 +595,67 @@ TEST_CASE("The set list is cued with a click on a row's own button, and by Previ
     CHECK(cued.size() == 1);
 }
 
+TEST_CASE("The values of one project of the set list are never put into the next", "[ui][perform][rides]") {
+    Page page;
+    const auto glow = [&] { return page.engine.params().find("post/bloom/intensity")->baseComponent(0); };
+    const auto setGlow = [&](float v) { page.engine.params().find("post/bloom/intensity")->setBaseComponent(0, v); };
+    const auto show = [&](const char* file) {
+        page.store.session.project.file = file;
+        page.store.session.project.state = "open";
+        ++page.store.session.generation;
+    };
+    REQUIRE(page.engine.applyProjectBlocks({{"performControls", nlohmann::json::parse(
+        R"([{"parameter": "post/bloom/intensity", "label": "Glow"}])")}}).has_value());
+    setGlow(0.25f);
+    show("/projects/a.json");
+    REQUIRE(page.controller.enter());
+    page.store.workspace.current = ui::shell::WorkspaceId::Perform;
+    page.frame();
+    REQUIRE(page.perform->live());
+
+    SECTION("nothing moved in the next one: nothing is asked") {
+        setGlow(0.75f); // the next project's own value
+        show("/projects/b.json");
+        page.frame();
+        page.perform->leave();
+        page.frame();
+        CHECK_FALSE(page.perform->live());
+        CHECK_FALSE(page.perform->questionOpen());
+        page.perform->putRidesBack();
+        CHECK(glow() == 0.75f);
+    }
+    SECTION("moved in the next one: it goes back to the next one's own value") {
+        setGlow(0.5f); // moved in the first
+        page.frame();
+        setGlow(0.75f);
+        show("/projects/b.json");
+        page.frame();
+        setGlow(1.0f);
+        page.perform->leave();
+        page.frame();
+        REQUIRE(page.perform->questionOpen());
+        page.perform->putRidesBack();
+        CHECK(glow() == 0.75f);
+    }
+    SECTION("the next one arrives while the question is up: the question goes") {
+        page.sheets = true;
+        setGlow(0.5f);
+        page.perform->leave();
+        page.frame();
+        page.frame();
+        REQUIRE(page.perform->questionOpen());
+        REQUIRE_FALSE(page.ctx->OpenPopupStack.empty());
+        setGlow(0.75f);
+        show("/projects/b.json");
+        page.frame();
+        page.frame();
+        CHECK_FALSE(page.perform->questionOpen());
+        CHECK(page.ctx->OpenPopupStack.empty());
+        page.perform->putRidesBack();
+        CHECK(glow() == 0.75f);
+    }
+}
+
 TEST_CASE("Perform's record level falls gradually, by the shared meter", "[ui][perform][meters][adr3445]") {
     Page page;
     float level = 1.0f;

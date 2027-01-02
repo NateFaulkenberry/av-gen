@@ -8,7 +8,7 @@
 #
 # Stages (the `stage` input; each includes the ones before it):
 #   connectivity  the runner picks the job up and reports its toolchain (no checkout of build code is run)
-#   validators    platform-independent Python checks over the checkout (project integrity, the examples index)
+#   validators    platform-independent Python checks over the checkout (project integrity)
 #   configure     CMake configure with MSVC + Ninja: INFORMATIONAL. AV Gen has never been built on Windows; this
 #                 stage reports the first porting gap (the guide lists the known ones) and must not gate anything.
 name: Windows (self-hosted, opt-in)
@@ -60,8 +60,6 @@ jobs:
         if: inputs.stage != 'connectivity'
         run: |
           python tools/check_project_integrity.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import json; d = json.load(open('examples/index.json', encoding='utf-8')); print(len(d['examples']), 'examples in the index')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure with MSVC (informational)

@@ -437,7 +437,7 @@ void gridPrize(scene::Composition& comp, params::ParameterSet& params, double ta
 
 int main(int argc, char** argv) {
     const fs::path scenePath =
-        argc > 1 ? fs::path(argv[1]) : fs::path("examples/world/glowmere-valley-2.scene.json");
+        argc > 1 ? fs::path(argv[1]) : fs::path("tests/fixtures/landscape/glowmere-valley-2.scene.json");
     const int n = argc > 2 ? std::atoi(argv[2]) : 25;
     const int repeats = argc > 3 ? std::atoi(argv[3]) : 2;
     const std::string sections = argc > 4 ? std::string(argv[4]) : std::string("pakwh");

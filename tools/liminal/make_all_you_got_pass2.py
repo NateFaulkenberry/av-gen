@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates examples/liminal/all-you-got-pass2{,.scene,.rig}.json: the art pass 2 music video for the owner's
+"""Generates tests/fixtures/rooms/all-you-got-pass2{,.scene,.rig}.json: the art pass 2 music video for the owner's
 song *All You Got* (docs/prototypes/liminal-space/02-art-pass-2.md governs; the plan is PASS2-PLAN.md).
 
 A primitive simulation boots up out of black and builds a home out of light; we wander its small furnished
@@ -28,7 +28,7 @@ import pass2_grid as G  # noqa: E402
 import rooms2 as RM  # noqa: E402
 from film2 import Film, mix, mul, srgb  # noqa: E402
 
-OUT = os.path.join(ROOT, "examples", "liminal")
+OUT = os.path.join(ROOT, "tests/fixtures", "liminal")
 END = 258.0
 t = G.t
 

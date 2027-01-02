@@ -42,7 +42,7 @@ namespace {
 namespace fs = std::filesystem;
 
 fs::path glowmere() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" /
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" /
            "glowmere-valley-2-multicam.scene.json";
 }
 

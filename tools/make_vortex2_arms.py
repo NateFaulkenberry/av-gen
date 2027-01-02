@@ -4,7 +4,7 @@
     python3 tools/make_vortex2_arms.py
 
 Every file it writes begins with `_vx2-` and is a *derivative*: the deliverable
-(`examples/treeisland/tree-of-life-floating-island.{json,scene.json}`) with one thing changed.
+(`tests/fixtures/island-tree/tree-of-life-floating-island.{json,scene.json}`) with one thing changed.
 Regenerate after any edit to the deliverable, or the comparison stops comparing what ships.
 
 The edits are TEXTUAL, never json.load/json.dump: a round trip through Python's json rewrites
@@ -50,7 +50,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-EX = HERE / "examples" / "treeisland"
+EX = HERE / "tests" / "fixtures" / "island-tree"
 PROJECT = EX / "tree-of-life-floating-island.json"
 
 # §7-§11. The mouth radius is deliberately NOT among them: ADR-374 measured that the hero camera

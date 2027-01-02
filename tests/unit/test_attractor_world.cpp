@@ -550,7 +550,7 @@ TEST_CASE("the water block round-trips through a save, every key", "[attractor-w
 }
 
 TEST_CASE("the canyon scene survives an app-style save with its water intact", "[attractor-world][adr1869]") {
-    const std::filesystem::path path = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "strange-attractor" /
+    const std::filesystem::path path = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "attractor" /
                                        "strange-attractor-flythrough.scene.json";
     std::ifstream in(path);
     REQUIRE(in.good());

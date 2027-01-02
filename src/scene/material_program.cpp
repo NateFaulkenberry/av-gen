@@ -31,6 +31,7 @@
 #include "scene/tile_terrain.hpp"
 
 #include "core/color.hpp"
+#include "core/file_fence.hpp"
 #include "core/noise.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1614,6 +1615,9 @@ Result<MaterialProgram> MaterialProgram::fromJson(const json& j) {
 #undef AVGEN_MAT_READ
 
 Result<MaterialProgram> MaterialProgram::loadFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream in(path);
     if (!in) {
         return fail("cannot read material file '{}'", path.string());

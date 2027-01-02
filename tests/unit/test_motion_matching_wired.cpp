@@ -262,7 +262,7 @@ TEST_CASE("the motionMatching key round-trips, and its absence writes nothing",
 namespace {
 
 fs::path matchLab() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "motionmatch" / "alien-match-lab.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "motionmatch" / "alien-match-lab.scene.json";
 }
 
 struct Lab {

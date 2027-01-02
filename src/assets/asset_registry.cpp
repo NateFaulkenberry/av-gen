@@ -3,6 +3,7 @@
 #include <cstdlib>
 
 #include "assets/image.hpp"
+#include "core/file_fence.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
@@ -100,6 +101,9 @@ std::string AssetRegistry::assetId(const std::filesystem::path& path) const {
 
 Result<std::shared_ptr<const SceneAsset>> AssetRegistry::loadScene(const std::filesystem::path& path) {
     const std::filesystem::path resolved = resolve(path);
+    if (auto may = fence::admit(resolved); !may) { // ADR-3500: also of one another project left in the cache
+        return std::unexpected(may.error());
+    }
     const std::string key = resolved.string();
     if (tracking_) {
         used_.insert(key);
@@ -124,6 +128,9 @@ Result<std::shared_ptr<const SceneAsset>> AssetRegistry::loadScene(const std::fi
 Result<std::shared_ptr<const ImageAsset>> AssetRegistry::loadImage(const std::filesystem::path& path,
                                                                    bool srgb) {
     const std::filesystem::path resolved = resolve(path);
+    if (auto may = fence::admit(resolved); !may) { // ADR-3500: also of one another project left in the cache
+        return std::unexpected(may.error());
+    }
     const std::string key = imageKey(resolved, srgb);
     if (tracking_) {
         used_.insert(key);

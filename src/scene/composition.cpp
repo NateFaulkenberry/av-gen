@@ -9,6 +9,7 @@
 #include "params/timeline.hpp"
 
 #include "core/color.hpp"
+#include "core/file_fence.hpp"
 
 #include "core/json_keys.hpp"
 #include "core/log.hpp"
@@ -14104,7 +14105,7 @@ void Composition::setEnvironmentMap(const std::filesystem::path& path) {
     // flattened bounds), and `loadComposition` then calls `reapplyEnvironment()`, which called this
     // unconditionally with the path the scene had just been loaded with -- so every scene carrying
     // an environment map built its world twice on open. Measured on
-    // examples/world/terrain.scene.json: 775 ms in the first frame's engine update, 397 ms after.
+    // tests/fixtures/landscape/terrain.scene.json: 775 ms in the first frame's engine update, 397 ms after.
     //
     // Compared as resolved paths, because the two sides genuinely differ in form: the scene file
     // stores a relative path and the engine hands back the absolute one it resolved in order to
@@ -17999,7 +18000,7 @@ Result<std::unique_ptr<Composition>> Composition::fromJsonImpl(const nlohmann::j
                 // malformed); a missing asset only costs its node.
                 std::error_code ec;
                 if (nodeKind == NodeKind::Scene && !assetPath.empty() &&
-                    std::filesystem::exists(registry.resolve(assetPath), ec)) {
+                    std::filesystem::exists(registry.resolve(assetPath), ec) && !fence::refused(registry.resolve(assetPath))) {
                     return fail("node '{}': {}", label, added.error().message);
                 }
                 log::warn("scene '{}': node '{}' skipped: {}", comp->name_, label, added.error().message);
@@ -18081,6 +18082,9 @@ Result<std::unique_ptr<Composition>> Composition::loadNested(const std::filesyst
                                                              assets::AssetRegistry& registry, int depth,
                                                              std::vector<std::filesystem::path> ancestors,
                                                              const nlohmann::json& nodeEdits) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         return fail("scene file not found: '{}'", path.string());

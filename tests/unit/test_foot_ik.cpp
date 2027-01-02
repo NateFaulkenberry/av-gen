@@ -1062,7 +1062,7 @@ TEST_CASE("a foot layer survives a scene save and reload", "[ik][layers][scene]"
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const fs::path source = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "footik" /
+    const fs::path source = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "footik" /
                             "foot-ik-lab.scene.json";
     if (!fs::exists(source) || !fs::exists(farmDir() / "bull.glb")) {
         SKIP("the foot IK lab scene or the farm assets are not present");

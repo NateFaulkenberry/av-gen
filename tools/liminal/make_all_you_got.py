@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates examples/liminal/all-you-got{,.scene,.rig}.json -- the directed music video for the owner's
+"""Generates tests/fixtures/rooms/all-you-got{,.scene,.rig}.json -- the directed music video for the owner's
 song *All You Got* (docs/prototypes/liminal-space/DIRECTOR-PLAN.md), on the engineer's Liminal
 infrastructure (ADR-1040 to 1044).
 
@@ -38,7 +38,7 @@ from liminal_sdf import box, breathing, landing, screw, sdf_node, slab, stairway
 from liminal_sdf import difference as _difference  # noqa: E402
 from liminal_sdf import union as _union  # noqa: E402
 
-OUT = os.path.join(ROOT, "examples", "liminal")
+OUT = os.path.join(ROOT, "tests/fixtures", "liminal")
 SECTIONS = os.path.join(HERE, "all-you-got.sections.json")
 
 
@@ -830,7 +830,7 @@ def build(check_only=False, end=SONG_END):
 
     # ---- the figure: one silhouette, four places (Quaternius UAL1, CC0, local-only) -------------------
     def figure(name, pos, yaw, state="Idle_Loop", journey=None):
-        n = {"name": name, "kind": "gltf", "asset": "../../assets/quaternius/animations/UAL1_Standard.glb",
+        n = {"name": name, "kind": "gltf", "asset": "../../../assets/quaternius/animations/UAL1_Standard.glb",
              "position": pos, "rotation": [0.0, yaw, 0.0], "scale": [1.0, 1.0, 1.0], "tint": [0.1, 0.1, 0.1],
              "animation": {"state": state, "blend": 0.3, "updateHz": 0.0, "cullDistance": 0.0}}
         if journey is not None:
@@ -1372,7 +1372,7 @@ def build(check_only=False, end=SONG_END):
     }
     project = {
         "format": "avgen-project", "version": 4, "app": {"name": "avgen", "version": "0.1.0"},
-        "assets": {"audio": {"path": "../../assets/audio/all-you-got.wav"},
+        "assets": {"audio": {"path": "../../../assets/audio/all-you-got.wav"},
                    "scene": {"kind": "composition", "path": "all-you-got.scene.json"}},
         "parameters": {
             "camera/exposure/mode": 0, "camera/exposure/compensation": 0.0, "post/tonemap/operator": 1,

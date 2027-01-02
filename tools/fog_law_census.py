@@ -10,7 +10,7 @@ counted 120 scenes and the other 90; one found 0 scenes using the march alone an
 1. Neither was wrong -- they had asked two different questions, and the questions differed on two
 axes that neither command made visible:
 
-  1. **What counts as shipped.** `examples/` holds 120 tracked `*.scene.json` files and **30 of
+  1. **What counts as shipped.** `tests/fixtures/` holds 120 tracked `*.scene.json` files and **30 of
      them are `_`-prefixed probe scenes** written by various agents' diagnostic tooling. A census
      that includes them is answered in part by its own instrumentation.
   2. **What counts as using a law.** `"fogDensity": 0.0` has the key and does not use the law.
@@ -39,9 +39,9 @@ from pathlib import Path
 
 
 def tracked_scenes(root: Path) -> list[Path]:
-    """git-tracked `*.scene.json` under `examples/`. Tracked rather than globbed on purpose: an
+    """git-tracked `*.scene.json` under `tests/fixtures/`. Tracked rather than globbed on purpose: an
     untracked file in a worktree is somebody's scratch and is not shipped by anyone."""
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "examples"],
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "tests/fixtures"],
                          capture_output=True, text=True, check=True).stdout.split()
     return [root / p for p in out if p.endswith(".scene.json")]
 

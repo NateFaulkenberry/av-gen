@@ -4,7 +4,7 @@
 The arms ADR-208 measures: the shipped scene with no effects declared, with the beam only, with the
 pulse only, and with both. Generated rather than committed for the reason `make_bench_scenes.py`
 gives -- four near-copies of a 128 KB scene is half a megabyte of duplicate in exchange for one
-script -- and written into `examples/world/` rather than a subdirectory because the scene's light
+script -- and written into `tests/fixtures/landscape/` rather than a subdirectory because the scene's light
 rig, material programs and entity profiles are all `../`-relative and a scene one level deeper
 resolves none of them.
 
@@ -12,7 +12,7 @@ Each arm pins its effects to `window` activation over the whole timeline and to 
 (static) camera, so every measured frame has the effect **actually on screen**. An arm whose effect
 never activates would produce a plausible number and measure nothing (ADR-182).
 
-    tools/make_fx_bench_scenes.py          # write examples/world/_fx{none,beam,pulse,both}.scene.json
+    tools/make_fx_bench_scenes.py          # write tests/fixtures/landscape/_fx{none,beam,pulse,both}.scene.json
     tools/make_fx_bench_scenes.py --clean  # remove them again
 """
 import collections
@@ -22,7 +22,7 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORLD = os.path.join(REPO, 'examples', 'world')
+WORLD = os.path.join(REPO, 'tests', 'fixtures', 'landscape')
 SRC = os.path.join(WORLD, 'glowmere-valley-2.scene.json')
 ARMS = ('none', 'beam', 'pulse', 'both')
 

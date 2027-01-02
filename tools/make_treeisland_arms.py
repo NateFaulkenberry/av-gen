@@ -4,7 +4,7 @@
     python3 tools/make_treeisland_arms.py
 
 Every file it writes begins with `_` and is a *derivative*: it is the deliverable
-(`examples/treeisland/tree-of-life-floating-island.{json,scene.json}`) with one thing changed.
+(`tests/fixtures/island-tree/tree-of-life-floating-island.{json,scene.json}`) with one thing changed.
 Regenerate them after any edit to the deliverable, or the comparison stops comparing what is
 shipping to what is shipping.
 
@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-EX = HERE / "examples" / "treeisland"
+EX = HERE / "tests" / "fixtures" / "island-tree"
 PROJECT = EX / "tree-of-life-floating-island.json"
 SCENE = EX / "tree-of-life-floating-island.scene.json"
 

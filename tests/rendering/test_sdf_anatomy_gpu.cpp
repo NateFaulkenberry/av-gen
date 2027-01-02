@@ -212,7 +212,7 @@ SdfTree treeOf(SdfNode root) {
 }
 
 SdfTree authoredFace() {
-    std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/examples/astral-forge/compare-t01-face.scene.json");
+    std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/tests/fixtures/particle-figure/compare-t01-face.scene.json");
     REQUIRE(in.good());
     const nlohmann::json scene = nlohmann::json::parse(in);
     for (const auto& n : scene.at("nodes")) {

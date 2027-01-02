@@ -42,7 +42,7 @@ fs::path grooveWav(float level) {
 }
 
 fs::path example(const char* rel) {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / rel;
+    return fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures" / rel;
 }
 
 struct Play {
@@ -112,7 +112,7 @@ double meanSignal(Play p, const std::string& name) {
 } // namespace
 
 TEST_CASE("Digital Mosh Live: Sensitivity drives the arc, Transients the hits", "[live][digital-mosh][adr1361]") {
-    Play p{.project = example("digital-mosh/digital-mosh-live.json")};
+    Play p{.project = example("paint-feedback/digital-mosh-live.json")};
     p.response = {{"sensitivity", 0.2f}};
     const double dull = meanParam(p, "macros/energy");
     p.response = {{"sensitivity", 0.5f}};
@@ -143,7 +143,7 @@ TEST_CASE("Digital Mosh Live: Sensitivity drives the arc, Transients the hits", 
 
     // The rhythm (the Dream's rhythm gate opened): the infection spreads on each onset and the fracture flares on each
     // low attack, both the response's hits, which Transients curves -- more Transients, harder hits; at 0 none fires.
-    Play k{.project = example("digital-mosh/digital-mosh-live.json"), .hold = {{"macros/gRhythm", 1.0f}}};
+    Play k{.project = example("paint-feedback/digital-mosh-live.json"), .hold = {{"macros/gRhythm", 1.0f}}};
     k.response = {{"transient", 0.2f}};
     const double soft = meanParam(k, "field/infect/strength");
     k.response = {{"transient", 0.8f}};
@@ -159,7 +159,7 @@ TEST_CASE("Digital Mosh Live: Sensitivity drives the arc, Transients the hits", 
 }
 
 TEST_CASE("Sonic Live: the garden's loudness and strikes are the Response's", "[live][sonic][adr1361]") {
-    Play p{.project = example("sonic-garden/sonic-live.json")};
+    Play p{.project = example("live-garden/sonic-live.json")};
     p.response = {{"sensitivity", 0.25f}};
     const double dull = meanSignal(p, "visual.energy");
     p.response = {{"sensitivity", 0.75f}};
@@ -203,7 +203,7 @@ TEST_CASE("THE ASTRAL FORGE LIVE: the conductor's song is heard through the Resp
     };
     auto run = [](std::map<std::string, float> response) {
         Heard h;
-        Play p{.project = example("astral-forge/astral-forge-live.json"), .response = std::move(response),
+        Play p{.project = example("particle-figure/astral-forge-live.json"), .response = std::move(response),
                .seconds = 2.0};
         p.each = [&](app::Engine& e, double) {
             const scene::Composition* comp = e.composition();
@@ -241,10 +241,10 @@ TEST_CASE("Digital Mosh Live: a seek lands the response-heard arc where play doe
     // The arc leaves the Dream only on Trench (the owner's song, on no CI runner). The live drive is the product of two
     // outputs of an earlier interpret source and the response layer's level: a seek's control replay (ADR-1168) must
     // rebuild both, or a still mid-song lands in the Dream while play is in the Infection.
-    testsupport::skipUnlessProjectAssetsPresent(example("digital-mosh/digital-mosh-trench.json"));
+    testsupport::skipUnlessProjectAssetsPresent(example("paint-feedback/digital-mosh-trench.json"));
     app::Engine engine(app::EngineMode::Offline);
     engine.setLiveControl(false);
-    REQUIRE(engine.loadProject(example("digital-mosh/digital-mosh-live.json")).has_value());
+    REQUIRE(engine.loadProject(example("paint-feedback/digital-mosh-live.json")).has_value());
     REQUIRE(engine.loadAudio(fs::path(AVGEN_SOURCE_DIR) / "assets/audio/trench.wav").has_value());
     engine.seekSeconds(45.0);
     FrameTime t{};

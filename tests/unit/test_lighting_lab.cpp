@@ -448,11 +448,11 @@ TEST_CASE("the lab's fixture delivers every light kind to the renderer", "[light
     // procedural ecology lights and the single default key. This lab's fixture is a rig, and the
     // thing most worth asserting about it is that the rig arrived.
     //
-    // `examples/labs/lod-geometry-lab.scene.json` carried a top-level "lights" array that was read
+    // `tests/fixtures/labs/lod-geometry-lab.scene.json` carried a top-level "lights" array that was read
     // by nothing and was lit by `defaultKeyLight()` instead. That is what this test would have
     // caught, it is why it is here rather than in a comment, and ADR-278 has since made the key
     // real -- `tests/unit/test_scene_authored_lights.cpp` is the guard on the other side of it.
-    const fs::path file = repoRoot() / "examples/labs/lighting-lab.scene.json";
+    const fs::path file = repoRoot() / "tests/fixtures/labs/lighting-lab.scene.json";
     REQUIRE(fs::is_regular_file(file));
     assets::AssetRegistry registry(file.parent_path());
     auto loaded = scene::Composition::loadFile(file, registry);

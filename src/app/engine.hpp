@@ -5,6 +5,7 @@
 // read the Scene / parameters. Two modes (ADR-012): Live (audio device is the clock, analysis
 // runs on a thread) and Offline (fixed-step clock, analysis precomputed and indexed by time).
 
+#include "app/project_arrival.hpp"
 #include "app/save_ticket.hpp"
 #include "directing/evaluation.hpp"
 #include "directing/plan.hpp"
@@ -640,6 +641,27 @@ public:
         std::string reason;
     };
     [[nodiscard]] std::vector<UnresolvedReference> unresolvedReferences() const;
+    // ADR-3500: whether the open project came from someone else, and what of it was left out or turned off for that.
+    // Empty for the person's own. `kind` is file, shader or sending, and in a show "waiting", a shader that is tried when it
+    // is over; `name` is what a person calls it.
+    struct LeftOut {
+        std::string kind;
+        std::string name;
+        std::string detail; // the file's whole path; why the shader was refused
+        std::string file;   // the file's or the shader's whole path
+    };
+    [[nodiscard]] bool arrivedFromElsewhere() const { return arrival_ != nullptr; }
+    [[nodiscard]] std::vector<LeftOut> leftOut(bool inShow = false) const;
+    // ADR-3500: a shader that came with the project and passed the check is installed but not drawn until `trial` has run it
+    // briefly (rendering::probeShaderLayer; a test gives its own) and found nothing: it returns why not, or nothing. Once
+    // per shader. On the thread that owns the GPU, and never in a show. At most `most` of them in one call, in the order
+    // they are drawn in: a window does one a frame, so that it answers in between.
+    using ShaderTrial = std::function<std::string(const shaders::ShaderLayer&)>;
+    [[nodiscard]] std::size_t untriedShaders() const;
+    void tryShaders(const ShaderTrial& trial, std::size_t most = static_cast<std::size_t>(-1));
+    // The person said yes to all of one `kind`: remembered on this Mac, and put in place with the session's unsaved changes kept
+    // (read back through `scratch`, as `reloadCurrentProject` does). Never from a tool.
+    [[nodiscard]] Result<void> allowLeftOut(const std::string& kind, const std::filesystem::path& scratch);
     // ADR-2208: every file the project uses now, by where its reference sits in the project document: the audio,
     // the clips, the stems, the environment map and the shader layers. Read from the live state, so it is current
     // after an import as well as after a load. The scene document is a document, not a reference, and is not listed.
@@ -2404,6 +2426,13 @@ private:
         std::vector<std::string> shaderFiles;           // their resolved paths
     };
     KeptReferences kept_;
+    // ADR-3500. Null for the person's own project, and then nothing below is used.
+    arrival::Ref arrival_;
+    std::optional<std::pair<std::filesystem::path, arrival::Ref>> arrivedAhead_; // what the background open worked out
+    std::map<std::string, std::string> shaderProblems_;                          // the file -> why it is not installed
+    std::string sendingHeld_;                                                    // "host:port"
+    std::future<void> remembering_;
+    void rememberArrival();
     // ADR-2170: a document edit of the composition since its file was read or written (sceneDocumentEdited()).
     struct SceneDocumentEdit {
         bool active = false;

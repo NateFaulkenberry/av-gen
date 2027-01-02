@@ -39,7 +39,7 @@ using namespace avgen;
 
 namespace {
 std::filesystem::path glowmereProject() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.json";
 }
 } // namespace
 

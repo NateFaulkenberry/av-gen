@@ -140,6 +140,25 @@ Frame drawOnce(gpu::Context& context, ShaderLayerGpu& gpuLayer, const shaders::S
 
 } // namespace
 
+std::optional<ShaderCost> shaderCost(const std::function<bool(std::uint32_t, std::uint32_t, double&)>& time,
+                                     const ShaderProbeOptions& options) {
+    ShaderCost c{.smallMs = std::numeric_limits<double>::infinity(), .largeMs = std::numeric_limits<double>::infinity()};
+    double spent = 0.0;
+    do {
+        double small = 0.0;
+        double large = 0.0;
+        if (!time(64, 36, small) || !time(640, 360, large)) {
+            return std::nullopt;
+        }
+        c.smallMs = std::min(c.smallMs, small);
+        c.largeMs = std::min(c.largeMs, large);
+        c.msAt1080p = std::max(0.0, (c.largeMs - c.smallMs) / (640.0 * 360.0 - 64.0 * 36.0)) * 1920.0 * 1080.0;
+        spent += std::max(1.0, (small + large) * options.frames); // a clock that stands still does not go on for ever
+        c.tooSlow = c.msAt1080p > options.refuseMsAt1080p;
+    } while (c.tooSlow && spent < options.againMs);
+    return c;
+}
+
 ShaderProbeResult probeShaderLayer(gpu::Context& context, gpu::ShaderLibrary& shaders, const shaders::ShaderLayer& layerIn,
                                    const ShaderProbeOptions& options) {
     ShaderProbeResult r;
@@ -222,14 +241,16 @@ ShaderProbeResult probeShaderLayer(gpu::Context& context, gpu::ShaderLibrary& sh
         r.summary = r.diagnostics.back().message;
         return r;
     }
-    if (!timedRun(64, 36, frameIndex, r.smallMs) || !timedRun(640, 360, frameIndex, r.largeMs)) {
+    // 3. Cost per pixel from the difference; the submit-and-wait overhead is in both and cancels.
+    const auto cost = shaderCost([&](std::uint32_t w, std::uint32_t h, double& best) { return timedRun(w, h, frameIndex, best); }, options);
+    if (!cost) {
         r.summary = r.diagnostics.back().message;
         return r;
     }
-    // 3. Cost per pixel from the difference; the submit-and-wait overhead is in both and cancels.
-    const double perPixel = std::max(0.0, (r.largeMs - r.smallMs) / (640.0 * 360.0 - 64.0 * 36.0));
-    r.estimatedMsAt1080p = perPixel * 1920.0 * 1080.0;
-    if (r.estimatedMsAt1080p > options.refuseMsAt1080p) {
+    r.smallMs = cost->smallMs;
+    r.largeMs = cost->largeMs;
+    r.estimatedMsAt1080p = cost->msAt1080p;
+    if (cost->tooSlow) {
         r.overBudget = true;
         verdict(fmt::format("the layer would cost about {:.1f} ms a frame at 1920x1080, more than the {:.0f} ms a layer may; "
                             "use fewer loop trips or texture reads, or draw it in a smaller pass target",

@@ -216,7 +216,7 @@ TEST_CASE("a light's peak is the shader's brightest channel times the emitter ar
 
 TEST_CASE("the crowded-froxel fixture is exactly what its build.py writes, key light last",
           "[lighting][clusters][adr2219][lab]") {
-    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "lighting" / "crowded";
+    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "lighting" / "crowded";
     const std::string cmd = "python3 \"" + (dir / "build.py").string() + "\" --check >/dev/null 2>&1";
     CHECK(std::system(cmd.c_str()) == 0);
     // The fixture's point is the key spot being last in the buffer: a reordering that put it first

@@ -103,7 +103,7 @@ std::unique_ptr<gpu::Context> makeContext() {
 }
 
 fs::path qaScene(const char* stem) {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / stem;
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / stem;
 }
 
 bool haveAlien() {

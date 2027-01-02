@@ -44,7 +44,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path demo() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "motionmatch" / "glowmere-motion-matching-demo.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "motionmatch" / "glowmere-motion-matching-demo.scene.json";
 }
 
 struct Segment {

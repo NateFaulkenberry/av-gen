@@ -160,7 +160,7 @@ TEST_CASE("Only the person cues: an agent and another session are refused", "[se
 TEST_CASE("A live host refuses project.open to the assistant and to another session, so a cue has no second door",
           "[setlist][api][session][live][adr2425]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     api::LocalHost host(engine);
     host.setShowPredicate([] { return true; }, [] { return std::optional<double>(1.0); });
     const auto session = [&host](api::ClientKind kind) {

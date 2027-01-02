@@ -4,6 +4,7 @@
 
 #include "scene/light_rig.hpp"
 
+#include "core/file_fence.hpp"
 #include "core/json_keys.hpp"
 #include "core/log.hpp"
 #include "scene/struct_hash.hpp"
@@ -455,7 +456,7 @@ Result<LightRig> LightRig::fromJson(const nlohmann::json& j) {
     if (*format != kFormatName) {
         return fail("not a light rig file (format '{}')", *format);
     }
-    // Absent means a rig written before `toJson` recorded one. Every rig in `examples/lightrigs`
+    // Absent means a rig written before `toJson` recorded one. Every rig in `tests/fixtures/lightrigs`
     // carries `"version": 1`, so an absent version can only be a hand-written file, and refusing
     // those would break authoring for no safety -- it is a newer version that has to be refused.
     if (j.contains("version")) {
@@ -585,6 +586,9 @@ Result<LightRig> LightRig::fromJson(const nlohmann::json& j) {
 }
 
 Result<LightRig> LightRig::loadFile(const std::filesystem::path& path) {
+    if (auto may = fence::admit(path); !may) { // ADR-3500
+        return std::unexpected(may.error());
+    }
     std::ifstream file(path);
     if (!file) {
         return fail("light rig: cannot open '{}'", path.string());

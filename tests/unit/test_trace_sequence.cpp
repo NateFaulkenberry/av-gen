@@ -26,7 +26,7 @@ using namespace avgen;
 namespace {
 
 std::filesystem::path projectPath() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" /
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" /
            "glowmere-valley-2-multicam.json";
 }
 

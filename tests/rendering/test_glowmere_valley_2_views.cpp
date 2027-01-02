@@ -50,7 +50,7 @@ std::unique_ptr<gpu::Context> makeContext() {
 
 TEST_CASE("Glowmere Valley 2 from several viewpoints", "[.capture][glowmere2]") {
     const fs::path sceneFile =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
     const char* over = std::getenv("GV2_SCENE");
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the Glowmere Valley 2 scene is not present");
@@ -67,10 +67,10 @@ TEST_CASE("Glowmere Valley 2 from several viewpoints", "[.capture][glowmere2]") 
     // to, so a spore-fall that had come adrift from its cap under those rotations looked perfectly
     // aligned here. A capture that cannot show the defect is not evidence that there isn't one.
     const fs::path projectFile =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.json";
     app::Engine engine(app::EngineMode::Offline);
     if (over != nullptr) {
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / over).has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / over).has_value());
     } else {
         REQUIRE(engine.loadProject(projectFile).has_value());
     }

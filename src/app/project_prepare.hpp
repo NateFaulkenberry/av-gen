@@ -18,6 +18,7 @@
 // it exactly as before. A prepared item the load does not ask for is a cache entry nobody reads. So the project that
 // opens is the one a plain load opens, whatever the prepare did.
 
+#include "app/project_arrival.hpp"
 #include "assets/asset_registry.hpp"
 #include "audio/arrangement.hpp"
 
@@ -40,6 +41,7 @@ struct PreparedProject {
     audio::ClipSources clips;                        // the song's decoded files
     std::vector<std::string> done;                   // what was prepared, for the log
     double millis = 0.0;
+    arrival::Ref arrival;                            // ADR-3500: null for the person's own
     bool cancelled = false;
     bool project = false; // the file was a project document (anything else prepares nothing)
 };

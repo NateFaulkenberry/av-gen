@@ -504,6 +504,7 @@ namespace {
 
 // Whether this frame's draw data holds a vertex in the colour of a person's mark within `tol` points of `p`: the box's outline corner.
 bool personVertexNear(ImVec2 p, float tol = 3.0f) {
+    const OverPicture dark; // a mark on the picture has the dark look's color in both themes
     const ImDrawData* data = ImGui::GetDrawData();
     if (data == nullptr) {
         return false;
@@ -1156,7 +1157,7 @@ TEST_CASE("Pencil: D and a drag draw a stroke that stays; a tap of D, or typing,
 TEST_CASE("Pencil: undo and redo are the app's, in one order with a scene edit, and never cross", "[ui][pencil][real-input]") {
     ClipRig r;
     r.wireEdits();
-    REQUIRE(r.engine->loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(r.engine->loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     r.edits->attach(r.engine.get());
     r.h.click(r.centreOf(0));
     r.h.frames(3);

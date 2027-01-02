@@ -32,10 +32,8 @@ audio, LFOs, envelopes, noise and macros, keyframe automation with cues, presets
 migration and bundling, deterministic offline renders to PNG, EXR or video, OSC and MIDI control,
 multiple output windows with warp and blend, and Syphon and NDI sharing.
 
-The example worlds ship as data, from the Geometry Lab to the flagship Infinite Temple with its
-seven macros and four-minute state arc. None of them required a line of C++.
-[examples/index.json](examples/index.json) is the catalog; the app lists the same entries under
-File > Examples, in two submenus (Live and Offline; ADR-1340), and `--example "<name>"` opens one.
+Worlds are data: a project and its scene file, none of which needs a line of C++. AV Gen ships with no sample
+projects. The scene files the tests read are in `tests/fixtures/`.
 
 ```
 Audio -> AnalysisRunner -> SignalBus -> Timeline -> Modulator -> ParameterSet
@@ -80,9 +78,8 @@ python3 tools/make_test_audio.py /tmp/track.wav        # deterministic 120 BPM t
 ./build/debug/src/avgen --project show.json --render renders/exr --format exr                  # scene-linear EXRs
 ./build/debug/src/avgen --queue jobs.json                            # batch renders
 ./build/debug/src/avgen --project show.json --input --osc-port 9000 # live input + OSC/MIDI control (docs/control.md)
-./build/debug/src/avgen --audio /tmp/track.wav --shader shaders/examples/feedback.wgsl --post my_post.wgsl
+./build/debug/src/avgen --audio /tmp/track.wav --shader tests/fixtures/shader-layers/feedback.wgsl --post my_post.wgsl
 ./build/debug/src/avgen --composition scenes/stage.json --audio /tmp/track.wav --play   # scene file (ADR-017)
-./build/debug/src/avgen --example "The Infinite Temple" --audio /tmp/track.wav --play   # a shipped world
 ```
 
 Keys: Space play/pause, O open audio, S open scene, E open environment, Left/Right seek 5 s.

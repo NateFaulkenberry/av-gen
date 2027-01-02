@@ -34,6 +34,7 @@ struct AttentionRow {
     std::string title; // "A stem is missing"
     std::string under; // the path, or the rest of it
     OverviewFix fix;
+    std::string allow; // ADR-3500: the kind its Allow button allows; empty: no such button
 };
 
 // What the project holds, one row each.

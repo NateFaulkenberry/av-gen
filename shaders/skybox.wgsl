@@ -119,6 +119,7 @@ fn fs_sky(in: SkyOut) -> SceneOut {
         let below = 1.0 - smoothstep(-0.03, 0.03, dir.y);
         color = mix(color, fogColour, below * frame.aoFade.z);
     }
+    color += flashSkyRadiance(dir); // ADR-3461
     let isSky = skyBackgroundIsSky();
     if (frame.lightCounts.z > 0.5 && frame.skyExtra.x > 0.5 && isSky) {
         // Where the *sky* says its sun or moon is, not where the first light in the scene happens

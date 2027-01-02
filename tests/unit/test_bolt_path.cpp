@@ -22,9 +22,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -115,7 +120,7 @@ TEST_CASE("a bolt's main channel starts and ends exactly on its endpoints", "[bo
 TEST_CASE("a bolt never exceeds its vertex cap, and its branches stay inside their bounds", "[bolt]") {
     std::size_t most = 0;
     std::size_t mostBranches = 0;
-    for (int depth = 1; depth <= 8; ++depth) {
+    for (int depth = 1; depth <= world::kBoltMaxDepth; ++depth) {
         for (int gens = 0; gens <= 3; ++gens) {
             for (const float prob : {0.0f, 0.3f, 1.0f}) {
                 for (const std::uint32_t cap : {world::kBoltMaxVertices, 300u, 40u}) {
@@ -153,7 +158,7 @@ TEST_CASE("a bolt never exceeds its vertex cap, and its branches stay inside the
         }
     }
     // The control: the bounds are reached, so the checks above are about real limits.
-    CHECK(most > 400);
+    CHECK(most > world::kBoltMaxVertices * 3 / 4);
     CHECK(mostBranches >= 8);
 }
 
@@ -161,11 +166,13 @@ namespace {
 
 // The shape rules a bolt must obey to read as lightning rather than a random-walk scribble. Every
 // path (the channel and every branch) advances along its own start -> end chord at every vertex, and
-// no two consecutive segments turn by more than `kMaxTurnDegrees`. Returns the first violation.
+// no two consecutive segments turn by more than `maxTurnDegrees`. Returns the first violation.
+// A shape between two others may lean 42 degrees rather than 37, to keep its size (ADR-3462).
 constexpr float kMaxTurnDegrees = 75.0f;
+constexpr float kMaxBlendTurnDegrees = 84.5f;
 
-std::string shapeViolation(const world::BoltPath& path) {
-    const float cosCap = std::cos(glm::radians(kMaxTurnDegrees));
+std::string shapeViolation(const world::BoltPath& path, float maxTurnDegrees = kMaxTurnDegrees) {
+    const float cosCap = std::cos(glm::radians(maxTurnDegrees));
     for (std::size_t i = 0; i < path.paths.size(); ++i) {
         const std::span<const world::BoltVertex> vs = path.path(i);
         const glm::vec3 chord = vs.back().position - vs.front().position;
@@ -218,7 +225,7 @@ TEST_CASE("a bolt always advances towards its end and never turns sharply (no ba
             }
         }
     }
-    // An Arc's cross-fade between two shapes obeys the same rules at every instant of the blend.
+    // An Arc's cross-fade between two shapes obeys the same rules, with its own limit, at every instant of the blend.
     world::BoltParams arc;
     arc.depth = 6;
     arc.jaggedness = 0.3f;
@@ -232,12 +239,114 @@ TEST_CASE("a bolt always advances towards its end and never turns sharply (no ba
         world::generateBolt(arc, 11, k + 1, b);
         for (const float f : {0.25f, 0.5f, 0.75f}) {
             world::blendBolts(a, b, f, out);
-            const std::string bad = shapeViolation(out);
+            const std::string bad = shapeViolation(out, kMaxBlendTurnDegrees);
             INFO("arc step " << k << " blend " << f << ": " << bad);
             CHECK(bad.empty());
         }
     }
     CHECK(checked > 1000); // the control: many paths, branches included
+}
+
+namespace {
+
+double turnDegrees(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+    const float cosine = glm::dot(glm::normalize(b - a), glm::normalize(c - b));
+    return static_cast<double>(glm::degrees(std::acos(std::clamp(cosine, -1.0f, 1.0f))));
+}
+
+// How crooked the main channels of 60 bolts are, looked at every `stride`-th vertex.
+struct Crookedness {
+    double meanTurn = 0.0;    // degrees per joint
+    double straight = 0.0;    // the share of joints that turn less than 3 degrees
+    std::size_t longestRun = 0; // the most segments in a row with no joint over 3 degrees
+};
+Crookedness crookedness(float jaggedness, std::size_t stride) {
+    Crookedness c;
+    std::size_t joints = 0;
+    for (std::uint32_t seed = 1; seed <= 60; ++seed) {
+        world::BoltParams p;
+        p.depth = 7;
+        p.jaggedness = jaggedness;
+        world::BoltPath path;
+        world::generateBolt(p, seed, seed * 13u, path);
+        const std::span<const world::BoltVertex> m = path.path(0);
+        std::size_t run = 1;
+        for (std::size_t k = stride; k + stride < m.size(); k += stride) {
+            const double t = turnDegrees(m[k - stride].position, m[k].position, m[k + stride].position);
+            c.meanTurn += t;
+            ++joints;
+            c.straight += t < 3.0 ? 1.0 : 0.0;
+            run = t < 3.0 ? run + 1 : 1;
+            c.longestRun = std::max(c.longestRun, run);
+        }
+    }
+    c.meanTurn /= static_cast<double>(joints);
+    c.straight /= static_cast<double>(joints);
+    return c;
+}
+
+} // namespace
+
+// ADR-3462. What made a strike look drawn with a ruler: a coarse refinement leaned a stretch as far as the
+// limit allowed, and a stretch at the limit can only be refined into a straight line. At the Storm Strike's
+// own jaggedness 81 joints in 100 did not turn at all, and a more jagged bolt was a straighter one.
+TEST_CASE("a bolt is crooked at every scale, and a more jagged one is never straighter", "[bolt][adr3462]") {
+    for (const float jag : {0.1f, 0.26f, 0.38f, 0.6f}) {
+        for (const std::size_t stride : {1u, 2u, 4u, 8u, 16u}) {
+            const Crookedness c = crookedness(jag, stride);
+            INFO("jaggedness " << jag << ", every " << stride << ": mean turn " << c.meanTurn << " degrees, straight "
+                               << c.straight << ", longest straight run " << c.longestRun);
+            CHECK(c.straight < 0.08);
+            CHECK(c.longestRun <= 6);
+            CHECK(c.meanTurn > (jag < 0.2f ? 7.0 : 16.0));
+            CHECK(c.meanTurn < 40.0);
+        }
+    }
+    CHECK(crookedness(0.26f, 1).meanTurn > crookedness(0.1f, 1).meanTurn);
+    CHECK(crookedness(0.5f, 1).meanTurn > 0.95 * crookedness(0.26f, 1).meanTurn);
+}
+
+TEST_CASE("one channel dominates a bolt: branches are thin, dim and end in nothing", "[bolt][adr3462]") {
+    world::BoltParams p;
+    p.depth = 7;
+    p.jaggedness = 0.26f;
+    p.branchProbability = 0.6f;
+    p.generations = 3;
+    std::size_t branches = 0;
+    std::size_t twigs = 0;
+    for (std::uint32_t seed = 1; seed <= 30; ++seed) {
+        world::BoltPath path;
+        world::generateBolt(p, seed, seed, path);
+        float narrow = 1e9f;
+        float wide = 0.0f;
+        for (const world::BoltVertex& v : path.path(0)) {
+            narrow = std::min(narrow, v.width);
+            wide = std::max(wide, v.width);
+        }
+        CHECK(wide > narrow * 1.25f); // the channel swells and thins
+        CHECK(narrow > 0.5f);
+        for (std::size_t i = 1; i < path.paths.size(); ++i) {
+            const std::span<const world::BoltVertex> b = path.path(i);
+            ++branches;
+            twigs += glm::length(b.back().position - b.front().position) < 0.1f ? 1u : 0u;
+            CHECK(b.front().width < 0.65f);
+            CHECK(b.front().intensity < 0.75f);
+            CHECK(b.back().width < 0.1f);
+            CHECK(b.back().intensity < 0.08f);
+            CHECK(b.back().position.z < 1.0f); // and none goes on past the ground
+        }
+    }
+    CHECK(branches > 30u * 15u);
+    CHECK(twigs * 2u > branches); // most of them fine twigs...
+    CHECK(twigs < branches);      // ...and not all
+}
+
+TEST_CASE("a strike close to the camera is refined past its authored detail, a distant one less", "[bolt][adr3462]") {
+    CHECK(world::boltLodDepth(7, 90.0f, 15.0f) == 10);
+    CHECK(world::boltLodDepth(7, 90.0f, 130.0f) == 7);
+    CHECK(world::boltLodDepth(7, 90.0f, 1500.0f) < 5);
+    CHECK(world::boltLodDepth(4, 90.0f, 1.0f) == 4 + world::kBoltCloseLevels);
+    CHECK(world::boltLodDepth(7, 90.0f, 1e9f) == 2);
 }
 
 TEST_CASE("a lower depth is a prefix of a higher one: level of detail keeps the shape", "[bolt]") {
@@ -259,7 +368,7 @@ TEST_CASE("a lower depth is a prefix of a higher one: level of detail keeps the 
         INFO("coarse vertex " << k);
         CHECK(mb[k].position == ma[k * 8].position);
     }
-    // The same branches spring from the same places.
+    // The finer bolt has every branch of the coarser one, from the same place, and adds twigs.
     std::vector<glm::vec3> rootsA;
     std::vector<glm::vec3> rootsB;
     for (std::size_t i = 1; i < a.paths.size(); ++i) {
@@ -268,8 +377,11 @@ TEST_CASE("a lower depth is a prefix of a higher one: level of detail keeps the 
     for (std::size_t i = 1; i < b.paths.size(); ++i) {
         rootsB.push_back(b.vertices[b.paths[i].root].position);
     }
-    REQUIRE_FALSE(rootsA.empty());
-    CHECK(rootsA == rootsB);
+    REQUIRE_FALSE(rootsB.empty());
+    CHECK(rootsA.size() > rootsB.size());
+    for (const glm::vec3& root : rootsB) {
+        CHECK(std::find(rootsA.begin(), rootsA.end(), root) != rootsA.end());
+    }
 }
 
 TEST_CASE("an arc's cross-fade holds the displacement's size and ends on each shape", "[bolt]") {
@@ -290,19 +402,28 @@ TEST_CASE("an arc's cross-fade holds the displacement's size and ends on each sh
     for (std::size_t k = 0; k < b.vertices.size(); ++k) {
         CHECK(glm::length(out.vertices[k].position - b.vertices[k].position) < 1e-6f);
     }
-    const auto rms = [](const world::BoltPath& path) {
+    // How far from the chord, over many pairs: two shapes that happen to mirror each other do cancel
+    // half-way, whatever the blend.
+    const auto sideways = [](const world::BoltPath& path) {
         double sum = 0.0;
-        const std::size_t n = path.paths[0].count;
-        for (std::size_t k = 0; k < n; ++k) {
-            const glm::vec3 d = path.vertices[k].position - glm::vec3(0.0f, 0.0f, float(k) / float(n - 1));
-            sum += glm::dot(d, d);
+        for (const world::BoltVertex& v : path.path(0)) {
+            sum += static_cast<double>(v.position.x * v.position.x + v.position.y * v.position.y);
         }
-        return std::sqrt(sum / static_cast<double>(n));
+        return std::sqrt(sum / static_cast<double>(path.paths[0].count));
     };
-    world::blendBolts(a, b, 0.5f, out);
-    const double ends = 0.5 * (rms(a) + rms(b));
-    INFO("rms displacement: a " << rms(a) << ", b " << rms(b) << ", half-way " << rms(out));
-    CHECK(rms(out) > 0.8 * ends); // a plain lerp would be ~0.71 of it
+    for (const float jaggedness : {0.15f, 0.25f, 0.4f}) {
+        p.jaggedness = jaggedness;
+        double held = 0.0;
+        for (std::uint32_t pair = 0; pair < 200; ++pair) {
+            world::generateBolt(p, 5, 2 * pair + 1, a);
+            world::generateBolt(p, 5, 2 * pair + 2, b);
+            world::blendBolts(a, b, 0.5f, out);
+            held += sideways(out) / (0.5 * (sideways(a) + sideways(b))) / 200.0;
+        }
+        INFO("jaggedness " << jaggedness << ": half-way a pair keeps " << held << " of its size");
+        CHECK(held > 0.9); // a plain lerp keeps about 0.71
+        CHECK(held < 1.1);
+    }
 }
 
 // ---- the types ------------------------------------------------------------------------------------
@@ -405,7 +526,7 @@ TEST_CASE("a bolt type out of ribbon room is Dropped, and one whose flash lost i
           "[bolt]") {
     world::EffectContext ctx;
     ctx.seconds = 0.12;
-    ctx.cameraPosition = glm::vec3(0.0f, 20.0f, 80.0f);
+    ctx.cameraPosition = glm::vec3(0.0f, 20.0f, 4000.0f); // far, so coarse: strips run out before vertices do
     // 140 World-owned strikes: two strips each, so the 129th finds the 256 strips taken.
     std::vector<world::EffectInstance> effects;
     for (int i = 0; i < 140; ++i) {
@@ -414,7 +535,7 @@ TEST_CASE("a bolt type out of ribbon room is Dropped, and one whose flash lost i
         src.kind = world::SourceKind::World;
         src.position = glm::vec3(static_cast<float>(i) * 3.0f, 0.0f, 0.0f);
         e.wave.source = src;
-        e.values.setFloat("lightning/depth", 5.0f); // small, so strips run out before vertices do
+        e.values.setFloat("lightning/depth", 5.0f);
         e.values.setFloat("lightning/branchProbability", 0.0f);
         effects.push_back(e);
     }
@@ -645,4 +766,180 @@ TEST_CASE("a ribbon strip's bytes are its value, whatever the memory it was buil
     INFO("clean strip " << hexBytes(clean.strips.data(), sizeof(world::RibbonStrip)) << ", dirty strip "
                         << hexBytes(dirty.strips.data(), sizeof(world::RibbonStrip)));
     CHECK(sameVector(clean.strips, dirty.strips));
+}
+
+namespace {
+
+// One Lightning on a World point, struck by a Repeat trigger, as a scene plays it.
+world::EffectInstance storm(const char* style) {
+    world::EffectInstance e = world::makeEffect(world::EffectKind::Lightning, "storm");
+    e.id = "storm";
+    e.owner = world::EffectOwner::world();
+    if (style != nullptr) {
+        REQUIRE(world::applyEffectStyle(e, world::EffectKind::Lightning, style));
+        if (e.timing.trigger.source != world::TriggerSource::Repeat) { // a music trigger needs music: time it instead
+            e.timing.trigger = world::Trigger{};
+            e.timing.trigger.source = world::TriggerSource::Repeat;
+            e.timing.trigger.period = 2.0;
+        }
+    }
+    e.wave.source.kind = world::SourceKind::World;
+    e.wave.source.position = glm::vec3(0.0f);
+    return e;
+}
+
+Frame stormAt(const world::EffectInstance& e, double seconds) {
+    world::TriggerClock clock;
+    clock.setFrame(seconds);
+    world::EffectContext ctx;
+    ctx.seconds = seconds;
+    ctx.triggers = &clock;
+    ctx.cameraPosition = glm::vec3(0.0f, 30.0f, 160.0f);
+    return build({e}, ctx);
+}
+
+float flashOf(const Frame& f) { return f.fx.lights.count > 0 ? f.fx.lights.lights[0].intensity : 0.0f; }
+
+} // namespace
+
+// Flash safety, and a film's: as they come, the looks give at most two pulses in any second, and a frame
+// of every strike's first stroke is at full strength whatever moment of it the film's frames fall on.
+TEST_CASE("a strike pulses at most twice in a second, and a film never misses its peak", "[bolt][adr3462]") {
+    for (const char* style : {static_cast<const char*>(nullptr), "Storm Strike", "Beat Lightning", "Divine Smite", "Red Sprite"}) {
+        const world::EffectInstance e = storm(style);
+        std::vector<double> pulses;
+        float before = 0.0f;
+        bool rising = false;
+        float trough = 0.0f;
+        float peak = 0.0f;
+        for (int i = 0; i < 480 * 8; ++i) {
+            const double t = static_cast<double>(i) / 480.0;
+            const float now = flashOf(stormAt(e, t));
+            peak = std::max(peak, now);
+            if (now > before && !rising) {
+                trough = before;
+                rising = true;
+            } else if (now < before && rising) {
+                rising = false;
+                if (before - trough > 0.1f * peak) {
+                    pulses.push_back(t);
+                }
+            }
+            before = now;
+        }
+        REQUIRE(peak > 0.0f);
+        INFO((style != nullptr ? style : "as made") << ": " << pulses.size() << " pulses in 8 s");
+        CHECK(pulses.size() >= 2);
+        for (std::size_t i = 2; i < pulses.size(); ++i) {
+            CHECK(pulses[i] - pulses[i - 2] > 1.0);
+        }
+        for (const double fps : {24.0, 30.0, 60.0}) {
+            for (int phase = 0; phase < 8; ++phase) {
+                float best = 0.0f;
+                for (int i = 0; i < static_cast<int>(fps * 2.4); ++i) {
+                    best = std::max(best, flashOf(stormAt(e, (static_cast<double>(i) + phase / 8.0) / fps)));
+                }
+                INFO(fps << " frames a second, phase " << phase);
+                CHECK(best > 0.99f * peak);
+            }
+        }
+    }
+}
+
+TEST_CASE("a strike's strips are the same bytes however its moment is reached", "[bolt][adr3462]") {
+    const world::EffectInstance e = storm("Storm Strike");
+    for (const double t : {0.44, 0.5, 0.66, 0.9}) { // the leader, the stroke, a restrike, the afterglow
+        const Frame first = stormAt(e, t);
+        static_cast<void>(stormAt(e, t + 2.7));
+        static_cast<void>(stormAt(e, t - 0.05));
+        world::boltCache().clear();
+        const Frame again = stormAt(e, t);
+        INFO("at " << t);
+        REQUIRE(first.ribbons.vertices.size() > 100);
+        REQUIRE(first.ribbons.vertices.size() == again.ribbons.vertices.size());
+        CHECK(std::memcmp(first.ribbons.vertices.data(), again.ribbons.vertices.data(),
+                          first.ribbons.vertices.size() * sizeof(world::RibbonVertex)) == 0);
+    }
+}
+
+// The channel comes out of the cloud and the cloud is lit there; a strike between two things has neither.
+TEST_CASE("a strike from the sky fades in at the top and lights both its ends", "[bolt][adr3462]") {
+    world::EffectInstance e = storm("Storm Strike");
+    const auto strongest = [](const Frame& f, std::size_t strip, float from, float to) {
+        float best = 0.0f;
+        const world::RibbonStrip& s = f.ribbons.strips.at(strip);
+        for (std::uint32_t i = s.firstVertex; i < s.firstVertex + s.vertexCount; ++i) {
+            const world::RibbonVertex& v = f.ribbons.vertices[i];
+            if (v.positionSide.y >= from && v.positionSide.y <= to) {
+                best = std::max(best, v.color.b);
+            }
+        }
+        return best;
+    };
+    const Frame sky = stormAt(e, 0.5);
+    REQUIRE(sky.ribbons.strips.size() == 2);
+    CHECK(strongest(sky, 0, 139.5f, 141.0f) < 0.15f * strongest(sky, 0, 40.0f, 100.0f));
+    e.wave.hasTarget = true;
+    e.wave.source.position = glm::vec3(0.0f, 140.0f, 0.0f);
+    e.wave.target.kind = world::SourceKind::World;
+    e.wave.target.position = glm::vec3(0.0f);
+    e.values.setFloat("lightning/scatter", 0.0f);
+    const Frame between = stormAt(e, 0.5);
+    REQUIRE(between.ribbons.strips.size() == 2);
+    CHECK(strongest(between, 0, 139.5f, 141.0f) > 0.4f * strongest(between, 0, 40.0f, 100.0f));
+}
+
+// ADR-3461: the renderer makes flash shadow views and brightens the sky from these two frame values alone, so a scene
+// without lightning gets neither.
+TEST_CASE("only lightning asks for flash shadows and a sky flash", "[bolt][adr3461]") {
+    OneNode scene;
+    world::EffectContext ctx;
+    ctx.seconds = 0.12; // the return stroke of a strike released at 0
+    ctx.scene = &scene;
+    ctx.cameraPosition = glm::vec3(0.0f, 20.0f, 80.0f);
+    const world::EffectOwner craft = world::EffectOwner::entity("craft");
+
+    const Frame none = build({boltEffect(world::EffectKind::Arc, "arc", craft),
+                              boltEffect(world::EffectKind::Discharge, "burst", craft)},
+                             ctx);
+    CHECK_FALSE(none.fx.lights.flashShadows);
+    CHECK(none.fx.lights.skyFlash == glm::vec3(0.0f));
+    for (std::uint32_t i = 0; i < none.fx.lights.count; ++i) {
+        CHECK_FALSE(none.fx.lights.lights[i].castsShadow);
+    }
+
+    world::EffectInstance strike = boltEffect(world::EffectKind::Lightning, "strike", craft);
+    const Frame on = build({strike}, ctx); // both are on by default
+    CHECK(on.fx.lights.flashShadows);
+    REQUIRE(on.fx.lights.count == 1);
+    CHECK(on.fx.lights.lights[0].castsShadow);
+    CHECK(on.fx.lights.skyFlash.b > 0.0f);
+
+    strike.values.setBool("lightning/castsShadows", false);
+    strike.values.setFloat("lightning/skyFlash", 0.0f);
+    const Frame off = build({strike}, ctx);
+    CHECK_FALSE(off.fx.lights.flashShadows);
+    CHECK(off.fx.lights.skyFlash == glm::vec3(0.0f));
+    REQUIRE(off.fx.lights.count == 1);
+    CHECK_FALSE(off.fx.lights.lights[0].castsShadow);
+}
+
+// The recipe the assistants are given for adding Lightning must be one the project reader takes.
+TEST_CASE("the scene-authoring skill's lightning recipe reads as an effect", "[bolt][adr3461]") {
+    std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) /
+                     "resources/studio-plugin/skills/scene-authoring/SKILL.md");
+    REQUIRE(in.good());
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t section = text.find("## Lightning");
+    REQUIRE(section != std::string::npos);
+    const std::size_t open = text.find("```json", section);
+    REQUIRE(open != std::string::npos);
+    const std::size_t close = text.find("```", open + 7);
+    REQUIRE(close != std::string::npos);
+    const auto op = nlohmann::json::parse(text.substr(open + 7, close - open - 7));
+    const auto effect = world::EffectInstance::fromJson(op.at("value"));
+    INFO((effect ? std::string() : effect.error().message));
+    REQUIRE(effect.has_value());
+    CHECK(effect->kind == world::EffectKind::Lightning);
+    CHECK(effect->timing.trigger.source == world::TriggerSource::Repeat);
 }

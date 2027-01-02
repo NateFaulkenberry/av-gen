@@ -26,7 +26,7 @@ struct Scratch {
     Scratch& operator=(const Scratch&) = delete;
 };
 
-fs::path helix() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+fs::path helix() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json"; }
 
 } // namespace
 

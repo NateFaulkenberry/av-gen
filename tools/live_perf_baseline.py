@@ -55,12 +55,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # The audit's reference scenes minus Digital Mosh Live (shelved by the owner; its misses are a separate ticket, 03
 # §14 #7). Each: (project, a file its generated scene needs).
 SCENES = {
-    "rainbow-world": ("examples/rainbow-world/rainbow-world.json", "examples/rainbow-world/scene"),
-    "rift-live": ("examples/bioluminescent/rift-live.json", "examples/bioluminescent/rift.scene.json"),
-    "event-horizon": ("examples/sonic-vfx/event-horizon.json", "examples/sonic-vfx/event-horizon.scene.json"),
-    "aurora-borealis": ("examples/aurora-borealis/aurora-borealis.json",
-                        "examples/aurora-borealis/scene/aurora-borealis.scene.json"),
-    "talking-heads": ("examples/sonic-abstract/talking-heads.json", "examples/sonic-abstract/talking-heads.scene.json"),
+    "rainbow-world": ("tests/fixtures/painted-sky/rainbow-world.json", "tests/fixtures/painted-sky/scene"),
+    "rift-live": ("tests/fixtures/night-canyon/rift-live.json", "tests/fixtures/night-canyon/rift.scene.json"),
+    "event-horizon": ("tests/fixtures/live-effects/event-horizon.json", "tests/fixtures/live-effects/event-horizon.scene.json"),
+    "aurora-borealis": ("tests/fixtures/night-river/aurora-borealis.json",
+                        "tests/fixtures/night-river/scene/aurora-borealis.scene.json"),
+    "talking-heads": ("tests/fixtures/live-stages/talking-heads.json", "tests/fixtures/live-stages/talking-heads.scene.json"),
 }
 # Scenes that play their own song (Aurora Borealis pass 3: Sabertooth, 70 s, with its stems) instead of Feline from
 # 60 s: their analysis track and start. Sabertooth from 12 s puts the 5 s warm-up and the 30 s measured window inside
@@ -70,8 +70,8 @@ SCENE_AUDIO = {
 }
 # The command that writes a scene's generated (gitignored) files, for a skipped scene's message.
 GENERATORS = {
-    "aurora-borealis": "python3 examples/aurora-borealis/build.py",
-    "rainbow-world": "python3 examples/rainbow-world/build.py (Blender 5, about 20 minutes)",
+    "aurora-borealis": "python3 tests/fixtures/night-river/build.py",
+    "rainbow-world": "python3 tests/fixtures/painted-sky/build.py (Blender 5, about 20 minutes)",
 }
 AUDIO = "assets/audio/feline-footwear.wav"
 COMMON = ["--audio", AUDIO, "--no-audio", "--target-fps", "30", "--size", "1920x1080", "--start", "60"]

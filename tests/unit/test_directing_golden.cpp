@@ -58,7 +58,7 @@ TEST_CASE("golden Director plans compile, apply, round-trip and recompile exactl
     REQUIRE(files.size() >= 15);
 
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const json startingPoint = stagedJson(app::sceneFactsFor(engine).staged);
     testsupport::ScratchDir scratch{"directing_golden"};
 
@@ -169,7 +169,7 @@ TEST_CASE("the Director's own costs on the benchmark, measured", "[directing][pe
     // build only (docs/testing.md: a wall-clock ceiling means nothing in debug, and machine load moves
     // it -- re-run alone before believing a failure).
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const json doc = testsupport::readJson(fs::path(AVGEN_SOURCE_DIR) / "tests/data/directing/golden/rook_backflip.json");
     PlanParse parsed = parsePlan(doc.at("plan"));
     REQUIRE(parsed.plan);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates examples/liminal/all-you-got-pass4{,.scene,.rig}.json: the art pass 4 music video for the owner's song
+"""Generates tests/fixtures/rooms/all-you-got-pass4{,.scene,.rig}.json: the art pass 4 music video for the owner's song
 *All You Got* (docs/prototypes/liminal-space/04-art-pass-4.md governs; pass 3 is kept reproducible by its own
 generator, make_all_you_got_pass3.py, whose modules this one imports but never edits).
 
@@ -47,7 +47,7 @@ import pass2_grid as G  # noqa: E402
 import world4 as W  # noqa: E402
 from film2 import Film  # noqa: E402
 
-OUT = os.path.join(ROOT, "examples", "liminal")
+OUT = os.path.join(ROOT, "tests/fixtures", "liminal")
 STEM = "all-you-got-pass4"
 END = 258.0
 RULES = os.path.join(HERE, "space-rules4.json")
@@ -182,7 +182,7 @@ def build(end=END, validate=True):
             fh.write(ls.text(rep))
         s = rep["summary"]
         print(f"spatial validator: {s['errors']} errors, {s['warnings']} warnings; pass {s['pass']}")
-        print(f"  the report: examples/liminal/{STEM}.validation.txt")
+        print(f"  the report: tests/fixtures/rooms/{STEM}.validation.txt")
     return path, b
 
 

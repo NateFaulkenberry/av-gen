@@ -96,7 +96,7 @@ void checkSceneBlockRoundTrip(const std::string& name, const std::string& block,
 } // namespace
 
 TEST_CASE("scene block round trip: crowd (the Integration Lab's e01 block)", "[scene][roundtrip][crowd][adr2230]") {
-    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/integration";
+    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/integration";
     json doc = readJson(dir / "e01-crowd-in-light.scene.json");
     checkSceneBlockRoundTrip("crowd", "/crowd", doc, dir,
                              {{"/groups/0/name", "north"},
@@ -108,7 +108,7 @@ TEST_CASE("scene block round trip: crowd (the Integration Lab's e01 block)", "[s
 TEST_CASE("scene block round trip: environment.volumetricLight (volumetrics B0/B1, ADR-2210)",
           "[scene][roundtrip][volumetrics][adr2230]") {
     // The committed Volumetric Lighting Lab's first environment, as authored: its block must survive a save untouched.
-    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "examples/labs/volumetric";
+    const fs::path dir = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/labs/volumetric";
     const json doc = readJson(dir / "e01-light-shafts.scene.json");
     checkSceneBlockRoundTrip("volumetricLight", "/environment/volumetricLight", doc, dir,
                              {{"/enabled", true}, {"/distance", 160.0}});

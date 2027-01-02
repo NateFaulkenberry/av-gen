@@ -77,7 +77,7 @@ float worstDepth(const std::vector<Violation>& v) {
 }
 
 std::filesystem::path projectPath(const char* name) {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / name;
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / name;
 }
 
 } // namespace

@@ -266,6 +266,7 @@ const std::array<P::Entry, static_cast<std::size_t>(P::Item::Count)> P::kEntries
     {Item::Target, Section::LivePicture, "Target", "Target frame rate", "fps slow smooth performance frames per second", "What Auto aims at. The display's refresh rate does not set this.", &P::target, &P::hasSettings},
     {Item::LowestSize, Section::LivePicture, "Lowest size", nullptr, "scale resolution slow fps sharp performance", "How far Auto may go. Below about 0.7x, thin shapes such as rings and wires break up into dots.", &P::lowestSize, &P::hasSettings},
     {Item::SmoothEdges, Section::LivePicture, "Smooth edges", nullptr, "anti-aliasing antialiasing anti aliasing fxaa jagged", "Smooths stair-stepped edges in the live picture. Renders use the project's own settings.", &P::smoothEdges, &P::hasSettings},
+    {Item::ProjectionLogo, Section::LivePicture, "Show the AV Gen logo", "Show the AV Gen logo when projection starts", "projector opening intro splash start black fade", "When projection starts, the logo shows until the scene is ready. Off: black until then.", &P::projectionLogo, &P::hasSettings},
     {Item::PictureSize, Section::LivePicture, "Picture size", nullptr, "viewport canvas render scale sharp resolution slow fps performance", "The part of the viewport's pixels the world is drawn at. Below 1.00 it is faster and softer.", &P::pictureSize, &P::hasPicture},
     {Item::PauseWhileRendering, Section::LivePicture, "Pause while rendering", nullptr, "suspend viewport offline render faster", "While a render runs, the viewport keeps its last picture and the render gets the whole Mac.", &P::pauseWhileRendering, &P::hasSettings},
 
@@ -789,6 +790,11 @@ void SettingsPanel::drawLivePicture() {
     row(Item::PictureSize);
     row(Item::PauseWhileRendering);
     kit::endCard();
+    if (settings != nullptr) {
+        (void)kit::beginCard({.id = "Projection", .title = "Projection", .folds = false}); // ADR-3459
+        row(Item::ProjectionLogo);
+        kit::endCard();
+    }
 }
 
 // ADR-1080/1083: the same two choices Perform shows, kept in the same settings.
@@ -844,6 +850,12 @@ void SettingsPanel::lowestSize() {
 
 void SettingsPanel::smoothEdges() {
     if (kit::check("##live-antialias", &settings->liveAntialias)) {
+        changed();
+    }
+}
+
+void SettingsPanel::projectionLogo() {
+    if (kit::check("##projection-logo", &settings->projection.showLogo)) {
         changed();
     }
 }

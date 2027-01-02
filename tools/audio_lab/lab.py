@@ -5,7 +5,7 @@
     python3 tools/audio_lab/lab.py evaluate <run-dir>/<fixture>     # re-score one fixture's traces
 
 For each fixture (tools/audio_lab/make_fixtures.py) it:
-  1. writes a project: the lab's own (examples/audio-response-lab/audio-response-lab.json) with the fixture's mix as
+  1. writes a project: the lab's own (tests/fixtures/response-board/audio-response-lab.json) with the fixture's mix as
      its audio and, for the isolation fixture, its stems as analysis stems with their roles; `sonic.live` off.
      Ground truth never enters the project: the manifest is read only by step 3.
   2. runs the PRODUCTION pipeline offline through `avgen --sonic-trace --trace-finals` twice:
@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-LAB_PROJECT = REPO / "examples" / "audio-response-lab" / "audio-response-lab.json"
+LAB_PROJECT = REPO / "tests" / "fixtures" / "response-board" / "audio-response-lab.json"
 DEFAULT_AVGEN = REPO / "build" / "release" / "src" / "avgen"
 DEFAULT_FIXTURES = REPO / "build" / "release" / "test-fixtures" / "audio-lab"
 DEFAULT_REPLAY = REPO / "build" / "release" / "tools" / "avgen_audio_lab_replay"

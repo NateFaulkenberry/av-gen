@@ -37,7 +37,7 @@ namespace {
 
 std::unique_ptr<app::Engine> benchmark() {
     auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
-    REQUIRE(engine->loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine->loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     return engine;
 }
 

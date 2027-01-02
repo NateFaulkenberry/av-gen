@@ -993,8 +993,8 @@ TEST_CASE("docs/procedural-materials.md example programs parse, validate and eva
 
 // ---- the shipped library ------------------------------------------------------------------------
 
-TEST_CASE("examples/materials/*.material.json parse, validate and name their program", "[material]") {
-    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "materials";
+TEST_CASE("tests/fixtures/materials/*.material.json parse, validate and name their program", "[material]") {
+    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "materials";
     REQUIRE(std::filesystem::is_directory(dir));
     std::vector<std::string> names;
     for (const auto& entry : std::filesystem::directory_iterator(dir)) {
@@ -1039,7 +1039,7 @@ TEST_CASE("examples/materials/*.material.json parse, validate and name their pro
 
 TEST_CASE("Glowmere materials stay finite and reserve crown emission for the underside",
           "[material][glowmere]") {
-    const auto directory = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "materials";
+    const auto directory = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "materials";
     for (const auto* filename : {"glowmere-ground.material.json", "glowmere-crown.material.json",
                                  "glowmere-tissue.material.json", "glowmere-painted-ground.material.json",
                                  "glowmere-painted-crown.material.json", "glowmere-painted-frond.material.json"}) {
@@ -1078,10 +1078,10 @@ TEST_CASE("Glowmere materials stay finite and reserve crown emission for the und
     }
 }
 
-TEST_CASE("examples/machine declares its material programs inline and by file, and wires them in",
+TEST_CASE("tests/fixtures/machine declares its material programs inline and by file, and wires them in",
           "[material]") {
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "machine" / "machine.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "machine" / "machine.scene.json";
     REQUIRE(std::filesystem::is_regular_file(scene));
     std::ifstream in(scene);
     REQUIRE(in.good());
@@ -1619,7 +1619,7 @@ TEST_CASE("JSON round trip carries layers and the new outputs", "[material]") {
 }
 
 TEST_CASE("the shipped library demonstrates multi-scale detail", "[material]") {
-    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "materials";
+    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "materials";
     struct Expectation {
         const char* file;
         const char* name;
@@ -1673,7 +1673,7 @@ TEST_CASE("the shipped library demonstrates multi-scale detail", "[material]") {
     }
 }
 
-TEST_CASE("examples/reassembly and examples/infinite wire the library in", "[material]") {
+TEST_CASE("tests/fixtures/reassembly and tests/fixtures/infinite wire the library in", "[material]") {
     struct SceneExpectation {
         const char* path;
         std::vector<std::string> programs;
@@ -1687,7 +1687,7 @@ TEST_CASE("examples/reassembly and examples/infinite wire the library in", "[mat
     };
     for (const SceneExpectation& expectation : scenes) {
         INFO(expectation.path);
-        std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / expectation.path);
+        std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures" / expectation.path);
         REQUIRE(in.good());
         nlohmann::json j;
         in >> j;
@@ -1811,7 +1811,7 @@ TEST_CASE("A material op parameter is addressed by kind, so a shifted op list ca
 
 TEST_CASE("The Glowmere projects leave both tissue programs their own emission",
           "[material][glowmere][params]") {
-    const auto materials = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "materials";
+    const auto materials = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "materials";
     const auto warm = MaterialProgram::loadFile(materials / "glowmere2-tissue.material.json");
     const auto cool = MaterialProgram::loadFile(materials / "glowmere2-tissue-cool.material.json");
     REQUIRE(warm.has_value());
@@ -1819,7 +1819,7 @@ TEST_CASE("The Glowmere projects leave both tissue programs their own emission",
 
     for (const auto* projectName : {"glowmere-valley-2.json", "glowmere-atmospherics.json"}) {
         INFO(projectName);
-        std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / projectName);
+        std::ifstream in(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / projectName);
         REQUIRE(in.good());
         nlohmann::json project;
         in >> project;

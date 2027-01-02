@@ -209,7 +209,7 @@ TEST_CASE("The marked picture of a still is written beside the references, the o
 
 TEST_CASE("A drawing's undo steps share the one history, in order, and touch nothing else", "[drawing][edits]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     engine.markProjectSaved();
     app::EditSystem edits;
     edits.attach(&engine);
@@ -316,7 +316,7 @@ TEST_CASE("The pencil's colours in the theme are the ones the marked picture is 
 TEST_CASE("A drawing made after an iteration supersedes Undo Iteration the way a scene edit does, and undoing it restores it",
           "[drawing][edits]") {
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     app::EditSystem edits;
     edits.attach(&engine);
     const std::string path = "scene/volumeDensity";

@@ -65,7 +65,7 @@ using namespace avgen;
 
 namespace {
 
-constexpr const char* kScene = AVGEN_SOURCE_DIR "/examples/world/glowmere-stylized.scene.json";
+constexpr const char* kScene = AVGEN_SOURCE_DIR "/tests/fixtures/landscape/glowmere-stylized.scene.json";
 constexpr std::uint32_t kWidth = 1280; // the baseline's resolution (§3.1)
 constexpr std::uint32_t kHeight = 800;
 

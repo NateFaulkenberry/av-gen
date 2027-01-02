@@ -45,7 +45,7 @@ def numbered(sid):
 
 
 def project_path(sid, projects=None):
-    return os.path.join(projects or os.path.join(REPO, "examples", "sonic-vfx"), sid + ".json")
+    return os.path.join(projects or os.path.join(REPO, "tests/fixtures", "sonic-vfx"), sid + ".json")
 
 
 def silent_still(sid, at, size, dst, projects=None, tier="realtime", warmup=240):
