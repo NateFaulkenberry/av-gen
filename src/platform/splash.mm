@@ -1,5 +1,6 @@
 #include "platform/splash.hpp"
 
+#include "core/logo.hpp"
 #include "ui/kit/font_data.hpp"
 
 #import <AppKit/AppKit.h>
@@ -14,6 +15,7 @@
 // The drawing (the owner's choice, 31 Dec): a 720 x 420 card, the lettering in blocks of u = 10 on a 460 x 100 grid
 // shown at 520/494, two offset outlines behind it, and 46 bars under it over the same width. All sizes are in points.
 namespace avgen::platform {
+namespace logo = core::logo;
 namespace {
 
 constexpr CGFloat kCardW = 720.0;
@@ -23,52 +25,15 @@ constexpr CGFloat kScale = 520.0 / 494.0;
 constexpr CGFloat kLogoX = 104.0; // the lettering's top left on the card
 constexpr CGFloat kLogoY = 84.0;
 constexpr CGFloat kUnit = 10.0;
-constexpr int kColumns = 46;
-constexpr CGFloat kArtW = kColumns * kUnit; // 460
-constexpr CGFloat kBaseline = 214.0;        // of the bars, in the art's units
-constexpr CGFloat kTallest = 54.0;
-constexpr int kBars = 46;
-
-struct Glyph {
-    const char* rows[5];
-};
-static_assert(7 + 1 + 8 + 1 + 4 + 8 + 1 + 7 + 1 + 8 == kColumns); // "AV GEN" and its gaps
-constexpr Glyph kA{{".XXXXX.", "XX...XX", "XXXXXXX", "XX...XX", "XX...XX"}};
-constexpr Glyph kV{{"XX....XX", "XX....XX", "XX....XX", ".XX..XX.", "..XXXX.."}};
-constexpr Glyph kG{{".XXXXXX.", "XX......", "XX..XXXX", "XX....XX", ".XXXXXX."}};
-constexpr Glyph kE{{"XXXXXXX", "XX.....", "XXXXX..", "XX.....", "XXXXXXX"}};
-constexpr Glyph kN{{"XXX...XX", "XXXX..XX", "XX.XX.XX", "XX..XXXX", "XX...XXX"}};
-
-using Cells = std::array<std::array<bool, 10>, kColumns>;
-
-Cells lettering() {
-    Cells cells{};
-    int x = 0;
-    for (const Glyph* g : {&kA, &kV, static_cast<const Glyph*>(nullptr), &kG, &kE, &kN}) {
-        if (g == nullptr) {
-            x += 4; // the space
-            continue;
-        }
-        const int width = static_cast<int>(std::string_view(g->rows[0]).size());
-        for (int r = 0; r < 5; ++r) {
-            for (int c = 0; c < width; ++c) {
-                if (g->rows[r][c] == 'X') {
-                    cells[static_cast<std::size_t>(x + c)][static_cast<std::size_t>(2 * r)] = true;
-                    cells[static_cast<std::size_t>(x + c)][static_cast<std::size_t>(2 * r + 1)] = true;
-                }
-            }
-        }
-        x += width + 1;
-    }
-    return cells;
-}
-
-CGFloat barHeight(int i) { return kTallest * (0.25 + 0.75 * std::abs(std::sin(i * 1.7) * std::cos(i * 0.61 + 0.4))); }
+constexpr int kColumns = logo::kColumns;
+constexpr CGFloat kArtW = kColumns * kUnit;            // 460
+constexpr CGFloat kBaseline = logo::kBaseline * kUnit; // of the bars, in the art's units
+constexpr int kBars = logo::kBars;
 
 // A bar's place on the card, from its top left.
 CGRect barRect(int i) {
     const CGFloat step = kArtW / kBars;
-    const CGFloat h = barHeight(i);
+    const CGFloat h = logo::barHeight(i) * kUnit;
     return CGRectMake(kLogoX + (i * step + step * 0.12) * kScale, kLogoY + (kBaseline - h) * kScale, step * 0.76 * kScale,
                       h * kScale);
 }
@@ -79,15 +44,18 @@ CGColorRef colour(CGFloat r, CGFloat g, CGFloat b, CGFloat a = 1.0) CF_RETURNS_R
 
 // The lettering's gradient, from (0,0) to (460,60) of the art, across whatever is clipped.
 void fillGradient(CGContextRef ctx) {
-    constexpr CGFloat stops[] = {0.0, 0.2, 0.38, 0.6, 0.82, 1.0};
-    constexpr CGFloat parts[] = {0x00, 0xf0, 0xff, 255, 0x00, 0xa8, 0xff, 255, 0x6a, 0x5c, 0xff, 255,
-                                 0xff, 0x5c, 0xff, 255, 0xff, 0x9a, 0xb0, 255, 0xff, 0xef, 0x80, 255};
-    CGFloat unit[24];
-    for (int i = 0; i < 24; ++i) {
-        unit[i] = parts[i] / 255.0;
+    CGFloat stops[logo::kOwnStops];
+    CGFloat unit[logo::kOwnStops * 4];
+    for (std::size_t i = 0; i < logo::kOwnStops; ++i) {
+        const logo::Stop& stop = logo::kStops[i];
+        stops[i] = stop.at;
+        unit[i * 4] = stop.r / 255.0;
+        unit[i * 4 + 1] = stop.g / 255.0;
+        unit[i * 4 + 2] = stop.b / 255.0;
+        unit[i * 4 + 3] = 1.0;
     }
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, unit, stops, 6);
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, unit, stops, logo::kOwnStops);
     CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, 0), CGPointMake(kArtW, 60),
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(gradient);
@@ -110,7 +78,7 @@ CGImageRef cardPicture(CGFloat scale, const std::function<void(CGContextRef)>& d
 }
 
 void drawLettering(CGContextRef ctx) {
-    const Cells cells = lettering();
+    constexpr logo::Cells cells = logo::lettering();
     const auto at = [&](int x, int y) {
         return x >= 0 && x < kColumns && y >= 0 && y < 10 && cells[static_cast<std::size_t>(x)][static_cast<std::size_t>(y)];
     };
@@ -119,11 +87,11 @@ void drawLettering(CGContextRef ctx) {
     CGContextScaleCTM(ctx, kScale, kScale);
     // The two outlines behind, together at 60 %.
     CGContextSaveGState(ctx);
-    CGContextSetAlpha(ctx, 0.6);
+    CGContextSetAlpha(ctx, logo::kOutlineAlpha);
     CGContextBeginTransparencyLayer(ctx, nullptr);
-    for (const CGPoint offset : {CGPointMake(8, 12), CGPointMake(4, 6)}) {
+    for (const logo::Offset& offset : logo::kOutlines) {
         CGContextSaveGState(ctx);
-        CGContextTranslateCTM(ctx, offset.x, offset.y);
+        CGContextTranslateCTM(ctx, offset.x * kUnit, offset.y * kUnit);
         for (int x = 0; x < kColumns; ++x) {
             for (int y = 0; y < 10; ++y) {
                 if (!at(x, y)) {

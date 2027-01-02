@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 #include "gpu/context.hpp"
 #include "gpu/surface.hpp"
+#include "platform/opening_layer.hpp"
 #include "platform/window.hpp"
 #include "rendering/output_mapper.hpp"
 
@@ -14,6 +15,7 @@ namespace avgen::app {
 struct OutputRuntime {
     std::unique_ptr<platform::Window> window;
     std::unique_ptr<gpu::Surface> surface; // declared after the window: destroyed first
+    std::unique_ptr<platform::OpeningLayer> opening;
 };
 
 std::uint32_t Output::pixelWidth() const { return runtime ? runtime->surface->width() : 0; }
@@ -24,6 +26,14 @@ std::optional<std::vector<platform::PresentTimes::Shown>> Output::takeShownTimes
 }
 
 platform::Window* Output::window() const { return runtime ? runtime->window.get() : nullptr; }
+
+platform::OpeningLayer* Output::opening() const { return runtime ? runtime->opening.get() : nullptr; }
+
+void Output::setOpening(std::unique_ptr<platform::OpeningLayer> layer) {
+    if (runtime) {
+        runtime->opening = std::move(layer);
+    }
+}
 
 std::uint32_t Output::pixelHeight() const { return runtime ? runtime->surface->height() : 0; }
 
@@ -120,7 +130,7 @@ void OutputManager::pumpEvents(bool pumpQueue) {
 }
 
 Result<void> OutputManager::presentAll(gpu::Context& context, const wgpu::Texture& finalTexture, std::uint32_t width,
-                                       std::uint32_t height) {
+                                       std::uint32_t height, const wgpu::Texture* opening) {
     if (!mapper_ || !mapper_->initialised()) {
         return openCount() == 0 ? Result<void>{} : fail("OutputManager::presentAll before open");
     }
@@ -133,6 +143,7 @@ Result<void> OutputManager::presentAll(gpu::Context& context, const wgpu::Textur
     viewDesc.mipLevelCount = 1;
     viewDesc.arrayLayerCount = 1;
     const wgpu::TextureView sourceView = finalTexture.CreateView(&viewDesc);
+    const wgpu::TextureView openingView = opening != nullptr ? opening->CreateView(&viewDesc) : sourceView;
 
     Result<void> first{};
     for (auto& o : outputs_) {
@@ -159,7 +170,7 @@ Result<void> OutputManager::presentAll(gpu::Context& context, const wgpu::Textur
             continue;
         }
         wgpu::CommandEncoder encoder = context.device().CreateCommandEncoder();
-        if (auto r = mapper_->draw(encoder, sourceView, *target, rt.surface->width(), rt.surface->height(),
+        if (auto r = mapper_->draw(encoder, rt.opening ? sourceView : openingView, *target, rt.surface->width(), rt.surface->height(),
                                    o->desc.mapping, rt.surface->format());
             !r) {
             o->lastError = r.error().message;

@@ -774,6 +774,47 @@ TEST_CASE("A key already down when recording starts is down when the take plays"
     CHECK(rig.base(rig.project.gate) == Approx(released));
 }
 
+TEST_CASE("What is held before a recording that starts with the scene is in the take from its first moment",
+          "[take][recorder][opening]") {
+    // ADR-3459: played under the projection's logo, well before the recording begins.
+    Rig rig;
+    Stage stage(rig.project.path);
+    stage.key(0xB0, 1, 100); // the knob
+    stage.step();
+    stage.key(0xB0, 64, 127); // the sustain pedal
+    stage.step();
+    stage.key(0x90, 60, 100);
+    for (int f = 0; f < 90; ++f) { // three seconds of waiting
+        stage.step();
+    }
+    const float knob = stage.base(rig.project.knob);
+    REQUIRE(stage.base(rig.project.gate) == Approx(0.9f));
+    auto recorder = app::TakeRecorder::start(stage.engine, stage.options(rig.dir, "opening"));
+    REQUIRE(recorder.has_value());
+    std::vector<std::array<float, 2>> night;
+    for (int f = 0; f < 30; ++f) {
+        if (f == 10) {
+            stage.key(0x80, 60, 0); // still sounding: the pedal
+        } else if (f == 20) {
+            stage.key(0xB0, 64, 0);
+        }
+        stage.step();
+        night.push_back({stage.base(rig.project.knob), stage.base(rig.project.gate)});
+    }
+    REQUIRE((*recorder)->stop().has_value());
+    REQUIRE(night[0][1] == Approx(0.9f));
+    REQUIRE(night[15][1] == Approx(0.9f));
+    REQUIRE(night[25][1] < 0.5f);
+
+    rig.open((*recorder)->directory());
+    for (std::size_t f = 0; f < night.size(); ++f) {
+        rig.seek(f + 1);
+        INFO("frame " << f);
+        CHECK(rig.base(rig.project.knob) == Approx(knob));
+        CHECK(rig.base(rig.project.gate) == night[f][1]);
+    }
+}
+
 TEST_CASE("A slider moved in Perform is in the take at its time", "[take][recorder]") {
     Rig rig;
     Stage stage(rig.project.path);

@@ -90,7 +90,7 @@ private:
         UseAgents, RunsOn, Accounts, ClaudeVersion, ClaudePath, GoogleAccount, AntigravityVersion, AntigravityPath,
         Orchestrator, EngineAgent, ArtAgent, Reviewer, AgentsAtOnce,
         Folders, Videos, CleanUp, Keep,
-        Quality, Target, LowestSize, SmoothEdges, PictureSize, PauseWhileRendering,
+        Quality, Target, LowestSize, SmoothEdges, ProjectionLogo, PictureSize, PauseWhileRendering,
         Blender, BlenderConnection, Designer, Painter, MaterialLibrary, MaterialCount,
         FilmReader, FilmNeeds, FilmFolder, FilmLicences, FilmAgreed,
         ToAnthropic, Abilities, ToGoogle, SettingsFile, ClaudeSignIns, GoogleSignIn,
@@ -150,6 +150,7 @@ private:
     void target();
     void lowestSize();
     void smoothEdges();
+    void projectionLogo();
     void pictureSize();
     void pauseWhileRendering();
     void blender();

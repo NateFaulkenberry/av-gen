@@ -225,6 +225,8 @@ TEST_CASE("projection settings are this machine's and round-trip", "[projection]
     settings.projection.windowWidth = 1280;
     settings.projection.windowHeight = 720;
     settings.projection.scaling = app::ProjectionScaling::Fill;
+    CHECK(settings.projection.showLogo); // ADR-3459: on unless the person says otherwise
+    settings.projection.showLogo = false;
     const auto loaded = app::AppSettings::fromJson(settings.toJson());
     REQUIRE(loaded.has_value());
     CHECK(loaded->projection.display == "EPSON PJ");
@@ -233,6 +235,7 @@ TEST_CASE("projection settings are this machine's and round-trip", "[projection]
     CHECK(loaded->projection.windowWidth == 1280);
     CHECK(loaded->projection.windowHeight == 720);
     CHECK(loaded->projection.scaling == app::ProjectionScaling::Fill);
+    CHECK_FALSE(loaded->projection.showLogo);
 
     // Lenient: nonsense falls back to the defaults rather than refusing the settings file.
     auto doc = settings.toJson();

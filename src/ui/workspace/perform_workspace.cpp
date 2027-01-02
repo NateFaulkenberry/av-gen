@@ -628,10 +628,24 @@ void PerformWorkspace::drawMonitor(float height) {
     const float under = kNumbers + kPad + kRung + kPad + devices;
     // On the heading's own line, so nothing moves when it comes and goes.
     playingShown_ = host.playingLine ? host.playingLine() : std::string();
-    if (kit::beginCard({.id = "Monitor", .title = "Monitor",
-                        .state = playingShown_.empty() ? kit::Heading{.text = fmt::format("Last {:.0f} seconds", v.graphSeconds)}
-                                                       : kit::Heading{.text = playingShown_, .tone = kit::Tone::Warning},
-                        .folds = false})) {
+    const OpeningView opening = host.openingView ? host.openingView() : OpeningView{};
+    kit::Heading said{.text = fmt::format("Last {:.0f} seconds", v.graphSeconds)};
+    if (!opening.text.empty()) {
+        said = {.text = playingShown_.empty() ? opening.text : playingShown_ + ". " + opening.text,
+                .tone = opening.warning || !playingShown_.empty() ? kit::Tone::Warning : kit::Tone::Plain};
+    } else if (!playingShown_.empty()) {
+        said = {.text = playingShown_, .tone = kit::Tone::Warning};
+    }
+    if (kit::beginCard({.id = "Monitor", .title = "Monitor", .state = said, .folds = false})) {
+        if (opening.preparing && opening.total > 0) { // ADR-3459: a line under the heading, so nothing moves
+            const float y = ImGui::GetCursorScreenPos().y - 4.0f;
+            const float x = corner.x + m.cardPad;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + inner, y + 2.0f), p.line);
+            dl->AddRectFilled(ImVec2(x, y),
+                              ImVec2(x + inner * std::clamp(static_cast<float>(opening.done) / static_cast<float>(opening.total), 0.0f, 1.0f), y + 2.0f),
+                              p.accent);
+        }
         drawGraph(std::max(120.0f, height - under - m.cardGap - m.cardHead - 12.0f));
     }
     kit::endCard();
