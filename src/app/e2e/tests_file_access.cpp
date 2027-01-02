@@ -733,11 +733,10 @@ void addFileAccessTests(std::vector<TestDef>& out) {
                                                                : clickDockTab(d, "Assets", kAssets);
                   })
             .type("search board", byId(kAssets, "##asset-search"), "board")
-            .waitFor("both unpacked folders in the References group",
-                     [](Driver& d) {
-                         return referenceRowShown(d, "pack/board/a.png") && referenceRowShown(d, "pack-2/board/a.png");
-                     },
-                     "References rows for pack/board/a.png and pack-2/board/a.png", 15.0)
+            .step("the first unpacked folder in the References group",
+                  [](Driver& d) { return scrollDownUntil(d, kAssets, [](Driver& x) { return referenceRowShown(x, "pack/board/a.png"); }); }, 15.0)
+            .step("the second one",
+                  [](Driver& d) { return scrollDownUntil(d, kAssets, [](Driver& x) { return referenceRowShown(x, "pack-2/board/a.png"); }); }, 15.0)
             .type("clear the search", byId(kAssets, "##asset-search"), "")
             .take());
 }

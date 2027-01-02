@@ -88,8 +88,8 @@ if [[ -z "$bin" ]]; then
 fi
 binary() { [[ -x "$bin/$1" ]] || { echo "run-suite: no $bin/$1 (build it, or pass --build / --bin)" >&2; exit 2; }; echo "$bin/$1"; }
 out="${out:-ci-results/${suite/:/-}}"
-# Absolute from here on (a relative --out is relative to the repository root, where this script runs). Each shard's
-# TMPDIR is made inside it, and a relative TMPDIR fails about ten cases that compare absolute paths (one segfaulted).
+# Absolute from here on (a relative --out is relative to the repository root, where this script runs). The GPU
+# suites' TMPDIR is made inside it, and a relative TMPDIR fails about ten cases that compare absolute paths (one segfaulted).
 mkdir -p "$out" && out="$(cd "$out" && pwd)"
 
 # The CPU suites play the repository's generated scores; make them where they are missing (a no-op
@@ -97,18 +97,28 @@ mkdir -p "$out" && out="$(cd "$out" && pwd)"
 case "$suite" in gpu|gpu-hosted) ;; *) tools/ci/generate-audio.sh ;; esac
 
 args=(--out "$out" --seed "$seed")
+# The CPU suites' temporary files go outside every home folder, as in tools/gate/cpu-suite.sh: short, because the attach
+# socket's path is limited, and not below the checkout, because a hosted runner's checkout lies in its home folder and the
+# Painter and Sampler cases run behind a wall that closes the home folder (ADR-3457): their stand-ins could not write.
+cpu_run() {
+    local tmp rc=0
+    tmp="$(mktemp -d /private/tmp/avts.XXXXXX)"
+    python3 tools/ci/catch2_run.py run --tmp-base "$tmp" "$@" || rc=$?
+    rm -rf "$tmp"
+    exit "$rc"
+}
 filtered=()
 [[ -n "$filter" ]] && filtered=(--filter "$filter" --expected-label "FILTERED $filter: not the full suite")
 
 case "$suite" in
     cpu)
-        exec python3 tools/ci/catch2_run.py run --binary "$(binary avgen_tests)" --name cpu \
+        cpu_run --binary "$(binary avgen_tests)" --name cpu \
             --label "CPU suite (avgen_tests)" "${args[@]}" --shards 3 --timeout-min 100 \
             --exceptions "$EXC" ${filtered[@]+"${filtered[@]}"}
         ;;
     cpu-assets)
         # No hosted-runner exceptions: with the private assets linked, a case that needs them must pass.
-        exec python3 tools/ci/catch2_run.py run --binary "$(binary avgen_tests)" --name cpu-assets \
+        cpu_run --binary "$(binary avgen_tests)" --name cpu-assets \
             --label "CPU suite with the private test assets (avgen_tests)" "${args[@]}" --shards 3 \
             --timeout-min 150 ${filtered[@]+"${filtered[@]}"}
         ;;
@@ -136,15 +146,15 @@ case "$suite" in
         if [[ -n "$filter" ]]; then
             # A filtered dispatch runs in one job only; the others have nothing to do.
             [[ "$job" == rest-a ]] || { echo "A filtered ASan run uses the rest-a job only."; exit 0; }
-            exec python3 tools/ci/catch2_run.py run "${common[@]}" --shards 3 "${filtered[@]}"
+            cpu_run "${common[@]}" --shards 3 "${filtered[@]}"
         fi
         label="$PLAN: ${part:-no named processes}"
         [[ "$shards" -gt 0 ]] && label="$label; rest shards $((first + 1))-$((first + shards)) of $total"
-        exec python3 tools/ci/catch2_run.py run "${common[@]}" --plan "$PLAN" --part "$part" \
+        cpu_run "${common[@]}" --plan "$PLAN" --part "$part" \
             --shards "$shards" --shard-total "$total" --shard-first "$first" --expected-label "$label"
         ;;
     ubsan)
-        exec python3 tools/ci/catch2_run.py run --binary "$(binary avgen_tests)" --name ubsan \
+        cpu_run --binary "$(binary avgen_tests)" --name ubsan \
             --label "UBSan (avgen_tests, whole default set)" "${args[@]}" --shards 3 --timeout-min 330 \
             --exceptions "$EXC" --gate sanitizer ${filtered[@]+"${filtered[@]}"}
         ;;
@@ -152,7 +162,7 @@ case "$suite" in
         f="${filter:-$TSAN_FILTER}"
         label="SUBSET $f: not the full suite"
         [[ -n "$filter" ]] && label="FILTERED $f: not the full suite"
-        exec python3 tools/ci/catch2_run.py run --binary "$(binary avgen_tests)" --name tsan \
+        cpu_run --binary "$(binary avgen_tests)" --name tsan \
             --label "TSan" "${args[@]}" --shards 3 --timeout-min 300 \
             --exceptions "$EXC" --gate sanitizer --filter "$f" --expected-label "$label"
         ;;

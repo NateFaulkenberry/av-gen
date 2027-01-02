@@ -1,6 +1,7 @@
 #include "ui/studio/home_model.hpp"
 
 #include "app/project_package.hpp"
+#include "core/date_text.hpp"
 #include "ui/ui_logic.hpp"
 
 #include <ctime>
@@ -43,11 +44,7 @@ std::string lastOpenedText(std::optional<std::int64_t> when, std::int64_t now) {
     if (localtime_r(&today, &here) == nullptr) {
         return {};
     }
-    char month[8];
-    if (std::strftime(month, sizeof month, "%b", &tm) == 0) {
-        return {};
-    }
-    return std::to_string(tm.tm_mday) + " " + month + (tm.tm_year == here.tm_year ? std::string() : " " + std::to_string(tm.tm_year + 1900));
+    return dateText(tm, tm.tm_year != here.tm_year);
 }
 
 std::string displayLocation(const fs::path& folder, const fs::path& home) {

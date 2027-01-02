@@ -1,5 +1,6 @@
 // Perform's page, drawn by Dear ImGui with no window and no device, and clicked (ADR-3343).
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
@@ -52,6 +53,7 @@ struct Page {
         session = std::move(*made);
         client.emplace(*session);
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 720.0f);

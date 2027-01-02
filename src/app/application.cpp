@@ -2083,7 +2083,7 @@ void Application::initStudioShell() {
             engine_->seekSeconds(seconds);
         }
     };
-    create_->playhead = [this] { return engine_ != nullptr ? engine_->positionSeconds() : 0.0; };
+    create_->playhead = [this] { return engine_ != nullptr ? engine_->playheadSeconds() : 0.0; };
     create_->selectedNode = [this] {
         const ui::SelectionRef& ref = store_->workspace.project.selection.primaryRef();
         return ref.kind == ui::SelectionRef::Kind::Node ? ref.name : std::string{};
@@ -2299,7 +2299,7 @@ void Application::initDraftControls() {
         key.fovDegrees = engine_ != nullptr ? glm::degrees(engine_->scene().camera.fovYRadians) : 0.0f;
         key.projectRevision = store_->session.revisions.project;
         key.sceneRevision = store_->session.revisions.scene;
-        key.time = engine_ != nullptr ? engine_->positionSeconds() : 0.0;
+        key.time = engine_ != nullptr ? engine_->playheadSeconds() : 0.0;
         key.canvasWidth = static_cast<int>(renderWidth_);
         key.canvasHeight = static_cast<int>(renderHeight_);
         key.draft = renderer_ != nullptr && renderer_->viewMode() == rendering::ViewMode::Draft;
@@ -2428,7 +2428,7 @@ void Application::serviceDraftControls() {
     }
     // A scrub: the transport's position jumped (not played). ADR-2235: the viewport has not pre-rolled the particles, so
     // the badge reads until playback has covered the longest particle lifetime.
-    const double pos = engine_->positionSeconds();
+    const double pos = engine_->playheadSeconds();
     const double dt = ImGui::GetIO().DeltaTime;
     if (std::fabs(pos - draftLastPosition_) > std::max(0.25, 4.0 * dt) && !engine_->isPlaying()) {
         double longest = 0.0;

@@ -3554,7 +3554,7 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
     ImGui::SameLine();
     if (kit::button("Add", {.tooltip = "Put it at the playhead"}, audioPath_[0] != '\0' ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "Give its path", {}})) {
         std::vector<audio::AudioClip> next = clips;
-        next.push_back(audio::AudioClip{.file = audioPath_, .startSeconds = engine.positionSeconds()});
+        next.push_back(audio::AudioClip{.file = audioPath_, .startSeconds = engine.playheadSeconds()});
         if (auto r = engine.setAudioClips(std::move(next)); !r) {
             status_ = r.error().message;
         } else {

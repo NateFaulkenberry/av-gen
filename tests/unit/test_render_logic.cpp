@@ -429,7 +429,7 @@ TEST_CASE("A finished file says what it is", "[ui][render][outputs]") {
     CHECK(fileName(c) == "chorus");
     CHECK(madeLabel(c).empty());
     c.at = "2026-12-30T12:14:00Z";
-    CHECK(madeLabel(c).starts_with("30 Dec, ")); // the hour is this machine's
+    CHECK(madeLabel(c).starts_with("Dec 30, ")); // the hour is this machine's
     CHECK(codecLabel("h264") == "H.264");
     CHECK(countLabel(999) == "999");
     CHECK(countLabel(1000000) == "1,000,000");

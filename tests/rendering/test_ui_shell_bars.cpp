@@ -1,6 +1,8 @@
 // The top bar and the footer, with REAL ImGui mouse input through StudioShell::draw. No window, no GPU.
 // `[.shell-bars-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
+#include "rendering/ui_lines.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
@@ -32,6 +34,7 @@ using namespace avgen::ui;
 
 namespace {
 
+constexpr const char* kMenus = "##MainMenuBar";
 constexpr const char* kTop = "##studio-project-bar";
 constexpr const char* kFoot = "##studio-status-bar";
 
@@ -46,6 +49,7 @@ struct Bars {
     int performs = 0;
 
     explicit Bars(ImVec2 size, app::AppearanceTheme theme = app::AppearanceTheme::Dark) {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;
         io.IniFilename = nullptr;
@@ -231,33 +235,80 @@ TEST_CASE("The top bar: every page and button can be clicked, in a large window 
     }
 }
 
-TEST_CASE("The top bar: a line that is plain to see runs under all of it, dark and light", "[ui][shell][bars]") {
+// How often a full-width line of this color is drawn on the last point of `w`.
+int linesUnder(const ImGuiWindow* w, ImU32 color) {
+    const ImRect under(ImVec2(w->Pos.x, w->Pos.y + w->Size.y - 1.0f), ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y));
+    int lines = 0;
+    const ImDrawList* dl = w->DrawList;
+    for (int i = 0; i + 5 < dl->IdxBuffer.Size; i += 3) {
+        ImRect box(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+        bool same = true;
+        for (int k = 0; k < 6; ++k) {
+            const ImDrawVert& v = dl->VtxBuffer[dl->IdxBuffer[i + k]];
+            box.Add(v.pos);
+            same = same && v.col == color;
+        }
+        if (same && box.Min.x == under.Min.x && box.Max.x == under.Max.x && box.Min.y == under.Min.y && box.Max.y == under.Max.y) {
+            ++lines;
+        }
+    }
+    return lines;
+}
+
+TEST_CASE("The menus and the top bar: in dark a line parts them, and the same one is under the bar and over the footer",
+          "[ui][shell][bars]") {
     for (const ImVec2 size : {ImVec2(1440, 900), ImVec2(1120, 640)}) {
         for (const app::AppearanceTheme theme : {app::AppearanceTheme::Dark, app::AppearanceTheme::Light}) {
             Bars b(size, theme);
             const bool dark = theme == app::AppearanceTheme::Dark;
             INFO(size.x << (dark ? " dark" : " light"));
-            const ImGuiWindow* w = b.bar(kTop);
-            const ImRect under(ImVec2(w->Pos.x, w->Pos.y + w->Size.y - 1.0f), ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y));
-            CHECK(under.GetWidth() == size.x);
-            int lines = 0;
-            const ImDrawList* dl = w->DrawList;
-            for (int i = 0; i + 5 < dl->IdxBuffer.Size; i += 3) {
-                ImRect box(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
-                bool same = true;
-                for (int k = 0; k < 6; ++k) {
-                    const ImDrawVert& v = dl->VtxBuffer[dl->IdxBuffer[i + k]];
-                    box.Add(v.pos);
-                    same = same && v.col == palette().barLine;
-                }
-                if (same && box.Min.x == under.Min.x && box.Max.x == under.Max.x && box.Min.y == under.Min.y && box.Max.y == under.Max.y) {
-                    ++lines;
-                }
-            }
-            CHECK(lines == 1);
-            CHECK((palette().barLine >> IM_COL32_A_SHIFT) == 255u);
+            const ImGuiWindow* menus = b.bar(kMenus);
+            const ImGuiWindow* top = b.bar(kTop);
+            CHECK(menus->Size.x == size.x);
+            CHECK(menus->Pos.y + menus->Size.y == top->Pos.y); // nothing between them
+            CHECK(menus->Size.y == ImGui::GetFrameHeight());   // and the row is no taller for its line
+            CHECK(linesUnder(menus, palette().menuLine) == (dark ? 1 : 0));
+            CHECK((palette().menuLine >> IM_COL32_A_SHIFT) == (dark ? 255u : 0u));
+            CHECK(linesUnder(top, palette().divider) == 1);
+            const ImGuiWindow* foot = b.bar(kFoot);
+            CHECK(testui::dividers(foot, palette().divider).across == std::vector<float>{foot->Pos.y});
             const kit::PaletteTokens t = dark ? kit::darkTokens() : kit::lightTokens();
-            CHECK(kit::contrast(t.barLine, t.bar) >= (dark ? 2.7 : 1.4)); // 2 was faint at normal size
+            if (dark) {
+                CHECK(kit::contrast(t.menuLine, t.ground) >= 1.2);
+                CHECK(kit::contrast(t.topBar, t.ground) >= 1.15); // the bar is lighter than the menus over it ...
+                CHECK(kit::contrast(t.topBar, t.panel) >= 1.1);   // ... and than the page under it
+                CHECK(t.bar == t.ground);                          // the bars over the picture are not
+                CHECK(t.menuLine == t.divider); // one line, wherever something ends
+            }
+        }
+    }
+}
+
+TEST_CASE("The menus and the top bar: the line in the drawn picture", "[ui][shell][bars][gpu]") {
+    for (const ImVec2 size : {ImVec2(1440, 900), ImVec2(1120, 640)}) {
+        for (const bool light : {false, true}) {
+            Bars b(size, light ? app::AppearanceTheme::Light : app::AppearanceTheme::Dark);
+            b.look.open(light);
+            b.move(ImVec2(size.x * 0.5f, size.y * 0.6f));
+            b.frames(3);
+            INFO(size.x << (light ? " light" : " dark"));
+            const auto menus = static_cast<std::uint32_t>(b.bar(kMenus)->Size.y) * 2; // the picture is twice the points
+            const auto width = static_cast<std::uint32_t>(size.x) * 2;
+            const kit::PaletteTokens t = light ? kit::lightTokens() : kit::darkTokens();
+            const auto picture = b.look.pixels();
+            const auto is = [&picture](std::uint32_t x, std::uint32_t y, kit::Rgba want) {
+                const std::uint8_t* p = &picture.rgba[(static_cast<std::size_t>(y) * picture.width + x) * 4];
+                return std::abs(p[0] - want.r) <= 1 && std::abs(p[1] - want.g) <= 1 && std::abs(p[2] - want.b) <= 1;
+            };
+            std::uint32_t line = 0, above = 0, below = 0;
+            for (std::uint32_t x = 0; x < width; ++x) {
+                line += is(x, menus - 1, light ? t.ground : t.menuLine) && is(x, menus - 2, light ? t.ground : t.menuLine) ? 1 : 0;
+                above += is(x, menus - 3, t.ground) ? 1 : 0;
+                below += is(x, menus, t.topBar) ? 1 : 0;
+            }
+            CHECK(line == width);
+            CHECK(above == width);
+            CHECK(below == width);
         }
     }
 }

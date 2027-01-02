@@ -1,6 +1,7 @@
 // ADR-3359: the live tempo row and the clock device box are reached through the panels a person opens (Perform, Show
 // setup, the MIDI panel), and the chosen device is kept in the settings file. Headless ImGui: no window, no device,
 // and the settings go to a temporary folder.
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/control_hub.hpp"
 #include "app/edit_system.hpp"
@@ -50,6 +51,7 @@ struct Ui {
         engine.setLiveControl(false);
         REQUIRE(engine.applyProjectBlocks({{"sonic", {{"live", true}}}}).has_value());
         context = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         plots = ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 6000.0f);

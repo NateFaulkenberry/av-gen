@@ -1,5 +1,6 @@
 // ADR-3359: typing a tempo on the transport bar while live, with REAL ImGui mouse and key events (one a frame)
 // through the real TransportBar on a real live engine. Headless ImGui, no window and no device.
+#include "rendering/imgui_errors.hpp"
 #include "app/engine.hpp"
 #include "app/control_hub.hpp"
 #include "core/time.hpp"
@@ -39,6 +40,7 @@ struct Screen {
             REQUIRE(engine.applyProjectBlocks({{"sonic", {{"live", true}}}}).has_value());
         }
         context = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 400.0f);
         io.IniFilename = nullptr;

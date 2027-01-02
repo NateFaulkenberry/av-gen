@@ -128,6 +128,28 @@ StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& pa
 }
 
 // A page of a panel, on the switch at its top (Modulation's Routes, Sources and Presets; MIDI's Devices).
+StepResult scrollDownUntil(Driver& d, const char* window, const std::function<bool(Driver&)>& there, float notches) {
+    if (d.phase() == 0 && there(d)) {
+        return StepResult::done();
+    }
+    const Item* last = nullptr;
+    for (const Item& it : d.items().items()) {
+        if (ui::e2e::windowMatches(it.window, it.rootWindow, window) && it.labelled && it.reachable() &&
+            (last == nullptr || it.rect.y0 > last->rect.y0)) {
+            last = &it;
+        }
+    }
+    if (d.phase() == 0 && last == nullptr) {
+        return StepResult::running(std::string("nothing to scroll in ") + window);
+    }
+    const StepResult r = last == nullptr ? d.scroll(0.0f, 0.0f, notches) : d.scroll(last->centre().x, last->centre().y, notches);
+    if (!r.finished()) {
+        return r;
+    }
+    d.setPhase(0);
+    return StepResult::running(std::string("scrolling ") + window);
+}
+
 StepResult clickSwitch(Driver& d, const char* window, const char* name) {
     if (d.phase() == 0) {
         const Item* item = d.find(exactly(window, name));

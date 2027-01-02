@@ -1,6 +1,7 @@
 // The plain controls of the docked panels (ui/kit/controls.hpp) with REAL ImGui mouse input. No window, no GPU.
 // `[.panel-controls-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/kit/controls.hpp"
 #include "ui/kit/fonts.hpp"
@@ -27,6 +28,7 @@ struct Panel {
     testui::Picture look;
 
     Panel() {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(420.0f, 640.0f);
         io.IniFilename = nullptr;

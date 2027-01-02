@@ -1,5 +1,6 @@
 #include "ui/workspace/render_logic.hpp"
 
+#include "core/date_text.hpp"
 #include "ui/workspace/create_thread_logic.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
@@ -459,9 +460,7 @@ std::string madeLabel(const ResultCard& card) {
     const std::time_t t = std::chrono::system_clock::to_time_t(*at);
     std::tm local{};
     localtime_r(&t, &local);
-    char buf[32];
-    std::strftime(buf, sizeof(buf), "%d %b, %H:%M", &local);
-    return buf[0] == '0' ? std::string(buf + 1) : std::string(buf);
+    return fmt::format("{}, {:02}:{:02}", dateText(local), local.tm_hour, local.tm_min);
 }
 
 studio::OverviewResults latestResults(const std::vector<ResultCard>& cards, std::chrono::system_clock::time_point now) {

@@ -1676,19 +1676,7 @@ void addInspectTests(std::vector<TestDef>& out) {
                 }
                 return std::nullopt;
             })
-            .step("open the rate menu", [](Driver& d) {
-                const Item* loop = d.find(byId(kInspectTransport, "##loop"));
-                if (loop == nullptr) {
-                    return StepResult::fail("the strip has no loop button");
-                }
-                for (const Item& it : d.items().items()) {
-                    if (it.window.find("inspect.transport") != std::string::npos && !it.labelled && it.reachable() &&
-                        it.rect.x0 > loop->rect.x1 && it.rect.x1 - it.rect.x0 < 90.0f) {
-                        return d.clickAt(it.centre().x, it.centre().y);
-                    }
-                }
-                return StepResult::fail("the strip has no rate menu");
-            })
+            .click("open the rate menu", byId(kInspectTransport, "##rate"))
             .frames("opens", 3)
             .click("2x", exactly("##Combo_", "2x"))
             .frames("applies", 4)

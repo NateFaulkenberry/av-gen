@@ -9,6 +9,7 @@
 #include "assets/image.hpp"
 #include "integration/fake_claude_rig.hpp"
 #include "platform/pasteboard.hpp"
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -93,6 +94,7 @@ struct Studio {
         root = fs::canonical(root);
         project = root / "First.avgen";
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 900.0f);
         io.IniFilename = nullptr;

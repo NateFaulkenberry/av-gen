@@ -68,8 +68,11 @@ void addAssetTests(std::vector<TestDef>& out) {
                 return std::filesystem::exists(dir / "e2e-reference.txt") ? StepResult::done()
                                                                           : StepResult::fail("could not write the reference");
             })
-            .waitFor("the row", [](Driver& d) { return referenceRowShown(d, "e2e-reference.txt"); },
-                     "a References row for e2e-reference.txt", 15.0)
+            .step("the row, scrolled to",
+                  [](Driver& d) {
+                      return scrollDownUntil(d, kAssets, [](Driver& x) { return referenceRowShown(x, "e2e-reference.txt"); });
+                  },
+                  15.0)
             .step("click it", [](Driver& d) {
                 for (const Item& it : d.items().items()) {
                     if (ui::e2e::windowMatches(it.window, it.rootWindow, kAssets) && it.reachable() &&

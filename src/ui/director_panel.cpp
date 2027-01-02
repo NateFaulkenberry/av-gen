@@ -354,7 +354,7 @@ void DirectorPanel::draw(app::Engine& engine) {
         }
         const directing::Plan* resolved = compiled_ ? &compiled_->plan : nullptr;
         const ContextView ctx = contextView(resolved != nullptr ? *resolved : directing::Plan{},
-                                            app::musicalContextFor(engine), engine.positionSeconds());
+                                            app::musicalContextFor(engine), engine.playheadSeconds());
         kit::textRow("Playhead", ctx.time + (ctx.section.empty() ? "" : ", " + ctx.section));
         kit::textRow("Project", engine.projectPath().empty() ? std::string("Not saved") : app::package::shownItem(engine.projectPath()).filename().string());
         for (std::size_t i = 0; i < ctx.subjects.size(); ++i) {

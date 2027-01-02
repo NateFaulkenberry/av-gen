@@ -6,6 +6,7 @@
 // Headless ImGui (docking on, no window, no GPU); the items are found by the label the widget was drawn with, through the
 // Studio E2E item registry.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "api/show_state.hpp"
 #include "api/view_host.hpp"
@@ -129,6 +130,7 @@ class Screen {
 public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 1200.0f);
         io.IniFilename = nullptr;

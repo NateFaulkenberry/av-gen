@@ -33,9 +33,12 @@ PaletteTokens darkTokens() {
     p.primary = c(60, 112, 180);
     p.onPrimary = c(255, 255, 255);
     p.bar = c(14, 16, 20);
+    p.topBar = c(28, 33, 41); // lighter than the menus over it and the page under it
+    p.performBar = p.topBar;
     p.card = c(24, 28, 35);
     p.line = c(38, 44, 55);
-    p.barLine = c(84, 94, 113);
+    p.divider = c(36, 42, 52);
+    p.menuLine = p.divider;
     p.track = c(46, 53, 66);
     p.scroll = p.raised;
     p.dialog = c(25, 29, 37);
@@ -83,9 +86,12 @@ PaletteTokens lightTokens() {
     p.primary = c(30, 106, 200);
     p.onPrimary = c(255, 255, 255);
     p.bar = c(250, 251, 253);
+    p.topBar = p.bar;
+    p.performBar = p.ground;
     p.card = c(250, 251, 253);
     p.line = c(215, 220, 228);
-    p.barLine = c(206, 212, 221);
+    p.divider = c(218, 223, 230);
+    p.menuLine = c(0, 0, 0, 0);
     p.track = c(215, 220, 228);
     p.scroll = c(178, 185, 197); // a white one would vanish beside the white cards
     p.dialog = c(240, 242, 245);
@@ -142,7 +148,6 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
     // carries meaning as a mark (WCAG 1.4.11), 2:1 for a divider that must be findable.
     std::vector<ContrastRule> r = {
         {"text on panel", p.text, p.panel, 7.0},
-        {"the line under the top bar", p.barLine, p.bar, 1.4},
         {"text on lane", p.text, p.lane, 7.0},
         {"text on control", p.text, p.control, 4.5},
         {"text on raised", p.text, p.raised, 4.5},
@@ -163,7 +168,13 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"text on a pop-up", p.text, p.dialog, 7.0},
         {"text on a pop-up's card", p.text, p.dialogCard, 7.0},
         {"text muted on a pop-up's card", p.textMuted, p.dialogCard, 4.5},
-        {"text muted on the top bar", p.textMuted, p.bar, 4.5},
+        {"text on the top bar", p.text, p.topBar, 7.0},
+        {"text muted on the top bar", p.textMuted, p.topBar, 4.5},
+        {"text disabled on the top bar", p.textDisabled, p.topBar, 3.0},
+        {"unsaved, on the top bar", p.dirty, p.topBar, 3.0},
+        {"text muted on Perform's bar", p.textMuted, p.performBar, 4.5},
+        {"text muted on a bar over the picture", p.textMuted, p.bar, 4.5},
+        {"the top bar beside the menus' row", p.topBar, p.ground, 1.15},
         {"words on the open tab", p.onPicked, p.picked, 4.5},
         {"white words on the danger fill", Rgba{255, 255, 255, 255}, p.danger, 4.5},
         {"white words on the agent's fill", p.onPrimary, p.agentFill, 4.5},
@@ -176,6 +187,18 @@ std::vector<ContrastRule> contrastRules(const PaletteTokens& p) {
         {"playhead on lane", p.playhead, p.lane, 3.0},
         {"focus ring on panel", p.focus, p.panel, 3.0},
     };
+    // A divider is quiet (the owner, 1 Jan 2027): to be found beside the page, and hardly more than a card's outline. Where
+    // two sides have colors of their own, as the light footer and page, those part them and the line need not.
+    r.push_back({"a divider on the page", p.divider, p.panel, 1.15});
+    if (p.menuLine.a != 0) {
+        r.push_back({"the line under the menus, on their row", p.menuLine, p.ground, 1.2});
+        r.push_back({"a divider on the footer", p.divider, p.ground, 1.2});
+        r.push_back({"the top bar beside the page", p.topBar, p.panel, 1.1});
+    } else {
+        r.push_back({"a divider on the top bar", p.divider, p.topBar, 1.25});
+        r.push_back({"the footer beside the page", p.ground, p.panel, 1.1});
+        r.push_back({"the menus' row beside the top bar", p.ground, p.topBar, 1.2});
+    }
     for (const auto& [name, role] : {std::pair{"accent", p.accent}, std::pair{"warning", p.warning},
                                      std::pair{"error", p.error}, std::pair{"success", p.success},
                                      std::pair{"draft", p.draft}, std::pair{"agent", p.agent}, std::pair{"art", p.art},

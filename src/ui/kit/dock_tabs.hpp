@@ -21,7 +21,10 @@ struct TabFit {
 // `room` is the bar without the menu's button, `menuRoom` what that button takes of it, `gap` what is between two tabs.
 [[nodiscard]] TabFit fitTabs(const std::vector<TabNeed>& tabs, int open, float room, float menuRoom, float gap);
 
-// ImGui::DockSpace, with its groups' tabs fitted.
+// ImGui::DockSpace, with its groups' tabs fitted and the divider between them.
 ImGuiID dockSpace(ImGuiID id, const ImVec2& size, ImGuiDockNodeFlags flags);
+
+// The same divider between the groups of every floating window. Right after ImGui::NewFrame, which draws those.
+void floatingDividers();
 
 } // namespace avgen::ui::kit

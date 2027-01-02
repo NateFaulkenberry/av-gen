@@ -26,18 +26,21 @@ gemini="$(sed -n 's/^OFFER_GEMINI=\([01]\) .*/\1/p' "$APP/Contents/Resources/ins
 W="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/avgen-pkg.XXXXXX")"
 trap 'rm -rf "${W:?}"' EXIT
 fill() { # template -> result, with this build's facts
-    python3 - "$1" "$2" "$ROOT/LICENSE" "$version" "$commit" "$date" "$min" "$build" "$gemini" <<'PY'
-import html, sys
-source, out, licence, version, commit, date, minimum, build, gemini = sys.argv[1:]
-text = open(source).read()
+    python3 - "$1" "$2" "$ROOT/LICENSE" "$version" "$commit" "$date" "$min" "$build" "$gemini" "$HERE/pkg" <<'PY'
+import sys
+source, out, licence, version, commit, date, minimum, build, gemini, pkg = sys.argv[1:]
+text = open(source, encoding="utf-8").read()
 mark = "<!--gemini-->"
 text = "".join(line for line in text.splitlines(True) if gemini == "1" or not line.rstrip().endswith(mark)).replace(mark, "")
-paragraphs = "".join("<p>%s</p>\n" % html.escape(p.strip()) for p in open(licence).read().split("\n\n") if p.strip())
+sys.path.insert(0, pkg)
+sys.dont_write_bytecode = True
+from licence_page import licence_page
+paragraphs = licence_page(open(licence, encoding="utf-8").read())
 for name, value in (("VERSION", version), ("COMMIT", commit[:9]), ("DATE", date), ("MIN_MACOS", minimum),
                     ("MIN_MAJOR", minimum.split(".")[0]), ("LICENSE", paragraphs),
                     ("BUILD", build), ("GEMINI", "true" if gemini == "1" else "false")):
     text = text.replace("@%s@" % name, value)
-open(out, "w").write(text)
+open(out, "w", encoding="utf-8").write(text)
 PY
 }
 

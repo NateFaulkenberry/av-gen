@@ -1958,8 +1958,8 @@ void addRegressTests(std::vector<TestDef>& out) {
                 const Item* card = *std::max_element(all.begin(), all.end(), [](const Item* a, const Item* b) {
                     return a->rect.y0 < b->rect.y0;
                 });
-                // Left of the button, on the head row: the card's own click area.
-                return d.clickAt(card->rect.x0 - 120.0f, card->rect.y0 - 10.0f);
+                // Left of the button, in the same row: the card's own click area.
+                return d.clickAt(card->rect.x0 - 120.0f, card->centre().y);
             })
             .frames("a few frames", 4)
             .check("the click folded or unfolded the card, not Details", [openBefore](Driver& d) -> std::optional<std::string> {

@@ -112,7 +112,7 @@ bool toasted(Driver& d, std::string_view words) {
 }
 
 // A package in the scratch projects folder, as someone was sent one; "package" is where it is.
-StepResult makePackage(Driver& d, const std::string& name) {
+StepResult makePackage(Driver& d, const std::string& name, bool live = false) {
     const fs::path folder = projectsFolder() / (name + ".avgen");
     std::error_code ec;
     fs::remove_all(folder, ec);
@@ -120,9 +120,12 @@ StepResult makePackage(Driver& d, const std::string& name) {
     std::ofstream(folder / "Tide.scene.json")
         << nlohmann::json{{"format", "avgen-scene"}, {"version", 1}, {"name", "Tide"}, {"camera", {{"fov", 50.0}}},
                           {"nodes", nlohmann::json::array()}}.dump();
-    std::ofstream(folder / "Tide.json")
-        << nlohmann::json{{"format", "avgen-project"}, {"version", 1},
-                          {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}}.dump();
+    nlohmann::json project{{"format", "avgen-project"}, {"version", 1},
+                           {"assets", {{"scene", {{"kind", "composition"}, {"path", "Tide.scene.json"}}}}}};
+    if (live) {
+        project["sonic"] = {{"live", true}};
+    }
+    std::ofstream(folder / "Tide.json") << project.dump();
     d.vars["package"] = folder.string();
     return StepResult::done();
 }
@@ -427,6 +430,65 @@ void addProjectTests(std::vector<TestDef>& out) {
     }
 
     {
+        T t("project.live-opens-stopped", "project", "A live project opened after one that is not live stays still until Go live");
+        t.home()
+            .screen("Create, Perform")
+            .component("transport, live input")
+            .expect("with a live input heard, a live project without a song opens with its playhead at the start and keeps it "
+                    "there, in the transport and in Create; Go live starts it")
+            .tag("real-input")
+            .step("Home", atHome, 20.0)
+            .step("a project that is not live", [](Driver& d) { return makePackage(d, "Reef"); })
+            .step("open it", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectOpen(); }, "the project that is not live", 30.0)
+            .step("a live project without a song", [](Driver& d) { return makePackage(d, "Tidepool", true); })
+            .step("open the live one", [](Driver& d) { return d.openFromFinder(d.vars["package"]); })
+            .waitFor("it opens", [](Driver& d) { return d.projectFile().string().find("Tidepool") != std::string::npos; },
+                     "the live project", 30.0)
+            .step("the generated test signal as this machine's input", [](Driver& d) {
+                const std::string why = d.openSyntheticInput();
+                return why.empty() ? StepResult::done() : StepResult::fail(why);
+            })
+            .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
+            .waitFor("the input is heard", [](Driver& d) {
+                return d.engine()->hasLiveInput() && d.engine()->positionSeconds() > 0.5;
+            }, "the generated signal", 20.0)
+            .frames("a while", 60)
+            .check("nothing moved", [](Driver& d) -> std::optional<std::string> {
+                const Driver::TransportNow now = d.transportNow();
+                if (now.playing || now.position != 0.0) {
+                    return fmt::format("the transport is at {:.3f} s, playing: {}", now.position, now.playing);
+                }
+                if (const double shown = d.create()->playhead(); shown != 0.0) {
+                    return fmt::format("Create's playhead is at {:.3f} s in a stopped project", shown);
+                }
+                return std::nullopt;
+            })
+            .step("go live", goLiveFromAnywhere)
+            .waitFor("Perform", [](Driver& d) { return d.workspace() == "perform"; }, "the show", 20.0)
+            .waitFor("it plays", [](Driver& d) { return d.transportNow().playing && d.transportNow().position > 0.2; },
+                     "the transport to play", 20.0)
+            .check("Create's playhead is the transport's", [](Driver& d) -> std::optional<std::string> {
+                const double off = d.create()->playhead() - d.transportNow().position;
+                return std::abs(off) < 0.1 ? std::nullopt
+                                           : std::optional<std::string>(fmt::format("it is {:.3f} s away", off));
+            })
+            .cleanup("leave the show", [](Driver& d) {
+                return d.workspace() == "perform" ? d.click(in("###perform.body", "Leave Perform")) : StepResult::done();
+            })
+            .cleanup("answer the question", [](Driver& d) {
+                return d.anyModal() ? d.click(in("###perform.rides", "Keep these values")) : StepResult::done("no question");
+            })
+            .cleanup("stop the film", stopTransport)
+            .cleanup("no input", [](Driver& d) {
+                d.closeSyntheticInput();
+                return StepResult::done();
+            });
+        backHome(t);
+        out.push_back(t.take());
+    }
+
+    {
         T t("project.renamed-while-open", "project", "A package renamed in Finder while it is open: Studio goes on with it, also during a render");
         t.home()
             .screen("Home, Overview")
@@ -607,7 +669,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                        return std::nullopt;
                    })
             .click("make bass.wav the main track", exactly(kNewProject, "bass.wav"))
-            .click("Remove snare.wav", withIndex(exactly(kNewProject, "Remove"), 3))
+            .click("Remove snare.wav (its X)", withIndex(byId(kNewProject, "##remove"), 3))
             .frames("it goes", 3)
             .check("snare is gone, the others stay",
                    [](Driver& d) -> std::optional<std::string> {

@@ -2,6 +2,7 @@
 
 #include "ai/claude_env.hpp"
 
+#include "core/date_text.hpp"
 #include "core/log.hpp"
 
 #include <fcntl.h>
@@ -504,9 +505,7 @@ std::string expiryText(const AccountStatus& status) {
     const std::time_t t = std::chrono::system_clock::to_time_t(*status.loginExpiresAt);
     std::tm tm{};
     ::localtime_r(&t, &tm);
-    char buf[64];
-    std::strftime(buf, sizeof(buf), "%e %b %Y", &tm);
-    const std::string date = trim(buf);
+    const std::string date = dateText(tm, true);
     return status.state == AccountState::Expired ? "Expired " + date : "Sign in again by " + date;
 }
 

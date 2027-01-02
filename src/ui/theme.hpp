@@ -59,10 +59,13 @@ struct Palette {
     // Meaning, not decoration.
     ImU32 primary = 0;   // the fill of the one button that goes on with the work ...
     ImU32 onPrimary = 0; // ... and the words on it
-    ImU32 bar = 0;       // the top bar
+    ImU32 bar = 0;        // a bar of buttons over the picture
+    ImU32 topBar = 0;     // the bar with the project's name and the pages
+    ImU32 performBar = 0; // the bar at the top of Perform
     ImU32 card = 0;      // a section's card on a page (ADR-3453) ...
     ImU32 line = 0;      // ... the thin line round it and between its rows
-    ImU32 barLine = 0;   // the line under the top bar, which parts it from every page: seen without looking for it
+    ImU32 menuLine = 0;  // the line between the row of menus and the top bar; clear in light, where their colors differ
+    ImU32 divider = 0;   // between panels, columns and bars
     ImU32 scroll = 0;    // a scroll bar's handle
     ImU32 track = 0;     // the empty part of a slider or a meter
     ImU32 dialog = 0;

@@ -61,6 +61,7 @@ std::string clock(double seconds) {
 // The row's own id as its label, so a click on its words opens it; the chevron before it says which way it is.
 bool opener(const char* label, bool& open, float width, float x, float midY, float height) {
     ImGui::SetCursorScreenPos(ImVec2(x, midY - height * 0.5f));
+    ImGui::SetNextItemAllowOverlap(); // the on/off box is on it
     const bool pressed = ImGui::InvisibleButton(label, ImVec2(std::max(20.0f, width), height), ImGuiButtonFlags_EnableNav);
     if (pressed) {
         open = !open;

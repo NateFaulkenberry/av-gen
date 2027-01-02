@@ -1,5 +1,6 @@
 // The results strip's card menu, driven by real ImGui mouse input: "Reveal in Finder" asks the host for THIS card's own
 // file (not the one shown as A), and is disabled when the card's file is gone.
+#include "rendering/imgui_errors.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/result_card.hpp"
@@ -24,6 +25,7 @@ namespace {
 struct CardRig {
     CardRig() {
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(800.0f, 600.0f);
         io.IniFilename = nullptr;

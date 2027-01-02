@@ -1,6 +1,7 @@
 // The parts every page is made of (ui/kit/page.hpp) and the pop-ups' look, with REAL ImGui mouse and keyboard input. No
 // window, no GPU. `[.page-kit-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -36,6 +37,7 @@ struct Page {
     testui::Picture look;
 
     explicit Page(ImVec2 size = ImVec2(900.0f, 700.0f)) {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;
         io.IniFilename = nullptr;

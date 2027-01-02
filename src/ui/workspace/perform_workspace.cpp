@@ -376,8 +376,8 @@ void PerformWorkspace::drawHeader() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool projecting = host.projecting && host.projecting();
     const float line = projecting ? 3.0f : 1.0f;
-    dl->AddRectFilled(at, ImVec2(at.x + width, at.y + kHeader), p.ground);
-    dl->AddRectFilled(ImVec2(at.x, at.y + kHeader - line), ImVec2(at.x + width, at.y + kHeader), projecting ? p.live : p.line);
+    dl->AddRectFilled(at, ImVec2(at.x + width, at.y + kHeader), p.performBar);
+    dl->AddRectFilled(ImVec2(at.x, at.y + kHeader - line), ImVec2(at.x + width, at.y + kHeader), projecting ? p.live : p.divider);
     const float high = kit::metrics().barButton;
     const float y = 9.0f;
     const float midY = at.y + y + high * 0.5f;
@@ -638,7 +638,7 @@ void PerformWorkspace::drawMonitor(float height) {
 
     ImVec2 at(corner.x, corner.y + height - under);
     const float part = (width - 3.0f * kGap) / 4.0f;
-    const std::string uneven = v.unevenText.empty() ? std::string() : "The last ten seconds. This show: " + v.unevenText;
+    const std::string uneven = v.unevenText.empty() ? v.evenWhy.empty() ? std::string() : "How even the pictures are: " + v.evenWhy + "." : "The last ten seconds. This show: " + v.unevenText;
     const std::array<const studio::MonitorNumber*, 4> numbers{&v.frame, &v.gpu, &v.drops, &v.even};
     for (std::size_t i = 0; i < numbers.size(); ++i) {
         numberBox(ImVec2(at.x + static_cast<float>(i) * (part + kGap), at.y), part, *numbers[i], i == 3 ? uneven : std::string());

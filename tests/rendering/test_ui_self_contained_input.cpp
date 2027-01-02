@@ -5,6 +5,7 @@
 //
 // Headless ImGui (docking on, no window, no GPU). Fixtures are tiny generated WAV files.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/project_rig.hpp"
 
 #include "api/asset_root.hpp"
@@ -54,6 +55,7 @@ class Screen {
 public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 900.0f);
         io.IniFilename = nullptr;

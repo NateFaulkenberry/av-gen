@@ -265,7 +265,7 @@ nlohmann::json ambientContext(const app::Engine& engine) {
         j["songNotInUse"] = songNotInUse(engine);
     }
     j["playing"] = engine.isPlaying();
-    j["positionSeconds"] = engine.positionSeconds();
+    j["positionSeconds"] = engine.playheadSeconds();
     if (!engine.projectPath().empty()) {
         j["projectFile"] = engine.projectPath().filename().generic_string();
     }

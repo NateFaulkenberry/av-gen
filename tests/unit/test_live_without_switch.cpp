@@ -2,6 +2,7 @@
 // song until an input is opened or a show is told to react to one; and a show puts everything back. Every device here is
 // the synthetic capture backend and injected MIDI: no port, microphone or speaker is opened.
 
+#include "ai/context.hpp"
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
 #include "audio/audio_file.hpp"
@@ -337,6 +338,25 @@ TEST_CASE("the inputs of a stopped live project still reach the signals", "[live
     }
     CHECK(heard > 0.0f);
     CHECK(live.stoppedAtStart());
+}
+
+TEST_CASE("the playhead of a stopped project is still while an input is heard", "[live][adr3389]") {
+    Live live;
+    REQUIRE(live.engine.loadProject(savedProject("still-playhead", false, true)).has_value());
+    REQUIRE(live.openInput().has_value());
+    for (int i = 0; i < 60 && live.engine.positionSeconds() <= 0.0; ++i) {
+        live.device->pump(6);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        live.editorFrame();
+    }
+    REQUIRE(live.engine.positionSeconds() > 0.0); // the sound moves on
+    CHECK(live.engine.playheadSeconds() == 0.0);
+    CHECK(ai::ambientContext(live.engine).at("positionSeconds") == 0.0); // what the assistant is told
+
+    REQUIRE(live.engine.play().has_value());
+    live.frames(30);
+    CHECK(live.engine.playheadSeconds() > 0.3);
+    CHECK(ai::ambientContext(live.engine).at("positionSeconds") == live.engine.playheadSeconds());
 }
 
 TEST_CASE("--play starts a project with or without audio, and only when asked", "[live][adr3389]") {

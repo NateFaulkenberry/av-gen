@@ -210,7 +210,11 @@ void endSizedColumns() {
             }
         }
         const float x = std::round(between[i]);
-        w->DrawList->AddLine(ImVec2(x, top), ImVec2(x, bottom), ImGui::GetColorU32(lit ? palette().accent : palette().line), lit ? 2.0f : 1.0f);
+        if (lit) {
+            w->DrawList->AddRectFilled(ImVec2(x, top), ImVec2(x + 2.0f, bottom), ImGui::GetColorU32(palette().accent));
+        } else {
+            divider(w->DrawList, ImVec2(x, top), bottom - top, true);
+        }
     }
     w->DC.CursorMaxPos = end;
     w->DC.IdealMaxPos = ideal;
