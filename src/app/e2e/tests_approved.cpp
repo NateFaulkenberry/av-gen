@@ -39,16 +39,9 @@ std::string approve(Driver& d, const std::string& thing, const std::string& word
     return err;
 }
 
-// Scroll the page until the entry's Remove can be reached.
+// Scroll the page down until the entry's Remove, a cross, can be reached: below the page's edge it is not drawn.
 StepResult reach(Driver& d, const std::string& id) {
-    const Item* button = d.items().find(anywhere(removeQuery(id)));
-    if (button == nullptr) {
-        return StepResult::fail("no Remove for " + id);
-    }
-    if (button->reachable()) {
-        return StepResult::done();
-    }
-    return d.scroll(d.windowWidth() * 0.5f, d.windowHeight() * 0.5f, button->rect.y0 > d.windowHeight() * 0.5f ? -2.0f : 2.0f);
+    return scrollDownUntil(d, kOverview, [&id](Driver& x) { return x.find(removeQuery(id)) != nullptr; });
 }
 
 nlohmann::json savedReviewer() {
@@ -102,8 +95,8 @@ void addApprovedTests(std::vector<TestDef>& out) {
             .tag("smoke")
             .step("project", needProject, 20.0)
             .step("go to Overview", [](Driver& d) { return goToWorkspace(d, "Overview", "overview"); })
-            .waitFor("Overview is read", [](Driver& d) { return d.items().find(anywhere(byId(kOverview, "##direction-world"))) != nullptr; },
-                     "the creative direction", 10.0)
+            .waitFor("Overview is read", [](Driver& d) { return d.items().find(anywhere(in(kOverview, "Describe a change..."))) != nullptr; },
+                     "Overview's buttons", 10.0)
             .check("nothing approved, nothing shown",
                    [](Driver& d) -> std::optional<std::string> {
                        if (heldCount(d) != 0) {
@@ -124,8 +117,6 @@ void addApprovedTests(std::vector<TestDef>& out) {
                                 d.items().find(anywhere(removeQuery("a2"))) != nullptr;
                      },
                      "two entries with Remove", 8.0)
-            .step("reach the first (scroll)", [](Driver& d) { return reach(d, "a1"); })
-            .step("reach the first (scroll)", [](Driver& d) { return reach(d, "a1"); })
             .step("reach the first (scroll)", [](Driver& d) { return reach(d, "a1"); })
             .check("Remove is enabled",
                    [](Driver& d) -> std::optional<std::string> {
@@ -170,10 +161,6 @@ void addApprovedTests(std::vector<TestDef>& out) {
                       d.vars["id"] = state.at("approved").back().at("id").get<std::string>();
                       return StepResult::done();
                   })
-            .waitFor("listed", [](Driver& d) { return d.items().find(anywhere(removeQuery(d.vars["id"]))) != nullptr; }, "the entry", 8.0)
-            .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
-            .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
-            .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
             .step("reach it (scroll)", [](Driver& d) { return reach(d, d.vars["id"]); })
             .check("Remove is inside the window",
                    [](Driver& d) -> std::optional<std::string> {

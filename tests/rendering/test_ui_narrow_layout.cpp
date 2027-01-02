@@ -1,16 +1,17 @@
 // ADR-2672: a panel dragged narrow never clips a label or a field, and nothing overflows the panel. The owner, 13 Dec:
 // "form elements and text are being cut off when I re-drag the sections".
 //
-// What is checked, in a headless ImGui context with docking (no window, no GPU): the Render workspace's three docked
-// regions (Settings with every folded section open, Video output and the hybrid renderer so every row shows, Jobs and
-// Outputs) and the review panel's control row (comparing, so the A and B pickers show) are laid out at a wide, a medium
+// What is checked, in a headless ImGui context with docking (no window, no GPU): the Render page (with every folded
+// section open, Video output and the hybrid renderer so every row shows) and the review panel's control row (comparing, so the A and B pickers show) are laid out at a wide, a medium
 // and a narrow width. After each frame, every window's widest item (`DC.CursorMaxPos.x`, which every item and every
 // line of text extends) must end inside the window's work rectangle: an item past it is cut off by the panel's edge.
 //
 // In this binary because it needs the interface fonts (avgen_platform).
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/studio/store.hpp"
@@ -36,6 +37,7 @@ class Context {
 public:
     explicit Context(float width, float height = 900.0f) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(width, height);
         io.IniFilename = nullptr;
@@ -76,15 +78,9 @@ float overflow(const char* name, float& width) {
     return w->DC.CursorMaxPos.x - w->WorkRect.Max.x;
 }
 
-void openHeader(const char* window, const char* label) {
-    ImGuiWindow* w = ImGui::FindWindowByName(window);
-    REQUIRE(w != nullptr);
-    w->DC.StateStorage->SetInt(w->GetID(label), 1);
-}
-
 } // namespace
 
-TEST_CASE("Render: every row fits its panel at a wide, a medium and a narrow width", "[ui][layout][narrow][adr2672]") {
+TEST_CASE("Render: every row fits the page at a wide, a medium and a narrow width", "[ui][layout][narrow][adr2672]") {
     app::Engine engine(app::EngineMode::Offline);
     api::LocalHost apiHost(engine);
     api::SessionOptions o;
@@ -95,8 +91,8 @@ TEST_CASE("Render: every row fits its panel at a wide, a medium and a narrow wid
     session::SessionClient client(**session);
     studio::StudioStore store;
 
-    // The display widths give the Settings region about 490, 306 and 211 points (the layout's 34%).
-    for (const float display : {1440.0f, 900.0f, 620.0f}) {
+    // Four columns, three, two and one.
+    for (const float display : {2560.0f, 1440.0f, 900.0f, 620.0f}) {
         INFO("display width " << display);
         Context c(display);
         REQUIRE(c.fontsOk);
@@ -124,25 +120,30 @@ TEST_CASE("Render: every row fits its panel at a wide, a medium and a narrow wid
         ws.form().renderer = RendererChoice::Hybrid;
         ws.form().wholeSong = false;
 
-        bool first = true;
-        const auto draw = [&] {
-            const ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None);
-            ws.draw(dock, first);
-            first = false;
-        };
+        const auto draw = [&] { ws.draw(ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_None)); };
+        ui::e2e::ItemRegistry::get().enable(true);
         c.frame(draw);
         c.frame(draw);
-        openHeader("Settings###render.settings", "Project encoding");
-        openHeader("Settings###render.settings", "While rendering");
+        const ui::e2e::ItemRegistry& items = ui::e2e::ItemRegistry::get();
+        for (const char* section : {"Saved with the project", "While it renders"}) {
+            const ui::e2e::Item* head = items.find({.label = section, .exact = true, .reachableOnly = false});
+            REQUIRE(head != nullptr);
+            ImGuiWindow* in = ImGui::FindWindowByID(head->windowId);
+            REQUIRE(in != nullptr);
+            in->DC.StateStorage->SetBool(head->id ^ 0x5EC7104EU, true); // as kit::setOpen, from outside its frame
+        }
         for (int i = 0; i < 3; ++i) {
             c.frame(draw);
         }
-        for (const char* name : {"Settings###render.settings", "Jobs###render.jobs", "Outputs###render.outputs"}) {
-            float width = 0.0f;
-            const float over = overflow(name, width);
-            INFO(name << " is " << width << " pt wide; its widest item runs " << over << " pt past its edge");
-            CHECK(over <= 0.5f);
+        REQUIRE(items.find({.label = "##codec", .fullLabel = true, .reachableOnly = false}) != nullptr);
+        for (const ui::e2e::Item& item : items.items()) {
+            if (item.labelled && ui::e2e::windowMatches(item.window, item.rootWindow, "###render.body")) {
+                INFO(item.window << " > " << item.label);
+                CHECK(item.rect.x1 <= item.clip.x1 + 0.5f);
+                CHECK(item.rect.x0 >= item.clip.x0 - 0.5f);
+            }
         }
+        ui::e2e::ItemRegistry::get().enable(false);
     }
 }
 

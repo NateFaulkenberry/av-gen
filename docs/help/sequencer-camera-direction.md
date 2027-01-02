@@ -55,15 +55,15 @@ Fourteen kinds, all composed in multiples of the subject's radius:
 | Kind | What it is |
 |---|---|
 | `establish` | hold wide; the world, not the subject |
-| `approach` | move towards; its scale becomes apparent |
+| `approach` | move toward; its scale becomes apparent |
 | `reveal` | start on something ambiguous, pull back until it reads |
 | `entry` | travel into the interior of something |
 | `passage` | move through, elements passing on both sides |
 | `descent` | travel downward through layers |
-| `ascent` | rise towards a luminous opening |
+| `ascent` | rise toward a luminous opening |
 | `orbit` | move around, when the changing silhouette is the point |
 | `track` | follow, holding the subject in one place in frame |
-| `discovery` | travel towards something partly hidden, arcing so it emerges |
+| `discovery` | travel toward something partly hidden, arcing so it emerges |
 | `heroReveal` | move around a hero while opening out |
 | `flyby` | pass close at speed, holding the subject in frame |
 | `drift` | lateral travel with the aim held: parallax, not a pan |

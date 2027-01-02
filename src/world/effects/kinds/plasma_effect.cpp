@@ -41,12 +41,12 @@ using E = EffectInstance;
 constexpr EffectField kFields[] = {
     // ---- Main ------------------------------------------------------------------------------------
     storedFloat("radius", "Radius", 1.2f, 0.02f, 500.0f, 0.1f, 12.0f).fmt("%.2f m").main().log().floorAt(0.02f)
-        .tooltip("The orb's radius in metres."),
-    storedColor("coreColor", "Core colour", glm::vec3(1.0f, 0.93f, 0.8f)).main().sec("Glow"),
+        .tooltip("The orb's radius in meters."),
+    storedColor("coreColor", "Core color", glm::vec3(1.0f, 0.93f, 0.8f)).main().sec("Glow"),
     storedFloat("coreIntensity", "Core brightness", 3.0f, 0.0f, 500.0f, 0.0f, 20.0f).main().floorAt(0.0f)
-        .tooltip("HDR brightness at the very centre of the orb. Only the core should pass about 1:\n"
+        .tooltip("HDR brightness at the very center of the orb. Only the core should pass about 1:\n"
                  "it is what blooms, and it is seen through the strands in front of it."),
-    storedColor("edgeColor", "Strand colour", glm::vec3(0.3f, 0.4f, 1.0f)).main(),
+    storedColor("edgeColor", "Strand color", glm::vec3(0.3f, 0.4f, 1.0f)).main(),
     storedFloat("edgeIntensity", "Strand brightness", 0.9f, 0.0f, 100.0f, 0.0f, 4.0f).main().floorAt(0.0f)
         .tooltip("Brightness where the swirling strands are dense. Kept near or below 1 the strands\n"
                  "read as structure; far above it they blow out into a flat glow."),
@@ -59,7 +59,7 @@ constexpr EffectField kFields[] = {
     storedFloat("speed", "Boil speed", 0.6f, 0.0f, 10.0f, 0.0f, 3.0f).main().floorAt(0.0f)
         .tooltip("How fast the plasma churns."),
     storedFloat("light", "Light", 60.0f, 0.0f, 100000.0f, 0.0f, 600.0f).main().sec("Light").floorAt(0.0f)
-        .tooltip("A real point light at the orb's centre, in candela, so it lights what is around it.\n"
+        .tooltip("A real point light at the orb's center, in candela, so it lights what is around it.\n"
                  "0 is none. Shares the 16-light effect pool with entity glows."),
     // ---- Advanced --------------------------------------------------------------------------------
     storedFloat("steps", "Quality (steps)", 20.0f, 4.0f, 48.0f, 8.0f, 32.0f).fmt("%.0f").sec("Shape").clampTo(4.0f, 48.0f)
@@ -80,8 +80,8 @@ constexpr EffectField kFields[] = {
     storedFloat("lightFog", "Light in fog", 0.35f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
         .tooltip("How much the light shows in the volumetric fog."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the orb is. On an entity: an offset from the centre of the\n"
-                 "owner's bounds, in world metres."),
+        .tooltip("On the World: where the orb is. On an entity: an offset from the center of the\n"
+                 "owner's bounds, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
 };
@@ -222,7 +222,7 @@ EffectSchema buildSchema() {
     s.enumName = "Plasma";
     s.displayName = "Plasma";
     s.description = "A turbulent glowing orb -- a ball of plasma, a fireball's core, an energy orb: a "
-                    "white-hot heart inside swirling coloured filaments that boil in place, with a soft "
+                    "white-hot heart inside swirling colored filaments that boil in place, with a soft "
                     "limb and a bloom halo. It emits light and throws a real light on what is around it.";
     s.performance = PerformanceClass::Medium;
     s.primaryCost = CostFragment;

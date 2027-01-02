@@ -1,6 +1,6 @@
 // Studio E2E: the Render workspace (spec category N, with its form inputs from H). A short, small PNG render typed into
 // the form by hand and started with the Render button: the frames must land in the project's folder and the job must
-// show in Outputs. A range that ends before it starts must not start anything. Never a long or large render.
+// show in Finished files. A range that ends before it starts must not start anything. Never a long or large render.
 
 #include "app/e2e/tests_common.hpp"
 
@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kRenderSettings = "###render.settings";
+constexpr const char* kRender = "###render.body";
 
 int pngsIn(const fs::path& dir) {
     std::error_code ec;
@@ -34,19 +34,19 @@ int pngsIn(const fs::path& dir) {
 
 // Custom range, a small size, PNG, a path: typed as a person types them, Tab after each field.
 void fillForm(T& t, const std::string& start, const std::string& end, const std::string& path) {
-    t.click("Custom range", exactly(kRenderSettings, "Custom"))
-        .type("start", byId(kRenderSettings, "##start"), start)
+    t.click("Part", exactly(kRender, "Part"))
+        .type("start", byId(kRender, "##start"), start)
         .key("Tab", "Tab")
-        .type("end", byId(kRenderSettings, "##end"), end)
+        .type("end", byId(kRender, "##end"), end)
         .key("Tab", "Tab")
-        .type("width", byId(kRenderSettings, "##w"), "160")
+        .type("width", byId(kRender, "##width"), "160")
         .key("Tab", "Tab")
-        .type("height", byId(kRenderSettings, "##h"), "90")
+        .type("height", byId(kRender, "##height"), "90")
         .key("Tab", "Tab")
-        .type("fps", byId(kRenderSettings, "##fps"), "12")
+        .type("fps", byId(kRender, "##fps"), "12")
         .key("Tab", "Tab")
-        .click("PNG", exactly(kRenderSettings, "PNG"))
-        .type("path", byId(kRenderSettings, "##path"), path)
+        .click("PNG frames", exactly(kRender, "PNG frames"))
+        .type("path", byId(kRender, "##path"), path)
         .key("Tab", "Tab");
 }
 
@@ -54,11 +54,11 @@ void fillForm(T& t, const std::string& start, const std::string& end, const std:
 
 void addRenderTests(std::vector<TestDef>& out) {
     {
-        T t("render.short-png", "render", "A quarter-second PNG render from the form lands in the project and in Outputs");
+        T t("render.short-png", "render", "A quarter-second PNG render from the form lands in the project and in Finished files");
         t.screen("Render")
-            .component("Render settings form, Render button, Outputs")
+            .component("Render button, Finished files")
             .expect("0.00-0.25 s at 160x90, 12 fps, PNG into renders/e2e-render/: three frames are written there and "
-                    "Outputs lists the render")
+                    "Finished files lists the render")
             .tag("smoke")
             .tag("inputs")
             .step("project", needProject, 20.0)
@@ -66,7 +66,7 @@ void addRenderTests(std::vector<TestDef>& out) {
             .frames("settle", 10);
         fillForm(t, "0", "0.25", "renders/e2e-render/");
         t.capture("render-form-filled")
-            .click("Render", exactly(kRenderSettings, "Render"))
+            .click("Render", exactly(kRender, "Render"))
             .step("the frames land in the project",
                   [](Driver& d) {
                       const fs::path dir = d.projectFile().parent_path() / "renders" / "e2e-render";
@@ -77,13 +77,13 @@ void addRenderTests(std::vector<TestDef>& out) {
                       return StepResult::running(fmt::format("{} of 3 frames in {}", n, dir.string()));
                   },
                   180.0)
-            .step("Outputs lists it",
+            .step("Finished files lists it",
                   [](Driver& d) {
-                      // A card per output (its title is text, not a control): the card's Copy Path button.
-                      if (d.present(exactly("###render.outputs", "Copy Path"))) {
+                      // A row per file (its title is text, not a control): its Copy path button.
+                      if (d.present(exactly(kRender, "Copy path"))) {
                           return StepResult::done();
                       }
-                      return StepResult::running("waiting for a card in Outputs");
+                      return StepResult::running("waiting for a row in Finished files");
                   },
                   30.0)
             .capture("render-outputs")
@@ -93,7 +93,7 @@ void addRenderTests(std::vector<TestDef>& out) {
     {
         T t("render.range-backwards", "render", "A range that ends before it starts starts no render");
         t.screen("Render")
-            .component("Render settings form, range inputs")
+            .component("range inputs")
             .expect("start 2.0, end 1.0: Render does not start a job (nothing is written)")
             .tag("inputs")
             .tag("edge")
@@ -103,14 +103,14 @@ void addRenderTests(std::vector<TestDef>& out) {
         fillForm(t, "2", "1", "renders/e2e-backwards/");
         t.step("Render (if it is enabled)",
                [](Driver& d) {
-                   const Item* b = d.find(exactly(kRenderSettings, "Render"));
+                   const Item* b = d.find(exactly(kRender, "Render"));
                    if (b == nullptr) {
                        return StepResult::fail("no Render button");
                    }
                    if (b->disabled) {
                        return StepResult::done("Render is disabled for a backwards range");
                    }
-                   return d.click(exactly(kRenderSettings, "Render"));
+                   return d.click(exactly(kRender, "Render"));
                })
             .frames("give a job time to start", 120)
             .capture("render-range-backwards")

@@ -67,11 +67,11 @@ constexpr EffectField kFields[] = {
         .tooltip("The width of the refracting band."),
     storedChoice("ease", "Expansion", 0, kEases).main()
         .tooltip("How the front slows as it spreads: out-cubic is a blast, linear is a sound wave."),
-    storedColor("rimColor", "Edge glow colour", glm::vec3(1.0f, 0.62f, 0.28f)).main().sec("Edge glow"),
+    storedColor("rimColor", "Edge glow color", glm::vec3(1.0f, 0.62f, 0.28f)).main().sec("Edge glow"),
     storedFloat("rimEmission", "Edge glow", 0.0f, 0.0f, 80.0f, 0.0f, 12.0f).main()
         .tooltip("An emissive leading edge, in HDR: it reaches the bloom. 0 is a pure refraction."),
     storedFloat("chroma", "Chroma", 0.15f, 0.0f, 1.0f, 0.0f, 1.0f).main()
-        .tooltip("Splits the colours across the band."),
+        .tooltip("Splits the colors across the band."),
     // ---- Advanced --------------------------------------------------------------------------------
     storedFloat("radiusDecay", "Weakens with size", 0.7f, 0.0f, 2.0f, 0.0f, 2.0f).sec("Shape")
         .tooltip("How fast the front weakens as it grows (the exponent on 1/R). 0 keeps full strength\n"
@@ -80,8 +80,8 @@ constexpr EffectField kFields[] = {
         .tooltip("How many fronts may be in the air at once when triggers come faster than a front\n"
                  "lives. The oldest is the one left out."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the front is released. On an entity: an offset from the centre\n"
-                 "of the owner's bounds, in world metres."),
+        .tooltip("On the World: where the front is released. On an entity: an offset from the center\n"
+                 "of the owner's bounds, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -50.0f, 50.0f).fmt("%.2f m"),
     // ---- ADR-2124: through the world ----------------------------------------------------------------
@@ -93,8 +93,8 @@ constexpr EffectField kFields[] = {
     storedFloat("push", "Push", 0.0f, 0.0f, 10.0f, 0.0f, 2.0f).fmt("%.2f m")
         .tooltip("How far the front shoves geometry and characters it passes (at the reference radius)."),
     storedFloat("lift", "Lift", 0.4f, 0.0f, 1.0f, 0.0f, 1.0f)
-        .tooltip("The share of the push that is upward (0 straight out from the centre, 1 straight up)."),
-    storedColor("flashColor", "Flash colour", glm::vec3(1.0f, 0.5f, 0.9f)),
+        .tooltip("The share of the push that is upward (0 straight out from the center, 1 straight up)."),
+    storedColor("flashColor", "Flash color", glm::vec3(1.0f, 0.5f, 0.9f)),
     storedFloat("flash", "Flash", 0.0f, 0.0f, 80.0f, 0.0f, 10.0f)
         .tooltip("A band of light on every surface the front crosses (HDR, at the reference radius)."),
     storedFloat("flare", "Emissive flare", 0.0f, 0.0f, 10.0f, 0.0f, 4.0f)
@@ -117,12 +117,12 @@ constexpr EffectField kFields[] = {
                  "full effect from twice it. Stops a front shoving the whole foreground (0: off)."),
     storedFloat("lensClear", "Clear of the lens", 0.0f, 0.0f, 500.0f, 0.0f, 100.0f).fmt("%.0f m")
         .tooltip("The bend and edge glow fade out as the front's radius comes within this\n"
-                 "many metres of the lens's own distance from the centre, so a front passing the lens never\n"
+                 "many meters of the lens's own distance from the center, so a front passing the lens never\n"
                  "warps the whole frame (0: off)."),
     // ---- ADR-2128: a front grows in, and leaves its source clear ------------------------------------------------
     storedFloat("sourceClear", "Clear of the source", 0.0f, 0.0f, 500.0f, 0.0f, 100.0f).fmt("%.0f m")
         .sec("Clear of the source")
-        .tooltip("Through the world: nothing within half this distance of the centre is pushed, lit, rippled or\n"
+        .tooltip("Through the world: nothing within half this distance of the center is pushed, lit, rippled or\n"
                  "bent, full from this distance -- the source (a stage) stays crisp, and each front grows in as\n"
                  "it leaves it instead of appearing at full strength (0: off)."),
     storedFloat("rampIn", "Grows in over", 0.0f, 0.0f, 5.0f, 0.0f, 2.0f).fmt("%.2f s")
@@ -133,8 +133,8 @@ constexpr EffectField kFields[] = {
         .tooltip("Through the world: the width of the clearance's soft edge -- untouched within (clear - edge),\n"
                  "full from the clear distance (0: the original, half the clear distance)."),
     storedChoice("sourceShape", "Clearance shape", 0, kSourceShapes)
-        .tooltip("sphere: the distance from the centre. column: the distance from the upright line through the\n"
-                 "centre, so a stage is clear to its masts' tops and the crowd round it is not."),
+        .tooltip("sphere: the distance from the center. column: the distance from the upright line through the\n"
+                 "center, so a stage is clear to its masts' tops and the crowd round it is not."),
 };
 
 constexpr kinds::StoredRows kRows{"shockwave", kFields};

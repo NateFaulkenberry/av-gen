@@ -40,6 +40,17 @@ jobs:
           WAIT_SECONDS: "1200"
         run: |
           set -euo pipefail
+          # The run's report job keeps the built programs and the unsigned app (tools/ci/drop-artifacts.sh) for a rerun
+          # from here. Whenever there is none, they are deleted before this ends.
+          keep=0
+          drop() {
+              [ "$keep" = 0 ] || return 0
+              for id in $(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+                  --jq '.artifacts[] | select(.name == "app-unsigned" or .name == "bin-release") | .id'); do
+                  gh api -X DELETE "repos/$REPO/actions/artifacts/$id" && echo "deleted artifact $id"
+              done
+          }
+          trap drop EXIT
           failed="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
               --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.steps | length)"')"
           refused=0
@@ -72,7 +83,9 @@ jobs:
           attempt_now="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)"
           if [ "$attempt_now" != "$ATTEMPT" ]; then
               echo "someone already ran it again: nothing to do"
+              keep=1
               exit 0
           fi
           gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          keep=1
           echo "### Rerun started: $refused job(s) never got a runner (attempt $((ATTEMPT + 1)) of 4)" >> "$GITHUB_STEP_SUMMARY"

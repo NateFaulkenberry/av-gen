@@ -79,7 +79,7 @@ constexpr float kMarkerHeight = 16.0f;
 constexpr float kEdgeGrab = 7.0f;
 // The header column down the left (the brief's section 12). Wide enough for an actor's id and the
 // visibility dot beside it, and no wider: every point here is a point of music not shown.
-constexpr float kGutterWidth = 128.0f;
+constexpr float kGutterWidth = 150.0f;
 // The playhead's handle.
 constexpr float kPlayheadHalfWidth = 6.0f;
 constexpr float kPlayheadHandleHeight = 11.0f;
@@ -385,18 +385,20 @@ void SequencePanel::drawAdds(app::Engine& engine) {
         }
     }
     const auto wide = [](const char* t) { return ImGui::CalcTextSize(t).x; };
-    line.end(wide("Snap") + 84.0f + wide("Sections") + 76.0f + 3.0f * line.space);
+    const float snapWide = kit::comboWidth(kSnapNames);
+    const float sectionWide = kit::comboWidth(kSectionSnapNames);
+    line.end(wide("Snap") + snapWide + wide("Sections") + sectionWide + 3.0f * line.space);
     kit::words("Snap");
-    line.next(84.0f);
-    ImGui::SetNextItemWidth(84.0f);
+    line.next(snapWide);
+    ImGui::SetNextItemWidth(snapWide);
     kit::combo("##snap", &snapMode_, kSnapNames, IM_ARRAYSIZE(kSnapNames));
     if (ImGui::IsItemHovered()) {
         tooltip("What shots, words and cues land on while you drag them");
     }
-    line.next(wide("Sections") + line.space + 76.0f);
+    line.next(wide("Sections") + line.space + sectionWide);
     kit::words("Sections");
-    line.next(76.0f);
-    ImGui::SetNextItemWidth(76.0f);
+    line.next(sectionWide);
+    ImGui::SetNextItemWidth(sectionWide);
     kit::combo("##section-snap", &sectionSnap_, kSectionSnapNames, IM_ARRAYSIZE(kSectionSnapNames));
     if (ImGui::IsItemHovered()) {
         tooltip("What the edge of a section lands on while you drag it. Free keeps it where you let go.");
@@ -414,13 +416,14 @@ void SequencePanel::drawView(app::Engine& engine) {
     kit::Line line;
     const float sp = line.space;
     constexpr float kMark = 16.0f;
-    constexpr float kZoom = 118.0f;
-    constexpr float kNumber = 46.0f;
+    constexpr float kZoom = 130.0f;
+    constexpr float kNumber = 58.0f;
     const float rightEnd = 2.0f * (kMark + 4.0f + kZoom) + wide("Fit") + side + wide("Catch playhead") + 4.0f * sp;
     const bool filtered = !filter_.empty();
     const std::string found = fmt::format("{} of {} tracks", filterShown_, engine.sequence().actors.size());
+    const float heightWide = kit::comboWidth({"Compact", "Normal", "Expanded"});
     const float extra = filtered ? wide("Clear") + ImGui::CalcTextSize(found.c_str()).x + 2.0f * sp : 0.0f;
-    const float fixed = wide("Active now") + wide("Clips in view") + wide("Selected") + 88.0f + wide("Flat") + 2.0f * side + 7.0f * sp + kit::Line::kGap + extra;
+    const float fixed = wide("Active now") + wide("Clips in view") + wide("Selected") + heightWide + wide("Flat") + 2.0f * side + 7.0f * sp + kit::Line::kGap + extra;
     // ADR-3000: the field gives way first, so the line stays one line for longer.
     const float find = std::clamp(line.room() - fixed - rightEnd - 2.0f * sp, 110.0f, 190.0f);
 
@@ -462,9 +465,9 @@ void SequencePanel::drawView(app::Engine& engine) {
 
     // ADR-3010/3012
     line.gap();
-    line.next(88.0f);
+    line.next(heightWide);
     const TrackDensity current = density(engine);
-    ImGui::SetNextItemWidth(88.0f);
+    ImGui::SetNextItemWidth(heightWide);
     ImGui::BeginDisabled(!cast);
     if (kit::beginCombo("##track-height", densityLabel(current))) {
         for (const TrackDensity d : kTrackDensities) {
@@ -1015,7 +1018,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             std::snprintf(label, sizeof(label), "%d:%02d", static_cast<int>(t / 60.0),
                           static_cast<int>(std::fmod(t, 60.0)));
         }
-        kit::textAt(draw, x + 5.0f, origin.y + kRulerHeight * 0.5f, label, pal.textMuted);
+        kit::captionAt(draw, x + 5.0f, origin.y + kRulerHeight * 0.5f, label, pal.textMuted);
     }
     if (lanes.gutter > 0.0f) {
         kit::textAt(draw, origin.x + 9.0f, origin.y + kRulerHeight * 0.5f, "Time", pal.textMuted);
@@ -1054,7 +1057,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         }
         const ImU32 colour = marker.kind == seq::MarkerKind::Section ? pal.success : pal.warning;
         draw->AddLine(ImVec2(x, markerTop), ImVec2(x, origin.y + height), colour);
-        kit::textAt(draw, x + 4.0f, markerTop + kMarkerHeight * 0.5f, marker.name, colour);
+        kit::captionAt(draw, x + 4.0f, markerTop + kMarkerHeight * 0.5f, marker.name, colour);
     }
 
     // ---- the section lane (ADR-216) ----
@@ -1105,7 +1108,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             }
             if (b.x - a.x > 26.0f) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                kit::textAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, piece.shotLanguage.displayName(section), pal.text);
+                kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, piece.shotLanguage.displayName(section), pal.text);
                 draw->PopClipRect();
             }
         }
@@ -1192,9 +1195,9 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             const std::string clipLabel = clip.name.empty() ? clip.file.filename().string() : clip.name;
             const std::string said = clip.enabled ? clipLabel : clipLabel + ", off";
             // On a ground of its own, so the sound behind it does not run through the letters.
-            const float saidEnd = lo.x + 7.0f + ImGui::CalcTextSize(said.c_str()).x + 6.0f;
+            const float saidEnd = lo.x + 7.0f + kit::captionWidth(said) + 6.0f;
             draw->AddRectFilled(lo, ImVec2(std::min(saidEnd, hi.x), hi.y), withAlpha(body, 0.82f), 3.0f, ImDrawFlags_RoundCornersLeft);
-            kit::textAt(draw, lo.x + 7.0f, mid, said, clip.enabled ? pal.text : pal.textDisabled);
+            kit::captionAt(draw, lo.x + 7.0f, mid, said, clip.enabled ? pal.text : pal.textDisabled);
             draw->PopClipRect();
 
             if (chosen) {
@@ -1265,7 +1268,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         }
         if (b.x - a.x > 24.0f) {
             draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-            kit::textAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, shot.name, pal.text);
+            kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, shot.name, pal.text);
             draw->PopClipRect();
         }
         drawEdgeGrip(draw, a, b, zone, dragging ? drag_ : Drag::None, true);
@@ -1369,9 +1372,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
         draw->PushClipRect(ImVec2(origin.x, tracksTopY), ImVec2(origin.x + total, tracksBottomY), true);
     }
     const double endOfPiece = piece.duration();
-    const std::function<float(std::string_view)> measureText = [](std::string_view text) {
-        return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
-    };
+    const std::function<float(std::string_view)> measureText = [](std::string_view text) { return kit::captionWidth(text); };
     for (std::size_t ri = firstRow; ri < lastRow; ++ri) {
         const seq::GroupRow& row = rows_[ri];
         const float laneTop = lanes.rowTop(ri);
@@ -1543,7 +1544,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
                     }
                 }
                 const std::string amount = fmt::format("{:+.2f}", route.amount);
-                kit::textAt(draw, axisX + 7.0f, y0 + rowH * 0.5f, amount, route.enabled ? pal.textMuted : pal.textDisabled);
+                kit::captionAt(draw, axisX + 7.0f, y0 + rowH * 0.5f, amount, route.enabled ? pal.textMuted : pal.textDisabled);
             }
             const auto [ha, hb] = laneHeader(laneTop, rowH, "", picked);
             if (lanes.gutter > 0.0f) {
@@ -1652,7 +1653,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             if (const ClipLabel label = clipLabelFor(cue.clip, cue.speed, b.x - a.x - 9.0f, measureText);
                 label.tier != ClipLabelTier::None) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                kit::textAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, label.text, pal.text);
+                kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, label.text, pal.text);
                 draw->PopClipRect();
             }
             if (const ImU32 outline = interactionOutline(over, isSelected, false); outline != 0) {
@@ -1718,7 +1719,7 @@ void SequencePanel::drawStrip(app::Engine& engine) {
             draw->AddRectFilled(a, b, interactionFill(base, over, isSelected, dragging), 3.0f);
             if (b.x - a.x > 22.0f) {
                 draw->PushClipRect(a, ImVec2(b.x - 3.0f, b.y), true);
-                kit::textAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, cue.content, pal.text);
+                kit::captionAt(draw, a.x + 7.0f, (a.y + b.y) * 0.5f, cue.content, pal.text);
                 draw->PopClipRect();
             }
             drawEdgeGrip(draw, a, b, zone, dragging ? drag_ : Drag::None, false);
@@ -2901,7 +2902,7 @@ void SequencePanel::drawStripContextMenu(app::Engine& engine) {
             sliceItem("Split here", StripLane::Sections, at, -1);
             // Not "delete": the structure is gapless, so removing a section gives its time to a
             // neighbour rather than leaving a hole, and the label says which of those it is.
-            if (menuAction("Remove (merge into neighbour)", nullptr,
+            if (menuAction("Remove (merge into neighbor)", nullptr,
                            piece.sectionTimeline.sections.size() > 1)) {
                 if (song::removeSection(piece.sectionTimeline, index)) {
                     selection_ = Selection::None;
@@ -3553,7 +3554,7 @@ void SequencePanel::drawAudioClips(app::Engine& engine) {
     ImGui::SameLine();
     if (kit::button("Add", {.tooltip = "Put it at the playhead"}, audioPath_[0] != '\0' ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "Give its path", {}})) {
         std::vector<audio::AudioClip> next = clips;
-        next.push_back(audio::AudioClip{.file = audioPath_, .startSeconds = engine.positionSeconds()});
+        next.push_back(audio::AudioClip{.file = audioPath_, .startSeconds = engine.playheadSeconds()});
         if (auto r = engine.setAudioClips(std::move(next)); !r) {
             status_ = r.error().message;
         } else {
@@ -3751,7 +3752,7 @@ const audio::WaveformSummary& SequencePanel::waveform(const app::Engine& engine)
         // Logged because it is the one pass over the whole file this panel makes, and because a
         // line that appears once per load rather than once per frame is the cheapest possible proof
         // that the cache is a cache.
-        log::info("sequence: waveform for '{}' summarised in {:.1f} ms ({} buckets over {:.1f} s)",
+        log::info("sequence: waveform for '{}' summarized in {:.1f} ms ({} buckets over {:.1f} s)",
                   engine.audioPath().filename().string(),
                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
                   waveCache_.bucketCount(), waveCache_.durationSeconds);
@@ -4101,9 +4102,9 @@ void SequencePanel::drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow
         (void)applyGroups(engine, group->locked ? "Unlock group" : "Lock group",
                           seq::setGroupLocked(groups, row.id, !group->locked));
     }
-    if (ImGui::BeginMenu("Colour")) {
-        if (menuToggle("No colour", !group->color)) {
-            (void)applyGroups(engine, "Change group colour", seq::setGroupColor(groups, row.id, std::nullopt));
+    if (ImGui::BeginMenu("Color")) {
+        if (menuToggle("No color", !group->color)) {
+            (void)applyGroups(engine, "Change group color", seq::setGroupColor(groups, row.id, std::nullopt));
         }
         for (std::size_t i = 0; i < seq::kGroupPalette.size(); ++i) {
             const std::uint32_t c = seq::kGroupPalette[i];
@@ -4115,7 +4116,7 @@ void SequencePanel::drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow
             ImGui::SetCursorScreenPos(ImVec2(at.x + side + 6.0f, at.y));
             const std::string label(seq::kGroupPaletteNames[i]);
             if (menuToggle(label.c_str(), group->color && *group->color == c)) {
-                (void)applyGroups(engine, "Change group colour", seq::setGroupColor(groups, row.id, c));
+                (void)applyGroups(engine, "Change group color", seq::setGroupColor(groups, row.id, c));
             }
         }
         ImGui::EndMenu();

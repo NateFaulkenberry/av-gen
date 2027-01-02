@@ -1,6 +1,7 @@
 // The Modulation panel (ControlPanel's): what moves the values, and where else control and pictures go. One switch, and a
 // page for each: routes, sources, presets, shaders, the scene's objects, the keyed timeline, OSC and MIDI, outputs.
 
+#include "ui/warning_words.hpp"
 #include "ui/control_panel.hpp"
 
 #include "app/engine.hpp"
@@ -52,28 +53,6 @@ bool pickRow(const char* label, int* value, const char* const (&names)[N], const
     return changed;
 }
 
-// A parameter's path in words, short enough for a row: "crane-a, position". The whole path is its tooltip.
-std::string inWords(std::string_view path) {
-    std::vector<std::string_view> parts;
-    for (std::size_t from = 0; from <= path.size();) {
-        const std::size_t slash = std::min(path.find('/', from), path.size());
-        parts.push_back(path.substr(from, slash - from));
-        from = slash + 1;
-    }
-    if (parts.size() < 2) {
-        return std::string(path);
-    }
-    std::string leaf = kit::readableLabel(std::string(parts.back()), std::string(path));
-    std::string out;
-    for (std::size_t i = parts.size() > 2 ? 1 : 0; i + 1 < parts.size(); ++i) {
-        out += (out.empty() ? "" : ", ") + std::string(parts[i]);
-    }
-    if (leaf.size() > 1 && leaf[0] >= 'A' && leaf[0] <= 'Z' && (leaf[1] < 'A' || leaf[1] > 'Z')) {
-        leaf[0] = static_cast<char>(leaf[0] - 'A' + 'a');
-    }
-    return out + ", " + leaf;
-}
-
 std::string clock(double seconds) {
     const int whole = static_cast<int>(seconds);
     return fmt::format("{}:{:05.2f}", whole / 60, seconds - 60.0 * (whole / 60));
@@ -82,6 +61,7 @@ std::string clock(double seconds) {
 // The row's own id as its label, so a click on its words opens it; the chevron before it says which way it is.
 bool opener(const char* label, bool& open, float width, float x, float midY, float height) {
     ImGui::SetCursorScreenPos(ImVec2(x, midY - height * 0.5f));
+    ImGui::SetNextItemAllowOverlap(); // the on/off box is on it
     const bool pressed = ImGui::InvisibleButton(label, ImVec2(std::max(20.0f, width), height), ImGuiButtonFlags_EnableNav);
     if (pressed) {
         open = !open;
@@ -406,7 +386,7 @@ void ControlPanel::drawRoutesTab(app::Engine& engine) {
             if (note.show) { // ADR-924: the plan's reason on hover
                 said(note.text, palette().textMuted, note.tooltip);
             }
-            kit::textAt(dl, x, midY, kit::ellipsize(inWords(route.target), std::max(20.0f, wordsEnd - x), measure), ink);
+            kit::textAt(dl, x, midY, kit::ellipsize(pathInWords(route.target), std::max(20.0f, wordsEnd - x), measure), ink);
             if (hovered && ImGui::GetIO().MousePos.x < wordsEnd) {
                 // What the source is, in words, for a route whose name alone does not say it.
                 const auto id = bus.find(route.source);
@@ -635,7 +615,7 @@ void ControlPanel::drawSourcesTab(app::Engine& engine) {
         return kit::readableLabel(kind, kind);
     };
     if (kit::beginCard({.id = "new-source", .folds = false})) {
-        ImGui::SetNextItemWidth(120.0f);
+        ImGui::SetNextItemWidth(kit::comboWidth(kindWords));
         kit::combo("##kind", &newSourceKind_, kindWords, static_cast<int>(std::size(kindWords)));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - kit::buttonSize("Add source").x - 8.0f, 80.0f, 240.0f));
@@ -955,7 +935,7 @@ void ControlPanel::drawTimelineTab(app::Engine& engine) {
         if (track.param == nullptr) {
             state = {.text = "Not in this project", .tone = kit::Tone::Warning, .tooltip = track.target};
         }
-        if (kit::beginCard({.id = "track", .title = inWords(track.target), .state = state, .startsOpen = false})) {
+        if (kit::beginCard({.id = "track", .title = pathInWords(track.target), .state = state, .startsOpen = false})) {
             kit::checkRow("On", &track.enabled);
             int mode = static_cast<int>(track.mode);
             if (pickRow("Does", &mode, modes)) {
@@ -1126,7 +1106,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
     };
     const auto port = [](const char* id, std::uint16_t& at) {
         int n = at;
-        if (ImGui::InputInt(id, &n, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (kit::typed(id, &n, ImGuiInputTextFlags_EnterReturnsTrue)) {
             at = static_cast<std::uint16_t>(std::clamp(n, 0, 65535));
             return true;
         }
@@ -1215,10 +1195,10 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
             ioChanged |= kit::checkRow("Send", &map.feedbackEnabled, "Sends each value back to the control that moves it");
             (void)kit::fieldRow("To");
             const float room = ImGui::CalcItemWidth();
-            ImGui::SetNextItemWidth(room - 74.0f);
+            ImGui::SetNextItemWidth(room - 80.0f);
             ioChanged |= typed("##host", map.feedbackHost);
             ImGui::SameLine(0.0f, 8.0f);
-            ImGui::SetNextItemWidth(66.0f);
+            ImGui::SetNextItemWidth(72.0f);
             ioChanged |= port("##host-port", map.feedbackPort);
             if (!status.feedbackError.empty()) {
                 kit::cardNote(kit::Tone::Warning, status.feedbackError);
@@ -1256,7 +1236,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                 ImGui::PushID(static_cast<int>(i));
                 const kit::RowMark remove{.id = "Remove", .glyph = kit::icon::kTrash, .tooltip = "Remove"};
                 bool removed = false;
-                const std::string moves = b.target.parameter.empty() ? b.target.signal : inWords(b.target.parameter);
+                const std::string moves = b.target.parameter.empty() ? b.target.signal : pathInWords(b.target.parameter);
                 if (kit::cardPart("control", b.address.empty() ? "No address" : b.address, {.text = moves, .tooltip = b.target.parameter}, false, &remove, &removed)) {
                     char addr[128];
                     std::snprintf(addr, sizeof(addr), "%s", b.address.c_str());
@@ -1266,7 +1246,7 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                     }
                     (void)kit::fieldRow("Which number", 60.0f);
                     int n = b.argIndex + 1;
-                    if (ImGui::InputInt("##arg", &n, 0, 0)) {
+                    if (kit::typed("##arg", &n)) {
                         b.argIndex = std::clamp(n - 1, 0, 15);
                     }
                     kit::rowTip("When a message holds more than one");

@@ -426,7 +426,9 @@ terms() {
     say "• It is not meant for production, paid work or a show you cannot afford to lose."
     say "• Projects made today may not open the same way in a later version."
     say "• Scenes can flash quickly. Take care if you or your audience are sensitive to flashing light."
-    say "• It comes as it is, without warranty (MIT licence)."
+    say "• It comes as it is, without warranty."
+    say "• You may use it for any creative work, paid or not. You may not give or sell AV Gen itself to others."
+    say "  The license: https://github.com/NateFaulkenberry/av-gen/blob/main/LICENSE"
     gap
     say "The installer explains each tool and asks before it installs anything. It may ask for your"
     say "Mac password; macOS asks for that, and nothing shows while you type. You can stop with"
@@ -685,7 +687,7 @@ tools() {
 github() {
     step "GitHub"
     say "AV Gen's code is public, so downloading and updating it needs no account."
-    say "Signing in lets you report problems, comment, and send changes back."
+    say "Signing in lets you report problems and comment."
     gap
     if [ $REHEARSE = 0 ] && gh auth status >/dev/null 2>&1; then good "Signed in to GitHub"
     elif yes_no github_login "Sign in to GitHub now? A free account is enough; your browser opens." yes; then
@@ -694,7 +696,7 @@ github() {
     else say "Skipped. Later: gh auth login"; fi
 
     if [ $REHEARSE = 1 ] || [ -z "$(git config --global user.name)" ] || [ -z "$(git config --global user.email)" ]; then
-        if yes_no git_identity "Will you change the code? Git then needs a name and email, which are public in changes you share." no; then
+        if yes_no git_identity "Will you change the code for yourself? Git then needs a name and email to keep your changes." no; then
             ask_text git_name "Your name:" ""
             local n=$REPLY
             ask_text git_email "Your email (GitHub can give you a private one: github.com/settings/emails):" ""
@@ -706,7 +708,7 @@ github() {
         fi
     fi
     if app "GitHub Desktop"; then good "GitHub Desktop"
-    elif yes_no app_github_desktop "Install GitHub Desktop? Optional: see and send code changes without typing commands." no; then brew_get cask github "GitHub Desktop"; fi
+    elif yes_no app_github_desktop "Install GitHub Desktop? Optional: see code changes without typing commands." no; then brew_get cask github "GitHub Desktop"; fi
     if app "Visual Studio Code"; then good "Visual Studio Code"
     elif yes_no app_vscode "Install Visual Studio Code? Optional, for developers: a code editor." no; then brew_get cask visual-studio-code "Visual Studio Code"; fi
 }
@@ -923,7 +925,7 @@ houdini_step() {
     step "Houdini Apprentice (optional, free)"
     say "The assistant can use Houdini for complex shapes: crystals, broken stone, simulations."
     say "Apprentice is SideFX's free edition. It is for ${B}non-commercial work only${R} and needs a free"
-    say "SideFX account. Its licence renews every month, online. It takes several GB."
+    say "SideFX account. Its license renews every month, online. It takes several GB."
     gap
     if [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then good "Houdini"
     elif yes_no app_houdini "Set up Houdini Apprentice? SideFX's site opens; it only downloads after you sign in." no; then
@@ -938,8 +940,8 @@ houdini_step() {
         [ $REHEARSE = 1 ] || [ -x "$HYTHON" ] || { warn "Houdini is not in its usual place yet. AV Gen picks it up when it is."; return; }
     else say "Skipped."; return; fi
     if [ $REHEARSE = 0 ]; then
-        if job houdini-licence "Houdini's licence" "\"$HYTHON\" -c 'import hou; print(hou.licenseCategory())'"; then :; else
-            say "Open Houdini once and let it install the Apprentice licence, then run: bash install.sh check"
+        if job houdini-licence "Houdini's license" "\"$HYTHON\" -c 'import hou; print(hou.licenseCategory())'"; then :; else
+            say "Open Houdini once and let it install the Apprentice license, then run: bash install.sh check"
         fi
     fi
 }
@@ -990,7 +992,7 @@ extras() {
     [ $WAY = build ] && build_extras
     gap
     say "${B}Movement from video${R} (NVIDIA's GEM-X, about 9 GB) turns a video of a person into movement for a"
-    say "3D character. It runs on this Mac. It has licences from NVIDIA and Meta that you must read and"
+    say "3D character. It runs on this Mac. It has licenses from NVIDIA and Meta that you must read and"
     say "agree to yourself, so AV Gen installs it from its own window:"
     say "Settings > Filmed takes > Install."
     pause
@@ -1004,7 +1006,7 @@ build_extras() {
     say "${B}Denoiser${R} (Intel Open Image Denoise, free, about 51 MB) cleans up path-traced pictures."
     yes_no denoiser "Include it in the build?" yes
     gap
-    say "${B}Beat finder${R} (Beat This!, MIT licence) finds beats and bars in songs more accurately. AV Gen has"
+    say "${B}Beat finder${R} (Beat This!, MIT license) finds beats and bars in songs more accurately. AV Gen has"
     say "its own without it. It downloads PyTorch to prepare the model: a few GB, and it needs Apple's"
     say "full Xcode."
     if [ $REHEARSE = 1 ] || /usr/bin/xcrun --find coremlcompiler >/dev/null 2>&1; then
@@ -1232,7 +1234,7 @@ check_apps() {
         probe 0 "The Blender connector" "run bash install.sh again and say yes to it" connector_ok
     fi
     if wanted houdini && [ $REHEARSE = 0 ] && [ -x "$HYTHON" ]; then
-        probe 0 "Houdini has a licence" "open Houdini once and install the Apprentice licence" "$HYTHON" -c 'import hou; hou.licenseCategory()'
+        probe 0 "Houdini has a license" "open Houdini once and install the Apprentice license" "$HYTHON" -c 'import hou; hou.licenseCategory()'
     fi
 }
 
@@ -1403,7 +1405,7 @@ Make a simple live scene that runs smoothly on this Mac. No imported models, and
 Blender or Houdini.
 
 A night landscape of dark glass hills that fills the whole frame to the horizon, with soft mist
-between them and a sky of slow colour. The camera drifts forward gently and never stops.
+between them and a sky of slow color. The camera drifts forward gently and never stops.
 
 Live audio input:
 - Bass makes the hills glow from inside, slowly up and down.
@@ -1927,6 +1929,18 @@ in_terminal() { # words for install.sh, run in a Terminal window of the person's
     chmod 700 "$f"
     open -a Terminal "$f" || tell "AV Gen is installed. The rest could not be started by itself: open Terminal, type avgen $2 and press Return."
 }
+# The one-time preparation (ADR-3454), so the first start is quick. macOS checks an app the first time it runs, and kills a
+# background one whose starter (this installer's script) has gone meanwhile: so wait until it has said its first line,
+# for 20 s at most. Whatever happens to it, the installation goes on; the first start then does the work.
+prepare_first_start() {
+    local log="$ST/prepare.log" i=0 pid
+    [ $REHEARSE = 0 ] || return 0
+    rm -f "$log"
+    nohup "$BIN" --prepare > "$log" 2>&1 < /dev/null &
+    pid=$!
+    while [ $i -lt 200 ] && [ ! -s "$log" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+    return 0
+}
 from_package() { # app | everything | add | claude | gemini | both | blackhole
     local said=""
     [ $AGREED = 1 ] && said=" agreed"
@@ -1941,7 +1955,8 @@ from_package() { # app | everything | add | claude | gemini | both | blackhole
             rm -f "$ST/going"
             make_command
             # Last, and only a help: macOS may guard Documents, and the installation does not depend on it.
-            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true ;;
+            [ $REHEARSE = 1 ] || [ -d "$PROJECTS" ] || mkdir -p "$PROJECTS" 2>/dev/null || true
+            prepare_first_start ;;
         everything)
             SETUP=everything
             keep_setup

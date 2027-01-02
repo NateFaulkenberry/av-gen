@@ -26,6 +26,7 @@
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
+#include "api/project_places.hpp"
 #include "api/renderers.hpp"
 #include "api/render_verdict.hpp"
 #include "api/session.hpp"
@@ -128,7 +129,7 @@ json jobRecordSchema(bool withTimedOut) {
                                 {"capture", "sequence", "inspect", "preview", "validate"})},
         {"state", schema::string("Where it is in its life",
                                  {"queued", "preparing", "running", "succeeded", "failed", "cancelled"})},
-        {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, compiling pipelines, "
+        {"phase", schema::string("What it is doing now, in words (waiting for the GPU lock, loading, "
                                  "playing history, rendering; a hybrid job: \"tracing frame N of M: <stage>\", the "
                                  "stage one of building scene, building acceleration, rendering (with its samples), "
                                  "denoising)")},
@@ -137,7 +138,7 @@ json jobRecordSchema(bool withTimedOut) {
                                     0.0, 1.0)},
         {"framesDone", schema::integer("Frames of the range rendered")},
         {"framesTotal", schema::integer("Frames in the range")},
-        {"request", anything("The normalised request: time range, size, fps, format, history, output path")},
+        {"request", anything("The normalized request: time range, size, fps, format, history, output path")},
         {"provenance", provenanceSchema()},
         {"waitingForLock", schema::boolean("It waits for another process's machine GPU lock (phase \"waiting for the "
                                            "GPU lock\"); job.wait does not count that time against its timeout")},
@@ -147,7 +148,7 @@ json jobRecordSchema(bool withTimedOut) {
                            "`stage` building scene | building acceleration | rendering | denoising; `frame` the range "
                            "frame being traced (0-based). Null for a raster job")},
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
-                                  "The files written, partial ones too when it failed or was cancelled")},
+                                  "The files written, partial ones too when it failed or was canceled")},
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of "
                             "the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, "
                             "step}]}, times in the song; a cut is a large step too, so check the times against your own "
@@ -205,7 +206,7 @@ json provenanceSchema() {
 }
 
 json rendererArgSchema() {
-    return schema::string("raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer "
+    return schema::string("raster (default): the GPU rasterizer. hybrid: traced-opaque mode -- the CPU path tracer "
                           "draws the opaque surfaces and the raster draws everything else around them (sky, fog, "
                           "blended surfaces, water, particles, post); render.coverage says what the trace drops. A "
                           "hybrid frame takes minutes at production samples; job.status reports its trace stages and "
@@ -242,7 +243,7 @@ json submittedSchema() {
          {"preRoll", schema::boolean("history: seek -- whether the range is pre-rolled (false: skipped on request)")},
          {"path", schema::string("Where the output goes (absolute)")},
          {"view", schema::string("ADR-2206: the view it draws", {"full", "draft"})},
-         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}")},
+         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalized}")},
          {"final", anything("true: it will show the scene as it is (Final). false: a Preview, for your own look. null: known when "
                             "it is done (preRoll false: it depends on what the scene has)")},
          {"provenance", provenanceSchema()}},
@@ -376,10 +377,10 @@ json vec3Number(const char* what) { return typing::vec3(what); }
 json cameraMoveSchema() {
     json orbit = schema::object(
         {{"type", schema::string("orbit", {"orbit"})},
-         {"pivot", vec3Number("The point the camera circles and looks at, in world metres (e.g. the tree's trunk "
+         {"pivot", vec3Number("The point the camera circles and looks at, in world meters (e.g. the tree's trunk "
                               "base plus its height to the crown)")},
-         {"distance", schema::number("Horizontal radius of the circle, metres", 0.001)},
-         {"height", schema::number("How far the eye is above (negative: below) the pivot, metres; default 0")},
+         {"distance", schema::number("Horizontal radius of the circle, meters", 0.001)},
+         {"height", schema::number("How far the eye is above (negative: below) the pivot, meters; default 0")},
          {"startAngleDegrees", schema::number("Where the orbit starts: 0 is on the pivot's +Z side (the default "
                                               "camera's side), 90 on its +X side; default 0")},
          {"degrees", schema::number("How far it turns over the whole render; default 360 (one lap). A render of "
@@ -1068,6 +1069,13 @@ ToolResult outputsUnder(const fs::path& under, const fs::path& project, const st
     std::error_code ec;
     if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
         manifests.push_back(under);
+    } else if (sharedPlace(under)) { // ADR-3457: what lies beside the project file, and the project's own folders
+        findManifests(under, 0, manifests);
+        for (const fs::path& place : projectPlaces(under)) {
+            if (place.filename() != "assets") {
+                findManifests(place, 5, manifests);
+            }
+        }
     } else {
         findManifests(under, 6, manifests);
     }
@@ -1293,9 +1301,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same "
         "code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a "
         "scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped "
-        "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
+        "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbors that move the "
         "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
-        "play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
+        "play a phrase; where the project's colors follow the chord, `harmony` lists each chord it heard and the colors it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
         "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
         "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
         "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
@@ -1542,7 +1550,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
     add(registry, "job.status", "Job status",
         "One job's record: its state (queued, preparing, running, succeeded, failed, cancelled), what it is doing now, "
         "its progress, the files written so far and, once it has ended, its result -- per-frame hashes, the sequence "
-        "hash, each file's sha256, timing (cold or warm device, pipeline compiles), whether it waited for the "
+        "hash, each file's sha256, timing (cold or warm device, pipelines created), whether it waited for the "
         "machine's GPU lock and for how long, and the warnings it logged.",
         schema::object({{"id", schema::string("The job id a render tool returned")}}, {"id"}), jobAnnotations(true),
         jobRecordSchema(false),
@@ -1561,7 +1569,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "true when it is still running. Time the job spends waiting for another process's machine GPU lock (phase "
         "\"waiting for the GPU lock\", `waitingForLock` true) does not count against `timeoutMs`: that wait has its own "
         "limit, AVGEN_GPU_LOCK_TIMEOUT, after which the job fails BUSY. It blocks only this caller: the session keeps "
-        "answering other clients' calls and the job keeps rendering. A failed or cancelled job is a successful wait "
+        "answering other clients' calls and the job keeps rendering. A failed or canceled job is a successful wait "
         "whose record says so.",
         schema::object({{"id", schema::string("The job id a render tool returned")},
                         {"timeoutMs", schema::integer("How long to wait, milliseconds (default 30000)", 0.0)}},
@@ -1606,7 +1614,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
     add(registry, "job.cancel", "Cancel a job",
         "Stop a job: a queued one never starts; a running one stops after the frame it is on, keeping (and listing) "
         "the frames already written -- a hybrid job's trace stops between sample batches and its frame is not "
-        "written. Cancelling a job that has ended changes nothing and says so.",
+        "written. Canceling a job that has ended changes nothing and says so.",
         schema::object({{"id", schema::string("The job id a render tool returned")}}, {"id"}), jobAnnotations(false),
         jobRecordSchema(false),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {

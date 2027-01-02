@@ -497,7 +497,7 @@ std::string midiMessageDescription(const MidiMessage& m) {
     case MidiKind::ChannelPressure: return fmt::format("Channel pressure  {}/127", m.data2);
     case MidiKind::PitchBend: {
         const int percent = static_cast<int>(std::lround((m.normalized() - 0.5f) * 200.0f));
-        return percent == 0 ? std::string("Pitch bend  centre") : fmt::format("Pitch bend  centre {:+d}%", percent);
+        return percent == 0 ? std::string("Pitch bend  center") : fmt::format("Pitch bend  center {:+d}%", percent);
     }
     case MidiKind::Nrpn:
     case MidiKind::Rpn: {

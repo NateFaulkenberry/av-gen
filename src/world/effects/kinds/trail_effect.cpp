@@ -55,12 +55,12 @@ constexpr EffectField kFields[] = {
     storedFloat("length", "Length", 1.2f, 0.05f, 8.0f, 0.1f, 4.0f).fmt("%.2f s").main().floorAt(0.05f)
         .tooltip("How many seconds of the owner's path the trail shows."),
     storedFloat("width", "Width", 0.5f, 0.005f, 40.0f, 0.02f, 6.0f).fmt("%.2f m").main().log().floorAt(0.0f)
-        .tooltip("Width at the head, in metres. Never drawn narrower than 1.5 pixels: a thinner trail "
+        .tooltip("Width at the head, in meters. Never drawn narrower than 1.5 pixels: a thinner trail "
                  "fades instead of breaking up."),
     storedFloat("taper", "Taper", 0.85f, 0.0f, 1.0f, 0.0f, 1.0f).main()
         .tooltip("How much narrower the tail is than the head: 0 keeps the width, 1 ends in a point."),
-    storedColor("color", "Colour", glm::vec3(0.35f, 0.85f, 1.0f)).main(),
-    storedColor("tailColor", "Tail colour", glm::vec3(0.55f, 0.2f, 1.0f)).main(),
+    storedColor("color", "Color", glm::vec3(0.35f, 0.85f, 1.0f)).main(),
+    storedColor("tailColor", "Tail color", glm::vec3(0.55f, 0.2f, 1.0f)).main(),
     storedFloat("intensity", "Intensity", 3.0f, 0.0f, 200.0f, 0.0f, 20.0f).main().floorAt(0.0f)
         .tooltip("HDR brightness. Above about 1 the trail blooms."),
     storedFloat("opacity", "Opacity", 0.6f, 0.0f, 1.0f, 0.0f, 1.0f).main()
@@ -72,7 +72,7 @@ constexpr EffectField kFields[] = {
     storedFloat("core", "Core width", 0.22f, 0.02f, 1.0f, 0.05f, 1.0f)
         .tooltip("Light Trail: the hot core's width, as a fraction of the whole."),
     storedFloat("glow", "Glow", 1.0f, 0.0f, 8.0f, 0.0f, 3.0f).floorAt(0.0f)
-        .tooltip("Light Trail: the halo's brightness relative to the colour."),
+        .tooltip("Light Trail: the halo's brightness relative to the color."),
     storedFloat("coreBoost", "Core brightness", 2.5f, 0.0f, 20.0f, 0.0f, 6.0f).floorAt(0.0f)
         .tooltip("Light Trail: how much hotter the core is than the halo."),
     storedChoice("blend", "Blend", 0, kBlendNames)
@@ -360,7 +360,7 @@ EffectSchema buildSchema() {
     s.enumName = "Trail";
     s.displayName = "Trail";
     s.description = "A persistent streak its owner leaves behind as it moves: a ribbon through the "
-                    "owner's recent path that tapers, changes colour and fades with age. The Light "
+                    "owner's recent path that tapers, changes color and fades with age. The Light "
                     "Trail mode is the long-exposure look, a white-hot core in a soft glow.";
     s.performance = PerformanceClass::Low;
     s.primaryCost = CostCpu | CostVertex | CostFragment;

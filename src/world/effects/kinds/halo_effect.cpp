@@ -40,10 +40,10 @@ constexpr EffectField kFields[] = {
     storedChoice("mode", "Mode", 0, kModes).main()
         .tooltip("Glare: a soft disc and ring of light round a bright point (a lamp, the moon).\n"
                  "Ring: a luminous ring floating above the owner's head."),
-    storedColor("color", "Colour", glm::vec3(1.0f, 0.9f, 0.72f)).main()
-        .tooltip("On a Light owner it is multiplied by the light's own colour."),
+    storedColor("color", "Color", glm::vec3(1.0f, 0.9f, 0.72f)).main()
+        .tooltip("On a Light owner it is multiplied by the light's own color."),
     storedFloat("intensity", "Brightness", 1.6f, 0.0f, 100.0f, 0.0f, 6.0f).main().floorAt(0.0f)
-        .tooltip("HDR brightness at the glare's centre, or of the ring's tube. Only the very core should\n"
+        .tooltip("HDR brightness at the glare's center, or of the ring's tube. Only the very core should\n"
                  "pass about 1: it is what blooms."),
     storedFloat("radius", "Radius", 1.6f, 0.02f, 5000.0f, 0.1f, 20.0f).fmt("%.2f m").main().log().floorAt(0.02f)
         .tooltip("Glare: how far the glare reaches from the source. Ring: the ring's radius."),
@@ -55,7 +55,7 @@ constexpr EffectField kFields[] = {
     storedFloat("ringIntensity", "Ring brightness", 0.18f, 0.0f, 4.0f, 0.0f, 1.0f).floorAt(0.0f)
         .tooltip("The outer ring's brightness relative to the core."),
     storedFloat("dispersion", "Dispersion", 0.3f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
-        .tooltip("How far the ring's colours separate: 0 white; 1 a corona's blue-inside, red-outside."),
+        .tooltip("How far the ring's colors separate: 0 white; 1 a corona's blue-inside, red-outside."),
     storedFloat("rays", "Rays", 0.2f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f)
         .tooltip("Faint fine radial streaks in the glare, as the eye sees round a lamp."),
     storedFloat("occlusionSoftness", "Occlusion softness", 0.4f, 0.01f, 50.0f, 0.05f, 4.0f).fmt("%.2f m").floorAt(0.01f)
@@ -64,7 +64,7 @@ constexpr EffectField kFields[] = {
         .tooltip("How far in front of the source a surface may be and still count as the source's\n"
                  "own (a lamp's glass, the owner itself) rather than something hiding it."),
     storedBool("screenSize", "Constant screen size", false)
-        .tooltip("Glare: the radius is an angle (degrees) rather than metres, so the glare is the same\n"
+        .tooltip("Glare: the radius is an angle (degrees) rather than meters, so the glare is the same\n"
                  "size on screen near and far -- a moon's corona."),
     storedFloat("thickness", "Tube thickness", 0.035f, 0.002f, 20.0f, 0.005f, 0.3f).fmt("%.3f m").sec("Ring").log().floorAt(0.002f),
     storedFloat("glow", "Glow", 0.5f, 0.0f, 8.0f, 0.0f, 2.0f).floorAt(0.0f)

@@ -12,6 +12,7 @@
 #include <imgui_internal.h> // ClearActiveID: Esc ends the drag the widget still holds
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 
@@ -38,14 +39,14 @@ Widget widgetFor(const RowFacts& f) {
     return Widget::Drag;
 }
 
-// The number beside a slider: room for "-12.34", and never more than the slider has.
-float numberPart(float width) { return std::min(52.0f, width * 0.45f); }
+// The number beside a slider: room for "-12.34", or for "-12.3 deg", and never more than the slider has.
+float numberPart(const RowFacts& f, float width) { return std::min(rowUnit(f).empty() ? 52.0f : 84.0f, width * 0.45f); }
 
 // Draws the value widget over `values` (the number of components the parameter has). True when the person changed it.
 bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float width, bool logarithmic) {
     ImGui::PushItemWidth(width);
     bool changed = false;
-    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f.path, values);
+    const std::string fmtOwned = f.kind == "int" ? std::string("%.0f") : rowValueFormat(f, values);
     const char* fmtStr = fmtOwned.c_str();
     switch (w) {
     case Widget::Toggle: {
@@ -61,36 +62,45 @@ bool valueWidget(Widget w, const RowFacts& f, std::vector<float>& values, float 
         break;
     }
     case Widget::Colour: {
-        // A colour whose range passes 1 is HDR (an emissive, a light): the picker must not clamp it.
-        const ImGuiColorEditFlags hdr = f.hardMax > 1.0f ? (ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR) : 0;
-        // R, G and B fields need about 44 pt each to show "255" unclipped. A narrower row shows one hex field instead
-        // (or, for an HDR colour hex cannot hold, the swatch alone; its picker has the fields).
-        const float fieldsNeed = static_cast<float>(values.size()) * (44.0f + ImGui::GetStyle().ItemInnerSpacing.x) +
-                                 ImGui::GetFrameHeight();
-        ImGuiColorEditFlags fit = 0;
-        if (width < fieldsNeed) {
-            fit = hdr != 0 ? ImGuiColorEditFlags_NoInputs : ImGuiColorEditFlags_DisplayHex;
-        }
-        changed = values.size() == 4
-                      ? ImGui::ColorEdit4("##v", values.data(), ImGuiColorEditFlags_AlphaPreviewHalf | hdr | fit)
-                      : ImGui::ColorEdit3("##v", values.data(), hdr | fit);
+        // A colour whose range passes 1 may be brighter than white (an emissive, a light).
+        ImGui::SetNextItemWidth(width);
+        changed = colour("##v", values.data(), values.size() == 4, f.hardMax);
         break;
     }
     case Widget::Slider:
         changed = slider("##v", values.data(), f.softMin, f.softMax, fmtStr,
-                         logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None, {f.hardMin, f.hardMax}, numberPart(width));
+                         logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None, {f.hardMin, f.hardMax}, numberPart(f, width));
         break;
     case Widget::Whole: {
         values[0] = std::round(values[0]);
         changed = slider("##v", values.data(), std::round(f.softMin), std::round(f.softMax), "%.0f", ImGuiSliderFlags_None, {f.hardMin, f.hardMax},
-                         numberPart(width));
+                         numberPart(f, width));
         values[0] = std::round(values[0]);
         break;
     }
-    case Widget::Drag:
+    case Widget::Drag: {
+        // Three numbers share a narrow row: one that would be cut is in the small size, as are its neighbours.
+        const float n = static_cast<float>(values.size());
+        const float field = (width - (n - 1.0f) * ImGui::GetStyle().ItemInnerSpacing.x) / n;
+        float widest = 0.0f;
+        for (const float v : values) {
+            std::array<char, 64> text{};
+            ImFormatString(text.data(), text.size(), fmtStr, static_cast<double>(v));
+            widest = std::max(widest, ImGui::CalcTextSize(text.data()).x);
+        }
+        const bool small = values.size() > 1 && widest + 6.0f > field;
+        if (small) {
+            ImGui::PushFont(nullptr, metrics().fontCaption);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3.0f, (metrics().valueRowHeight - ImGui::GetFontSize()) * 0.5f));
+        }
         changed = ImGui::DragScalarN("##v", ImGuiDataType_Float, values.data(), static_cast<int>(values.size()), 0.01f,
                                      nullptr, nullptr, fmtStr);
+        if (small) {
+            ImGui::PopStyleVar();
+            ImGui::PopFont();
+        }
         break;
+    }
     }
     ImGui::PopItemWidth();
     if (changed) {
@@ -150,7 +160,7 @@ void valueControl(const RowFacts& facts, const RowView& view, PropertyRowEnv& en
             shownName = value == current ? name : shownName;
         }
         ImGui::SetNextItemWidth(width);
-        if (!ImGui::BeginCombo("##v", shownName.c_str())) {
+        if (!beginCombo("##v", shownName)) {
             return;
         }
         for (const auto& [value, name] : choices) {
@@ -185,7 +195,7 @@ void valueControl(const RowFacts& facts, const RowView& view, PropertyRowEnv& en
         const ImVec2 a = ImGui::GetItemRectMin();
         const ImVec2 b = ImGui::GetItemRectMax();
         const float t = std::clamp((facts.modulated[0] - facts.softMin) / (facts.softMax - facts.softMin), 0.0f, 1.0f);
-        const float track = b.x - a.x - numberPart(width) - metrics().itemInnerX;
+        const float track = b.x - a.x - numberPart(facts, width) - metrics().itemInnerX;
         const float x = a.x + 3.0f + t * (track - 6.0f);
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x - 1.0f, b.y - 5.0f), ImVec2(x + 1.0f, b.y - 1.0f), palette().accent);
     }
@@ -456,8 +466,13 @@ HeadingResult propertyHeading(const HeadingSpec& spec, PropertyRowEnv& env) {
             ImGui::PushClipRect(ImVec2(origin.x + at.at.x, origin.y + at.at.y - 1.0f),
                                 ImVec2(origin.x + at.left + itemEnd, origin.y + at.at.y + tall + 1.0f), true);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, false);
+            // SpanAvailWidth takes the window's width: the item itself ends at itemEnd too, not only what is seen of it.
+            ImGuiWindow* window = ImGui::GetCurrentWindow();
+            const float workEnd = window->WorkRect.Max.x;
+            window->WorkRect.Max.x = std::min(workEnd, origin.x + at.left + itemEnd);
             (void)ImGui::TreeNodeEx((title + "###heading").c_str(),
                                     ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding);
+            window->WorkRect.Max.x = workEnd;
             ImGui::PopItemFlag();
             out.toggled = ImGui::IsItemToggledOpen();
             ImGui::PopStyleColor(4);

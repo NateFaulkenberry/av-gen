@@ -246,7 +246,7 @@ struct Unpacker {
         Result<void> result;
         for (;;) {
             if (cancel != nullptr && cancel->load()) {
-                result = refuse("it was cancelled");
+                result = refuse("it was canceled");
                 break;
             }
             const ssize_t n = archive_read_data(a, buffer.data(), buffer.size());
@@ -342,7 +342,7 @@ struct Unpacker {
         std::size_t count = 0;
         for (;;) {
             if (cancel != nullptr && cancel->load()) {
-                return refuse("it was cancelled");
+                return refuse("it was canceled");
             }
             struct archive_entry* entry = nullptr;
             const int rc = archive_read_next_header(a, &entry);

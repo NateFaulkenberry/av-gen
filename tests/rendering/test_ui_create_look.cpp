@@ -59,18 +59,18 @@ void scene(const fs::path& file, int which, int w = 960, int h = 540) {
 }
 
 // A project with two finished iterations, six results and, when asked, two notes and a drawing.
-json harbour(const fs::path& project, bool notes) {
+json harbor(const fs::path& project, bool notes) {
     fs::create_directories(app::journalPath(project).parent_path());
     fs::create_directories(project / "renders");
     std::ofstream j(app::journalPath(project));
     const auto t0 = std::chrono::system_clock::now() - std::chrono::minutes(50);
-    const char* asks[] = {"Make a harbour at night: cranes, wet stone, one warm lamp low on the water.",
+    const char* asks[] = {"Make a harbor at night: cranes, wet stone, one warm lamp low on the water.",
                           "The lamp is too sharp. Spread it, and let the fog breathe with the bass."};
-    const char* answers[] = {"The harbour is in. The lamp sits low on the right, and the water answers the bass.",
+    const char* answers[] = {"The harbor is in. The lamp sits low on the right, and the water answers the bass.",
                              "The lamp is wider now and has no hard edge.\n\n- The fog thickens on each bass note and falls back over half a "
-                             "second.\n- The far cranes stay readable through it.\n\nHave a look at **night-harbour-wide**. The reflections may "
+                             "second.\n- The far cranes stay readable through it.\n\nHave a look at **night-harbor-wide**. The reflections may "
                              "now be a little strong."};
-    const char* names[] = {"night-harbour", "quay-study", "lamp-reference", "night-harbour-wide", "night-harbour-sketch", "camera-path"};
+    const char* names[] = {"night-harbor", "quay-study", "lamp-reference", "night-harbor-wide", "night-harbor-sketch", "camera-path"};
     json rows = json::array();
     for (int i = 1; i <= 2; ++i) {
         const std::string at = app::journalTime(t0 + std::chrono::minutes((i - 1) * 15));
@@ -144,7 +144,7 @@ json harbour(const fs::path& project, bool notes) {
         note.text = n == 0 ? "This lamp is still a bit too white" : n == 1 ? "More mist along this edge" : "";
         note.source = "result";
         note.outputJob = "job-3";
-        note.outputFile = (project / "renders" / "night-harbour-wide.png").string();
+        note.outputFile = (project / "renders" / "night-harbor-wide.png").string();
         note.x = n == 0 ? 0.56 : 0.12;
         note.y = n == 0 ? 0.52 : 0.66;
         note.x2 = 0.40;
@@ -183,9 +183,9 @@ struct Page {
         }
         s.create.images = &*small;
         s.create.viewerImages = &*big;
-        project = s.root / "Night Harbour.avgen";
+        project = s.root / "Night Harbor.avgen";
         fs::create_directories(project);
-        const json rows = harbour(project, notes);
+        const json rows = harbor(project, notes);
         (void)s.store.applyInfo(testui::create::opened(project));
         s.frames(3);
         s.create.showOutputs(rows);
@@ -333,6 +333,7 @@ TEST_CASE("Create: pictures of the whole page", "[.create-look]") {
         p.settle(20);
     });
     shot("07-expanded", false, laptop, [](Page& p) { p.s.create.expandDelegations(true); });
+    shot("10-small-screen", false, ImVec2(1280.0f, 700.0f), [](Page&) {});
     shot("09-narrow", false, ImVec2(1000.0f, 700.0f), [](Page& p) { p.s.create.openDetails(); });
     for (const bool light : {false, true}) {
         Studio s;

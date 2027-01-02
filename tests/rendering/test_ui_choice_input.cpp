@@ -1,6 +1,7 @@
 // A parameter whose values have names, picked with a mouse: the Parameters window's widget, drawn by Dear ImGui with no
 // window and no device. The second case is the same parameter in a properties row, on the operator session.
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
@@ -29,6 +30,7 @@ TEST_CASE("a parameter with named values is picked from a list of the names", "[
     params::IParameter& shape = engine.params().add(std::move(d));
 
     ImGuiContext* ctx = ImGui::CreateContext();
+    testui::failOnImGuiErrors();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(400.0f, 300.0f);
     io.IniFilename = nullptr;
@@ -95,6 +97,7 @@ TEST_CASE("a properties row with named values is picked from a list of the names
     ui::kit::RowGesture gesture(client);
 
     ImGuiContext* ctx = ImGui::CreateContext();
+    testui::failOnImGuiErrors();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(600.0f, 300.0f);
     io.IniFilename = nullptr;

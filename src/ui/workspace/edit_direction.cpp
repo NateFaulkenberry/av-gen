@@ -1,5 +1,6 @@
 #include "ui/workspace/edit_direction.hpp"
 
+#include "ui/kit/kit_logic.hpp"
 #include "ui/kit/property_row_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
@@ -111,9 +112,11 @@ void DirectionSection::drawDirection(const Panel& panel, Clock::time_point now) 
         ImGui::PushID(row.key.c_str());
         ImGui::SetCursorPosX(panel.labels);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(row.label.c_str());
+        const auto wide = [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; };
+        const std::string label = c.stacked ? row.label : kit::ellipsize(row.label, control - panel.labels - 8.0f, wide);
+        ImGui::TextUnformatted(label.c_str());
         if (ImGui::IsItemHovered() && !row.tip.empty()) {
-            ui::tooltip("%s", row.tip.c_str());
+            ui::tooltip("%s", (label == row.label ? row.tip : row.label + "\n" + row.tip).c_str());
         }
         if (!c.stacked) {
             ImGui::SameLine();

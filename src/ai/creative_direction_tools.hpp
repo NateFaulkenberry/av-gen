@@ -1,12 +1,8 @@
 #pragma once
 
-// The project's creative direction (ADR-3203): the two tools that write it, and nothing else does.
-//
-//   project.set_creative_direction    an agent's drafts: fills an empty field or replaces its own draft; the person's
-//                                     text is refused, per field, with the reason
-//   project.write_creative_direction  the person's own typing and Keep. Only Studio's operator session may call it
-//                                     (api::Session refuses every other client kind before the tool runs), and it is
-//                                     never offered over attach
+// The project's creative direction (ADR-3203): project.set_creative_direction writes it, and nothing else does. An agent
+// fills an empty field or replaces an earlier draft; a text that is the person's own is refused, per field, with the reason,
+// unless the call carries the words in which they asked for the change.
 //
 // The reads are project.get_state (every field, with its status) and the assistant's project context.
 

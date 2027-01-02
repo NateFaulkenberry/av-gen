@@ -14,13 +14,13 @@ parameters: scene/volumeDensity, scene/volumeMaxDistance, scene/horizonDensity, 
 # Volumetrics and Fog
 
 There is **one** fog in AV Gen: `scene/volumeDensity` (0 – 2, **default 0**), a participating
-medium whose extinction is `volumeDensity × volumeAbsorption` per metre. It is drawn two ways, and
+medium whose extinction is `volumeDensity × volumeAbsorption` per meter. It is drawn two ways, and
 they are the same air under the same law:
 
-- **The volumetric march**, out to `scene/volumeMaxDistance`: light is scattered towards the camera
+- **The volumetric march**, out to `scene/volumeMaxDistance`: light is scattered toward the camera
   along every ray, and objects cast shadows through it.
 - **The surface fog**, beyond that distance: the same air integrated in closed form, fading
-  surfaces towards `scene/fogColor`. It is nearly free.
+  surfaces toward `scene/fogColor`. It is nearly free.
 
 Set `volumeMaxDistance` to **0** for distance fog with no march at all -- the whole ray is then the
 cheap closed form. **With `volumeDensity` at zero, nothing is allocated and no pass runs.** Off is
@@ -33,7 +33,7 @@ with the march at one distance and nowhere else -- was removed.
 
 `scene/horizonDensity` (0 – 8, default 0; the row is **Horizon density**) makes the air thicker
 with distance from the camera: at distance *s* it is `1 + horizonDensity × s / 1000` times as dense,
-so **1 doubles it a kilometre out**. It is the control for "near things crisp, the distance lost in
+so **1 doubles it a kilometer out**. It is the control for "near things crisp, the distance lost in
 haze" -- the look a plain density cannot give, because more density fogs the foreground too. Both
 the march and the surface fog read it, so the handover between them stays seamless.
 
@@ -42,7 +42,7 @@ the march and the surface fog read it, so the handover between them stays seamle
 | `scene/volumeDensity` | 0 | 0 – 2 | the amount of medium; the master switch |
 | `scene/fogHeight` | 0 | | the height the medium's falloff is anchored to |
 | `scene/fogHeightFalloff` | 0 | 0 – 10 | how fast it thins with altitude; 0 is uniform |
-| `scene/volumeScattering` | 1.0 | 0 – 20 | how much light bounces towards the camera |
+| `scene/volumeScattering` | 1.0 | 0 – 20 | how much light bounces toward the camera |
 | `scene/volumeAbsorption` | 0.5 | 0 – 20 | how much is swallowed |
 | `scene/volumeAnisotropy` | 0.3 | −0.95 – 0.95 | forward scattering; positive haloes the light source |
 | `scene/volumeNoise` | 0 | 0 – 4 | breaks the medium up |
@@ -70,7 +70,7 @@ two things:
 ## Turning anisotropy up
 
 `volumeAnisotropy` is the single control that most changes the *look*. At 0 the medium scatters
-evenly and reads as haze. Towards 0.8 it scatters forward, so looking towards a light gives a bright
+evenly and reads as haze. Toward 0.8 it scatters forward, so looking toward a light gives a bright
 halo and looking away gives almost nothing — which is what reads as a shaft.
 
 ## Cost

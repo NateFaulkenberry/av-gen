@@ -125,10 +125,11 @@ struct MonitorView {
     Tone rungTone = Tone::Normal;
     std::size_t rungChoice = 0;       // 0 Auto .. 5 Emergency, for the Auto|pin control
     bool rungReadOnly = false;        // the command line set it
-    std::string rungNote;             // "At the lowest level and still over", "Last drop: ..." (may be empty)
+    std::string rungNote;             // "At the lowest level, still over", "Last drop: ..." (may be empty)
     std::uint64_t dropped = 0;        // this show
     MonitorNumber drops;              // "0", "dropped this show"
     MonitorNumber even;               // "72%", "even, longest 83 ms": the last ten seconds
+    std::string evenWhy;              // why `even` has no number, in full / ""
     std::string unevenText;           // "Held 312, short 298, missed 7": this show / ""
     MonitorLine midi, osc, audio;
     std::string analysis;             // "Analysis 120 us a frame, 5400 frames" / "" when audio is closed

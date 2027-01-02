@@ -24,7 +24,7 @@ constexpr McpMethod kMcpMethods[] = {
      "no notification it was not asked for before it."},
     {"ping", "request", "Answers `{}`. Allowed at any time, also before `initialize`."},
     {"tools/list", "request",
-     "Every tool, in one page (no `nextCursor`; a `cursor` is refused `-32602`). Each is the catalogue entry "
+     "Every tool, in one page (no `nextCursor`; a `cursor` is refused `-32602`). Each is the catalog entry "
      "shaped as an MCP Tool: `name` is its `mcpName`, `annotations` carry `readOnlyHint`, `destructiveHint`, "
      "`idempotentHint` and `openWorldHint` (true only for a tool that reaches the web), and `_meta` names the canonical tool and its availability in "
      "this session."},
@@ -42,7 +42,7 @@ constexpr McpMethod kMcpMethods[] = {
     {"notifications/progress", "server notification",
      "`{progressToken, progress, total: 1, message}`, sent only while the `tools/call` that supplied "
      "`_meta.progressToken` runs: the tool's own progress, and for `job.wait` the waited job's state and phase "
-     "(waiting for the GPU lock, compiling pipelines, playing history, rendering). `progress` only increases; a repeat of the last message with no more progress is not sent."},
+     "(waiting for the GPU lock, loading, playing history, rendering). `progress` only increases; a repeat of the last message with no more progress is not sent."},
     {"notifications/message", "server notification",
      "`{level, logger: \"avgen\", data}`: an engine log line at or above the level `logging/setLevel` chose."},
 };
@@ -392,7 +392,7 @@ std::string mcpMarkdown(const json& catalogue) {
            "back if it fails.\n\n";
     out += "## The name table\n\n"
            "MCP clients accept tool names matching `^[a-zA-Z0-9_-]{1,64}$`; AV Gen's are `domain.verb`. Each tool's "
-           "`mcpName` is generated into the catalogue, and `tools/call` maps it back through this table, never by "
+           "`mcpName` is generated into the catalog, and `tools/call` maps it back through this table, never by "
            "reversing the string.\n\n"
            "| MCP name | Tool | readOnly | destructive | idempotent |\n|---|---|---|---|---|\n";
     for (const json& t : tools) {

@@ -1,5 +1,7 @@
 #include "api/path_policy.hpp"
 
+#include "api/project_places.hpp"
+
 #include "take/take_audio.hpp"
 
 #include "app/engine.hpp"
@@ -257,6 +259,20 @@ std::vector<fs::path> PathPolicy::searchRoots() const {
             if (!listed) {
                 out.push_back(folder);
             }
+        }
+    }
+    return out;
+}
+
+std::vector<fs::path> PathPolicy::walkRoots() const {
+    std::vector<fs::path> out;
+    const fs::path folder = openFolder();
+    for (const fs::path& root : searchRoots()) {
+        if (root == folder) {
+            const std::vector<fs::path> places = projectPlaces(folder);
+            out.insert(out.end(), places.begin(), places.end());
+        } else {
+            out.push_back(root);
         }
     }
     return out;

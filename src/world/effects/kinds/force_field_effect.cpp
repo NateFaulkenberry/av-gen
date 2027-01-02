@@ -51,7 +51,7 @@ constexpr EffectField kFields[] = {
         .tooltip("A box's depth. A wall has none; a cylinder and a dome use the width."),
     storedFloat("yaw", "Turn", 0.0f, -360.0f, 360.0f, -180.0f, 180.0f).fmt("%.0f deg").main()
         .tooltip("Turns the barrier about the vertical."),
-    storedColor("color", "Colour", glm::vec3(0.25f, 0.85f, 1.0f)).main().sec("Look"),
+    storedColor("color", "Color", glm::vec3(0.25f, 0.85f, 1.0f)).main().sec("Look"),
     storedFloat("intensity", "Intensity", 1.2f, 0.0f, 50.0f, 0.0f, 6.0f).main().floorAt(0.0f)
         .tooltip("Scales everything the barrier shows. Above about 1 its bright parts bloom."),
     storedChoice("pattern", "Pattern", 0, kPatterns).main(),
@@ -80,7 +80,7 @@ constexpr EffectField kFields[] = {
     storedFloat("lineWidth", "Line width", 0.05f, 0.005f, 0.45f, 0.01f, 0.3f).clampTo(0.005f, 0.45f)
         .tooltip("The pattern's lines, as a fraction of a cell."),
     storedFloat("fill", "Fill", 0.08f, 0.0f, 2.0f, 0.0f, 0.5f).floorAt(0.0f)
-        .tooltip("A faint sheet of colour between the lines, where the barrier is revealed."),
+        .tooltip("A faint sheet of color between the lines, where the barrier is revealed."),
     storedFloat("rim", "Rim", 0.4f, 0.0f, 20.0f, 0.0f, 3.0f).floorAt(0.0f)
         .tooltip("A glow where a curved barrier turns away from the camera."),
     storedFloat("flicker", "Cell flicker", 0.2f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f),
@@ -88,7 +88,7 @@ constexpr EffectField kFields[] = {
         .tooltip("How bright a box's, cylinder's or dome's far side is, seen through the near side."),
     storedFloat("positionX", "Position X", 0.0f, -100000.0f, 100000.0f, -100.0f, 100.0f).fmt("%.2f m").sec("Placement")
         .tooltip("On the World: the middle of the barrier's base. On an entity: an offset from under\n"
-                 "the owner, in world metres."),
+                 "the owner, in world meters."),
     storedFloat("positionY", "Position Y", 0.0f, -100000.0f, 100000.0f, -100.0f, 100.0f).fmt("%.2f m"),
     storedFloat("positionZ", "Position Z", 0.0f, -100000.0f, 100000.0f, -100.0f, 100.0f).fmt("%.2f m"),
 };

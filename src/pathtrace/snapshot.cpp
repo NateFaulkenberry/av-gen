@@ -244,7 +244,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         !scene.environment.bands.enabled) {
         snap.capabilities.note("fallback ambient", Support::Unsupported,
                                "the raster's constant hemisphere for a scene with no IBL (ADR-1882) is a shading term, "
-                               "not light: the trace is lit by the background colour only. Set "
+                               "not light: the trace is lit by the background color only. Set "
                                "environment.fallbackAmbient false for parity",
                                1);
     }
@@ -596,7 +596,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
         if (thinFilm > 0) {
             snap.capabilities.note("thin-film material", Support::Degraded,
                                    "the BSDF has no thin-film term (ADR-1143): traced as the bare material, "
-                                   "without its interference colour",
+                                   "without its interference color",
                                    thinFilm);
         }
         if (anisotropic > 0) {
@@ -895,7 +895,7 @@ Snapshot buildSnapshot(const scene::Scene& scene, const scene::Scene* previous, 
                  "its near and far planes, and its post chain (exposure, bloom, grade, depth of field, camera motion "
                  "blur, tone map) runs over the composite"
                : "the camera is a pinhole at the camera's pose and field of view: its near plane, depth of field and "
-                 "motion blur are not modelled, and the output is scene-linear radiance with no exposure, bloom, grade "
+                 "motion blur are not modeled, and the output is scene-linear radiance with no exposure, bloom, grade "
                  "or tone map");
 
     for (const TriangleMesh& m : snap.meshes) snap.hasAlphaMask |= m.material.alphaMode == scene::AlphaMode::Mask;

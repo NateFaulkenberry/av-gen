@@ -3,6 +3,7 @@
 #include "app/claude_accounts.hpp"
 #include "app/gemini_account.hpp"
 #include "app/interactive_resolution.hpp"
+#include "core/american.hpp"
 #include "app/settings.hpp"
 #include "footage/reader.hpp"
 #include "ui/claude_notice.hpp"
@@ -168,6 +169,9 @@ const std::array<Page, static_cast<std::size_t>(SettingsPanel::Section::Count)> 
                                                                                            {"Privacy", kit::icon::kPrivacy}}};
 
 constexpr float kListWidth = 212.0f;
+// The column of the names, and that on a narrow page.
+constexpr float kNames = 172.0f;
+constexpr float kNarrowNames = 152.0f;
 constexpr float kNarrow = 700.0f;
 
 std::string lower(std::string_view text) {
@@ -178,11 +182,11 @@ std::string lower(std::string_view text) {
     return out;
 }
 
-// The words typed in the box.
+// The words typed in the box, in the spelling the entries have.
 std::vector<std::string> askedWords(const char* text) {
     std::vector<std::string> out;
     std::string word;
-    for (const char c : lower(text) + " ") {
+    for (const char c : american(text) + " ") {
         if (c != ' ') {
             word += c;
         } else if (!word.empty()) {
@@ -203,13 +207,35 @@ void tipHere(const char* text) {
     }
 }
 
+// One row's room: 32 points from one to the next, and as much again under a card's last one as the drawing has.
+class RowRoom {
+public:
+    RowRoom() {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
+        at_ = ImGui::GetCursorScreenPos();
+        ImGui::BeginGroup();
+    }
+    ~RowRoom() {
+        ImGui::EndGroup();
+        const float end = std::max(ImGui::GetItemRectMax().y, at_.y + ImGui::GetFrameHeight()) + 6.0f;
+        ImGui::SetCursorScreenPos(ImVec2(at_.x, end));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        ImGui::SetCursorScreenPos(ImVec2(at_.x, end));
+    }
+    RowRoom(const RowRoom&) = delete;
+    RowRoom& operator=(const RowRoom&) = delete;
+
+private:
+    ImVec2 at_;
+};
+
 } // namespace
 
 // ---- every setting -----------------------------------------------------------------------------------------------------
 
 using P = SettingsPanel;
 const std::array<P::Entry, static_cast<std::size_t>(P::Item::Count)> P::kEntries{{
-    {Item::Theme, Section::General, "Theme", nullptr, "appearance dark mode light mode colours colors system", "System follows macOS.", &P::theme, &P::hasSettings},
+    {Item::Theme, Section::General, "Theme", nullptr, "appearance dark mode light mode colors system", "System follows macOS.", &P::theme, &P::hasSettings},
     {Item::TimelineTracks, Section::General, "Timeline tracks", nullptr, "track height density compact normal expanded size", "How tall the timeline's tracks are. A project can choose its own.", &P::timelineTracks, &P::hasSettings},
     {Item::SaveAutomatically, Section::General, "Save automatically", nullptr, "autosave saving backup", nullptr, &P::saveAutomatically, &P::hasSettings},
     {Item::SaveEvery, Section::General, "Every", "Save every", "autosave saving minutes interval", nullptr, &P::saveEvery, &P::hasSettings},
@@ -253,8 +279,8 @@ const std::array<P::Entry, static_cast<std::size_t>(P::Item::Count)> P::kEntries
     {Item::FilmReader, Section::FilmedTakes, "GEM-X", nullptr, "filmed takes video movement motion capture acting character", "Attach a video in Create and say what you do in it: the agents read your movement and put it on a character. Reading needs GEM-X, a separate program that is not part of AV Gen. It runs on this Mac with the network off.", &P::filmReader, &P::hasSettings},
     {Item::FilmNeeds, Section::FilmedTakes, "Needs", "GEM-X needs", "disk space storage time", nullptr, &P::filmNeeds, &P::hasSettings},
     {Item::FilmFolder, Section::FilmedTakes, "Folder", "GEM-X folder", "filmed takes install", "Outside any project. Delete the folder to remove GEM-X.", &P::filmFolder, &P::hasSettings},
-    {Item::FilmLicences, Section::FilmedTakes, "Licences", "GEM-X licences", "license filmed takes sam nvidia apache", nullptr, &P::filmLicences, &P::hasSettings},
-    {Item::FilmAgreed, Section::FilmedTakes, "", "Licences agreed to", "license filmed takes gem-x", nullptr, &P::filmAgreed, &P::hasSettings},
+    {Item::FilmLicences, Section::FilmedTakes, "Licenses", "GEM-X licenses", "license filmed takes sam nvidia apache", nullptr, &P::filmLicences, &P::hasSettings},
+    {Item::FilmAgreed, Section::FilmedTakes, "", "Licenses agreed to", "license filmed takes gem-x", nullptr, &P::filmAgreed, &P::hasSettings},
 
     {Item::ToAnthropic, Section::Privacy, "What goes to Anthropic", nullptr, "privacy data claude sent training terms", nullptr, &P::toAnthropicShort, nullptr},
     {Item::Abilities, Section::Privacy, "What the assistant can do", nullptr, "privacy safety access scripts web read", nullptr, &P::abilitiesShort, nullptr},
@@ -285,8 +311,9 @@ void SettingsPanel::changed() {
 }
 
 void SettingsPanel::rowAs(const Entry& e, const char* name, bool marked) {
+    const RowRoom room;
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float column = narrow_ ? 120.0f : 172.0f;
+    const float column = narrow_ ? kNarrowNames : kNames;
     if (marked) { // the words that were looked for
         const std::string low = lower(name);
         for (const std::string& w : askedWords(find_.data())) {
@@ -342,7 +369,8 @@ void SettingsPanel::draw(app::Engine& engine) {
         ImGui::PopStyleColor();
         ImGui::PopStyleVar();
         const ImVec2 end = ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(end.x, ImGui::GetItemRectMin().y), end, palette().line);
+        const float from = ImGui::GetItemRectMin().y;
+        kit::divider(ImGui::GetWindowDrawList(), ImVec2(end.x, from), end.y - from, true);
         ImGui::SameLine(0.0f, 1.0f);
     }
     if (toTop_) {
@@ -533,7 +561,7 @@ void SettingsPanel::saveAutomatically() {
 
 void SettingsPanel::saveEvery() {
     const kit::MonoScope mono;
-    ImGui::SetNextItemWidth(84.0f);
+    ImGui::SetNextItemWidth(96.0f);
     if (ImGui::DragInt("##autosave-minutes", &settings->studio.autosaveMinutes, 0.1f, 1, 60, "%d min", ImGuiSliderFlags_AlwaysClamp)) {
         settings->studio.autosaveMinutes = std::clamp(settings->studio.autosaveMinutes, 1, 60);
         changed();
@@ -856,7 +884,8 @@ void SettingsPanel::drawArtPrograms() {
         if (!a.available && (a.installed || a.app == "blender")) {
             kit::cardNote(kit::Tone::Warning, "The art agent has no " + a.title + " tools: " + a.reason);
         } else if (a.available && a.app != "blender" && a.app != "designer" && a.app != "painter") {
-            (void)kit::formRow(a.title, -1.0f, narrow_ ? 120.0f : 172.0f);
+            const RowRoom room;
+            (void)kit::formRow(a.title, -1.0f, narrow_ ? kNarrowNames : kNames);
             say("Found", palette().textMuted);
         }
     }
@@ -1038,7 +1067,7 @@ void SettingsPanel::drawFilmedTakes() {
     row(Item::FilmAgreed);
     filmButtons();
     kit::endCard();
-    if (kit::beginCard({.id = "Asks", .title = "What the licences ask of you", .startsOpen = false})) {
+    if (kit::beginCard({.id = "Asks", .title = "What the licenses ask of you", .startsOpen = false})) {
         kit::muted(footage::licencesText(), true);
     }
     kit::endCard();
@@ -1091,7 +1120,7 @@ void SettingsPanel::filmAgreed() {
     checkFilm();
     app::claude::AgentSettings& a = settings->claude.agents;
     ImGui::BeginDisabled(filmInstaller_.state().stage == footage::InstallState::Stage::Running);
-    if (kit::check("I have read the licences and agree to them", &filmAgreed_) && !filmAgreed_ && a.filmReaderAgreed) {
+    if (kit::check("I have read the licenses and agree to them", &filmAgreed_) && !filmAgreed_ && a.filmReaderAgreed) {
         a.filmReaderAgreed = false; // taken back: the agents stop using it at once
         filmCheckedAt_ = -100.0;
         changed();
@@ -1106,11 +1135,10 @@ void SettingsPanel::filmButtons() {
     const std::string folder = fullPath(typed(filmFolder_));
     const char* why = running                                                                        ? "It is being installed."
                       : folder.empty() || folder.front() != '/'                                      ? "Choose a folder first."
-                      : !filmAgreed_                                                                 ? "Read the licences and agree to them first."
+                      : !filmAgreed_                                                                 ? "Read the licenses and agree to them first."
                       : filmReady_ && folder == settings->claude.agents.filmReader                   ? "It is installed."
                                                                                                      : nullptr;
     const session::Gate gate = why == nullptr ? session::Gate::ok() : session::Gate{session::GateState::Disabled, why, {}};
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
     if (kit::button("Install", {}, gate)) {
         filmTaken_ = false;
         filmInstaller_.install(folder, filmAgreed_);

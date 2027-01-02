@@ -77,8 +77,8 @@ audio in.
 **File ▸ Export for Sharing...** makes a copy of the project to give to someone: one item, `Name.avgen`. Choose its name and
 place. It holds what is open now, unsaved changes included; the project you have open stays open and is not changed.
 
-**In the copy:** the project, its scene and settings, your MIDI mappings and creative direction, and every model, picture,
-sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
+**In the copy:** the project, its scene and settings, your MIDI mappings, what the agents wrote down about the look you
+want, and every model, picture, sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
 
 **Never in it:** chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the
 project does not use. AV Gen also takes the names of your folders out of everything it writes.
@@ -117,7 +117,7 @@ The file dialogs filter as follows. Audio: `wav`, `flac`, `mp3`, `ogg`, `aif`, `
 `glb`, `gltf`. Environments: `hdr`. Shaders: `wgsl`, `isf`. Every dialog also offers **All files**.
 
 > [!WARNING]
-> The environment loader accepts Radiance `.hdr` only. An `.exr` file is recognised by the asset
+> The environment loader accepts Radiance `.hdr` only. An `.exr` file is recognized by the asset
 > browser as an environment but will be refused by the loader with *"is not an HDR (Radiance .hdr)
 > image"*.
 
@@ -130,9 +130,10 @@ PageDown step through the same list, and a MIDI program change n opens scene n. 
 live picture to 30, 60, 90 or 120 fps.
 
 A live scene's audio and MIDI reactions run whether or not the transport plays, but its camera (and in some scenes
-the travel through the world) follows the timeline, which moves only while the transport plays. **Start projection**
-starts the transport for a live scene and **Stop projection** stops it; a live scene keeps playing past the end of
-its timeline (its camera paths loop), and switching scenes while playing keeps playing.
+the travel through the world) follows the timeline, which moves only while the transport plays. Every project opens
+stopped at the start. **Go live** and **Start projection** start the transport for a live scene, and **Stop
+projection** stops it; a live scene keeps playing past the end of its timeline (its camera paths loop), and switching
+scenes while playing or projecting keeps playing.
 
 ## Where the editor keeps its own files
 
@@ -140,7 +141,8 @@ In SDL's preferences directory for AV Gen:
 
 | File | Holds |
 |---|---|
-| `recent.json` | the recent-projects list, up to ten entries |
+| `recent.json` | the recent-projects list, up to fifty entries |
+| `project-pictures/` | the small pictures of your projects on Home |
 | `editor-layout.ini` | the dock tree and window geometry (Dear ImGui's own format) |
 | `editor-layout.json` | which panels are open |
 

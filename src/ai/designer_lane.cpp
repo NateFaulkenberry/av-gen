@@ -183,7 +183,7 @@ json inputSchemaFor(std::string_view tool) {
     if (tool == "designer.render") {
         json params = schema::object({}, {}, true);
         params["description"] =
-            "Settings by the identifiers designer.info lists: a number, a list of numbers for a vector or colour "
+            "Settings by the identifiers designer.info lists: a number, a list of numbers for a vector or color "
             "(FLOAT3: [r, g, b] in 0..1), or text for a STRING. A name the material does not have is refused.";
         json inputs = schema::object({}, {}, true);
         inputs["description"] = "Images for the material's IMAGE inputs, by identifier: a PNG, JPEG, TGA or EXR inside the "
@@ -311,7 +311,7 @@ json inputSchemaFor(std::string_view tool) {
                                   "art/materials/<name>/.")},
              {"under", mapSet("The map set where the mask is black")},
              {"over", mapSet("The map set where the mask is white (the wear, the dirt)")},
-             {"mask", schema::string("A greyscale PNG inside the project, the size of the maps: a generator's output "
+             {"mask", schema::string("A grayscale PNG inside the project, the size of the maps: a generator's output "
                                      "(\"art/work/crate/maps/crate_wear_output.png\")")},
              {"strength", schema::number("How much of the over set shows where the mask is white, 0..1 (default 1)", 0.0, 1.0)},
              {"invert", schema::boolean("Swap black and white in the mask (default false)")}},
@@ -1653,7 +1653,7 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
         {"designer.info", "Describe a Substance material",
          "One material's graphs, its settings (identifier and type: FLOAT1..4, INTEGER1..4, STRING), its image inputs, "
          "its presets and the maps it makes. Read this before designer.render: a setting name is never guessed. The "
-         "renderer reports no ranges: most FLOAT1 settings are 0..1 amounts and colours are 0..1.",
+         "renderer reports no ranges: most FLOAT1 settings are 0..1 amounts and colors are 0..1.",
          true, true},
         {"designer.render", "Render a Substance material to texture maps",
          "Render a material, with chosen settings, preset, seed and size, to texture maps in the project: "
@@ -1682,8 +1682,8 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          "designer.render (edge wear, dirt in cavities) or use them directly in Blender.",
          false, true},
         {"designer.blend_maps", "Mix two texture map sets by a mask",
-         "Mix two map sets by a greyscale mask: the under set where the mask is black, the over set where it is white "
-         "(the normal map renormalised), into <name>_<map>.png in art/work/<asset>/maps/ or art/materials/<name>/. For "
+         "Mix two map sets by a grayscale mask: the under set where the mask is black, the over set where it is white "
+         "(the normal map renormalized), into <name>_<map>.png in art/work/<asset>/maps/ or art/materials/<name>/. For "
          "wear that follows one model: bake ambientOcclusion and curvature with designer.bake_mesh_maps, render a "
          "generator such as painter:generators/mg_metal_edge_wear or mg_dirt with them as image inputs and maps "
          "[\"output\"], render the clean and the worn material at the same size, then blend them with the generator's "
@@ -1701,7 +1701,7 @@ const std::vector<DesignerToolSpec>& designerToolSpecs() {
          true, false},
         {"designer.node_catalogue", "Search the nodes a graph can use",
          "The nodes you can put in a Designer graph, read from the installed Designer: the atomic nodes (blend, levels, blur, "
-         "gradient, warp, uniform colour, ...) and the library graphs (clouds, grunge, histogram scan, edge detect, ...). Search "
+         "gradient, warp, uniform color, ...) and the library graphs (clouds, grunge, histogram scan, edge detect, ...). Search "
          "by words, or give node for one in full: its image inputs, its outputs and every setting with its type, default and "
          "choices. Use the names and setting names exactly as written, with designer.edit_graph.",
          true, false},

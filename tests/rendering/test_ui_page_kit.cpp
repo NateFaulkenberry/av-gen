@@ -1,6 +1,7 @@
 // The parts every page is made of (ui/kit/page.hpp) and the pop-ups' look, with REAL ImGui mouse and keyboard input. No
 // window, no GPU. `[.page-kit-look]` (hidden) draws them into pictures: AVGEN_LOOK_DIR=<folder>.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
@@ -17,6 +18,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -35,6 +37,7 @@ struct Page {
     testui::Picture look;
 
     explicit Page(ImVec2 size = ImVec2(900.0f, 700.0f)) {
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;
         io.IniFilename = nullptr;
@@ -173,6 +176,85 @@ TEST_CASE("Page parts: a mark and the words beside it share one middle line", "[
     for (const float m : marks) {
         CHECK_THAT(m, WithinAbs(words, 0.76));
     }
+}
+
+// The owner chose the drawings' text (body 13 px, numbers 12 px, titles 16 px). A drawing counts the em and ImGui the whole
+// height of a face, so the letters themselves are measured: a capital is 0.727 em high in Inter and 0.73 in JetBrains Mono.
+TEST_CASE("Page parts: letters are as large as in the approved drawings", "[ui][kit][page]") {
+    Page page;
+    float body = 0.0f;
+    float strong = 0.0f;
+    float mono = 0.0f;
+    float title = 0.0f;
+    float caption = 0.0f;
+    const auto capital = [](ImFont* font, float size) {
+        ImGui::PushFont(font, size);
+        ImFontBaked* baked = ImGui::GetFontBaked();
+        const ImFontGlyph* g = baked->FindGlyph('H');
+        const float high = g == nullptr ? 0.0f : (g->Y1 - g->Y0) * ImGui::GetFontSize() / baked->Size;
+        ImGui::PopFont();
+        return high;
+    };
+    page.body = [&] {
+        const kit::Metrics& m = kit::metrics();
+        body = capital(kit::uiFont(), 0.0f); // what every control and line of text takes without asking
+        strong = capital(kit::strongFont(), m.fontHeading);
+        mono = capital(kit::monoFont(), m.fontMono);
+        title = capital(kit::strongFont(), m.fontTitle);
+        caption = capital(kit::uiFont(), m.fontCaption);
+    };
+    page.frames(2);
+    // A whole pixel more or less: the face is drawn at whole sizes.
+    CHECK_THAT(body, WithinAbs(0.727 * 13.0, 1.0));
+    CHECK_THAT(strong, WithinAbs(0.727 * 13.0, 1.0));
+    CHECK_THAT(mono, WithinAbs(0.73 * 12.0, 1.0));
+    CHECK_THAT(title, WithinAbs(0.727 * 16.0, 1.0));
+    CHECK_THAT(caption, WithinAbs(0.727 * 12.0, 1.0));
+    CHECK(body > 8.9f); // it was 7.8
+}
+
+TEST_CASE("Page parts: a list to choose from is wide enough for each of its choices", "[ui][kit][page]") {
+    Page page;
+    const char* const items[] = {"Off", "Frames", "Beats", "Markers"};
+    std::vector<std::string> shown;
+    page.body = [&] {
+        shown.clear();
+        for (const char* words : items) {
+            ImGui::SetNextItemWidth(kit::comboWidth(items));
+            if (kit::beginCombo(words, words)) {
+                ImGui::EndCombo();
+            }
+            shown.push_back(kit::ellipsize(words, kit::comboWidth(items) - ImGui::GetStyle().FramePadding.x - 24.0f,
+                                           [](std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }));
+        }
+    };
+    page.frames(2);
+    CHECK(shown == std::vector<std::string>(std::begin(items), std::end(items)));
+}
+
+TEST_CASE("Page parts: a row of buttons that wraps starts where the row did", "[ui][kit][page]") {
+    Page page(ImVec2(360.0f, 400.0f));
+    ImVec2 first;
+    ImVec2 second;
+    ImVec2 under;
+    ImVec2 field;
+    page.body = [&] {
+        (void)kit::fieldRow("Name");
+        field = ImGui::GetCursorScreenPos();
+        ImGui::Button("One choice, rather wide");
+        kit::flow(200.0f);
+        ImGui::Button("Under it", ImVec2(200.0f, 0.0f));
+        under = ImGui::GetItemRectMin();
+        ImGui::Button("The first of a row", ImVec2(200.0f, 0.0f));
+        first = ImGui::GetItemRectMin();
+        kit::flow(200.0f);
+        ImGui::Button("The second", ImVec2(200.0f, 0.0f));
+        second = ImGui::GetItemRectMin();
+    };
+    page.frames(2);
+    CHECK(under.x == field.x); // what goes with a field stays under it
+    CHECK(second.y > first.y);
+    CHECK(second.x == first.x); // it was pushed in to the fields' column
 }
 
 TEST_CASE("Page parts: an icon's strokes are in the middle of its button", "[ui][kit][page]") {
@@ -429,7 +511,7 @@ TEST_CASE("Page parts: a list row and the buttons at its end are pressed apart",
         ImGui::BeginChild("list", ImVec2(300.0f, 200.0f));
         const kit::RowMark marks[] = {{"##up", kit::icon::kUp, "Move up", session::Gate{session::GateState::Disabled, "It is the first", {}}},
                                       {"##remove", kit::icon::kClose, "Remove"}};
-        const int did = kit::listRow("one", {.name = "Night Harbour", .number = 1, .detail = "3:42", .first = true}, marks);
+        const int did = kit::listRow("one", {.name = "Night Harbor", .number = 1, .detail = "3:42", .first = true}, marks);
         row.take();
         last = did != -1 ? did : last;
         ImGui::EndChild();
@@ -621,7 +703,7 @@ namespace {
 void examplePage() {
     const session::Gate off{session::GateState::Disabled, "Not now", {}};
     const kit::PageAction actions[] = {{.label = "Test card", .icon = kit::icon::kGauge}, {.label = "Not now", .gate = off}, {.label = "Start projection", .kind = kit::ButtonKind::Primary, .icon = kit::icon::kPerform}};
-    (void)kit::pageBar("##bar", "Show setup", "Studio Display, 60 Hz, Night Harbour", actions);
+    (void)kit::pageBar("##bar", "Show setup", "Studio Display, 60 Hz, Night Harbor", actions);
     const kit::PageAction fix[] = {{.label = "Look again"}};
     (void)kit::pageNotice("##note", kit::Tone::Warning, "The second display went away. The show goes on in this window.", fix);
     if (kit::beginPageBody("##body")) {
@@ -637,7 +719,7 @@ void examplePage() {
                     ImGui::EndCombo();
                 }
                 (void)kit::fieldRow("Name");
-                static char name[32] = "Night Harbour";
+                static char name[32] = "Night Harbor";
                 ImGui::InputText("##name", name, sizeof(name));
                 (void)kit::fieldRow("Brightness");
                 (void)kit::slider("##level", &level, 0.0f, 1.0f, "%.2f");
@@ -659,7 +741,7 @@ void examplePage() {
                 if (kit::cardPart("Corners", "Corners", {.text = "Not moved"}, true)) {
                     kit::textRow("Top left", "0, 0");
                 }
-                (void)kit::cardPart("Colour", "Colour", {.text = "As it is"});
+                (void)kit::cardPart("Color", "Color", {.text = "As it is"});
             }
             kit::endCard();
             if (two) {
@@ -667,7 +749,7 @@ void examplePage() {
             }
             if (kit::beginCard({.id = "Songs", .title = "Songs", .state = {.text = "One is missing", .tone = kit::Tone::Warning}})) {
                 const kit::RowMark marks[] = {{"##up", kit::icon::kUp, "Move up", off}, {"##down", kit::icon::kDown, "Move down"}, {"##remove", kit::icon::kClose, "Remove"}};
-                (void)kit::listRow("1", {.name = "Night Harbour", .number = 1, .detail = "3:42", .first = true}, marks);
+                (void)kit::listRow("1", {.name = "Night Harbor", .number = 1, .detail = "3:42", .first = true}, marks);
                 (void)kit::listRow("2", {.name = "Slow Tide with a name that is far too long to fit on the line it is given", .number = 2, .detail = "4:10", .chosen = true}, marks);
                 (void)kit::listRow("3", {.name = "Paper Birds", .number = 3, .detail = "missing", .tone = kit::Tone::Warning}, marks);
             }
@@ -742,4 +824,50 @@ TEST_CASE("Page parts: pictures", "[.page-kit-look]") {
         shot(("3-form" + tail).c_str(), light, ImVec2(1100.0f, 660.0f), form);
     }
     shot("4-narrow", false, ImVec2(320.0f, 900.0f), examplePage);
+}
+
+TEST_CASE("A number to type stands in the middle of its field, and a click and the keys change it", "[ui][page-kit][real-input]") {
+    Page page(ImVec2(400.0f, 200.0f));
+    int count = 1280;
+    double seconds = 1.5;
+    int size[2] = {1920, 1080};
+    Box a, b;
+    ImGuiWindow* w = nullptr;
+    page.body = [&] {
+        ImGui::SetCursorPos(ImVec2(20.0f, 20.0f));
+        ImGui::SetNextItemWidth(120.0f);
+        (void)kit::typed("##count", &count);
+        a.take();
+        ImGui::SetCursorPos(ImVec2(20.0f, 60.0f));
+        ImGui::SetNextItemWidth(120.0f);
+        (void)kit::typed("##seconds", &seconds, "%.2f s");
+        b.take();
+        ImGui::SetCursorPos(ImVec2(20.0f, 100.0f));
+        ImGui::SetNextItemWidth(160.0f);
+        (void)kit::typedPair("##size", size);
+        w = ImGui::GetCurrentWindow();
+    };
+    page.frames(3);
+    const ImU32 ink = palette().text;
+    for (const Box& box : {a, b}) {
+        ImRect words(ImVec2(FLT_MAX, FLT_MAX), ImVec2(-FLT_MAX, -FLT_MAX));
+        for (const ImDrawVert& v : w->DrawList->VtxBuffer) {
+            if (v.col == ink && v.pos.y > box.min.y && v.pos.y < box.max.y) {
+                words.Add(v.pos);
+            }
+        }
+        REQUIRE(words.Min.x < words.Max.x);
+        CHECK_THAT(words.GetCenter().x, WithinAbs((box.min.x + box.max.x) * 0.5f, 3.0)); // a letter has a little room of its own
+    }
+    page.click(ImVec2((a.min.x + a.max.x) * 0.5f, (a.min.y + a.max.y) * 0.5f));
+    for (int i = 0; i < 6; ++i) {
+        page.key(ImGuiKey_End);
+        page.key(ImGuiKey_Backspace);
+    }
+    ImGui::GetIO().AddInputCharactersUTF8("64");
+    page.frames(2);
+    page.key(ImGuiKey_Enter);
+    CHECK(count == 64);
+    CHECK(seconds == 1.5);
+    CHECK(size[1] == 1080);
 }

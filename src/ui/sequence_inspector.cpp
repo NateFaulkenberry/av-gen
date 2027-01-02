@@ -40,7 +40,7 @@ namespace {
 
 constexpr float kWide = 1200.0f;   // three cards beside one another from here
 constexpr float kMiddle = 760.0f;  // two
-constexpr float kTime = 76.0f;     // a field that says a time
+constexpr float kTime = 96.0f;     // a field that says a time
 constexpr float kFar = 100000.0f;
 
 std::string clock(double seconds) {
@@ -1076,8 +1076,8 @@ void SequencePanel::drawActorInspector(app::Engine& engine, seq::Actor& actor, b
             if (!actor.clips.empty() && ImGui::BeginTable("##movements", 5, kTable)) {
                 ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, kTime);
                 ImGui::TableSetupColumn("Movement", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Speed", ImGuiTableColumnFlags_WidthFixed, 58.0f);
-                ImGui::TableSetupColumn("On the ground", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+                ImGui::TableSetupColumn("Speed", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+                ImGui::TableSetupColumn("On the ground", ImGuiTableColumnFlags_WidthFixed, 112.0f);
                 ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, side);
                 kit::headersRow();
                 for (std::size_t i = 0; i < actor.clips.size(); ++i) {
@@ -1115,7 +1115,7 @@ void SequencePanel::drawActorInspector(app::Engine& engine, seq::Actor& actor, b
                         }
                     }
                     ImGui::TableNextColumn();
-                    if (kit::number("##rate", &cue.speed, 0.05f, 4.0f, "%.2fx", 58.0f, 0.01f)) {
+                    if (kit::number("##rate", &cue.speed, 0.05f, 4.0f, "%.2fx", 70.0f, 0.01f)) {
                         touch();
                     }
                     ImGui::TableNextColumn();
@@ -1183,7 +1183,7 @@ void SequencePanel::drawOverlayInspector(app::Engine& engine, seq::OverlayCue& c
                         changed = true;
                     }
                 }
-                (void)kit::fieldRow("Colour");
+                (void)kit::fieldRow("Color");
                 changed |= kit::colour("##colour", &cue.color.r);
             }
             kit::endCard();

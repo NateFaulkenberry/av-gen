@@ -1191,7 +1191,7 @@ Result<json> DesignerCatalogue::detail(const std::string& name, const std::strin
             }
             return fail("'{}' is in several packages ({}): pass package", name, list);
         }
-        return fail("there is no node '{}' in the catalogue: search for it by words", name);
+        return fail("there is no node '{}' in the catalog: search for it by words", name);
     }
     if (const SbsNodeDef* d = library(package, name)) {
         return d->toJson(true);

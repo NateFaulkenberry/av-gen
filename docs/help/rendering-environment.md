@@ -57,10 +57,10 @@ roughness-prefiltered cube plus a BRDF lookup.
 ## The procedural sky
 
 With no HDR loaded, an analytic sky feeds exactly the same chain, so metal always has something to
-reflect. `env/sky/*` carries a zenith colour, a sun direction, size and intensity and so on.
+reflect. `env/sky/*` carries a zenith color, a sun direction, size and intensity and so on.
 
 Its `env/sky/background` (called `showBackground` in a scene file) defaults to **off**: the
-procedural sky lights the scene but the visible background stays the flat background colour until
+procedural sky lights the scene but the visible background stays the flat background color until
 you turn it on. That is the usual reason a scene is lit as if there is a sky and shows none.
 
 A composition can also set `lightFromEnvironment`, which aims the key light at the map's brightest

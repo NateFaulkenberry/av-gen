@@ -12,8 +12,10 @@ features: subsystem.rendering
 
 # Offline Rendering
 
-The **Render** workspace holds the settings, the jobs and the queue, and lists what a project has rendered.
-From the command line, `--render <out>` does the same thing headless.
+**Render** is one page: what to render, where it goes and how it looks, then the queue, what has ended, and the finished
+files with their pictures. **Render** and **Add to queue** stay at the top, and so does the render that runs now: how far
+it is, what else waits, and a mark that stops it. Drag the line between two columns to make one wider; double-click it to
+put the sizes back. From the command line, `--render <out>` does the same thing headless.
 
 An offline render **loads the saved project** and runs on its own; the live view keeps playing.
 
@@ -35,10 +37,14 @@ An offline render **loads the saved project** and runs on its own; the live view
 The codec combo offers `prores4444`, `prores422`, `h264`, `hevc`, `libx264`, `libx265`,
 `prores_ks`, `libvpx-vp9`. The first four are native on macOS; the rest need ffmpeg.
 
-In the workspace, the project's own values (codec, quality, supersample, the auxiliary passes, **draw distance**, and
-for a video the **backend**, **mux audio** and **encoders**) are edited in place and are one undo step each; **Choose...**
-beside the path opens the file dialog (a folder for frames, a file for a video). A render says in red what to change
-before it starts.
+**What to render** takes the project, the whole song or a part of it, or one of the project's recorded
+[takes](help://audio/input). A size or a frame rate that says *Project's* follows the project; type another and the mark
+beside it takes it back.
+
+**Saved with the project** holds the values every render of the project uses: codec, quality, supersample, the extra
+passes, **draw distance**, and for a video the **encoder**, the **sound** and the **threads**. Each change is one undo
+step. **Choose...** beside **Save to** opens the file dialog (a folder for frames, a file for a video). What has to change
+before a render can start is said at the top of the page.
 
 A video with no path goes into the project's `renders` folder. To collect videos in one place instead, choose a
 folder under **Settings > Folders and files > Finished videos**: each video is then named after its project and the time.
@@ -55,33 +61,32 @@ both, rather than letting you discover it in a grade.
 
 ## Watching the frames go out
 
-**Show output frames**, in the Render workspace's Preview rows, puts the frame the render just wrote under
-them (a render started by the assistant shows there too). It is not a second render of the same moment: it is the encoder's own pixels, read where the
-render hashes them, and the caption under it gives the frame number and that frame's hash so a
-picture can be tied to a specific frame of the deliverable.
+**Show each finished frame**, under **While it renders**, puts the frame the render just wrote over the queue
+(a render started by the assistant shows there too). It is not a second render of the same moment: it is the encoder's own pixels, read where the
+render hashes them, and the caption under it gives the frame number. Point at the picture for that
+frame's own code, which ties it to one frame of the file.
 
 It is off by default and it is remembered between sessions. From the command line,
 `--render-preview` forces it on for one session whatever the settings file says.
 
 What it costs: the frame is point-sampled down to at most 480 px on its long axis, which at
 1920 × 1080 reads 1 pixel in 16 and copies 518 KB instead of 8.3 MB. Measured over 24 frames at
-1920 × 1080, that is 0.19 ms a frame — under 1% of the render. Only the newest frame is kept; the
-panel says how many went by unshown.
+1920 × 1080, that is 0.19 ms a frame — under 1% of the render. Only the newest frame is kept;
+point at the picture to see how many went by unshown.
 
 Two things it is honest about rather than hiding:
 
 - **It aliases.** Point-sampling a 1920-wide frame to 480 shimmers on fine detail. The file does
   not.
 - **An EXR is scene-linear**, so it has no display appearance of its own. The preview clamps it to
-  0–1 and sRGB-encodes it, and says so on the panel. The project's tone map, exposure, vignette and
+  0–1 and sRGB-encodes it, and says so under the picture. The project's tone map, exposure, vignette and
   grain are **not** applied — those live in the GPU's tone-mapping shader, and a second CPU copy of
   them would be free to drift from the picture it claims to be of.
 
 ## The queue
 
-**Add to queue** requires a saved project: it saves first, then queues the project path together
-with the current settings. **Run queue** starts the front of it, and each job that finishes without
-error starts the next.
+**Add to queue** puts a render with the current settings at the end of the **Queue**. **Run queue** starts the first,
+and each starts when the one before it has ended; **Pause queue** lets the running one finish and starts no other.
 
 From the command line, `--queue <file>` runs a queue document headless.
 
@@ -98,7 +103,7 @@ From the command line, `--queue <file>` runs a queue document headless.
 > and no temporal AA.
 
 **Renders are warmed up first.** Two throwaway frames are rendered before the real ones, because
-the first frames drawn with freshly compiled pipelines differ by a least-significant bit in
+the first frames drawn after loading differ by a least-significant bit in
 scattered pixels. Set `AVGEN_NO_WARMUP` to skip it and reproduce the difference.
 
 **Frame rate changes the result.** A 24 fps and a 48 fps render of the same second are not
@@ -107,5 +112,6 @@ seen a different number of frames. Frame 0 is identical at both.
 
 ## Reporting
 
-When a render finishes the panel reports the frame count, the elapsed time and a hash of the
-sequence, which is the quickest way to tell whether two renders produced the same pixels.
+A render that has ended stays under **Ended** with its frame count, or with why it failed. Its file is under **Finished
+files**, where the marks show it in Finder, review it in Create, and copy its path. *older version* marks a file made
+before the last change to the scene, and a render made with less than full quality says what it left out.

@@ -64,9 +64,14 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.primary = col(t.primary);
     p.onPrimary = col(t.onPrimary);
     p.bar = col(t.bar);
+    p.topBar = col(t.topBar);
+    p.performBar = col(t.performBar);
     p.card = col(t.card);
     p.line = col(t.line);
+    p.menuLine = col(t.menuLine);
+    p.divider = col(t.divider);
     p.track = col(t.track);
+    p.scroll = col(t.scroll);
     p.dialog = col(t.dialog);
     p.dialogCard = col(t.dialogCard);
     p.picked = col(t.picked);
@@ -83,6 +88,8 @@ Palette paletteFrom(const kit::PaletteTokens& t) {
     p.live = col(t.live);
     p.draft = col(t.draft);
     p.agent = col(t.agent);
+    p.agentFill = col(t.agentFill);
+    p.art = col(t.art);
     p.dirty = col(t.dirty);
     p.held = col(t.held);
     p.waiting = col(t.waiting);
@@ -198,8 +205,8 @@ void applyTheme(app::AppearanceTheme preference) {
     c[ImGuiCol_TitleBgCollapsed] = solid(p.ground);
     c[ImGuiCol_MenuBarBg] = solid(p.ground);
     c[ImGuiCol_ScrollbarBg] = solid(p.ground);
-    c[ImGuiCol_ScrollbarGrab] = solid(p.raised);
-    c[ImGuiCol_ScrollbarGrabHovered] = solid(p.hover);
+    c[ImGuiCol_ScrollbarGrab] = solid(p.scroll);
+    c[ImGuiCol_ScrollbarGrabHovered] = solid(p.border);
     c[ImGuiCol_ScrollbarGrabActive] = solid(p.accentMuted);
 
     // A button is a raised surface that brightens, and only *commits* to the accent while it is

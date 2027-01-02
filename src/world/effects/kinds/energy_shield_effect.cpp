@@ -51,10 +51,10 @@ constexpr EffectField kFields[] = {
         .tooltip("Sphere: round, around the owner.\nEllipsoid: stretched to the owner's proportions.\n"
                  "Dome: a half-sphere standing on the owner's base."),
     storedFloat("radius", "Radius", 0.0f, 0.0f, 1000.0f, 0.0f, 30.0f).fmt("%.2f m").main().floorAt(0.0f)
-        .tooltip("The shell's radius in metres. 0 fits it round the owner (plus the padding)."),
+        .tooltip("The shell's radius in meters. 0 fits it round the owner (plus the padding)."),
     storedFloat("padding", "Padding", 0.2f, 0.0f, 4.0f, 0.0f, 1.5f).main().floorAt(0.0f)
         .tooltip("How far past the owner a fitted shell stands, as a fraction of the owner's size."),
-    storedColor("color", "Colour", glm::vec3(0.3f, 0.75f, 1.0f)).main().sec("Look"),
+    storedColor("color", "Color", glm::vec3(0.3f, 0.75f, 1.0f)).main().sec("Look"),
     storedFloat("intensity", "Intensity", 1.0f, 0.0f, 50.0f, 0.0f, 6.0f).main().floorAt(0.0f)
         .tooltip("Scales everything the shell shows. Above about 1 its bright parts bloom."),
     storedFloat("rimIntensity", "Rim", 2.5f, 0.0f, 100.0f, 0.0f, 10.0f).main().floorAt(0.0f)
@@ -69,7 +69,7 @@ constexpr EffectField kFields[] = {
     storedFloat("hitIntensity", "Hit brightness", 6.0f, 0.0f, 200.0f, 0.0f, 20.0f).main().sec("Hits").floorAt(0.0f)
         .tooltip("HDR brightness of the rings and flashes a hit makes. Hits come from the activation:\n"
                  "a Trigger activation's events (beats, onsets, drops, markers, near passes)."),
-    storedColor("hitColor", "Hit colour", glm::vec3(0.75f, 0.95f, 1.0f)).main(),
+    storedColor("hitColor", "Hit color", glm::vec3(0.75f, 0.95f, 1.0f)).main(),
     // ---- Advanced --------------------------------------------------------------------------------
     storedFloat("rippleSpeed", "Ring speed", 5.0f, 0.05f, 200.0f, 0.5f, 20.0f).fmt("%.1f m/s").sec("Hits").floorAt(0.05f)
         .tooltip("How fast a hit's ring travels across the shell."),
@@ -90,8 +90,8 @@ constexpr EffectField kFields[] = {
                  "Needs the depth prepass, which runs with AO, contact shadows or water."),
     storedFloat("intersectIntensity", "Ground line", 3.0f, 0.0f, 100.0f, 0.0f, 12.0f).floorAt(0.0f),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m").sec("Placement")
-        .tooltip("On the World: where the shell is centred (a dome: its base). On an entity: an offset\n"
-                 "from the owner, in world metres."),
+        .tooltip("On the World: where the shell is centered (a dome: its base). On an entity: an offset\n"
+                 "from the owner, in world meters."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
 };

@@ -99,6 +99,7 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kCopy, "\xee\x82\xa2", 0xE0A2, "copy") \
     X(kForward, "\xee\x81\x8d", 0xE04D, "arrow-right") \
     X(kBack, "\xee\x81\x8c", 0xE04C, "arrow-left") \
+    X(kList, "\xee\x84\x8c", 0xE10C, "list") \
     X(kHelp, "\xee\x82\x82", 0xE082, "circle-help") \
     X(kGrip, "\xee\x83\xae", 0xE0EE, "grip-vertical") \
     X(kText, "\xee\x86\x98", 0xE198, "type") \
@@ -121,7 +122,10 @@ inline constexpr std::uint32_t kRangeLast = 0xF8FF;
     X(kFastForward, "\xee\x83\x81", 0xE0C1, "fast-forward") \
     X(kExpandAll, "\xee\x88\x91", 0xE211, "chevrons-up-down") \
     X(kWide, "\xee\x87\x86", 0xE1C6, "move-horizontal") \
-    X(kTall, "\xee\x87\x87", 0xE1C7, "move-vertical")
+    X(kTall, "\xee\x87\x87", 0xE1C7, "move-vertical") \
+    X(kNoPicture, "\xee\x87\x80", 0xE1C0, "image-off") \
+    X(kClock, "\xee\x89\x90", 0xE250, "clock-3") \
+    X(kQueueAdd, "\xee\x88\xbf", 0xE23F, "list-plus")
 
 #define AVGEN_KIT_ICON_CONSTANT(name, utf8, codepoint, lucide) inline constexpr const char* name = utf8;
 AVGEN_KIT_ICONS(AVGEN_KIT_ICON_CONSTANT)

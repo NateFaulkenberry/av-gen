@@ -100,7 +100,7 @@ StemSummary summariseStem(const StemInput& stem, const ActivityConfig& config, d
     out.label = stem.label;
     out.role = stem.role;
     if (!stem.track || stem.track->frames().empty()) {
-        out.note = "This stem could not be analysed, so nothing about it was measured.";
+        out.note = "This stem could not be analyzed, so nothing about it was measured.";
         unavailable.push_back({"stems." + stem.key, out.note});
         return out;
     }

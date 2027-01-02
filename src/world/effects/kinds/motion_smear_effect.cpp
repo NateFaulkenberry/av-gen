@@ -44,7 +44,7 @@ constexpr EffectField kFields[] = {
     storedFloat("minSpeed", "Min speed", kMinSpeed, 0.0f, 200.0f, 0.0f, 20.0f).fmt("%.1f m/s").sec("Limits")
         .tooltip("Below this speed there is no smear, so a drifting entity stays crisp."),
     storedFloat("maxStretch", "Max stretch", kMaxStretch, 0.0f, 100.0f, 0.0f, 20.0f).fmt("%.1f m")
-        .tooltip("The longest the smear may get, in metres, however fast the entity goes."),
+        .tooltip("The longest the smear may get, in meters, however fast the entity goes."),
 };
 
 void set(E& e, float amount, float seconds, float sharpness, float minSpeed, float maxStretch) {

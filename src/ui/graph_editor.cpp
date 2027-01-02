@@ -95,7 +95,7 @@ void GraphEditor::draw(graph::Graph* graph) {
     const kit::ButtonLook again{.icon = kit::icon::kAgain, .tooltip = "Make everything again from the first node on"};
     line.end(side + kit::buttonSize("Add node", add).x + kit::buttonSize("Run again", again).x + 2.0f * line.space);
     kit::iconButton("Help", kit::icon::kHelp,
-                    "Click a dot, then a dot of the same colour on another node, to link them. Alt-click a dot on the left to take its link away. "
+                    "Click a dot, then a dot of the same color on another node, to link them. Alt-click a dot on the left to take its link away. "
                     "Drag with the middle button to move around.",
                     session::Gate::ok(), palette().textMuted, ImVec2(side, side));
     line.next(kit::buttonSize("Add node", add).x);
@@ -219,14 +219,14 @@ void GraphEditor::drawCanvas(graph::Graph& graph) {
         for (std::size_t i = 0; i < inputs; ++i) {
             const ImVec2 p(a.x, a.y + (kHeaderHeight + kRowHeight * (static_cast<float>(i) + 0.5f)) * zoom_);
             draw->AddCircleFilled(p, kPinRadius, pinColour(info->inputs[i].type));
-            kit::textAt(draw, p.x + 11.0f, p.y, info->inputs[i].name, pal.textMuted);
+            kit::captionAt(draw, p.x + 11.0f, p.y, info->inputs[i].name, pal.textMuted);
             rect.inputs.emplace_back(p.x, p.y);
         }
         for (std::size_t i = 0; i < outputs; ++i) {
             const ImVec2 p(b.x, a.y + (kHeaderHeight + kRowHeight * (static_cast<float>(i) + 0.5f)) * zoom_);
             draw->AddCircleFilled(p, kPinRadius, pinColour(info->outputs[i].type));
-            const ImVec2 textSize = ImGui::CalcTextSize(info->outputs[i].name.c_str());
-            kit::textAt(draw, p.x - 11.0f - textSize.x, p.y, info->outputs[i].name, pal.textMuted);
+            const float wide = kit::captionWidth(info->outputs[i].name);
+            kit::captionAt(draw, p.x - 11.0f - wide, p.y, info->outputs[i].name, pal.textMuted);
             rect.outputs.emplace_back(p.x, p.y);
         }
         rects_.push_back(std::move(rect));

@@ -7,6 +7,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <cstdlib>
+#include <fstream>
+
 namespace avgen::app::e2e {
 
 void addStartupTests(std::vector<TestDef>& out) {
@@ -30,12 +33,36 @@ void addStartupTests(std::vector<TestDef>& out) {
                              })
                       .take());
 
+    // The runner saves the theme the Mac is not on for this Studio: following the system would show the other one.
+    out.push_back(T("startup.saved-theme", "startup", "The saved theme is the one drawn from the start")
+                      .handed()
+                      .screen("Overview")
+                      .component("Settings, Appearance")
+                      .expect("the window's ground is light when Light is saved and dark when Dark is, whatever macOS is on")
+                      .check("the theme",
+                             [](Driver&) -> std::optional<std::string> {
+                                 const char* prefs = std::getenv("AVGEN_PREFS_DIR");
+                                 std::ifstream in(std::filesystem::path(prefs != nullptr ? prefs : "") / "settings.json");
+                                 const auto doc = nlohmann::json::parse(in, nullptr, false);
+                                 const auto saved = nlohmann::json::json_pointer("/general/appearance");
+                                 if (doc.is_discarded() || !doc.contains(saved)) {
+                                     return "the run saved no theme";
+                                 }
+                                 const std::string name = doc.at(saved).get<std::string>();
+                                 const bool light = ImGui::GetStyle().Colors[ImGuiCol_WindowBg].x > 0.5f;
+                                 if (light != (name == "Light")) {
+                                     return fmt::format("{} is saved and the window is drawn {}", name, light ? "light" : "dark");
+                                 }
+                                 return std::nullopt;
+                             })
+                      .take());
+
     // Launched with no project: Home, the bars, nothing in the way.
     out.push_back(T("startup.home", "startup", "Studio launches to Home with its bars and no dialog")
                       .home()
                       .screen("Home")
                       .component("Home, menu bar, project bar")
-                      .expect("Home is shown with New Project, Open and Continue Without a Project; the menu bar has File, "
+                      .expect("Home is shown with New project, Open and Work without a project; the menu bar has File, "
                               "Edit, View and Help; nothing is open over it")
                       .tag("smoke")
                       .waitFor("Home is shown", [](Driver& d) { return d.workspace() == "home" && d.windowOpen(kHome); },
@@ -59,7 +86,7 @@ void addStartupTests(std::vector<TestDef>& out) {
                              })
                       .check("Home's actions",
                              [](Driver& d) -> std::optional<std::string> {
-                                 for (const char* b : {"New Project...", "Open...", "Continue Without a Project"}) {
+                                 for (const char* b : {"New project...", "Open...", "Work without a project"}) {
                                      const Item* it = d.find(exactly(kHome, b));
                                      if (it == nullptr) {
                                          return fmt::format("Home has no \"{}\" (there: {})", b, d.items().near(kHome));
@@ -94,9 +121,9 @@ void addStartupTests(std::vector<TestDef>& out) {
                       .component("Home buttons")
                       .expect("hovering each of Home's buttons hovers it, and the frame rate stays above 20 fps")
                       .tag("smoke")
-                      .hover("hover New Project", exactly(kHome, "New Project..."))
+                      .hover("hover New project", exactly(kHome, "New project..."))
                       .hover("hover Open", exactly(kHome, "Open..."))
-                      .hover("hover Continue Without", exactly(kHome, "Continue Without a Project"))
+                      .hover("hover Work without", exactly(kHome, "Work without a project"))
                       .check("frame rate",
                              [](Driver& d) -> std::optional<std::string> {
                                  const float fps = ImGui::GetIO().Framerate;
@@ -117,12 +144,12 @@ void addStartupTests(std::vector<TestDef>& out) {
                       .check("log", noErrorsLogged)
                       .take());
 
-    out.push_back(T("startup.help-tooltip", "startup", "Continue Without a Project explains itself on hover")
+    out.push_back(T("startup.help-tooltip", "startup", "Work without a project explains itself on hover")
                       .home()
                       .screen("Home")
-                      .component("Continue Without a Project")
+                      .component("Work without a project")
                       .expect("a tooltip appears after the hover delay, inside the window")
-                      .hover("hover", exactly(kHome, "Continue Without a Project"))
+                      .hover("hover", exactly(kHome, "Work without a project"))
                       .waitFor("a tooltip",
                                [](Driver& d) {
                                    ImGuiContext* g = ImGui::GetCurrentContext();

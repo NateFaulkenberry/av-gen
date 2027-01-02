@@ -146,7 +146,7 @@ Result<void> TraceJob::execute() {
     const auto cancelled = [&] {
         if (!cancel_.load()) return false;
         setState(TraceJobState::Cancelled);
-        log::info("pathtrace: cancelled");
+        log::info("pathtrace: canceled");
         return true;
     };
 

@@ -214,7 +214,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
             }
             (void)kit::fieldRow("At", 120.0f);
             double seconds = row.seconds.value_or(0.0);
-            if (ImGui::InputDouble("##at", &seconds, 0.0, 0.0, "%.3f s")) {
+            if (kit::typed("##at", &seconds, "%.3f s")) {
                 row.seconds = seconds;
             }
             if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -266,7 +266,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
             }
             if (!flyby) {
                 bool coloured = row.beamColor.has_value();
-                if (kit::checkRow("Own beam", &coloured, "A colour of its own for the beam")) {
+                if (kit::checkRow("Own beam", &coloured, "A color of its own for the beam")) {
                     edit.beamColor = coloured ? std::optional<std::array<float, 3>>(std::array<float, 3>{1.0f, 0.3f, 0.2f})
                                               : std::optional<std::array<float, 3>>();
                     changed = true;
@@ -274,7 +274,7 @@ void DirectorPanel::drawSetPieces(app::Engine& engine) {
                 if (row.beamColor) {
                     ImGui::SameLine();
                     float rgb[3] = {(*row.beamColor)[0], (*row.beamColor)[1], (*row.beamColor)[2]};
-                    if (ImGui::ColorEdit3("##beam-colour", rgb, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+                    if (kit::colour("##beam-colour", rgb, false, 16.0f)) {
                         row.beamColor = std::array<float, 3>{rgb[0], rgb[1], rgb[2]};
                     }
                     if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -354,7 +354,7 @@ void DirectorPanel::draw(app::Engine& engine) {
         }
         const directing::Plan* resolved = compiled_ ? &compiled_->plan : nullptr;
         const ContextView ctx = contextView(resolved != nullptr ? *resolved : directing::Plan{},
-                                            app::musicalContextFor(engine), engine.positionSeconds());
+                                            app::musicalContextFor(engine), engine.playheadSeconds());
         kit::textRow("Playhead", ctx.time + (ctx.section.empty() ? "" : ", " + ctx.section));
         kit::textRow("Project", engine.projectPath().empty() ? std::string("Not saved") : app::package::shownItem(engine.projectPath()).filename().string());
         for (std::size_t i = 0; i < ctx.subjects.size(); ++i) {
@@ -376,7 +376,7 @@ void DirectorPanel::draw(app::Engine& engine) {
     // A finished recording becomes the proposal, approved like any other (ADR-765).
     if (auto done = recording_.take()) {
         if (!*done && cancelledRecording_) {
-            status_ = "recording cancelled; the proposal is as it was";
+            status_ = "recording canceled; the proposal is as it was";
         } else if (!*done) {
             status_ = "recording failed: " + done->error().message;
         } else if (!task || task->id() != recordingTask_ || !awaiting) {
@@ -516,7 +516,7 @@ void DirectorPanel::draw(app::Engine& engine) {
         if (button("Cancel recording", actions.cancelRecording, buttons_.cancelRecording)) {
             recording_.cancel();
             cancelledRecording_ = true;
-            status_ = "cancelling the recording...";
+            status_ = "canceling the recording...";
         }
     }
     ImGui::SameLine();

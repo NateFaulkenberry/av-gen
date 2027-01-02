@@ -113,7 +113,7 @@ void declareFrameSignals(signals::SignalBus& bus, signals::AudioSignals& audio, 
     sonic.declare(bus);
     // ADR-1724: after everything older, for the same reason.
     time.clockSource = bus.declare("beat.source", 0.0f, 4.0f);
-    bus.setLabel(time.clockSource, "which clock the beat is (0 none, 1 MIDI clock, 2 analysed file grid: no lock state, "
+    bus.setLabel(time.clockSource, "which clock the beat is (0 none, 1 MIDI clock, 2 analyzed file grid: no lock state, "
                                    "3 live with no MIDI clock: the transport tempo, 4 manual: the tempo override and a marked beat)");
     sonic::ChordListener::declare(bus); // ADR-3421
 }
@@ -2639,7 +2639,7 @@ void Engine::setStems(std::vector<audio::StemSource> wanted) {
         if (!todo.empty()) {
             const auto cached = static_cast<std::size_t>(
                 std::count_if(todo.begin(), todo.end(), [&](std::size_t i) { return next[i].fromCache; }));
-            log::info("stems: analysed {} of {} in {:.0f} ms ({} from the analysis cache)", todo.size(), next.size(),
+            log::info("stems: analyzed {} of {} in {:.0f} ms ({} from the analysis cache)", todo.size(), next.size(),
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
                       cached);
         }
@@ -2714,6 +2714,10 @@ void Engine::refreshStemMixDiagnostics() {
     for (const StemState& stem : stems_) {
         for (const audio::StemDiagnostic& d : stem.mix) {
             if (d.severity != audio::StemSeverity::Info) {
+                if (std::ranges::find(projectWarnings_, d.message) == projectWarnings_.end() &&
+                    std::ranges::find(stemSet_.set, d.message, &audio::StemDiagnostic::message) == stemSet_.set.end()) {
+                    log::warn("{}", d.message); // Overview says it in plain words; the numbers are here
+                }
                 noteBindingProblem(d.message);
             } else {
                 log::info("{}", d.message);
@@ -4609,7 +4613,7 @@ void Engine::clearBeatAnchor() {
         return;
     }
     beatAnchor_.reset();
-    log::info("beat mark cleared; the beat clock returns to the analysed grid");
+    log::info("beat mark cleared; the beat clock returns to the analyzed grid");
     rebuildFeeds();
     refreshTransport();
 }

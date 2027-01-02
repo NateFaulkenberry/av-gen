@@ -54,7 +54,7 @@ void tile(float width, const std::string& number, const char* words, const std::
     dl->AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(p.card), kit::metrics().radiusCard);
     dl->AddRect(at, ImVec2(at.x + size.x, at.y + size.y), ImGui::GetColorU32(p.line), kit::metrics().radiusCard);
     {
-        ImGui::PushFont(kit::strongFont(), 16.0f);
+        ImGui::PushFont(kit::strongFont(), kit::metrics().fontTitle);
         kit::textAt(dl, at.x + 11.0f, at.y + 19.0f, number, ImGui::GetColorU32(kit::toneColour(tone)));
         ImGui::PopFont();
     }
@@ -125,9 +125,9 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
     kit::Heading state;
     if (in.available) {
         const double spare = budget - in.medianFrameMs;
-        state = spare >= 0.0 ? kit::Heading{.text = fmt::format("{:.1f} ms a frame, {:.1f} ms spare", budget, spare)}
-                             : kit::Heading{.text = fmt::format("{:.1f} ms a frame, over by {:.1f} ms", budget, -spare), .tone = kit::Tone::Warning};
-        state.tooltip = fmt::format("For {:.0f} frames a second. A frame takes {} now.", in.targetFps, ms(in.medianFrameMs));
+        state = spare >= 0.0 ? kit::Heading{.text = fmt::format("{:.1f} ms spare", spare)}
+                             : kit::Heading{.text = fmt::format("Over by {:.1f} ms", -spare), .tone = kit::Tone::Warning};
+        state.tooltip = fmt::format("For {:.0f} frames a second a frame may take {}. It takes {} now.", in.targetFps, ms(budget), ms(in.medianFrameMs));
     }
     const std::string title = fmt::format("Last {:.0f} seconds", perfGraphSeconds_);
     if (!kit::beginCard({.id = "Last seconds", .title = title, .state = state})) {
@@ -159,16 +159,20 @@ void ControlPanel::drawLivePerformance(const FrameStats& stats) {
             ImPlot::PlotLine("time", g.xs.data(), g.ys.data(), static_cast<int>(g.xs.size()), {ImPlotProp_LineColor, colour(palette().accent)});
         }
         if (!g.spikeX.empty()) {
-            ImPlot::PlotScatter("long", g.spikeX.data(), g.spikeY.data(), static_cast<int>(g.spikeX.size()));
+            ImPlot::PlotScatter("long", g.spikeX.data(), g.spikeY.data(), static_cast<int>(g.spikeX.size()),
+                                {ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 2.0f, ImPlotProp_MarkerFillColor, colour(palette().error),
+                                 ImPlotProp_MarkerLineColor, colour(palette().error)});
         }
         if (!g.missX.empty()) {
-            ImPlot::PlotScatter("late", g.missX.data(), g.missY.data(), static_cast<int>(g.missX.size()));
+            ImPlot::PlotScatter("late", g.missX.data(), g.missY.data(), static_cast<int>(g.missX.size()),
+                                {ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 2.0f, ImPlotProp_MarkerFillColor, colour(palette().warning),
+                                 ImPlotProp_MarkerLineColor, colour(palette().warning)});
         }
         ImPlot::EndPlot();
     }
     kit::muted(fmt::format("{} late, {} long", g.missX.size(), g.spikeX.size()));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        tooltip("Late: over the line. Long: half as long again as most, but under the line.");
+        tooltip("Late: the screen showed the frame before it again. Long: half as long again as most, but on time.");
     }
     helpMark("performance/diagnosis");
     kit::endCard();

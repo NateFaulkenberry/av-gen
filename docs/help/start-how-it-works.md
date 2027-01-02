@@ -33,7 +33,7 @@ them without knowing anything about audio. `audio.bass` is a number between 0 an
 **Modulation** is the wiring. A **route** says "take this signal, shape it, and apply it to this
 parameter by this amount". You can have as many as you like.
 
-**Parameters** are the properties of the scene — a colour, an intensity, a position, a radius.
+**Parameters** are the properties of the scene — a color, an intensity, a position, a radius.
 Each frame a parameter's *final* value is recomputed from its *base* value (what you set) plus
 whatever the timeline and the routes did to it.
 
@@ -50,7 +50,7 @@ and what lets an LFO or a MIDI knob stand in for the music without anything down
 ### Each frame, in order
 
 1. **Analysis frames are consumed.** Live playback reads whatever the analysis thread has produced
-   since the last frame. An offline render consumes *every* analysis frame whose centre has passed,
+   since the last frame. An offline render consumes *every* analysis frame whose center has passed,
    so the result does not depend on frame rate.
 2. **Signals are published** to the signal bus: the `audio.*` measurements, the `beat.*` clock, the
    `music.*` structural events, and the outputs of every source you have added.

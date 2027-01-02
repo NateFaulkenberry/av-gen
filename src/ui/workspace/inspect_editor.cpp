@@ -307,7 +307,7 @@ void InspectEditor::drawHistory() {
             dl->AddLine(at, ImVec2(at.x + width, at.y), p.line);
         }
         ImGui::BeginDisabled(!gate.allowed && !row.current);
-        if (ImGui::InvisibleButton("##row", ImVec2(width, m.listRow), ImGuiButtonFlags_EnableNav) && gate.allowed && host.jumpTo) {
+        if (ImGui::InvisibleButton((row.label + "###row").c_str(), ImVec2(width, m.listRow), ImGuiButtonFlags_EnableNav) && gate.allowed && host.jumpTo) {
             host.jumpTo(row.depth);
             historyRevision_ = ~std::uint64_t{0};
         }
@@ -496,6 +496,9 @@ void InspectEditor::drawProblems() {
         }
         ImGui::SetCursorScreenPos(ImVec2(from.x, from.y));
         ImGui::Dummy(ImVec2(width, line - ImGui::GetStyle().ItemSpacing.y));
+        if (!row.engine.empty() && ImGui::IsItemHovered()) {
+            tooltip("%s", row.engine.c_str());
+        }
         ImGui::Indent(24.0f);
         if (!beside) {
             muted(row.message, true);

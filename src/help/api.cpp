@@ -36,7 +36,7 @@ constexpr std::array<ToolDescriptor, 5> kTools{{
      true},
     {"help.related",
      "The topics related to one topic, in both directions. Use it to widen an answer without "
-     "another search, or to find the neighbouring concept a user is actually asking about.",
+     "another search, or to find the neighboring concept a user is actually asking about.",
      R"({"type":"object","properties":{)"
      R"("id":{"type":"string","description":"the topic id"})"
      R"(},"required":["id"]})",

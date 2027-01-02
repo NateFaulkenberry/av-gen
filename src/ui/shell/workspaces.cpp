@@ -20,8 +20,9 @@ constexpr std::array<WorkspaceDef, 8> kWorkspaces = {{
      "Ask for changes, review iterations and results, write notes", "Create",
      "Requests, iterations, results and notes appear here.", "A2"},
     // Layout version 2: Edit's panels came into Inspect, so this tree has a new dockspace id and every saved Inspect
-    // layout is rebuilt once (a window the old tree never held would otherwise float).
-    {WorkspaceId::Inspect, "inspect", "Inspect", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/inspect-2", 3, 2,
+    // layout is rebuilt once (a window the old tree never held would otherwise float). Version 3: a wider inspector,
+    // in which a value's whole name fits.
+    {WorkspaceId::Inspect, "inspect", "Inspect", WorkspaceKind::Workspace, ViewportRole::Primary, "ws/inspect-3", 3, 3,
      "Look at the scene and change it: the outline, the inspector, layers, assets, stems, problems and history", "Inspect",
      "The scene outline, the inspector and the project's assets appear here.", "A3"},
     {WorkspaceId::Render, "render", "Render", WorkspaceKind::Workspace, ViewportRole::Framed, "ws/render", 4, 1,

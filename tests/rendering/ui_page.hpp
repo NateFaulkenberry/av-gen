@@ -3,6 +3,7 @@
 // A page of Studio drawn by Dear ImGui with no window and no device, its controls found by the words on them
 // (ui/e2e/item_registry.hpp) and then pointed at, pressed and typed into. `look.open()` draws it into pictures instead.
 
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_picture.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
@@ -26,6 +27,7 @@ public:
 
     explicit Page(ImVec2 size) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         plots_ = ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = size;
@@ -81,11 +83,12 @@ public:
     }
     [[nodiscard]] bool shows(const std::string& words) const { return text.find(words) != std::string::npos; }
 
-    // The nth control whose label, its id included, contains `label`; null when none is in sight.
-    [[nodiscard]] const avgen::ui::e2e::Item* find(const std::string& label, int index = 0, bool inSight = true) const {
+    // The nth control whose label, its id included, contains `label`, or is it when `whole`; null when none is in sight.
+    [[nodiscard]] const avgen::ui::e2e::Item* find(const std::string& label, int index = 0, bool inSight = true, bool whole = false) const {
         avgen::ui::e2e::Query q;
         q.label = label;
         q.fullLabel = true;
+        q.exact = whole;
         q.index = index;
         q.reachableOnly = inSight;
         return avgen::ui::e2e::ItemRegistry::get().find(q);
@@ -114,8 +117,10 @@ public:
         mouse(false);
         frames(2); // a field that takes the keyboard does so a frame or two later
     }
-    void click(const std::string& label, int index = 0) {
-        const avgen::ui::e2e::Item* item = find(label, index);
+    // A field's id is part of the ids of the buttons beside it.
+    void clickField(const std::string& id) { press(id, find(id, 0, true, true)); }
+    void click(const std::string& label, int index = 0) { press(label, find(label, index)); }
+    void press(const std::string& label, const avgen::ui::e2e::Item* item) {
         INFO("looking for " << label << " among " << avgen::ui::e2e::ItemRegistry::get().near("", 80));
         REQUIRE(item != nullptr);
         click(item->centre());

@@ -409,7 +409,7 @@ void addModelSwitchTests(std::vector<TestDef>& out) {
                     }
                     if (fakeStarts(d).size() != static_cast<std::size_t>(std::stod(d.vars["starts"])) ||
                         countEvents(d, "exit") != static_cast<std::size_t>(std::stod(d.vars["exits"])) || countEvents(d, "signal") != 0) {
-                        return std::string("Claude was restarted or signalled during the turn");
+                        return std::string("Claude was restarted or signaled during the turn");
                     }
                     if (d.create()->noticeLines().size() != static_cast<std::size_t>(std::stod(d.vars["notices"]))) {
                         return std::string("the notice came before the next message");
@@ -707,7 +707,7 @@ void addRegressTests(std::vector<TestDef>& out) {
             .step("Home", [](Driver& d) {
                 return d.projectOpen() ? StepResult::skip("needs Home (run without --project)") : StepResult::done();
             })
-            .click("New Project...", exactly(kHome, "New Project..."))
+            .click("New project...", exactly(kHome, "New project..."))
             .waitFor("the sheet is up", [](Driver& d) { return d.windowOpen(kNewProject); }, "New Project", 3.0)
             .key("Cmd+, (Settings)", "Cmd+,")
             .frames("let it open if it will", 6)
@@ -1139,7 +1139,7 @@ void addRegressTests(std::vector<TestDef>& out) {
         T("regress.reference-card", "regress", "a fetched reference picture is a result card that opens and takes a note")
             .screen("Create > Results")
             .component("result card, result viewer, notes")
-            .expect("an image saved under the project's references/web with its source note is a card labelled Reference "
+            .expect("an image saved under the project's references/web with its source note is a card labeled Reference "
                     "with the host it came from; a board in references/boards is one too; a click on the card shows it in "
                     "the viewer, and a click on the picture then types and adds a note that stays on that picture")
             .tag("real-input")
@@ -1485,35 +1485,21 @@ void addRegressTests(std::vector<TestDef>& out) {
                 .take());
     }
 
-    // 4. Render's form rows clipped when the panels were narrow (the window small, or the dock splitters pulled in).
+    // 4. Render's form rows clipped when there was little room for them.
     out.push_back(
-        T("regress.render-narrow-rows", "regress", "Render's settings rows fit when the panel is pulled narrow")
-            .screen("Render > Settings")
-            .component("Render settings form rows")
-            .expect("with the splitter between Settings and the panel beside it dragged 220 pt left, nothing in "
-                    "Render's Settings is cut off at the panel's right edge")
+        T("regress.render-narrow-rows", "regress", "Render's rows fit in the smallest window")
+            .screen("Render")
+            .component("Render's rows")
+            .expect("in a window of 1280 x 720 no control of Render is cut off at a side")
             .tag("regress")
             .tag("layout")
             .step("project", needProject, 20.0)
+            .step("1280x720", [](Driver& d) { return d.resizeWindow(1280, 720); })
             .step("go to Render", [](Driver& d) { return goToWorkspace(d, "Render", "render"); })
-            .frames("settle", 10)
-            .step("drag the splitter left", [](Driver& d) { return dragDockRightEdge(d, "###render.settings", -220.0f); })
-            .frames("relayout", 20)
-            .check("the panel is narrower", [](Driver& d) -> std::optional<std::string> {
-                std::string why;
-                const ImGuiDockNode* node = panelDockNode("###render.settings", nullptr, &why);
-                if (node == nullptr) {
-                    return "Render > Settings is not docked: " + why;
-                }
-                if (node->Size.x < static_cast<float>(d.num("_dragW0")) - 100.0f) {
-                    return std::nullopt;
-                }
-                return fmt::format("the splitter drag did not narrow Settings ({:.0f} pt, was {:.0f})", node->Size.x,
-                                   d.num("_dragW0"));
-            })
+            .frames("settle", 20)
             .capture("regress-render-narrow")
             .check("no row is cut off", [](Driver& d) -> std::optional<std::string> {
-                const auto cut = d.clipped("###render.settings");
+                const auto cut = d.clipped("###render.body");
                 if (cut.empty()) {
                     return std::nullopt;
                 }
@@ -1521,10 +1507,9 @@ void addRegressTests(std::vector<TestDef>& out) {
                 for (std::size_t i = 0; i < cut.size() && i < 6; ++i) {
                     list += (i ? ", " : "") + fmt::format("\"{}\"", cut[i].label);
                 }
-                return fmt::format("{} control(s) in Render > Settings run past the panel's edge: {}", cut.size(), list);
+                return fmt::format("{} control(s) in Render run past its edge: {}", cut.size(), list);
             })
-            .cleanup("View > Reset This Workspace",
-                     [](Driver& d) { return openMenuItem(d, "View", "Reset This Workspace"); })
+            .cleanup("1600x1000", [](Driver& d) { return d.resizeWindow(1600, 1000); })
             .cleanup("relayout", [](Driver& d) { return d.wait(20); })
             .take());
 
@@ -1973,8 +1958,8 @@ void addRegressTests(std::vector<TestDef>& out) {
                 const Item* card = *std::max_element(all.begin(), all.end(), [](const Item* a, const Item* b) {
                     return a->rect.y0 < b->rect.y0;
                 });
-                // Left of the button, on the head row: the card's own click area.
-                return d.clickAt(card->rect.x0 - 120.0f, card->rect.y0 - 10.0f);
+                // Left of the button, in the same row: the card's own click area.
+                return d.clickAt(card->rect.x0 - 120.0f, card->centre().y);
             })
             .frames("a few frames", 4)
             .check("the click folded or unfolded the card, not Details", [openBefore](Driver& d) -> std::optional<std::string> {

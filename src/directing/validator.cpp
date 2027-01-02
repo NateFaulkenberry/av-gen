@@ -57,7 +57,7 @@ void validateGoalPerformance(Collector& c, const Plan& plan, std::size_t i, cons
                                            "nothing",
                                            card.subject));
         issue.subject = card.subject;
-        issue.suggestions = {fmt::format("add a goal considerer (an empty slot) to {}'s decide behaviour", card.subject),
+        issue.suggestions = {fmt::format("add a goal considerer (an empty slot) to {}'s decide behavior", card.subject),
                              "use a scripted performance"};
     }
     if (p.beats.empty()) {
@@ -577,7 +577,7 @@ Validation validatePlan(Plan& plan, const SceneFacts& facts) {
                                          fmt::format("a second camera move ('{}') within one shot is not compiled yet; "
                                                      "the first move holds for the whole shot",
                                                      cameraMoveName(beat.move)));
-                issue.cause = "a camera that changes move within a shot needs time-varying behaviour (Slice 3)";
+                issue.cause = "a camera that changes move within a shot needs time-varying behavior (Slice 3)";
                 issue.suggestions = {"split the shot at the moment the move changes"};
                 continue;
             }

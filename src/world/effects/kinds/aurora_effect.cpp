@@ -33,11 +33,11 @@ constexpr EffectField kFields[] = {
     // Three colours rather than two, because an aurora's signature is a *vertical* hue ramp --
     // green at the base through cyan to violet at the fading top -- and interpolating two cannot
     // produce it.
-    colorField("lowColor", "Base colour", GET(e.aurora.appearance.lowColor),
+    colorField("lowColor", "Base color", GET(e.aurora.appearance.lowColor),
                SETC(e.aurora.appearance.lowColor)).json("appearance/lowColor").main(),
-    colorField("midColor", "Middle colour", GET(e.aurora.appearance.midColor),
+    colorField("midColor", "Middle color", GET(e.aurora.appearance.midColor),
                SETC(e.aurora.appearance.midColor)).json("appearance/midColor").main(),
-    colorField("topColor", "Top colour", GET(e.aurora.appearance.topColor),
+    colorField("topColor", "Top color", GET(e.aurora.appearance.topColor),
                SETC(e.aurora.appearance.topColor)).json("appearance/topColor").main(),
     floatField("intensity", "Brightness", 0.0f, 60.0f, 0.0f, 8.0f, GET(e.aurora.appearance.intensity),
                SETF(e.aurora.appearance.intensity)).json("appearance/intensity").main(),
@@ -68,9 +68,9 @@ constexpr EffectField kFields[] = {
                GET(e.aurora.audio.spectrumShape), SETF(e.aurora.audio.spectrumShape))
         .json("audio/spectrumShape").main()
         .tooltip("How much each curtain's top follows the music's spectrum at its bearing: 0 a level\n"
-                 "row of tops, 1 a visualiser. Scaled by Audio response; with no music, or Audio\n"
+                 "row of tops, 1 a visualizer. Scaled by Audio response; with no music, or Audio\n"
                  "response at 0, the spectrum is flat and the tops stand level, a little lower at 1."),
-    boolField("rainbow", "Colour cycle", GET(e.aurora.rainbow.enabled), SETB(e.aurora.rainbow.enabled))
+    boolField("rainbow", "Color cycle", GET(e.aurora.rainbow.enabled), SETB(e.aurora.rainbow.enabled))
         .json("rainbow/enabled").main(),
 
     // ---- Advanced: shape. The section header is drawn by the anchor combo above it.
@@ -99,7 +99,7 @@ constexpr EffectField kFields[] = {
     boolField("ribbons", "Ribbons", GET(e.aurora.shape.ribbons), SETB(e.aurora.shape.ribbons))
         .json("shape/ribbons").sec("Ribbons")
         .tooltip("Broad ribbons arching and swirling across the sky, with bright curving lower edges and\n"
-                 "rays rising from them, instead of curtains standing round the horizon. Height, colours,\n"
+                 "rays rising from them, instead of curtains standing round the horizon. Height, colors,\n"
                  "opacity, edge brightness, filaments, speeds and audio all still apply."),
     floatField("ribbonAltitude", "Altitude", -2000.0f, 20000.0f, 300.0f, 6000.0f, GET(e.aurora.shape.ribbonAltitude),
                SETF(e.aurora.shape.ribbonAltitude))
@@ -129,7 +129,7 @@ constexpr EffectField kFields[] = {
     floatField("ribbonDistance", "Fade distance", 1000.0f, 400000.0f, 10000.0f, 200000.0f,
                GET(e.aurora.shape.ribbonDistance), SETF(e.aurora.shape.ribbonDistance))
         .json("shape/ribbonDistance").fmt("%.0f m").log().floorAt(1.0f)
-        .tooltip("How far away a ribbon fades into the sky (towards the horizon)."),
+        .tooltip("How far away a ribbon fades into the sky (toward the horizon)."),
     // ADR-1660: a ribbon is one level line of the footprint noise; this moves the level toward the noise's mean, where
     // the line is long, so a camera that stays in one region is not under empty sky for minutes.
     floatField("ribbonCoverage", "Coverage", 0.0f, 1.0f, 0.0f, 1.0f, GET(e.aurora.shape.ribbonCoverage),
@@ -161,7 +161,7 @@ constexpr EffectField kFields[] = {
     floatField("pulseWidth", "Pulse width", 0.02f, 1.0f, 0.05f, 0.5f, GET(e.aurora.shape.pulseWidth),
                SETF(e.aurora.shape.pulseWidth))
         .json("shape/pulseWidth").clampTo(0.02f, 1.0f)
-        .tooltip("How tall the travelling front is, in curtain heights."),
+        .tooltip("How tall the traveling front is, in curtain heights."),
 
     floatField("emission", "Bloom weight", 0.0f, 2.0f, 0.0f, 1.0f, GET(e.aurora.appearance.emission),
                SETF(e.aurora.appearance.emission)).json("appearance/emission").sec("Appearance"),

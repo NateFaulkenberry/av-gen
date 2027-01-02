@@ -48,7 +48,7 @@ struct AssetRecord {
 
 [[nodiscard]] const char* assetSourceName(AssetSource source);
 
-// Scans only caller-authorized roots. `projectRoot` is used solely to classify files under the
+// Scans only caller-authorized roots; a root may also be one file. `projectRoot` is used solely to classify files under the
 // current project's assets directory; it never expands the readable roots or write permissions.
 [[nodiscard]] Result<std::vector<AssetRecord>> catalogAssets(
     const std::vector<std::filesystem::path>& contentRoots,

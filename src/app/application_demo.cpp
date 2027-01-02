@@ -911,7 +911,7 @@ void DemoDriver::buildC2() {
                 } else if (!outcome->weeklyBefore && !outcome->weeklyAfter) {
                     // A rate_limit_event carries the seven-day utilisation per window (`unifiedWindows`); an account or
                     // a Claude Code that reports none gives no reading, and Studio rightly shows no share (ADR-2610).
-                    r.skip("10a", say + " (the account reported no seven-day utilisation during the iteration)");
+                    r.skip("10a", say + " (the account reported no seven-day utilization during the iteration)");
                 } else {
                     r.fail("10a", say + " (one reading was captured but no share is shown)");
                 }
@@ -1444,13 +1444,13 @@ void DemoDriver::buildJourneyReopen() {
             }
             const ui::studio::HomeModel home = a.projectUi_->home();
             r.capture("10-relaunch-home.png");
-            if (!home.continueCard) {
-                r.fail("10", "Home offers no Continue card");
+            const auto newest = std::ranges::find(home.recent, false, &ui::studio::RecentCard::missing);
+            if (newest == home.recent.end()) {
+                r.fail("10", "Home shows no project to go on with");
                 return true;
             }
-            const std::string say = fmt::format("Home offers Continue \"{}\" ({})", home.continueCard->name,
-                                                home.continueCard->file.string());
-            (expected.empty() || home.continueCard->file == std::filesystem::path(expected)) ? r.pass("10", say)
+            const std::string say = fmt::format("Home's first project is \"{}\" ({})", newest->name, newest->file.string());
+            (expected.empty() || newest->file == std::filesystem::path(expected)) ? r.pass("10", say)
                                                                                            : r.fail("10", say + "; expected " + expected);
             return true;
         }});

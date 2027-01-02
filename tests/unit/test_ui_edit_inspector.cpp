@@ -367,10 +367,10 @@ TEST_CASE("Camera mode is a menu of the named modes, in the engine's order", "[u
 }
 
 TEST_CASE("Values print without scientific notation, and a temperature reads in kelvin", "[ui][edit][inspector]") {
-    CHECK(avgen::ui::kit::rowValueFormat("lights/key/temperature", {6500.0f}) == "%.0f K");
-    CHECK(avgen::ui::kit::rowValueFormat("scene/volumeMaxDistance", {12000.0f}) == "%.0f");
-    CHECK(avgen::ui::kit::rowValueFormat("scene/x", {0.42f}) == "%.3g");
-    CHECK(avgen::ui::kit::rowValueFormat("scene/x", {0.00002f}) == "%.6f");
+    CHECK(avgen::ui::kit::rowValueFormat({.path = "lights/key/temperature"}, {6500.0f}) == "%.0f K");
+    CHECK(avgen::ui::kit::rowValueFormat({.path = "scene/volumeMaxDistance"}, {12000.0f}) == "%.0f");
+    CHECK(avgen::ui::kit::rowValueFormat({.path = "scene/x"}, {0.42f}) == "%.3g");
+    CHECK(avgen::ui::kit::rowValueFormat({.path = "scene/x"}, {0.00002f}) == "%.6f");
     CHECK(avgen::ui::kit::formatRowValue(6500.0f) == "6500");
     for (const float v : {0.0f, 1.0f, 999.0f, 1000.0f, 65000.0f, 1.0e6f, 0.0003f, 2.5e-6f}) {
         CHECK(avgen::ui::kit::formatRowValue(v).find('e') == std::string::npos);

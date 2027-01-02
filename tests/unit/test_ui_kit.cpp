@@ -32,19 +32,21 @@ TEST_CASE("Every colour pair in use reaches its contrast, dark and light", "[ui]
 TEST_CASE("The only red fills are a running show and a button that can't be undone", "[ui][kit][contrast]") {
     const PaletteTokens p = darkTokens();
     CHECK(p.live.r > 2 * p.live.g);
-    CHECK_FALSE(p.live == p.danger);
+    CHECK(p.danger == p.live); // one red, as in the drawings
     for (const Rgba other : {p.primary, p.picked, p.accent, p.draft, p.agent, p.dirty, p.held, p.waiting, p.focus, p.selected}) {
         CHECK_FALSE((other.r > 2 * other.g && other.r > 2 * other.b)); // `error` is a text colour, not a fill
     }
 }
 
-TEST_CASE("The metrics: Inter 13, a 24 pt control, a 28 pt row, square panels", "[ui][kit][metrics]") {
+TEST_CASE("The metrics: Inter 16, a 24 pt control, a 28 pt row, square panels", "[ui][kit][metrics]") {
     const Metrics& m = metrics();
-    CHECK(m.fontUi == 13.0f);
-    CHECK(m.fontMono == 13.0f); // ADR-2663: 12 sat 1.14 pt off Inter 13's baseline on a shared line
-    // ADR-2663: four type sizes, no others.
-    CHECK(m.fontCaption == 11.0f);
-    CHECK(m.fontTitle == 16.0f);
+    CHECK(m.fontUi == 16.0f);
+    CHECK(m.fontMono == 16.0f);
+    // ADR-2663: four type sizes, no others, and one for the numbers read from a distance.
+    CHECK(m.fontCaption == 14.0f);
+    CHECK(m.fontTitle == 19.0f);
+    CHECK(m.fontFigure == 24.0f);
+    CHECK(m.lowPadY * 2.0f + m.fontUi == 20.0f); // a working surface's controls
     CHECK(m.gapSection > m.gapGroup);
     CHECK(m.dialogButtonMinWidth >= 80.0f);
     CHECK(m.controlHeight() == 24.0f);

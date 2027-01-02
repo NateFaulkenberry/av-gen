@@ -72,7 +72,7 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 | `--no-osc` | open no OSC listener, even in the editor |
 | `--midi <filter>` | MIDI sources for this run (name substring or `*`); in a headless or scripted run it also opens MIDI input |
 | `--list-audio-devices`, `--list-midi` | enumerate and exit |
-| `--play` | start playing immediately |
+| `--play` | start playing immediately. A project otherwise opens stopped, a live one too |
 | `--parked-clock <ambient\|frozen>` | the editor's world clock while the transport is parked: `ambient` (default) keeps the world moving; `frozen` holds it, so a parked frame costs a static one. Never changes a render |
 | `--start-at <s>` | live editor: put the playhead at second *s* before the first frame (a diagnostic, for profiling one shot) |
 | `--direct` | cut the camera to the loaded track |
@@ -107,7 +107,7 @@ render one frame: `--render out/ --range t:t+1/fps`, or `render.capture` through
 
 ## Session
 
-`--size <w>x<h>` sets the window size in points. **Without it the window opens maximised.**
+`--size <w>x<h>` sets the window size in points. **Without it the window opens maximized.**
 
 **Live control is the editor's**. The editor opens OSC on `127.0.0.1:9000` and MIDI input.
 Every other run (`--headless`, `--render`, `--capture`, `--capture-ui`, `--ui-script`, `--ai-script`,
@@ -141,7 +141,7 @@ These need no window, no GPU and no project, and print to stdout.
 | Command | Does |
 |---|---|
 | `--version` | one line: engine version, API level, the revision the build came from (with `-dirty` if the tree had uncommitted changes) and the build type |
-| `--describe <what> [--out <dir>]` | the published contracts as JSON: `tools` (the tool catalogue), `errors` (the error codes), `schema:project` and `schema:scene` (the document schemas, JSON Schema 2020-12), `features` (the feature ids this build can parse: scene keys, node kinds, effect kinds, render outputs, AOVs; printed only), `version`, `baseline` (the contract at this API level, for the breaking-change check), or `all`. With `--out` it writes the artefacts under `<dir>` instead: `schemas/tool-catalogue.json`, `docs/api/tools.md`, `docs/api/errors.md`, `docs/api/protocol.md`, `schemas/avgen-project.schema.json`, `schemas/avgen-scene.schema.json` (`tools/gen_api.sh` runs it on the repository) |
+| `--describe <what> [--out <dir>]` | the published contracts as JSON: `tools` (the tool catalog), `errors` (the error codes), `schema:project` and `schema:scene` (the document schemas, JSON Schema 2020-12), `features` (the feature ids this build can parse: scene keys, node kinds, effect kinds, render outputs, AOVs; printed only), `version`, `baseline` (the contract at this API level, for the breaking-change check), or `all`. With `--out` it writes the artifacts under `<dir>` instead: `schemas/tool-catalogue.json`, `docs/api/tools.md`, `docs/api/errors.md`, `docs/api/protocol.md`, `schemas/avgen-project.schema.json`, `schemas/avgen-scene.schema.json` (`tools/gen_api.sh` runs it on the repository) |
 | `--describe-ui [--out <dir>]` | Studio's generated tool ids (`src/ui/session/tool_ids.gen.hpp`), from the same registry; printed, or written under `<dir>` (`tools/gen_api.sh` runs it after `--describe all`) |
 
 ## Driving the engine from another program: `serve` and `call`
@@ -196,7 +196,7 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
 | `AVGEN_ANALYSIS_CACHE` | where audio analyses (the song's, its timbre, each stem's) are kept between opens, keyed by a hash of the audio, every analysis setting and the analyzers' own fingerprint (default `~/Library/Caches/avgen/analysis`); `off` (or `0`) analyses every time. Deleting the directory only costs the next open its analysis time |
 | `AVGEN_ANALYSIS_CACHE_MB` | the analysis cache's size limit in MB (default 2048); past it the least recently used analyses are deleted |
-| `AVGEN_BACKGROUND_OPEN` | `0` opens projects in one blocking step, as before ADR-3072; by default the project is prepared on a worker (its audio analysed, its scene's files loaded) while the open project keeps running, and only the swap holds a frame |
+| `AVGEN_BACKGROUND_OPEN` | `0` opens projects in one blocking step, as before ADR-3072; by default the project is prepared on a worker (its audio analyzed, its scene's files loaded) while the open project keeps running, and only the swap holds a frame |
 | `AVGEN_FAKE_CLAUDE` | `--ai-script` only: the test build's stand-in for Claude Code that plays the script (default: `tests/avgen_fake_claude` in the build folder). It needs no account and sends nothing anywhere |
 | `AVGEN_E2E_GROUP` | `--e2e` only: `home`, `handed` or `project`, the Studio process this is (which tests it runs). Set by `tools/studio-e2e/run.sh` |
 | `AVGEN_E2E_OPEN` | `--e2e` only: a package the test run sends to Studio before its first frame, as a double click in Finder does. Set by `tools/studio-e2e/run.sh` |
@@ -223,7 +223,7 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_PROFILE_EDIT_EVERY` | measurement only: a headless `--live-profile` counts the project as edited every this many frames, so the cost of measuring the heavy passes again shows |
 | `AVGEN_SLIDER_FILTER` | restrict the `sliders` script arm to a path prefix |
 | `AVGEN_UI_SELFTEST` | log SDL and ImGui input routing every thirtieth frame |
-| `AVGEN_VIEWPORT_PROBE`, `AVGEN_VIEWPORT_DRAG` | synthesise a viewport click or drag |
+| `AVGEN_VIEWPORT_PROBE`, `AVGEN_VIEWPORT_DRAG` | synthesize a viewport click or drag |
 | `AVGEN_NO_WARMUP` | skip the two warm-up frames before an offline render |
 | `AVGEN_CLOUD_CONVERGE_ROUNDS` | the rounds of march and resolve clouds with no history are converged over in one frame (ADR-3441; 12). 1 is the single raw march there was before. A measurement arm only |
 | `AVGEN_NO_CLOUD_SEETHROUGH` | composite the clouds over see-through meshes as if they were not there, as before ADR-3446 (set to any value). A measurement arm only |
@@ -255,7 +255,7 @@ bad arguments, 7 if the session could not be created.
 
 ### Measurement arms
 
-Each of these turns a later optimisation or fix off, so its before and after can be measured in one binary. **They
+Each of these turns a later optimization or fix off, so its before and after can be measured in one binary. **They
 change what a frame costs or shows.** Since ADR-1803 every `AVGEN_*` variable that is set is logged as a warning when
 `avgen` starts and recorded in a live profile's conditions (`environment`); `tools/live_perf_baseline.py write` refuses
 a run that had any.
@@ -309,7 +309,7 @@ build may ask whether `codesign` can use the key in your keychain; choose Always
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | bad arguments, or initialisation failed |
+| 1 | bad arguments, or initialization failed |
 | 2 | a render, resize or queue failed |
 | 3 | the GPU device was lost |
 | 4 | `--capture` could not write its file |

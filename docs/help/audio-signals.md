@@ -101,8 +101,8 @@ stem, the levels from the bass) and the history fields hear, without changing an
 
 ## The beat clock
 
-With a loaded file, the analysed beat grid read at the playhead; with live input, interpolated at
-render rate and resynchronised to the analyzer. Bars, phrases and sections are counted from **bar 1
+With a loaded file, the analyzed beat grid read at the playhead; with live input, interpolated at
+render rate and resynchronized to the analyzer. Bars, phrases and sections are counted from **bar 1
 beat 1**, which the analysis finds (see [Beats and structure](help://audio/beats)).
 
 | Signal | Range | Event | Meaning |

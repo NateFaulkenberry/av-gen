@@ -88,6 +88,7 @@ set(AVGEN_TOOL_ENGINE_UI_SOURCES
     "${CMAKE_SOURCE_DIR}/src/ui/gizmo.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/edit/gizmo_session.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/kit/property_row_logic.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/kit/tokens.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/session/gates.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/session/availability.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/session/gesture_transaction.cpp"

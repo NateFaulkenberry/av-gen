@@ -195,6 +195,9 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     canvas_ = drawCanvasWindow(shownTexture, layout_.regionNode(DockRegion::Centre),
                                [&](const CanvasRect& rect, const PreviewFrame& frame) {
                                    previewFrame_ = frame;
+                                   if (worldPreparing && rect.valid()) {
+                                       drawWorldPreparing(rect);
+                                   }
                                    drawViewportEditor(engine, rect, frame);
                                },
                                placement, outside);
@@ -220,6 +223,17 @@ void ControlPanel::drawAdvanced(app::Engine& engine, const FrameStats& stats, Im
     serviceLayoutStore();
 }
 
+// ADR-3452: over a canvas whose world is not ready. It covers the picture, which would be another scene's.
+void ControlPanel::drawWorldPreparing(const CanvasRect& image) {
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    const char* note = "Loading";
+    const ImVec2 size = ImGui::CalcTextSize(note);
+    list->AddRectFilled(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height),
+                        IM_COL32(0, 0, 0, 255));
+    list->AddText(ImVec2(image.x + (image.width - size.x) * 0.5f, image.y + (image.height - size.y) * 0.5f),
+                  IM_COL32(200, 200, 200, 255), note);
+}
+
 void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
                                      const std::function<bool(const CanvasRect&)>& overlay, const char* windowName) {
     const std::uint64_t shownTexture = projection.active ? 0 : canvasTexture;
@@ -243,6 +257,9 @@ void ControlPanel::drawInspectCanvas(app::Engine& engine, ImGuiID node,
             }
             const CanvasRect image = frame.valid() ? frame.asCanvasRect(rect.hovered) : rect;
             const float aspect = image.width / std::max(image.height, 1.0f);
+            if (worldPreparing) {
+                drawWorldPreparing(image);
+            }
             // ADR-2751: Inspect's clean view draws and answers nothing of the editor (Edit's canvas is not Inspect's).
             const bool inspectCanvas = windowName != nullptr && std::string_view(windowName).find("inspect.canvas") != std::string_view::npos;
             if (!(editor.cleanView && inspectCanvas)) {
@@ -838,7 +855,7 @@ bool ControlPanel::drawOutputResolutionControls(app::RenderSettings& output) {
 
     int custom[2] = {static_cast<int>(pendingOutputWidth_), static_cast<int>(pendingOutputHeight_)};
     ImGui::SetNextItemWidth(150.0f);
-    const bool edited = ImGui::InputInt2("Its own size", custom);
+    const bool edited = kit::typedPair("Its own size", custom);
     const bool commit = edited && ImGui::IsItemDeactivatedAfterEdit();
     if (edited) {
         pendingOutputWidth_ = static_cast<std::uint32_t>(std::max(0, custom[0]));
@@ -954,7 +971,7 @@ void ControlPanel::drawPreviewControls(app::Engine& engine, const char*& wanted)
         } else {
             say(previewRender_.describe(out->width, out->height), previewRender_.nativeOutput ? p.success : p.warning,
                 "What the picture on screen was drawn at.\n\nThe framing is the render's. A render can be smoother and shows more in the distance; "
-                "\"Viewport matches the render\" in Render shows that here too.");
+                "\"Same as the render\" in Render shows that here too.");
         }
         if (!previewRender_.aspectMatches) {
             apart();
@@ -968,7 +985,7 @@ void ControlPanel::drawPreviewControls(app::Engine& engine, const char*& wanted)
         gap();
         toggle("Thirds", preview.guides.thirds, "Lines at the thirds. Never in a render.");
         gap();
-        toggle("Centre", preview.guides.centreCross, "A cross in the middle. Never in a render.");
+        toggle("Center", preview.guides.centreCross, "A cross in the middle. Never in a render.");
         gap();
         menu("outside", fmt::format("Outside: {}", outsideFrameName(preview.outside)), "What the viewport looks like outside the frame. Never in a render.");
     }
@@ -1179,7 +1196,7 @@ void ControlPanel::drawCanvasActivity(app::Engine& engine, const CanvasRect& rec
             if (app::jobStateIsTerminal(job.state)) {
                 continue;
             }
-            scratch = job.stageName.empty() ? job.name : fmt::format("{} -- {}", job.name, job.stageName);
+            scratch = job.stageName.empty() ? job.name : fmt::format("{}: {}", job.name, job.stageName);
             stage = scratch.c_str();
             fraction = job.progressKnown ? job.progress : -1.0f;
             break;

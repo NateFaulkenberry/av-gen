@@ -10,6 +10,9 @@ A commit counts when its title is "Merge: <plain sentence>". A line "Whats-new: 
 any commit), and "Whats-new: none" hides it. Only main's own line is read. Needs git; a clone without file contents will do."""
 import argparse, json, os, re, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import american  # noqa: E402
+
 NUMBER = "src/api/engine_version.hpp"
 # Work on the project itself, not on the app. Code names say the same: a::b, a_b, a/b, `a`, a.cpp, and so does a commit's id.
 INSIDE = re.compile(r"\b(tests?|tested|testing|ci|e2e|docs?|documentation|branch|wip|adrs?|refactor\w*|sanitizers?|main)\b|::|\w_\w|\w/\w|`"
@@ -32,6 +35,7 @@ def sentence(title, override):
     text = re.sub(r"[\x00-\x1f\x7f]+", " ", text).strip()
     if not text:
         return None
+    text = american.text(text)
     if len(text) == 1 or not text[1].isupper():
         text = text[0].upper() + text[1:]
     return text if text[-1] in ".!?" else text + "."

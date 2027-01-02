@@ -12,6 +12,7 @@
 #include "api/view_host.hpp"
 #include "app/edit_system.hpp"
 #include "app/engine.hpp"
+#include "rendering/imgui_errors.hpp"
 #include "rendering/ui_page.hpp"
 #include "ui/draft/draft_controls.hpp"
 #include "ui/e2e/item_registry.hpp"
@@ -166,6 +167,7 @@ class Screen {
 public:
     explicit Screen(Rig& rig) : rig_(&rig) {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1600.0f, 1000.0f);
         io.IniFilename = nullptr;
@@ -373,7 +375,7 @@ TEST_CASE("Inspect, as pictures", "[.inspect-look]") {
     };
     for (const Shot& shot : {Shot{"inspect-assets", Bottom::Assets, {1440.0f, 860.0f}}, Shot{"inspect-stems", Bottom::Stems, {1440.0f, 860.0f}},
                              Shot{"inspect-problems", Bottom::Problems, {1440.0f, 860.0f}}, Shot{"inspect-history", Bottom::History, {1440.0f, 860.0f}},
-                             Shot{"inspect-small", Bottom::Assets, {1280.0f, 720.0f}}}) {
+                             Shot{"inspect-small", Bottom::Assets, {1280.0f, 760.0f}}}) {
         INFO(shot.file);
         Rig rig;
         REQUIRE(rig.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/city/night-shift.json").has_value());

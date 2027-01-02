@@ -301,7 +301,7 @@ std::string toolsMarkdown(const json& catalogue) {
         byDomain[t.at("domain").get<std::string>()].push_back(&t);
     }
     std::string md;
-    md += "# AV Gen tool catalogue\n\n";
+    md += "# AV Gen tool catalog\n\n";
     md += std::string(kGeneratedNote) + "\n\n";
     md += fmt::format("API level {}, engine {}. Machine-readable form: `schemas/tool-catalogue.json`; the error codes are "
                       "in [errors.md](errors.md).\n\n",
@@ -432,7 +432,7 @@ int runVersionCommand() {
 int runDescribeCommand(int argc, char** argv) {
     constexpr const char* kUsage =
         "usage: avgen --describe <tools|errors|schema:project|schema:scene|features|version|baseline|all> [--out <dir>]\n"
-        "  prints the contract as JSON on stdout; with --out writes the artefacts under <dir> instead\n"
+        "  prints the contract as JSON on stdout; with --out writes the artifacts under <dir> instead\n"
         "  (all: schemas/tool-catalogue.json, docs/api/tools.md, docs/api/errors.md, docs/api/protocol.md,\n"
         "   docs/api/mcp.md, schemas/avgen-project.schema.json, schemas/avgen-scene.schema.json;\n"
         "   baseline: schemas/tool-catalogue-baseline.json, rewritten only when the API level goes up;\n"
@@ -491,7 +491,7 @@ int runDescribeCommand(int argc, char** argv) {
         return 0;
     }
     if (files.empty()) {
-        std::fprintf(stderr, "avgen --describe %s has no artefact to write; omit --out to print it\n", what.c_str());
+        std::fprintf(stderr, "avgen --describe %s has no artifact to write; omit --out to print it\n", what.c_str());
         return 2;
     }
     for (const Artefact& f : files) {

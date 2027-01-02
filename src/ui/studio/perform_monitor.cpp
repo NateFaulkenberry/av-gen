@@ -78,6 +78,16 @@ std::uint64_t PerformMonitor::dropped() const {
 }
 
 namespace {
+
+// Under the "--" of even pictures, short enough for its box at the smallest window; `evenWhy` says it in full.
+const char* evenUnder(app::PictureTimes times) {
+    switch (times) {
+    case app::PictureTimes::Covered: return "even: window covered";
+    case app::PictureTimes::Silent: return "even: not reported";
+    case app::PictureTimes::Unsupported: return "even: not measured";
+    default: return "even: not timed yet";
+    }
+}
 std::string lastText(const std::optional<double>& age) {
     return age ? fmt::format(", last {:.1f} s", *age) : std::string(", nothing yet");
 }
@@ -140,10 +150,10 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
         v.rungReadOnly = in.rung.fromCommandLine;
         const bool over = in.rung.paced ? in.rung.recentMisses > 0 : gpu > gpuBudget;
         if (in.rung.automatic && in.rung.atBottom && over) {
-            v.rungNote = "At the lowest level and still over the budget";
+            v.rungNote = "At the lowest level, still over";
             v.rungTone = Tone::Warn;
         } else if (in.rung.unsustainable) {
-            v.rungNote = "The lowest allowed level cannot hold the target";
+            v.rungNote = "At the lowest level allowed, still over";
             v.rungTone = Tone::Warn;
         } else if (!in.rung.lastDrop.empty()) {
             v.rungNote = "Last drop: " + in.rung.lastDrop;
@@ -159,7 +169,8 @@ MonitorView PerformMonitor::view(FrameSeries series, double graphSeconds) const 
 
     // even pictures
     if (const char* why = in.pictures.whyNot(); *why != '\0') {
-        v.even = {"--", in.pictures.times() == app::PictureTimes::Covered ? Tone::Warn : Tone::Off, fmt::format("even: {}", why), {}, Tone::Off};
+        v.even = {"--", in.pictures.times() == app::PictureTimes::Covered ? Tone::Warn : Tone::Off, evenUnder(in.pictures.times()), {}, Tone::Off};
+        v.evenWhy = why;
     } else {
         const app::PictureCounts& r = in.pictures.recent;
         v.even = {fmt::format("{:.0f}%", std::floor(r.evenPercent())), r.evenPercent() >= kEvenPercent ? Tone::Good : Tone::Warn,

@@ -323,6 +323,7 @@ TEST_CASE("Pictures of Show setup", "[.show-setup-look][gpu]") {
         s.quality();
         s.project(true);
     });
+    shoot("10-small-screen", ImVec2(1280.0f, 760.0f), false, true, usual);
     shoot("05-narrow", ImVec2(620.0f, 1700.0f), false, true, usual);
     shoot("06-laptop-light", ImVec2(1440.0f, 860.0f), true, true, usual);
     const auto everything = [](Setup& s) {

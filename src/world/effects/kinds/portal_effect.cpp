@@ -55,7 +55,7 @@ constexpr EffectField kFields[] = {
                  "the fade-in is the opening and the fade-out the closing."),
     storedFloat("aspect", "Aspect", 1.0f, 0.2f, 5.0f, 0.4f, 2.5f).main().clampTo(0.2f, 5.0f)
         .tooltip("Height over width: 1 is round, above 1 a tall ellipse."),
-    storedColor("rimColor", "Rim colour", glm::vec3(0.7f, 0.35f, 1.0f)).main().sec("Rim"),
+    storedColor("rimColor", "Rim color", glm::vec3(0.7f, 0.35f, 1.0f)).main().sec("Rim"),
     storedFloat("rimEmission", "Rim brightness", 2.2f, 0.0f, 100.0f, 0.0f, 8.0f).main().floorAt(0.0f)
         .tooltip("HDR brightness of the rim's hot inner edge. The rest of the rim is dimmer, so keep this\n"
                  "a few times 1 at most and let the bloom halo it."),
@@ -73,17 +73,17 @@ constexpr EffectField kFields[] = {
     storedChoice("interior", "Interior", 0, kInteriors).main().sec("Interior")
         .tooltip("Nebula: swirling clouds and stars. Environment: the sky, seen through the opening.\n"
                  "Void: black space with sparse stars."),
-    storedColor("interiorColor", "Interior colour", glm::vec3(0.45f, 0.2f, 0.9f)).main(),
-    storedColor("interiorColor2", "Second colour", glm::vec3(0.15f, 0.55f, 1.0f)).sec("Interior"),
+    storedColor("interiorColor", "Interior color", glm::vec3(0.45f, 0.2f, 0.9f)).main(),
+    storedColor("interiorColor2", "Second color", glm::vec3(0.15f, 0.55f, 1.0f)).sec("Interior"),
     storedFloat("interiorBrightness", "Interior brightness", 0.6f, 0.0f, 20.0f, 0.0f, 2.0f).floorAt(0.0f)
         .tooltip("Kept below 1 the interior reads as depth rather than a lamp."),
     storedFloat("interiorDepth", "Interior depth", 6.0f, 0.0f, 500.0f, 0.0f, 30.0f).fmt("%.1f m").floorAt(0.0f)
         .tooltip("How deep the parallax runs behind the opening."),
     storedFloat("stars", "Stars", 0.5f, 0.0f, 1.0f, 0.0f, 1.0f).clampTo(0.0f, 1.0f),
     storedFloat("particleRate", "Motes", 40.0f, 0.0f, 2000.0f, 0.0f, 300.0f).fmt("%.0f /s").sec("Motes and light").floorAt(0.0f)
-        .tooltip("Sparks drawn in towards the rim, per second."),
+        .tooltip("Sparks drawn in toward the rim, per second."),
     storedFloat("light", "Light", 120.0f, 0.0f, 100000.0f, 0.0f, 1000.0f).floorAt(0.0f)
-        .tooltip("A light at the opening in the rim's colour, in candela. Shares the 16-light pool."),
+        .tooltip("A light at the opening in the rim's color, in candela. Shares the 16-light pool."),
     storedFloat("yaw", "Heading", 0.0f, -360.0f, 360.0f, -180.0f, 180.0f).fmt("%.1f deg").sec("Placement")
         .tooltip("Which way the opening faces, about the vertical (on an entity: from where it faces)."),
     storedFloat("tilt", "Tilt", 0.0f, -90.0f, 90.0f, -90.0f, 90.0f).fmt("%.1f deg")
@@ -91,7 +91,7 @@ constexpr EffectField kFields[] = {
     storedFloat("ahead", "Ahead of owner", 2.5f, -100.0f, 100.0f, 0.0f, 10.0f).fmt("%.2f m")
         .tooltip("On an entity: how far in front of it the portal opens."),
     storedFloat("offsetX", "Offset X", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m")
-        .tooltip("On the World: where the portal's centre is. On an entity: an offset."),
+        .tooltip("On the World: where the portal's center is. On an entity: an offset."),
     storedFloat("offsetY", "Offset Y", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
     storedFloat("offsetZ", "Offset Z", 0.0f, -100000.0f, 100000.0f, -20.0f, 20.0f).fmt("%.2f m"),
 };

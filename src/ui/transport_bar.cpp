@@ -178,7 +178,7 @@ void TransportBar::draw(app::Engine& engine, bool compact) {
     drawLoopControls(engine, snapshot);
 
     ImGui::SameLine(0.0f, 10.0f);
-    ImGui::SetNextItemWidth(72.0f);
+    ImGui::SetNextItemWidth(kit::comboWidth(kRateNames));
     int rate = rateIndex(snapshot.rate);
     if (kit::combo("##rate", &rate, kRateNames, IM_ARRAYSIZE(kRateNames))) {
         engine.transport().setRate(kRates[rate]);
@@ -224,7 +224,7 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
     // Editable in place. An artist who can see a tempo must be able to change it; a number they can
     // only read is the defect, not the feature.
     auto bpm = static_cast<float>(tempo.bpm);
-    ImGui::SetNextItemWidth(78.0f);
+    ImGui::SetNextItemWidth(92.0f);
     const bool clockDrives = engine.clockDrivesLiveTempo(); // ADR-3359: then there is nothing to set
     const bool overridden = tempo.source == audio::TempoProvenance::UserOverride;
     if (!overridden) {
@@ -314,11 +314,11 @@ void TransportBar::drawTempo(app::Engine& engine, const app::TransportSnapshot& 
                    ImGui::GetItemRectMax().y};
     if (ImGui::IsItemHovered()) {
         tooltipUnformatted(anchor ? "The manual beat clock: beats every 60 / bpm seconds through this marked beat, "
-                                    "which is beat 1 of a bar. It overrides the analysed grid; a running MIDI clock "
+                                    "which is beat 1 of a bar. It overrides the analyzed grid; a running MIDI clock "
                                     "still wins.\n\n"
                                     "Click to mark the playhead instead. Right-click to clear the mark."
                                   : "Mark the playhead as beat 1 of a bar. With the tempo, that makes a manual beat\n"
-                                    "clock that replaces the analysed grid (for a track the analysis gets wrong).\n"
+                                    "clock that replaces the analyzed grid (for a track the analysis gets wrong).\n"
                                     "Pause on a downbeat, then click. With no tempo set, the one shown is kept.");
     }
     if (anchor && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {

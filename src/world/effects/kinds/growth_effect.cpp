@@ -46,9 +46,9 @@ constexpr EffectField kFields[] = {
                  "it a Duration and a Window activation to play it."),
     storedChoice("mode", "Grows", 0, kModeNames).main()
         .tooltip("Upward: from the bottom of the entity to the top.\n"
-                 "Outward: from its origin (a tree's root, a pod's centre) out.\n"
+                 "Outward: from its origin (a tree's root, a pod's center) out.\n"
                  "Scattered: patches appear all over, like crystals forming."),
-    storedColor("edgeColor", "Edge colour", kEdgeColor).main(),
+    storedColor("edgeColor", "Edge color", kEdgeColor).main(),
     storedFloat("edgeEmission", "Edge brightness", kEdgeEmission, 0.0f, 500.0f, 0.0f, 60.0f).main().floorAt(0.0f)
         .tooltip("The growing front's light. 0 is a clean reveal with no glow."),
     storedFloat("edgeWidth", "Edge width", kEdgeWidth, 0.002f, 0.5f, 0.005f, 0.2f).fmt("%.3f").floorAt(0.001f)

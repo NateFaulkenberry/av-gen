@@ -169,7 +169,7 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
     REQUIRE(rig.until([&] { return rig.controller->projectState().is_object(); }));
     const OverviewModel m = buildOverview(rig.controller->appState(), rig.controller->projectState(), rig.root, false);
     CHECK(m.title == "Tide Garden");
-    CHECK(m.saveState == "Saved");
+    CHECK(m.state.empty()); // saved
     CHECK_FALSE(m.facts.empty());
 
     SECTION("the same name again is refused before anything is replaced") {
@@ -181,19 +181,16 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         REQUIRE(rig.settle());
         CHECK(rig.controller->takeReopenSheet());
     }
-    SECTION("Save As keeps what is being typed with the project; another project does not get it") {
-        const std::uint64_t before = rig.controller->documentId();
+    SECTION("Save As goes on with the copy") {
         REQUIRE(rig.controller->saveAs(rig.projects, "Tide Garden Two"));
         REQUIRE(rig.settle());
         REQUIRE_FALSE(rig.controller->failure().has_value());
         const fs::path copy = rig.projects / "Tide Garden Two.avgen" / "Tide Garden Two.json";
         REQUIRE(rig.until([&] { return fs::path(rig.store.session.project.file) == copy; }));
-        CHECK(rig.controller->documentId() == before);
         r.name = "Another";
         REQUIRE(rig.controller->newProject(r));
         REQUIRE(rig.settle());
         REQUIRE(rig.until([&] { return fs::path(rig.store.session.project.file).stem() == "Another"; }));
-        CHECK(rig.controller->documentId() != before);
     }
     SECTION("Close goes Home, through project.close") {
         REQUIRE(rig.controller->close());
@@ -204,10 +201,11 @@ TEST_CASE("New project in the folder the person chose: a folder of its own, Rece
         const AppState s = rig.controller->appState();
         CHECK(s.phase == AppPhase::Home);
         CHECK_FALSE(s.closedFromElsewhere.has_value()); // the person closed it
-        // Home: Continue is the project just closed.
+        // Home: the first card is the project just closed.
         const HomeModel home = rig.controller->home();
-        REQUIRE(home.continueCard.has_value());
-        CHECK(home.continueCard->file == file);
+        REQUIRE_FALSE(home.recent.empty());
+        CHECK(home.recent[0].file == file);
+        CHECK_FALSE(home.recent[0].missing);
     }
     SECTION("a project another session closes is a notice naming who") {
         rig.otherActor = "the assistant";
@@ -326,7 +324,6 @@ TEST_CASE("Open from Recent: a missing entry is a sheet, not a call", "[studio][
     const HomeModel home = rig.controller->home();
     REQUIRE(home.recent.size() == 1);
     CHECK(home.recent[0].missing);
-    CHECK_FALSE(home.continueCard.has_value());
     // Locate and Remove.
     const fs::path found = rig.root / "found" / "gone.json";
     REQUIRE(rig.controller->locate(gone, found));
@@ -695,7 +692,6 @@ TEST_CASE("Studio goes on with a renamed project, says so once, and keeps what i
     const fs::path old = rig.engine.projectPath().parent_path();
     const fs::path now = rig.projects / "Reef.avgen";
     const std::uint64_t generation = rig.store.session.generation;
-    const std::uint64_t document = rig.controller->documentId();
     recordEdit(rig, 0.5f, "scene/brightness");
     REQUIRE(rig.until([&] { return rig.store.session.dirty(); }));
     const auto told = [&] {
@@ -739,5 +735,4 @@ TEST_CASE("Studio goes on with a renamed project, says so once, and keeps what i
     // The same project, not another one: nothing of the session started over.
     CHECK(rig.store.session.generation == generation);
     CHECK(rig.store.workspace.current == ui::shell::WorkspaceId::Inspect);
-    CHECK(rig.controller->documentId() == document);
 }

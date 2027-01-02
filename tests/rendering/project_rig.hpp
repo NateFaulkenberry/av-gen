@@ -67,6 +67,10 @@ struct Rig {
         op->session().pump();
         client = std::make_unique<us::SessionClient>(op->session());
         ProjectHooks hooks;
+        hooks.now = [] { // as Studio's: without a clock no card on Home says when its project was last opened
+            return static_cast<std::int64_t>(
+                std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        };
         hooks.allowFolder = [this](const fs::path& folder) {
             const auto r = op->session().grantWriteRoot(folder);
             return r ? std::string() : r.error().message;

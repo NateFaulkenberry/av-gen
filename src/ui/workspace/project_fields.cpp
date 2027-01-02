@@ -4,6 +4,7 @@
 #include "ui/session/tool_ids.gen.hpp"
 #include "ui/theme.hpp"
 #include "ui/kit/controls.hpp"
+#include "ui/kit/page.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -27,13 +28,26 @@ edit::EditOutcome ProjectFields::patch(const std::string& label, json ops, Clock
 
 bool ProjectFields::number(const std::string& id, const char* format, double current, double speed, double lo, double hi,
                            float width, const session::Gate& gate, Clock::time_point now, double& committed) {
+    return held(id, current, gate, now, committed, [&](float& v) {
+        ImGui::SetNextItemWidth(width);
+        return ImGui::DragFloat(("##" + id).c_str(), &v, static_cast<float>(speed), static_cast<float>(lo), static_cast<float>(hi), format);
+    });
+}
+
+bool ProjectFields::slider(const std::string& id, const char* format, double current, double lo, double hi, const session::Gate& gate,
+                           Clock::time_point now, double& committed) {
+    return held(id, current, gate, now, committed, [&](float& v) {
+        return kit::slider(("##" + id).c_str(), &v, static_cast<float>(lo), static_cast<float>(hi), format);
+    });
+}
+
+bool ProjectFields::held(const std::string& id, double current, const session::Gate& gate, Clock::time_point now, double& committed,
+                         const std::function<bool(float&)>& draw) {
     const bool enabled = gate.enabled();
     const double shown = fields_.shown(id, current, now);
     auto v = static_cast<float>(shown);
     ImGui::BeginDisabled(!enabled);
-    ImGui::SetNextItemWidth(width);
-    const bool changed = ImGui::DragFloat(("##" + id).c_str(), &v, static_cast<float>(speed), static_cast<float>(lo),
-                                          static_cast<float>(hi), format);
+    const bool changed = draw(v);
     const bool activated = ImGui::IsItemActivated();
     const bool deactivated = ImGui::IsItemDeactivated();
     ImGui::EndDisabled();

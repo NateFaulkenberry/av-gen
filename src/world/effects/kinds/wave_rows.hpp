@@ -41,11 +41,11 @@ inline bool isPathWave(const E& e) { return e.wave.propagation.kind == Propagati
 inline bool isLightBall(const E& e) { return e.wave.propagation.kind == PropagationKind::LightBall; }
 
 inline constexpr EffectField kFields[] = {
-    colorField("color", "Colour", AVGEN_WAVE_GET(e.wave.appearance.color),
+    colorField("color", "Color", AVGEN_WAVE_GET(e.wave.appearance.color),
                AVGEN_WAVE_SETC(e.wave.appearance.color)).json("appearance/color").main(),
     floatField("intensity", "Brightness", 0.0f, 40.0f, 0.0f, 8.0f, AVGEN_WAVE_GET(e.wave.appearance.intensity),
                AVGEN_WAVE_SETF(e.wave.appearance.intensity)).json("appearance/intensity").main(),
-    colorField("edgeColor", "Edge colour", AVGEN_WAVE_GET(e.wave.appearance.edgeColor),
+    colorField("edgeColor", "Edge color", AVGEN_WAVE_GET(e.wave.appearance.edgeColor),
                AVGEN_WAVE_SETC(e.wave.appearance.edgeColor)).json("appearance/edgeColor").main(),
     floatField("edgeIntensity", "Edge brightness", 0.0f, 60.0f, 0.0f, 10.0f,
                AVGEN_WAVE_GET(e.wave.appearance.edgeIntensity), AVGEN_WAVE_SETF(e.wave.appearance.edgeIntensity))
@@ -88,7 +88,7 @@ inline constexpr EffectField kFields[] = {
                 })
         .json("propagation/kind").sec("Propagation")
         .tooltip("Directional: a front sweeping along an axis. Radial: a ring spreading from the source.\n"
-                 "Path: a front travelling along a terrain feature (a river), away from the camera (ADR-1662).\n"
+                 "Path: a front traveling along a terrain feature (a river), away from the camera (ADR-1662).\n"
                  "Ball: a ball of light thrown along an arc from the camera's view, lighting what it passes "
                  "(ADR-1663)."),
     choiceField("direction", "Direction", kDirectionNames,
@@ -132,7 +132,7 @@ inline constexpr EffectField kFields[] = {
     floatField("path/wakeGrowth", "Wake growth", 0.0f, 2.0f, 0.0f, 1.0f,
                AVGEN_WAVE_GET(e.wave.propagation.path.wakeGrowth),
                AVGEN_WAVE_SETF(e.wave.propagation.path.wakeGrowth)).json("propagation/path/wakeGrowth")
-        .tooltip("The wake lengthens by this many metres per metre travelled, so it keeps a length on screen.")
+        .tooltip("The wake lengthens by this many meters per meter traveled, so it keeps a length on screen.")
         .floorAt(0.0f).writtenWhen(isPathWave),
     floatField("path/coreWidth", "Core width", 0.1f, 100.0f, 0.5f, 30.0f,
                AVGEN_WAVE_GET(e.wave.propagation.path.coreWidth),
@@ -180,7 +180,7 @@ inline constexpr EffectField kFields[] = {
     // ADR-1663: a path wave's lane and splash
     floatField("path/lane", "Lane", -500.0f, 500.0f, -150.0f, 150.0f, AVGEN_WAVE_GET(e.wave.propagation.path.lane),
                AVGEN_WAVE_SETF(e.wave.propagation.path.lane)).json("propagation/path/lane").fmt("%.0f m")
-        .tooltip("Metres across the path from its centreline (+ = right, looking downstream).")
+        .tooltip("Meters across the path from its centerline (+ = right, looking downstream).")
         .writtenWhen(isPathWave),
     floatField("path/laneJitter", "Lane jitter", 0.0f, 500.0f, 0.0f, 150.0f,
                AVGEN_WAVE_GET(e.wave.propagation.path.laneJitter),
@@ -211,7 +211,7 @@ inline constexpr EffectField kFields[] = {
     floatField("path/splashBack", "Splash behind", 0.0f, 2000.0f, 0.0f, 400.0f,
                AVGEN_WAVE_GET(e.wave.propagation.path.splashBack), AVGEN_WAVE_SETF(e.wave.propagation.path.splashBack))
         .json("propagation/path/splashBack").fmt("%.0f m").floorAt(0.0f)
-        .tooltip("The splash lands this many metres back along the path from where the front starts (0: where it starts).")
+        .tooltip("The splash lands this many meters back along the path from where the front starts (0: where it starts).")
         .writtenWhen(+[](const E& e) { return isPathWave(e) && e.wave.propagation.path.splashBack != 0.0f; }),
     // ADR-1663: a light ball's flight (Propagation > Ball)
     floatField("ball/launchRight", "Launch right", -2000.0f, 2000.0f, -400.0f, 400.0f,
@@ -251,7 +251,7 @@ inline constexpr EffectField kFields[] = {
     floatField("ball/haloSize", "Ball glow", 0.0f, 1000.0f, 0.0f, 200.0f,
                AVGEN_WAVE_GET(e.wave.propagation.ball.haloSize), AVGEN_WAVE_SETF(e.wave.propagation.ball.haloSize))
         .json("propagation/ball/haloSize").fmt("%.0f m").floorAt(0.0f).writtenWhen(isLightBall),
-    colorField("ball/coronaColor", "Corona colour", AVGEN_WAVE_GET(e.wave.propagation.ball.coronaColor),
+    colorField("ball/coronaColor", "Corona color", AVGEN_WAVE_GET(e.wave.propagation.ball.coronaColor),
                AVGEN_WAVE_SETC(e.wave.propagation.ball.coronaColor)).json("propagation/ball/coronaColor")
         .writtenWhen(isLightBall),
     floatField("ball/coronaIntensity", "Corona brightness", 0.0f, 100.0f, 0.0f, 30.0f,
@@ -277,7 +277,7 @@ inline constexpr EffectField kFields[] = {
                +[](const E& e) { return static_cast<float>(e.wave.propagation.ball.look); },
                +[](E& e, float v) { e.wave.propagation.ball.look = std::clamp(static_cast<int>(std::lround(v)), 0, 2); })
         .json("propagation/ball/look").fmt("%.0f")
-        .tooltip("0: a glow (core, corona, trail). 1: a flame billboard, blackbody-coloured. 2: volumetric-lite fire.")
+        .tooltip("0: a glow (core, corona, trail). 1: a flame billboard, blackbody-colored. 2: volumetric-lite fire.")
         .writtenWhen(+[](const E& e) { return isLightBall(e) && e.wave.propagation.ball.look != 0; }),
     floatField("ball/smoke", "Smoke", 0.0f, 1.0f, 0.0f, 1.0f, AVGEN_WAVE_GET(e.wave.propagation.ball.smoke),
                AVGEN_WAVE_SETF(e.wave.propagation.ball.smoke)).json("propagation/ball/smoke")

@@ -708,7 +708,7 @@ bool EngineHost::stepJobs() {
         }
         p.table->update(p.id(), [](JobRecord& r) {
             r.state = JobState::Cancelled;
-            r.phase = "cancelled before it started";
+            r.phase = "canceled before it started";
         });
         if (p.job) {
             p.job->cancel();
@@ -764,7 +764,7 @@ bool EngineHost::stepJobs() {
         // and asks again does not gather threads.
         if (!p.job && !p.preparing.valid() && !retiring_.empty()) {
             if (p.startPhase.empty()) {
-                p.startPhase = "waiting for a cancelled render to stop";
+                p.startPhase = "waiting for a canceled render to stop";
                 p.table->update(p.id(), [&](JobRecord& r) { r.phase = p.startPhase; });
             }
             return true;
@@ -885,7 +885,7 @@ bool EngineHost::stepJobs() {
                                         fmt::format("timed out after {:.0f} s waiting for the machine's GPU lock '{}', "
                                                     "held by {}",
                                                     waited, p.lockPath, p.lockHolderSeen),
-                                        "retry when the GPU is free (tools/gpu-lock.sh serialises GPU work)",
+                                        "retry when the GPU is free (tools/gpu-lock.sh serializes GPU work)",
                                         json{{"field", "gpuLock"}, {"path", p.lockPath}}));
                     cancelJobTicket();
                     drop();
@@ -931,7 +931,7 @@ bool EngineHost::stepJobs() {
                 return !pending_.empty();
             }
             p.deviceCreatedHere = !hadDevice;
-            p.table->update(p.id(), [](JobRecord& r) { r.phase = "compiling pipelines and warming up"; });
+            p.table->update(p.id(), [](JobRecord& r) { r.phase = "loading"; });
             if (warnings_) {
                 p.job->setReplayScope([sink = warnings_, into = p.startWarnings](const std::function<void()>& work) {
                     sink->collect(into.get());
@@ -947,9 +947,8 @@ bool EngineHost::stepJobs() {
         const bool pump = options_.pumpWhileCompiling;
         auto started = p.job->startSlice(
             [this, raw, pump](const CompileProgress& c) {
-                const std::string phase = "compiling pipelines";
-                const std::string message = fmt::format("{} of {} pipeline(s) compiled{}{}", c.landed, c.started,
-                                                        c.waitingFor.empty() ? "" : "; waiting for ", c.waitingFor);
+                const std::string phase = "loading";
+                const std::string message = fmt::format("{} of {}", c.landed, c.started);
                 raw->table->update(raw->id(), [&](JobRecord& r) { r.phase = phase + ": " + message; });
                 if (pump) {
                     local_.queue().pump(ai::MainThreadQueue::kDefaultBudgetMs);

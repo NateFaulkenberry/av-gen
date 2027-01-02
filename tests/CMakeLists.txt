@@ -138,9 +138,11 @@ target_sources(avgen_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_flows.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/export_model.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_assets.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/studio/home_files.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/home_model.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/project_controller.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/studio/overview_model.cpp"
+    "${CMAKE_SOURCE_DIR}/src/ui/warning_words.cpp"
     # The camera director's join: heroes to a brief, a sequence onto the timeline (ADR-075).
     "${CMAKE_SOURCE_DIR}/src/app/camera_director.cpp"
     # Musical events published as signals (ADR-073). engine.cpp holds a MusicRuntime, so this has to

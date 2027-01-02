@@ -82,7 +82,7 @@ Result<void> HeroReactionProfile::validate() const {
     if (reactions.size() > 4) {
         // Not a technical limit. A hero doing five things at once is a hero doing none of them
         // legibly, and the spec's own guidance is that not every hero should do everything.
-        return fail("hero reaction profile '{}': {} reactions is more than reads as one behaviour",
+        return fail("hero reaction profile '{}': {} reactions is more than reads as one behavior",
                     name, reactions.size());
     }
     for (const auto& r : reactions) {
@@ -224,7 +224,7 @@ HeroBehaviourTarget heroBehaviourTarget(HeroBehaviour behaviour) {
     case HeroBehaviour::Reveal:
         return {"", -1, false, "a one-shot trigger rather than a continuous signal"};
     }
-    return {"", -1, false, "an unknown behaviour"};
+    return {"", -1, false, "an unknown behavior"};
 }
 
 float heroClearanceRadius(const HeroPoint& hero) {

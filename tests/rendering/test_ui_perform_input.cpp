@@ -1,9 +1,11 @@
 // Perform's page, drawn by Dear ImGui with no window and no device, and clicked (ADR-3343).
 
+#include "rendering/imgui_errors.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
 #include "app/live_mode.hpp"
 #include "core/time.hpp"
+#include "ui/theme.hpp"
 #include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/session/session_client.hpp"
@@ -51,11 +53,13 @@ struct Page {
         session = std::move(*made);
         client.emplace(*session);
         ctx = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImPlot::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 720.0f);
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        ui::applyTheme(app::AppearanceTheme::Dark);
         REQUIRE(ui::kit::loadFonts());
         perform.emplace(*client, store, controller, port);
     }
@@ -171,8 +175,8 @@ TEST_CASE("Perform stops the projection on a plain click", "[ui][perform][projec
     CHECK(rooms[1].y == rooms[0].y);
 
     // ADR-3343: the room under a monitor of one shape, whatever this page looks like: the projected picture keeps its size.
-    for (const auto& [window, room] : {std::pair{ImVec2(1440.0f, 900.0f), ImVec2(952.0f, 450.0f)}, std::pair{ImVec2(1920.0f, 1080.0f), ImVec2(1432.0f, 630.0f)},
-                                       std::pair{ImVec2(1280.0f, 720.0f), ImVec2(822.0f, 270.0f)}}) {
+    for (const auto& [window, room] : {std::pair{ImVec2(1440.0f, 900.0f), ImVec2(952.0f, 442.0f)}, std::pair{ImVec2(1920.0f, 1080.0f), ImVec2(1432.0f, 622.0f)},
+                                       std::pair{ImVec2(1280.0f, 720.0f), ImVec2(822.0f, 262.0f)}}) {
         ImGui::GetIO().DisplaySize = window;
         page.frame();
         CHECK(rooms.back().x == room.x);
@@ -448,7 +452,7 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     REQUIRE(engine.applyProjectBlocks({{"performControls", json::parse(R"([
         {"parameter": "macros/next", "label": "Next look", "as": "button"},
         {"parameter": "macros/hold", "label": "Hold looks", "as": "switch"},
-        {"parameter": "macros/set", "label": "Colours", "as": "choices", "choices": [{"name": "Dusk", "value": 0}, {"name": "Neon", "value": 0.5}]},
+        {"parameter": "macros/set", "label": "Colors", "as": "choices", "choices": [{"name": "Dusk", "value": 0}, {"name": "Neon", "value": 0.5}]},
         {"parameter": "post/bloom/intensity", "label": "Glow"}])")}}).has_value());
     page.port.quiet = true;
     st::ShowRides rides;
@@ -494,7 +498,7 @@ TEST_CASE("the controls a project lists are on Perform, ridden with a mouse and 
     const auto moved = rides.changes(page.port);
     REQUIRE(moved.size() == 3);
     CHECK(moved[0].text == "Hold looks: off to on");
-    CHECK(moved[1].text == "Colours: Dusk to Neon");
+    CHECK(moved[1].text == "Colors: Dusk to Neon");
     CHECK(moved[2].label == "Glow");
     rides.putBack(page.port);
     CHECK(value("macros/hold") == 0.0f);

@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,16 @@ enum class Tone : std::uint8_t { Plain, Muted, Good, Warning, Bad };
 void markAt(ImDrawList* dl, ImVec2 middle, const char* glyph, ImU32 colour, float size = 0.0f);
 // Text in the current font from `x`, its capitals centred on `midY`.
 void textAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
+// The same in the small size: what stands in a clip, on a ruler and beside a pin. And how wide that is.
+void captionAt(ImDrawList* dl, float x, float midY, std::string_view text, ImU32 colour);
+[[nodiscard]] float captionWidth(std::string_view text);
+
+// The line that parts two panels, columns or bars, from `from`, one point thick and on whole points. Lines between rows
+// and round cards are `Palette::line`. `colour` 0: the divider's own.
+void divider(ImDrawList* dl, ImVec2 from, float length, bool upright = false, ImU32 colour = 0);
+
+// The thin upright line between two things on a bar, from `x` to a point after it, its middle on `midY`.
+void barLine(ImDrawList* dl, float x, float midY);
 
 // Words on a line of fields and buttons, as tall as they are. An item, so a tooltip can hang on it. `colour` 0: muted.
 void words(std::string_view text, ImU32 colour = 0);
@@ -118,10 +129,24 @@ struct PageAction {
     session::Gate gate = session::Gate::ok();
     float width = 0.0f; // 0: as wide as its words; a button whose words change says the widest, so nothing moves
     bool on = false;    // what it opens is open
+    bool wordless = false; // where the bar is short of room it is its mark alone
+    bool* refused = nullptr; // set when it was pressed while it is greyed: the page says why
 };
 // The bar at the top of a page: its title, a muted summary that is cut when there is no room, and its buttons at the
 // right. Returns the button pressed, or -1. `dot`: the colour of a dot before the title, when the title is a state.
 int pageBar(const char* id, std::string_view title, std::string_view summary, std::span<const PageAction> actions = {}, ImU32 dot = 0);
+// The same with a thing that runs in place of the summary: its mark, its words, how far it is, what else waits, and what
+// stops it. Short of room, what waits goes first and then the words are cut. kRunStopped: its stop mark was pressed.
+struct RowMark;
+struct PageRun {
+    const char* icon = nullptr;
+    std::string_view text;
+    float fraction = 0.0f;
+    std::string_view rest;
+    const RowMark* stop = nullptr;
+};
+inline constexpr int kRunStopped = -2;
+int pageBar(const char* id, std::string_view title, const PageRun& run, std::span<const PageAction> actions = {});
 // A line that needs reading, in a box under the page bar. Returns the button pressed, or -1.
 int pageNotice(const char* id, Tone tone, std::string_view text, std::span<const PageAction> actions = {});
 
@@ -165,7 +190,6 @@ bool beginCard(const Card& card);
 void endCard();
 // A part of a card that opens in place, under a line. Its rows follow when it is open; there is nothing to end.
 // `mark`: a button at the end of its heading; `marked` says it was pressed.
-struct RowMark;
 bool cardPart(const char* id, std::string_view title, const Heading& state = {}, bool startsOpen = false,
               const RowMark* mark = nullptr, bool* marked = nullptr);
 // Opens or closes a card or a part from outside (a test, a link to it). Call where it is drawn.
@@ -200,6 +224,9 @@ bool check(const char* label, bool* on);
 // One of several, in the same look.
 bool radio(const char* label, bool on);
 // ImGui::BeginCombo with a plain chevron at its end; ImGui::EndCombo when true.
+// How wide a list to choose from is, so that none of `items` is cut in it.
+[[nodiscard]] float comboWidth(std::span<const char* const> items);
+[[nodiscard]] inline float comboWidth(std::initializer_list<const char*> items) { return comboWidth(std::span(items.begin(), items.size())); }
 bool beginCombo(const char* id, std::string_view preview, ImGuiComboFlags flags = 0);
 // A slider and its number, which can be dragged or typed in. One item for IsItemActive and IsItemDeactivatedAfterEdit.
 // `numberWidth` 0: a field's usual one.
@@ -208,10 +235,15 @@ bool slider(const char* id, float* value, float low, float high, const char* for
 // A number in its field, to drag or to type; `width` 0: a field's usual one, -1: the rest of the row. `speed` 0: by the range.
 bool number(const char* id, float* value, float low, float high, const char* format, float width = 0.0f, float speed = 0.0f);
 bool number(const char* id, int* value, int low, int high, const char* format = "%d", float width = 0.0f);
+// A number in its field, to type only: in the middle of the field as every number is, until it is being typed.
+bool typed(const char* id, int* value, ImGuiInputTextFlags flags = 0);
+// Two of them side by side: a width and a height.
+bool typedPair(const char* label, int* values);
+bool typed(const char* id, double* value, const char* format, ImGuiInputTextFlags flags = 0);
 // Two to four of them side by side, over the row.
 bool numbers(const char* id, float* values, int count, float low, float high, const char* format, float speed);
 // A colour: its code and a square of it that opens the picker. `alpha`: four parts.
-bool colour(const char* id, float* rgba, bool alpha = true);
+bool colour(const char* id, float* rgba, bool alpha = true, float most = 1.0f);
 // One of a few named steps on a line, the names under it.
 bool stops(const char* id, int* value, std::span<const char* const> names);
 // A level, and its number in a fixed place (empty: the bar alone). `colour` 0: the meter's.

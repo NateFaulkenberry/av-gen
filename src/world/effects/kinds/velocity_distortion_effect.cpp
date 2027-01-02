@@ -47,7 +47,7 @@ constexpr EffectField kFields[] = {
     storedFloat("width", "Width", 1.0f, 0.1f, 8.0f, 0.2f, 4.0f).main()
         .tooltip("The wake's radius as a multiple of the owner's size."),
     storedFloat("rippleFrequency", "Ripples", 2.5f, 0.0f, 12.0f, 0.0f, 8.0f).main()
-        .tooltip("How many ripples cross the wake from its centre to its edge. 0 is a smooth lens."),
+        .tooltip("How many ripples cross the wake from its center to its edge. 0 is a smooth lens."),
     storedFloat("rippleSpeed", "Ripple speed", 1.5f, 0.0f, 20.0f, 0.0f, 6.0f).main().fmt("%.2f Hz")
         .tooltip("How fast the ripples run outward from the path."),
     storedFloat("chroma", "Chroma", 0.1f, 0.0f, 1.0f, 0.0f, 1.0f).main(),

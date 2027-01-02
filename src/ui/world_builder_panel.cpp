@@ -69,7 +69,7 @@ void WorldBuilderPanel::draw(app::Engine& engine, app::JobSystem& jobs, app::Wor
         }
         if (auto lib = resolveLibrary()) {
             libraryCount_ = lib->size();
-            libraryLabel_ = lib->license().empty() ? std::string("unknown licence") : lib->license();
+            libraryLabel_ = lib->license().empty() ? std::string("unknown license") : lib->license();
             library_ = std::move(*lib);
         }
     }
@@ -117,7 +117,7 @@ void WorldBuilderPanel::drawRecipe() {
         }
         (void)kit::fieldRow("Seed", 90.0f);
         int seed = static_cast<int>(recipe.seed);
-        if (ImGui::InputInt("##seed", &seed, 0, 0)) {
+        if (kit::typed("##seed", &seed)) {
             recipe.seed = static_cast<std::uint32_t>(std::max(seed, 0));
         }
         ImGui::SameLine();

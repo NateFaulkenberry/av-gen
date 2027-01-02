@@ -144,11 +144,14 @@ public:
     // The asset id of a file in the open project's assets folder (`asset://project/models/x.glb`), the form
     // `AssetRegistry::assetId` gives anchored to the project folder; empty for any other file or no project.
     [[nodiscard]] std::string assetIdFor(const std::filesystem::path& file) const;
-    // The folders a listing walks (`asset.list_importable`, `world.list_recipes`): the read roots, then the
+    // The folders a listing may look in: the read roots, then the
     // open project's folder when the session may read it. Write roots are readable but not walked: in
     // Studio the first one is every project the person has, and a listing of all of them is not "media
     // you could import".
     [[nodiscard]] std::vector<std::filesystem::path> searchRoots() const;
+    // The same as the folders a listing walks whole (`asset.list_importable`, `world.list_recipes`): of an open project
+    // that lies in a folder holding far more, only its own folders (ADR-3457).
+    [[nodiscard]] std::vector<std::filesystem::path> walkRoots() const;
     // Whether the session can read anything at all (any root, or the open project folder rule).
     [[nodiscard]] bool hasAnyRoot() const;
     // ADR-2208: named inside a root before links are followed (never an access answer; see path_policy.cpp).

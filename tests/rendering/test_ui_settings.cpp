@@ -354,6 +354,14 @@ TEST_CASE("Settings: the live picture and the art programs", "[ui][settings-wind
     Settings s("live");
     s.page.click("Live picture");
     CHECK(s.page.shows("High, 60 fps"));
+    const auto middle = [&](const char* id) {
+        const auto* item = s.page.find(id);
+        REQUIRE(item != nullptr);
+        return (item->rect.y0 + item->rect.y1) * 0.5f;
+    };
+    CHECK(middle("##live-target") - middle("##live-quality") == 32.0f); // as far apart as in the drawing
+    CHECK(middle("##adaptive-canvas-floor") - middle("##live-target") == 32.0f);
+    CHECK(middle("##live-antialias") - middle("##adaptive-canvas-floor") == 32.0f);
     s.page.click("##live-target");
     CHECK(s.press("30 fps") == 1);
     CHECK(s.app.liveTargetFps == 30);
@@ -414,7 +422,7 @@ TEST_CASE("Settings: filmed takes ask for a yes, and the notices are all in Priv
     s.picked = (s.root / "GEM-X").string();
     s.page.click("Choose...");
     CHECK(s.dead("Install")); // not agreed to
-    s.page.click("I have read the licences and agree to them");
+    s.page.click("I have read the licenses and agree to them");
     CHECK_FALSE(s.dead("Install"));
     CHECK_FALSE(s.dead("Use one I have"));
     CHECK(s.saved == 0); // a tick alone sets nothing up
@@ -423,7 +431,7 @@ TEST_CASE("Settings: filmed takes ask for a yes, and the notices are all in Priv
         CHECK(s.link.find(where) != std::string::npos);
     }
     s.app.claude.agents.filmReaderAgreed = true;
-    s.page.click("I have read the licences and agree to them"); // taken back
+    s.page.click("I have read the licenses and agree to them"); // taken back
     CHECK_FALSE(s.app.claude.agents.filmReaderAgreed);
     CHECK(s.saved == 1);
     s.page.click("Asks");
@@ -487,7 +495,7 @@ TEST_CASE("Settings: a setting is found by its old name and by other words for i
     for (const char* words : {"theme", "timeline track height", "save automatically", "autosave", "minutes", "update automatically", "check", "manual", "agents", "use claude",
                               "gemini", "sign in", "readable folders", "access", "downloads", "videos", "clean-up", "how much to keep", "disk space", "render scale",
                               "live quality", "target frame rate", "fps", "slow", "lowest scale", "anti-aliasing", "suspend", "blender", "blender-mcp", "substance designer",
-                              "painter", "material library", "filmed takes", "licences", "privacy", "password", "orchestrator", "reviewer", "agents at once", "claude path"}) {
+                              "painter", "material library", "filmed takes", "licenses", "privacy", "password", "orchestrator", "reviewer", "agents at once", "claude path"}) {
         INFO(words);
         s.find(words);
         CHECK_FALSE(s.page.shows("Nothing found"));

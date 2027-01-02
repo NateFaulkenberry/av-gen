@@ -539,7 +539,7 @@ void Composition::updatePortal(const FrameTime& time) {
                 const glm::vec3 lateral = (hit - entry) - axis * glm::dot(hit - entry, axis);
                 if (glm::length(lateral) < reach) {
                     portalCrossing_ = t - kStep + kStep * static_cast<double>(u);
-                    log::info("portal: the camera crosses the entry plane at {:.3f} s ({} m from the centre)", portalCrossing_,
+                    log::info("portal: the camera crosses the entry plane at {:.3f} s ({} m from the center)", portalCrossing_,
                               static_cast<int>(glm::length(lateral)));
                     buildPortalArrival();
                     break;

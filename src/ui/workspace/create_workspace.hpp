@@ -240,7 +240,7 @@ public:
         }
         return out;
     }
-    [[nodiscard]] float composerBoxHeightNow() const { return composerTextHeight(); }
+    [[nodiscard]] float composerBoxHeightNow() const { return composerShownH_; } // as last drawn
     // ADR-3425: what the line above the message box says now ("": no line).
     [[nodiscard]] std::string accessLine() const;
 
@@ -451,6 +451,7 @@ private:
     bool resultsScrollReset_ = false;
     // The message box: its text's height as last laid out, and the height of all that is round the text.
     float draftTextH_ = 0.0f;
+    float composerShownH_ = 0.0f;
     float composerRest_ = 80.0f;
 
     // The Results' last `output.list`.

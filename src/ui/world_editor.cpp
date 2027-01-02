@@ -218,13 +218,13 @@ void WorldEditor::update(app::Engine& engine, const assets::AssetLibrary* librar
     } else if (drag_.active) {
         status_ = visuals_.dragReadout;
     } else if (selection.empty()) {
-        status_ = "click to select  |  drag a box for several  |  shift-click to add";
+        status_.clear();
     } else if (selection.size() == 1) {
-        status_ = fmt::format("{}  |  {} in {} space", selection.primary(), gizmoModeName(gizmoMode),
-                              localSpace ? "local" : "world");
+        status_ = fmt::format("{}: {}, {} axes", selection.primary(), gizmoModeName(gizmoMode),
+                              localSpace ? "its own" : "the world's");
     } else {
-        status_ = fmt::format("{} objects  |  {} in {} space", selection.size(), gizmoModeName(gizmoMode),
-                              localSpace ? "local" : "world");
+        status_ = fmt::format("{} objects: {}, {} axes", selection.size(), gizmoModeName(gizmoMode),
+                              localSpace ? "their own" : "the world's");
     }
 }
 

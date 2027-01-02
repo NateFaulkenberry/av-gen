@@ -1,5 +1,7 @@
 #include "ui/help_panel.hpp"
 
+#include "core/american.hpp"
+
 #include "ui/style.hpp"
 #include "core/log.hpp"
 #include "help/markdown.hpp"
@@ -21,6 +23,9 @@
 
 namespace avgen::ui {
 namespace {
+
+// The narrowest panel in which the topics and an article stand side by side with no heading cut.
+constexpr float kBothFrom = 560.0f;
 
 // The panel that drew most recently, for helpOpen(). A pointer rather than a singleton: the panel
 // is owned by ControlPanel like every other panel, and this only exists so that a contextual link
@@ -167,7 +172,7 @@ void HelpPanel::registerPanelFeatures() {
         feature.kind = help::FeatureKind::Panel;
         feature.summary = std::string(panel.hint);
         feature.menuPath = "View > " + std::string(panel.label);
-        feature.availability = std::string("docked ") + dockRegionName(panel.region);
+        feature.availability = "docked " + american(dockRegionName(panel.region));
         db_.addFeature(std::move(feature));
     }
 }
@@ -229,10 +234,12 @@ void HelpPanel::open(std::string_view documentId) {
     search_[n] = '\0';
     runSearch();
     navigate({});
+    listShown_ = true;
 }
 
 void HelpPanel::navigate(std::string_view documentId, bool recordHistory) {
     current_ = std::string(documentId);
+    listShown_ = false;
     if (recordHistory) {
         history_.resize(historyPos_);
         history_.push_back(current_);
@@ -260,6 +267,7 @@ void HelpPanel::goBack() {
         return;
     }
     --historyPos_;
+    listShown_ = false;
     current_ = history_[historyPos_ - 1];
 }
 
@@ -268,6 +276,7 @@ void HelpPanel::goForward() {
         return;
     }
     ++historyPos_;
+    listShown_ = false;
     current_ = history_[historyPos_ - 1];
 }
 
@@ -378,23 +387,30 @@ void HelpPanel::draw() {
         return;
     }
 
-    // A fixed list rather than a splitter: the panel docks into a column that is already narrow,
-    // and a splitter inside a splitter is a way to lose the article entirely.
+    // The list beside the article where both can be read, one of them at a time where not.
     const float all = ImGui::GetContentRegionAvail().x;
-    const float sidebar = std::floor(std::min(224.0f, all * 0.42f));
+    const bool both = all >= kBothFrom;
+    const float sidebar = both ? 224.0f : 0.0f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 0.0f)); // a chosen row's ground reaches past its words
-    if (ImGui::BeginChild("help-sidebar", ImVec2(sidebar, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
-        const WrapText wrapChildText;
-        drawSidebar();
+    const bool list = listShown_; // a press in the list turns to its article in the next frame
+    if (both || list) {
+        if (ImGui::BeginChild("help-sidebar", ImVec2(sidebar, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
+            const WrapText wrapChildText;
+            drawSidebar();
+        }
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
-    ImGui::SameLine(0.0f, 14.0f);
-    if (ImGui::BeginChild("help-article", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
-        const WrapText wrapChildText;
-        drawArticle();
+    if (both) {
+        ImGui::SameLine(0.0f, 14.0f);
     }
-    ImGui::EndChild();
+    if (both || !list) {
+        if (ImGui::BeginChild("help-article", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding)) {
+            const WrapText wrapChildText;
+            drawArticle();
+        }
+        ImGui::EndChild();
+    }
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
 }
@@ -402,6 +418,12 @@ void HelpPanel::draw() {
 void HelpPanel::drawToolbar() {
     const auto when = [](bool can) { return can ? session::Gate::ok() : session::Gate{session::GateState::Disabled, {}, {}}; };
     const ImVec2 size(kit::metrics().valueAction, ImGui::GetFrameHeight());
+    if (ImGui::GetContentRegionAvail().x < kBothFrom) {
+        if (kit::iconButton("Topics", kit::icon::kList, "Topics", session::Gate::ok(), listShown_ ? palette().accent : 0, size)) {
+            listShown_ = !listShown_;
+        }
+        ImGui::SameLine();
+    }
     if (kit::iconButton("Back", kit::icon::kBack, "Back", when(historyPos_ > 1), 0, size)) {
         goBack();
     }
@@ -419,6 +441,7 @@ void HelpPanel::drawToolbar() {
     if (kit::searchBox("##help-search", "Search the help", search_, sizeof(search_), -(size.x + ImGui::GetStyle().ItemSpacing.x))) {
         runSearch();
         status_.clear();
+        listShown_ = true; // what was found is in the list
     }
     if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter) && !results_.empty()) {
         navigate(results_.front().documentId); // Enter opens the best match (§49: usable without a mouse)
@@ -520,7 +543,7 @@ void HelpPanel::drawShortcutTable() {
     }
     kit::strong("Keyboard");
     if (ImGui::BeginTable("help-shortcuts", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 112.0f);
+        ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthFixed, 120.0f);
         ImGui::TableSetupColumn("does");
         for (const help::HelpShortcut& shortcut : shortcuts) {
             ImGui::TableNextRow();
