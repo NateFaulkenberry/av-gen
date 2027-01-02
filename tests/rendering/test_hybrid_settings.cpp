@@ -12,18 +12,21 @@ TEST_CASE("hybrid: the render settings carry the command line's camera", "[gpu][
     const float eye[3] = {135.5f, 121.7f, 28.0f};
     const float aim[3] = {146.8f, 124.6f, 37.0f};
     AppOptions options;
+    options.hybrid = "out.png"; // always given when the command runs; unset, it was read as whatever the memory held
     options.camera = RenderCamera::pose(eye, aim, 50.0f);
     const RenderSettings settings = hybridRenderSettings(options, RenderSettings{}, 0.0);
     CHECK_FALSE(settings.camera.film());
     CHECK(settings.camera == options.camera);
 
-    const AppOptions plain;
+    AppOptions plain;
+    plain.hybrid = "out.png";
     CHECK(hybridRenderSettings(plain, RenderSettings{}, 0.0).camera.film());
 }
 
 TEST_CASE("hybrid: the range is --range, else one frame at --pt-seconds, else the trace block's time",
           "[gpu][app][hybrid][adr2881]") {
     AppOptions options;
+    options.hybrid = "out.png";
     options.ptSeconds = 3.0;
     RenderSettings base;
     base.fps = 30.0;
