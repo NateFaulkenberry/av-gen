@@ -23,7 +23,9 @@ namespace {
 
 // `small` is 4x4 whatever the output is, `full` follows the output. Both count their frames in red (1 on the first, a
 // tenth on each after); `full` also holds a checkerboard of 0 and 100 in green, written on the first frame and then only
-// carried, one texel to one texel. Shows small's count, full's count and the checkerboard.
+// carried, one texel to one texel. Shows, the same in every pixel (the frame's lens effects move colour between
+// neighbours): small's count, full's count, and what is wrong with the checkerboard: the number of texels that are neither
+// 0 nor 100, plus 1000 when no 0 is left and 2000 when no 100 is.
 const char* kRemembers = R"(/*{ "PASSES": [
   {"TARGET": "small", "PERSISTENT": true, "FLOAT": true, "WIDTH": "4", "HEIGHT": "4"},
   {"TARGET": "full", "PERSISTENT": true, "FLOAT": true},
@@ -41,7 +43,18 @@ fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> {
         let board = select(b.g, f32((at.x + at.y) % 2) * 100.0, first);
         return vec4<f32>(b.r + select(0.1, 1.0, first), board, 0.0, 1.0);
     }
-    return vec4<f32>(a.r, b.r, b.g, 1.0);
+    let size = vec2<i32>(textureDimensions(full));
+    var zeros = 0;
+    var hundreds = 0;
+    var others = 0;
+    for (var y = 0; y < size.y; y++) {
+        for (var x = 0; x < size.x; x++) {
+            let v = textureLoad(full, vec2<i32>(x, y), 0).g;
+            if (v == 0.0) { zeros++; } else if (v == 100.0) { hundreds++; } else { others++; }
+        }
+    }
+    let wrong = f32(others) + select(0.0, 1000.0, zeros == 0) + select(0.0, 2000.0, hundreds == 0);
+    return vec4<f32>(textureLoad(small, vec2<i32>(0, 0), 0).r, textureLoad(full, vec2<i32>(0, 0), 0).r, wrong, 1.0);
 }
 )";
 
@@ -67,11 +80,11 @@ TEST_CASE("a layer's persistent targets keep their contents when the resolution 
     REQUIRE(id.has_value());
 
     std::uint64_t frame = 0;
-    // One frame at `size` x `size`: the counts, and that every texel of the checkerboard is still 0 or 100.
+    // One frame at `size` x `size`: the counts, and what is wrong with the checkerboard (0 when nothing is).
     struct Read {
         float small = 0.0f;
         float full = 0.0f;
-        std::size_t zeros = 0, hundreds = 0, others = 0;
+        float wrong = 0.0f;
     };
     const auto draw = [&](std::uint32_t size) {
         FrameTime time{};
@@ -86,10 +99,7 @@ TEST_CASE("a layer's persistent targets keep their contents when the resolution 
         Read r;
         r.small = image->rgba[0];
         r.full = image->rgba[1];
-        for (std::size_t i = 0; i < std::size_t{size} * size; ++i) {
-            const float board = image->rgba[i * 4 + 2];
-            ++(board == 0.0f ? r.zeros : board == 100.0f ? r.hundreds : r.others);
-        }
+        r.wrong = image->rgba[2];
         return r;
     };
 
@@ -101,9 +111,7 @@ TEST_CASE("a layer's persistent targets keep their contents when the resolution 
         const Read r = draw(size);
         CHECK(r.small == Approx(count).margin(0.01));
         CHECK(r.full == Approx(count).margin(0.01));
-        CHECK(r.others == 0); // numbers are copied, never blended
-        CHECK(r.zeros > 0);
-        CHECK(r.hundreds > 0);
+        CHECK(r.wrong == Approx(0.0f).margin(0.01)); // the board is there, its numbers copied and never blended
     }
 
     // A changed shader still starts from nothing, at a new size as at the old one.
