@@ -1,0 +1,3869 @@
+{
+  "format": "avgen-scene",
+  "version": 1,
+  "name": "the-strange-attractor",
+  "_note": "THE STRANGE ATTRACTOR (ADR-1850, ADR-1853, ADR-1857..1859): a procedural canyon. The attractorWorld block bakes engine geometry drawn by the scene pass with the canyonRock program (strata, ledge detail normals, baked occlusion from uv.y); Phase 1b look: deeper sky with streak clouds (the analytic sky's cirrus layer, ADR-1864; the volumetric lobes it replaced cost 18-26 ms), two warm unshadowed bounce lights standing in for the canyon's inter-reflection, contact shadows off (they drew a dotted checker on lit walls), shadowCasterReach 4000 m (ADR-1858). docs/prototypes/strange-attractor/. Dimensional portals Gate A: the approach to the portal in the river's east bank wall (ADR-1881), the corruption around it (ADR-1873) and the scan from it (ADR-1872); docs/prototypes/strange-attractor/16-portals-gate-a.md.",
+  "camera": {
+    "mode": 1,
+    "position": [
+      0.0,
+      48.0,
+      1344.0
+    ],
+    "target": [
+      0.0,
+      24.0,
+      0.0
+    ],
+    "fov": 36.0,
+    "orbitSpeed": 0.0
+  },
+  "environment": {
+    "intensity": 0.085,
+    "background": [
+      0.0194,
+      0.0212,
+      0.1022
+    ],
+    "fogColor": [
+      0.16,
+      0.115,
+      0.26
+    ],
+    "volumeDensity": 0.000125,
+    "sky": {
+      "enabled": true,
+      "background": true,
+      "useKeyLight": true,
+      "zenithColor": [
+        0.05,
+        0.07,
+        0.3
+      ],
+      "horizonColor": [
+        0.62,
+        0.36,
+        0.46
+      ],
+      "groundColor": [
+        0.0232,
+        0.0176,
+        0.0648
+      ],
+      "haze": 0.12,
+      "sunColor": [
+        1.0,
+        0.6445,
+        0.3515
+      ],
+      "sunIntensity": 6.0,
+      "sunSize": 0.04,
+      "sunGlow": 0.35,
+      "intensity": 1.0,
+      "cirrus": {
+        "amount": 1.0,
+        "coverage": 0.5,
+        "softness": 0.28,
+        "altitude": 1600.0,
+        "length": 4800.0,
+        "width": 640.0,
+        "direction": 0,
+        "litColor": [
+          1.0,
+          0.74,
+          0.78
+        ],
+        "shadeColor": [
+          0.36,
+          0.32,
+          0.62
+        ],
+        "sunScatter": 1.2,
+        "seed": 0.0,
+        "reflection": 0.15,
+        "bands": 1.0,
+        "bandWidth": 2000.0
+      }
+    },
+    "shadowRange": 1200.0,
+    "shadowCascades": 4,
+    "ambientOcclusion": false,
+    "shadowCasterReach": 1600.0,
+    "contactShadows": true
+  },
+  "post": {
+    "bloomIntensity": 0.04,
+    "tonemap": 1,
+    "halationEnabled": true,
+    "halationIntensity": 0.0,
+    "halationThreshold": 1.5,
+    "halationRadius": 2.0,
+    "halationWarmth": 0.7
+  },
+  "lights": [
+    {
+      "name": "canyon-bounce",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        -0.9,
+        -0.1,
+        0.42
+      ],
+      "color": [
+        1.0,
+        0.5,
+        0.32
+      ],
+      "intensity": 0.85,
+      "castsShadow": false,
+      "shadowStrength": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "floor-bounce",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "color": [
+        0.9,
+        0.45,
+        0.35
+      ],
+      "intensity": 0.35,
+      "castsShadow": false,
+      "shadowStrength": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "dusk-sky",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        0.1,
+        -1.0,
+        0.15
+      ],
+      "color": [
+        0.36,
+        0.38,
+        1.0
+      ],
+      "intensity": 0.0,
+      "castsShadow": false,
+      "shadowStrength": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "dusk-bounce",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        -0.9,
+        -0.15,
+        0.4
+      ],
+      "color": [
+        0.55,
+        0.42,
+        0.95
+      ],
+      "intensity": 0.0,
+      "castsShadow": false,
+      "shadowStrength": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "moon-rim",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        0.55,
+        -0.45,
+        0.7
+      ],
+      "color": [
+        0.55,
+        0.65,
+        1.0
+      ],
+      "intensity": 0.0,
+      "castsShadow": false,
+      "shadowStrength": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "campfire",
+      "type": "point",
+      "position": [
+        74.26400000000001,
+        3.1100000000000003,
+        1349.6240000000003
+      ],
+      "color": [
+        1.0,
+        0.52,
+        0.22
+      ],
+      "intensity": 0.0,
+      "range": 30.0,
+      "castsShadow": true,
+      "shadowStrength": 1.0,
+      "contactShadow": true,
+      "softness": 0.45,
+      "flicker": 0.3,
+      "flickerRate": 2.6,
+      "volumetric": 0.6
+    },
+    {
+      "name": "fire-bounce",
+      "type": "point",
+      "position": [
+        74.26400000000001,
+        2.06,
+        1349.6240000000003
+      ],
+      "color": [
+        1.0,
+        0.62,
+        0.38
+      ],
+      "intensity": 0.0,
+      "range": 24.0,
+      "castsShadow": false,
+      "contactShadow": false,
+      "flicker": 0.15,
+      "flickerRate": 1.5,
+      "volumetric": 0.0
+    },
+    {
+      "name": "ufo-glow",
+      "type": "spot",
+      "position": [
+        74.52900000000001,
+        3.46,
+        1338.4440000000002
+      ],
+      "direction": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "innerCone": 35.0,
+      "outerCone": 62.0,
+      "color": [
+        0.35,
+        0.75,
+        1.0
+      ],
+      "intensity": 0.0,
+      "range": 7.0,
+      "castsShadow": false,
+      "contactShadow": false,
+      "volumetric": 0.0
+    },
+    {
+      "name": "ufo-rim-0",
+      "type": "point",
+      "position": [
+        80.54761988149133,
+        4.0600000000000005,
+        1340.3057773019666
+      ],
+      "color": [
+        1.0,
+        0.55,
+        0.2
+      ],
+      "intensity": 0.0,
+      "range": 2.0,
+      "castsShadow": false,
+      "volumetric": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "ufo-rim-1",
+      "type": "point",
+      "position": [
+        72.49227572875994,
+        4.0600000000000005,
+        1344.405690552431
+      ],
+      "color": [
+        0.4,
+        0.9,
+        1.0
+      ],
+      "intensity": 0.0,
+      "range": 2.0,
+      "castsShadow": false,
+      "volumetric": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "ufo-rim-2",
+      "type": "point",
+      "position": [
+        68.629322870068,
+        4.0600000000000005,
+        1336.2340656655556
+      ],
+      "color": [
+        1.0,
+        0.25,
+        0.2
+      ],
+      "intensity": 0.0,
+      "range": 2.0,
+      "castsShadow": false,
+      "volumetric": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "ufo-rim-3",
+      "type": "point",
+      "position": [
+        76.91025977909179,
+        4.0600000000000005,
+        1332.6113675013355
+      ],
+      "color": [
+        0.4,
+        0.9,
+        1.0
+      ],
+      "intensity": 0.0,
+      "range": 2.0,
+      "castsShadow": false,
+      "volumetric": 0.0,
+      "contactShadow": false
+    },
+    {
+      "name": "ufo-spill",
+      "type": "point",
+      "position": [
+        72.95795905955109,
+        4.86,
+        1345.0600282922185
+      ],
+      "color": [
+        0.4,
+        0.78,
+        1.0
+      ],
+      "intensity": 0.0,
+      "range": 9.0,
+      "castsShadow": false,
+      "contactShadow": false,
+      "volumetric": 0.0
+    }
+  ],
+  "attractorWorld": {
+    "seed": 1,
+    "resolution": 4096,
+    "look": {
+      "sunAzimuth": 70.0,
+      "sunElevation": 14.0,
+      "contour": 0.0,
+      "glow": 0.0,
+      "sunContact": 0.0
+    },
+    "strataFold": 0.7,
+    "camera": "flight",
+    "water": {
+      "shallowColor": [
+        0.0423,
+        0.0423,
+        0.1022
+      ],
+      "deepColor": [
+        0.0044,
+        0.0037,
+        0.016
+      ],
+      "roughness": 0.06,
+      "ripple": 0.3,
+      "rippleScale": 0.35,
+      "fresnel": 0.06,
+      "reflection": 1.0,
+      "reflectionTint": [
+        1,
+        1,
+        1
+      ],
+      "clarity": 0.24,
+      "maxOpacity": 0.97,
+      "edgeFade": 0.16000000000000003,
+      "specular": 1.5,
+      "ssr": 1.0,
+      "ssrDistance": 480.0,
+      "ssrSteps": 160.0,
+      "ssrGain": 1.0,
+      "skyMirror": 0.35,
+      "foam": 0.0,
+      "rippleSpeed": 0.4,
+      "sparkle": 0.15,
+      "transmission": 0.5
+    },
+    "sunLux": 7.0,
+    "sunShadowBias": 3.2,
+    "meshSpacing": 1.0,
+    "meshError": 0.002,
+    "meshMinError": 0.15,
+    "approach": {
+      "site": [
+        75.4,
+        12.0,
+        1325.68
+      ],
+      "departArc": 628.8000000000001,
+      "speed": 13.2,
+      "slowFrom": 20.5,
+      "slowFor": 4.5
+    },
+    "flightSeconds": 46.0,
+    "worldScale": 0.4,
+    "pads": [
+      {
+        "x": 80.06700000000002,
+        "z": 1350.209,
+        "radius": 15.0,
+        "level": 1.7600000000000002
+      },
+      {
+        "x": 74.52900000000001,
+        "z": 1338.4440000000002,
+        "radius": 9.0,
+        "level": 1.7600000000000002
+      }
+    ],
+    "flightLookAhead": 0.6,
+    "flightLookDown": 0.03,
+    "flightSmooth": 4.0
+  },
+  "materialPrograms": [
+    {
+      "name": "canyonRock",
+      "ops": [
+        {
+          "kind": "input",
+          "dst": 0,
+          "input": "uv"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 0,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "palette",
+          "dst": 2,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            0.32,
+            0.18,
+            0,
+            0
+          ],
+          "constant3": [
+            0.06919780134430233,
+            0.17113434741064013,
+            0,
+            0
+          ],
+          "constant4": [
+            -0.13859153983567327,
+            0.020563403256222076,
+            0,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "add",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 2
+        },
+        {
+          "kind": "swizzle",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 2
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "quantize",
+          "dst": 2,
+          "srcA": 1,
+          "value": 1.0
+        },
+        {
+          "kind": "swizzle",
+          "dst": 5,
+          "srcA": 2,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 5,
+          "srcA": 5,
+          "constant": [
+            0,
+            1,
+            0,
+            -1
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 5,
+          "srcA": 1,
+          "srcB": 5
+        },
+        {
+          "kind": "noise",
+          "dst": 4,
+          "srcA": 2,
+          "value": 0.23,
+          "seed": 7
+        },
+        {
+          "kind": "input",
+          "dst": 6,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "gradient",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "value": 0.0035714285714285713
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0.3,
+            -0.3
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 6
+        },
+        {
+          "kind": "remap",
+          "dst": 4,
+          "srcA": 4,
+          "constant": [
+            0.28,
+            0.8,
+            0,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "oklabRamp",
+          "dst": 4,
+          "srcA": 4,
+          "constant": [
+            0.66,
+            0.44,
+            0.25,
+            1
+          ],
+          "constant2": [
+            0.64,
+            0.31,
+            0.12,
+            1
+          ],
+          "constant3": [
+            0.38,
+            0.11,
+            0.065,
+            1
+          ],
+          "constant4": [
+            0.4,
+            0.22,
+            0.24,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "swizzle",
+          "dst": 3,
+          "srcA": 2,
+          "constant": [
+            3,
+            3,
+            3,
+            3
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0,
+            1,
+            0.74,
+            1.12
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 3
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 6,
+          "srcA": 5,
+          "constant": [
+            -0.5,
+            -0.45,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0.72,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 6
+        },
+        {
+          "kind": "input",
+          "dst": 7,
+          "input": "normal"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 7,
+          "srcA": 7,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 7,
+          "srcA": 7,
+          "constant": [
+            0.66,
+            0.4,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "constant",
+          "dst": 6,
+          "constant": [
+            0.22,
+            0.1,
+            0.045,
+            1
+          ]
+        },
+        {
+          "kind": "mix",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 4,
+          "value": 0.25
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "noise",
+          "dst": 3,
+          "srcA": 3,
+          "value": 0.006578947368421052,
+          "seed": 61
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0,
+            1,
+            0.6,
+            1.3
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "mixBy",
+          "dst": 4,
+          "srcA": 6,
+          "srcB": 4,
+          "srcC": 7
+        },
+        {
+          "kind": "swizzle",
+          "dst": 3,
+          "srcA": 0,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "quantize",
+          "dst": 6,
+          "srcA": 3,
+          "value": 1.0
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0,
+            -1
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 3,
+          "srcA": 3,
+          "srcB": 6
+        },
+        {
+          "kind": "remap",
+          "dst": 0,
+          "srcA": 3,
+          "constant": [
+            -0.5,
+            -0.45,
+            0.15000000000000002,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            -0.5,
+            -0.45,
+            0.55,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 1,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "triplanar",
+          "dst": 1,
+          "srcA": 1,
+          "value": 0.22499999999999998,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            4,
+            0,
+            0,
+            0
+          ],
+          "seed": 23
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 6,
+          "srcA": 5,
+          "constant": [
+            -0.5,
+            -0.4,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            -1.5,
+            0
+          ]
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 3,
+          "srcA": 5,
+          "constant": [
+            0.36,
+            0.5,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0,
+            1,
+            0,
+            0.8250000000000001
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 1,
+          "constant": [
+            0.3,
+            0.7,
+            0.35,
+            1.45
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "palette",
+          "dst": 3,
+          "srcA": 5,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            0.22,
+            0.22,
+            0.22,
+            0
+          ],
+          "constant3": [
+            5,
+            5,
+            5,
+            0
+          ],
+          "constant4": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "input",
+          "dst": 2,
+          "input": "depth"
+        },
+        {
+          "kind": "remap",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            112.0,
+            280.0,
+            1,
+            0
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 3,
+          "srcA": 3,
+          "srcB": 2
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 7
+        },
+        {
+          "kind": "remap",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            0.25,
+            0.75,
+            -0.15,
+            0.15
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 2
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 7,
+          "constant": [
+            0,
+            1,
+            0.35,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 3
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 1
+        },
+        {
+          "kind": "constant",
+          "dst": 3,
+          "constant": [
+            1,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "constant",
+          "dst": 3,
+          "constant": [
+            0,
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 1,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "palette",
+          "dst": 2,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            1,
+            1,
+            1,
+            0
+          ],
+          "constant3": [
+            0.16666666666666666,
+            0.16666666666666666,
+            0.16666666666666666,
+            0.0
+          ],
+          "constant4": [
+            0.4,
+            0.4,
+            0.4,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            0.985,
+            1.0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "palette",
+          "dst": 3,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            1,
+            1,
+            1,
+            0
+          ],
+          "constant3": [
+            0.03333333333333333,
+            0.03333333333333333,
+            0.03333333333333333,
+            0.0
+          ],
+          "constant4": [
+            0.08,
+            0.08,
+            0.08,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0.997,
+            1.0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            0,
+            1,
+            0,
+            0.5
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "depth"
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            108.0,
+            360.0,
+            1,
+            0
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "materialEmission"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 3,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 1
+        },
+        {
+          "kind": "constant",
+          "dst": 1,
+          "constant": [
+            1.0,
+            0.42,
+            0.14,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 1
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 3,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 4
+        },
+        {
+          "kind": "multiply",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 7
+        },
+        {
+          "kind": "add",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 1
+        },
+        {
+          "kind": "textureTriplanar",
+          "dst": 0,
+          "texture": "ground",
+          "value": 0.4,
+          "constant3": [
+            1.0,
+            0.45,
+            8.0,
+            0.6
+          ]
+        },
+        {
+          "kind": "constant",
+          "dst": 1,
+          "constant": [
+            2.1,
+            2.1,
+            2.1,
+            1.0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 0,
+          "srcA": 0,
+          "srcB": 1
+        },
+        {
+          "kind": "constant",
+          "dst": 1,
+          "constant": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "depth"
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            30.0,
+            140.0,
+            0.9,
+            0.0
+          ],
+          "value": 1
+        },
+        {
+          "kind": "mixBy",
+          "dst": 0,
+          "srcA": 1,
+          "srcB": 0,
+          "srcC": 3
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 0
+        }
+      ],
+      "baseColor": 4,
+      "metallic": -1,
+      "roughness": -1,
+      "emission": 2,
+      "opacity": -1,
+      "normal": 6,
+      "occlusion": 0,
+      "textures": [
+        {
+          "name": "ground",
+          "path": "../../../assets/strange-attractor/polyhaven/textures/dry_ground_rocks/dry_ground_rocks_diff_2k.jpg"
+        }
+      ]
+    }
+  ],
+  "meshWire": {
+    "targets": [
+      "attractor.terrain"
+    ],
+    "color": [
+      1.0,
+      0.45,
+      0.15
+    ],
+    "intensity": 0.0,
+    "width": 1.0,
+    "creaseLow": 2.0,
+    "creaseHigh": 12.0,
+    "reveal": 1.0,
+    "fadeNear": 48.0,
+    "fadeFar": 560.0,
+    "minPixels": 14.0,
+    "wave": 0.0,
+    "waveRadius": 440.0,
+    "waveWidth": 24.0,
+    "waveGain": 1.6,
+    "waveAhead": 100.0,
+    "clipBelow": -0.2,
+    "fromFocus": 1.0,
+    "pulse": 1.2,
+    "pulseSpacing": 60.0,
+    "pulseSpeed": 18.0,
+    "pulseWidth": 3.2,
+    "focusGain": 0.5,
+    "rimGain": 6.0,
+    "frontColor": [
+      1.0,
+      0.78,
+      0.4
+    ],
+    "shards": 0.35,
+    "shardRate": 0.35
+  },
+  "corruption": {
+    "targets": [
+      "attractor.terrain"
+    ],
+    "focus": [
+      75.4,
+      12.0,
+      1325.68
+    ],
+    "axis": [
+      0.795,
+      0.0,
+      -0.606
+    ],
+    "amount": 1.0,
+    "radius": 152.0,
+    "inner": 0.1,
+    "fieldNear": 16.0,
+    "fieldFar": 440.0,
+    "openNear": 14.0,
+    "openFar": 128.0,
+    "seam": 0.3,
+    "width": 8.0,
+    "height": 6.0,
+    "depth": 5.6000000000000005,
+    "block": 2.0,
+    "share": 0.22,
+    "slip": 1.2000000000000002,
+    "rate": 0.5,
+    "strip": 1.6,
+    "stripSlip": 0.8,
+    "slide": 0.6,
+    "pull": 3.2,
+    "lift": 0.6000000000000001,
+    "fold": 0.4,
+    "lag": 0.7,
+    "glyph": 6.0,
+    "glyphSize": 0.7200000000000001,
+    "glow": 4.0,
+    "echoes": 2,
+    "echoOffset": 1.0,
+    "glowColor": [
+      1.0,
+      0.55,
+      0.18
+    ],
+    "light": 400.00000000000006
+  },
+  "portal": {
+    "world": "strange-attractor-moon.scene.json",
+    "exit": [
+      0.0,
+      8.0,
+      1500.0
+    ],
+    "exitYaw": -24.56,
+    "flight": [
+      [
+        0,
+        5,
+        1445,
+        34.2
+      ],
+      [
+        -14,
+        8,
+        1395,
+        37.4
+      ],
+      [
+        -30,
+        80,
+        1345,
+        40.6
+      ],
+      [
+        -34,
+        158,
+        1300,
+        43.2
+      ],
+      [
+        -16,
+        150,
+        1270,
+        44.5
+      ],
+      [
+        0,
+        0,
+        1270,
+        47.87
+      ],
+      [
+        1,
+        -45,
+        1270,
+        48.9
+      ]
+    ]
+  },
+  "nodes": [
+    {
+      "name": "sasquatch-a",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/sasquatch/sasquatch-a-v1.glb",
+      "position": [
+        76.6971,
+        1.7600001096725464,
+        1350.8003
+      ],
+      "rotation": [
+        0,
+        -122.48544433360306,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false,
+      "animation": {
+        "state": "idle",
+        "cullDistance": 800.0,
+        "speed": 1.0
+      }
+    },
+    {
+      "name": "sasquatch-b",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/sasquatch/sasquatch-b-v1.glb",
+      "position": [
+        76.65155000000001,
+        1.7730001096725463,
+        1348.0026500000004
+      ],
+      "rotation": [
+        0,
+        -55.820152173590145,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false,
+      "animation": {
+        "state": "idle",
+        "cullDistance": 800.0,
+        "speed": 1.0
+      }
+    },
+    {
+      "name": "sasquatch-c",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/sasquatch/sasquatch-c-v1.glb",
+      "position": [
+        74.94305,
+        1.7300001096725464,
+        1352.1234500000003
+      ],
+      "rotation": [
+        0,
+        -164.80075858992643,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false,
+      "animation": {
+        "state": "idle",
+        "cullDistance": 800.0,
+        "speed": 1.0
+      }
+    },
+    {
+      "name": "seat-rock",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        75.1213299532946,
+        1.7100001096725463,
+        1352.7796635767063
+      ],
+      "rotation": [
+        0,
+        -164.80075858992643,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.88,
+        0.75
+      ],
+      "visible": true
+    },
+    {
+      "name": "gray",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/alien-grey-h2.glb",
+      "position": [
+        72.34190000000001,
+        1.7600001096725464,
+        1347.6544000000001
+      ],
+      "rotation": [
+        0,
+        54.74600347107438,
+        0
+      ],
+      "scale": [
+        0.68,
+        0.68,
+        0.68
+      ],
+      "visible": false,
+      "animation": {
+        "state": "talk",
+        "cullDistance": 800.0,
+        "speed": 1.0
+      }
+    },
+    {
+      "name": "ufo-parked",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/ufo/ufo-v1.glb",
+      "position": [
+        74.52900000000001,
+        3.66,
+        1338.4440000000002
+      ],
+      "rotation": [
+        0,
+        33,
+        0
+      ],
+      "scale": [
+        0.018,
+        0.018,
+        0.018
+      ],
+      "visible": false,
+      "emissiveBoost": 4.0
+    },
+    {
+      "name": "camp-ph-namaqualand_stones_01-0",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_stones_01.glb",
+      "position": [
+        87.70420206460933,
+        3.7986580753326415,
+        1374.9724706141426
+      ],
+      "rotation": [
+        0,
+        214.1140505145006,
+        0
+      ],
+      "scale": [
+        1.819025795292608,
+        1.819025795292608,
+        1.819025795292608
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-1",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        89.01728499832946,
+        3.6692282581329345,
+        1372.6240995526523
+      ],
+      "rotation": [
+        0,
+        274.3892264338811,
+        0
+      ],
+      "scale": [
+        0.8223932244516503,
+        0.8223932244516503,
+        0.8223932244516503
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-2",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        87.02095072170042,
+        3.0005361461639404,
+        1364.1421040348791
+      ],
+      "rotation": [
+        0,
+        15.08286307327861,
+        0
+      ],
+      "scale": [
+        0.9513566772315307,
+        0.9513566772315307,
+        0.9513566772315307
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-3",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        84.14301144714858,
+        1.7000001096725463,
+        1354.4226441107805
+      ],
+      "rotation": [
+        0,
+        107.27614571050562,
+        0
+      ],
+      "scale": [
+        1.9059763105785803,
+        1.9059763105785803,
+        1.9059763105785803
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-4",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        83.15907534094592,
+        1.7000001096725463,
+        1353.9031875000337
+      ],
+      "rotation": [
+        0,
+        288.7288957556062,
+        0
+      ],
+      "scale": [
+        1.1565095063427078,
+        1.1565095063427078,
+        1.1565095063427078
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_03-5",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        80.73157767055878,
+        3.1611735248565673,
+        1368.8289738242495
+      ],
+      "rotation": [
+        0,
+        184.84342170138305,
+        0
+      ],
+      "scale": [
+        0.5451310846176213,
+        0.5451310846176213,
+        0.5451310846176213
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-6",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        73.89962723882628,
+        3.0083023929595947,
+        1365.5209906032346
+      ],
+      "rotation": [
+        0,
+        30.43932007905907,
+        0
+      ],
+      "scale": [
+        1.8199255349913617,
+        1.8199255349913617,
+        1.8199255349913617
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_03-7",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        91.80005584905649,
+        3.534827651977539,
+        1368.992163368899
+      ],
+      "rotation": [
+        0,
+        275.0648655765117,
+        0
+      ],
+      "scale": [
+        0.333124829514283,
+        0.333124829514283,
+        0.333124829514283
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-8",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        87.96189346823309,
+        3.102464380264282,
+        1365.4872229111206
+      ],
+      "rotation": [
+        0,
+        165.96814688799137,
+        0
+      ],
+      "scale": [
+        2.231551917882293,
+        2.231551917882293,
+        2.231551917882293
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-9",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        96.3353342944097,
+        3.7689313316345214,
+        1368.199526052247
+      ],
+      "rotation": [
+        0,
+        232.20072751945358,
+        0
+      ],
+      "scale": [
+        0.8102115618495831,
+        0.8102115618495831,
+        0.8102115618495831
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-10",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        85.06618000784445,
+        3.6958274269104003,
+        1373.2799635939878
+      ],
+      "rotation": [
+        0,
+        244.98680118843427,
+        0
+      ],
+      "scale": [
+        0.8882935738151605,
+        0.8882935738151605,
+        0.8882935738151605
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-11",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        92.25119668682028,
+        3.248575391769409,
+        1360.284383240402
+      ],
+      "rotation": [
+        0,
+        59.82006036690476,
+        0
+      ],
+      "scale": [
+        1.0390620601494824,
+        1.0390620601494824,
+        1.0390620601494824
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-12",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        88.97332743673027,
+        1.7144760513305664,
+        1355.0780936366975
+      ],
+      "rotation": [
+        0,
+        0.08240628398707095,
+        0
+      ],
+      "scale": [
+        1.7914671867825906,
+        1.7914671867825906,
+        1.7914671867825906
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_04-13",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        99.03419484925992,
+        3.9652046585083007,
+        1361.438399374836
+      ],
+      "rotation": [
+        0,
+        187.47361045350445,
+        0
+      ],
+      "scale": [
+        0.4995761373811038,
+        0.4995761373811038,
+        0.4995761373811038
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-14",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        79.26667336812089,
+        2.792242946624756,
+        1365.148393523802
+      ],
+      "rotation": [
+        0,
+        89.96421506690206,
+        0
+      ],
+      "scale": [
+        1.7947278124177197,
+        1.7947278124177197,
+        1.7947278124177197
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_stones_01-15",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_stones_01.glb",
+      "position": [
+        82.21873785933055,
+        3.8933207416534423,
+        1375.0763163559413
+      ],
+      "rotation": [
+        0,
+        130.4388173228025,
+        0
+      ],
+      "scale": [
+        1.9013898862715033,
+        1.9013898862715033,
+        1.9013898862715033
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-16",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        67.48425634293896,
+        1.3643133068084716,
+        1347.7660631443873
+      ],
+      "rotation": [
+        0,
+        28.675518514683237,
+        0
+      ],
+      "scale": [
+        2.1058218703092453,
+        2.1058218703092453,
+        2.1058218703092453
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-17",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        96.6313232842101,
+        3.6932174587249755,
+        1363.1639609046886
+      ],
+      "rotation": [
+        0,
+        329.67044445492587,
+        0
+      ],
+      "scale": [
+        1.9767292406409411,
+        1.9767292406409411,
+        1.9767292406409411
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-18",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        89.12338771809367,
+        1.7115531587600707,
+        1347.082497017907
+      ],
+      "rotation": [
+        0,
+        199.68859856139505,
+        0
+      ],
+      "scale": [
+        0.9833037965136022,
+        0.9833037965136022,
+        0.9833037965136022
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_stones_01-19",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_stones_01.glb",
+      "position": [
+        92.76694608240663,
+        3.248767080307007,
+        1360.1642066284317
+      ],
+      "rotation": [
+        0,
+        351.42932092854244,
+        0
+      ],
+      "scale": [
+        2.041469271893216,
+        2.041469271893216,
+        2.041469271893216
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-20",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        85.41847493806681,
+        4.024500789642334,
+        1376.0197001306112
+      ],
+      "rotation": [
+        0,
+        220.5026708251108,
+        0
+      ],
+      "scale": [
+        1.0673569788763844,
+        1.0673569788763844,
+        1.0673569788763844
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-21",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        65.47689748328813,
+        0.524520936012268,
+        1341.603878627203
+      ],
+      "rotation": [
+        0,
+        169.6215157341348,
+        0
+      ],
+      "scale": [
+        1.1958440871904474,
+        1.1958440871904474,
+        1.1958440871904474
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-22",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        86.21746244007531,
+        1.9739939594268798,
+        1360.3324975072844
+      ],
+      "rotation": [
+        0,
+        196.1486797638117,
+        0
+      ],
+      "scale": [
+        0.9606742839839508,
+        0.9606742839839508,
+        0.9606742839839508
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-23",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        93.66176401507612,
+        3.4440090084075927,
+        1359.355835498706
+      ],
+      "rotation": [
+        0,
+        198.7761870079895,
+        0
+      ],
+      "scale": [
+        0.940042653358777,
+        0.940042653358777,
+        0.940042653358777
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-24",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        87.01192122323651,
+        3.215709867477417,
+        1367.7742637728104
+      ],
+      "rotation": [
+        0,
+        141.56520139565,
+        0
+      ],
+      "scale": [
+        1.701948926961827,
+        1.701948926961827,
+        1.701948926961827
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_04-25",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        77.31338608245592,
+        1.7788967514038085,
+        1361.124369888183
+      ],
+      "rotation": [
+        0,
+        347.74859489980923,
+        0
+      ],
+      "scale": [
+        0.4783333352898702,
+        0.4783333352898702,
+        0.4783333352898702
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-26",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        87.5491987529185,
+        3.192140998840332,
+        1367.4199632906552
+      ],
+      "rotation": [
+        0,
+        195.1165069798445,
+        0
+      ],
+      "scale": [
+        2.547899789965764,
+        2.547899789965764,
+        2.547899789965764
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_02-27",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        85.6712535733453,
+        3.145758810043335,
+        1367.2226133196887
+      ],
+      "rotation": [
+        0,
+        213.42326357172715,
+        0
+      ],
+      "scale": [
+        0.5329472935565062,
+        0.5329472935565062,
+        0.5329472935565062
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-28",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        88.7463510268827,
+        3.7378668212890624,
+        1373.6140715582637
+      ],
+      "rotation": [
+        0,
+        296.31446081094026,
+        0
+      ],
+      "scale": [
+        0.8827282378940899,
+        0.8827282378940899,
+        0.8827282378940899
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-29",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        90.80495323211642,
+        2.558286371231079,
+        1358.0412624148503
+      ],
+      "rotation": [
+        0,
+        141.01094785732036,
+        0
+      ],
+      "scale": [
+        0.9585219114412457,
+        0.9585219114412457,
+        0.9585219114412457
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-30",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        93.80812792947067,
+        3.6276449584960937,
+        1368.7588813078007
+      ],
+      "rotation": [
+        0,
+        277.89752329445423,
+        0
+      ],
+      "scale": [
+        2.0072499236327777,
+        2.0072499236327777,
+        2.0072499236327777
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-31",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        79.93930909979916,
+        2.571747007369995,
+        1364.4982842153897
+      ],
+      "rotation": [
+        0,
+        274.96415742180716,
+        0
+      ],
+      "scale": [
+        2.2203074749981915,
+        2.2203074749981915,
+        2.2203074749981915
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-32",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        95.3387283778141,
+        3.6126696491241455,
+        1362.8790905883375
+      ],
+      "rotation": [
+        0,
+        11.25494586265139,
+        0
+      ],
+      "scale": [
+        0.9576322276829485,
+        0.9576322276829485,
+        0.9576322276829485
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-33",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        92.8387304021886,
+        3.342278661727905,
+        1360.7307307269284
+      ],
+      "rotation": [
+        0,
+        100.58940456543857,
+        0
+      ],
+      "scale": [
+        0.8652816215114321,
+        0.8652816215114321,
+        0.8652816215114321
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-34",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        88.78094400109252,
+        3.5993129634857177,
+        1371.7735077594593
+      ],
+      "rotation": [
+        0,
+        110.60330310279642,
+        0
+      ],
+      "scale": [
+        0.9397372055705346,
+        0.9397372055705346,
+        0.9397372055705346
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_04-35",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        74.53754396096909,
+        1.9654421234130859,
+        1361.3988333521525
+      ],
+      "rotation": [
+        0,
+        217.261131893557,
+        0
+      ],
+      "scale": [
+        0.5675890225532584,
+        0.5675890225532584,
+        0.5675890225532584
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-36",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        76.74061503276735,
+        2.9368249797821044,
+        1365.7649489426656
+      ],
+      "rotation": [
+        0,
+        52.63571218799328,
+        0
+      ],
+      "scale": [
+        0.8335072275752016,
+        0.8335072275752016,
+        0.8335072275752016
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_04-37",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        82.24781909672662,
+        1.7000001096725463,
+        1356.2225674716476
+      ],
+      "rotation": [
+        0,
+        189.4692629891575,
+        0
+      ],
+      "scale": [
+        0.5173733302711649,
+        0.5173733302711649,
+        0.5173733302711649
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-38",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        74.92123853735794,
+        3.089529457092285,
+        1366.5838506155878
+      ],
+      "rotation": [
+        0,
+        208.4592701482013,
+        0
+      ],
+      "scale": [
+        1.1656099457073141,
+        1.1656099457073141,
+        1.1656099457073141
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-39",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        96.24131319351821,
+        3.7924749279022216,
+        1369.0813970411016
+      ],
+      "rotation": [
+        0,
+        203.2797695577447,
+        0
+      ],
+      "scale": [
+        0.858754769768456,
+        0.858754769768456,
+        0.858754769768456
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-40",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        93.59296236118246,
+        3.760624589920044,
+        1371.5571879793897
+      ],
+      "rotation": [
+        0,
+        232.95905165490026,
+        0
+      ],
+      "scale": [
+        1.6883184405431066,
+        1.6883184405431066,
+        1.6883184405431066
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-41",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        97.76316506001027,
+        3.883380832672119,
+        1359.6738129228509
+      ],
+      "rotation": [
+        0,
+        53.980062355526776,
+        0
+      ],
+      "scale": [
+        1.1037007711259412,
+        1.1037007711259412,
+        1.1037007711259412
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-42",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        82.50953035979065,
+        1.7509062910079956,
+        1360.9019616550643
+      ],
+      "rotation": [
+        0,
+        276.63519844838544,
+        0
+      ],
+      "scale": [
+        1.1216663936589364,
+        1.1216663936589364,
+        1.1216663936589364
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_02-43",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        85.60643886602821,
+        1.703839602470398,
+        1358.3778745357686
+      ],
+      "rotation": [
+        0,
+        21.618298504801373,
+        0
+      ],
+      "scale": [
+        0.7071602642694743,
+        0.7071602642694743,
+        0.7071602642694743
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_03-44",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        83.9408910726394,
+        3.51873797416687,
+        1371.1739993927588
+      ],
+      "rotation": [
+        0,
+        135.4154552824185,
+        0
+      ],
+      "scale": [
+        0.39592922906257855,
+        0.39592922906257855,
+        0.39592922906257855
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_03-45",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        92.48697647904476,
+        3.724503936767578,
+        1371.834867659621
+      ],
+      "rotation": [
+        0,
+        112.2767828110996,
+        0
+      ],
+      "scale": [
+        0.4175778947213039,
+        0.4175778947213039,
+        0.4175778947213039
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-46",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        99.45925681753789,
+        3.982128086090088,
+        1364.201491991585
+      ],
+      "rotation": [
+        0,
+        137.7112569132667,
+        0
+      ],
+      "scale": [
+        1.7809226501596407,
+        1.7809226501596407,
+        1.7809226501596407
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-47",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        86.84409917688077,
+        1.7000001096725463,
+        1356.5748805334501
+      ],
+      "rotation": [
+        0,
+        37.840867229890556,
+        0
+      ],
+      "scale": [
+        0.8735481652898499,
+        0.8735481652898499,
+        0.8735481652898499
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_stones_01-48",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_stones_01.glb",
+      "position": [
+        83.43397798624368,
+        3.6848225021362304,
+        1373.2436450677192
+      ],
+      "rotation": [
+        0,
+        306.8934344111377,
+        0
+      ],
+      "scale": [
+        1.7087052947975825,
+        1.7087052947975825,
+        1.7087052947975825
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-49",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        87.79952604401817,
+        1.7010107660293579,
+        1344.6716260292208
+      ],
+      "rotation": [
+        0,
+        196.10683138263326,
+        0
+      ],
+      "scale": [
+        1.1090153389164645,
+        1.1090153389164645,
+        1.1090153389164645
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-b-50",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-b.glb",
+      "position": [
+        89.45304386761865,
+        2.0061630630493164,
+        1357.308931705397
+      ],
+      "rotation": [
+        0,
+        226.8833193812344,
+        0
+      ],
+      "scale": [
+        0.8828692514231319,
+        0.8828692514231319,
+        0.8828692514231319
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_03-51",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        79.85679260576528,
+        1.7000001096725463,
+        1352.7863256147727
+      ],
+      "rotation": [
+        0,
+        282.2597147184502,
+        0
+      ],
+      "scale": [
+        0.5514535943617069,
+        0.5514535943617069,
+        0.5514535943617069
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-52",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        79.18608392931147,
+        1.7003507041931152,
+        1359.7210769588737
+      ],
+      "rotation": [
+        0,
+        283.87959986749405,
+        0
+      ],
+      "scale": [
+        1.117620002688329,
+        1.117620002688329,
+        1.117620002688329
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-53",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        94.30248969022722,
+        3.6161391162872314,
+        1367.551514179609
+      ],
+      "rotation": [
+        0,
+        12.865446942224018,
+        0
+      ],
+      "scale": [
+        1.143648242627181,
+        1.143648242627181,
+        1.143648242627181
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-a-54",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-a.glb",
+      "position": [
+        82.83196362020789,
+        3.419438781738281,
+        1370.3332954602042
+      ],
+      "rotation": [
+        0,
+        268.79520655800127,
+        0
+      ],
+      "scale": [
+        1.0216741594019632,
+        1.0216741594019632,
+        1.0216741594019632
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-55",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        88.53506868776398,
+        3.024360122680664,
+        1363.5028539287894
+      ],
+      "rotation": [
+        0,
+        336.95237953822885,
+        0
+      ],
+      "scale": [
+        2.166918755454538,
+        2.166918755454538,
+        2.166918755454538
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-56",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        80.34335776024417,
+        3.5222649002075195,
+        1371.3342807272509
+      ],
+      "rotation": [
+        0,
+        71.58855918575841,
+        0
+      ],
+      "scale": [
+        2.536438427873841,
+        2.536438427873841,
+        2.536438427873841
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-scrub-c-57",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/scrub-c.glb",
+      "position": [
+        87.0054145332692,
+        1.871574821472168,
+        1359.1734591493955
+      ],
+      "rotation": [
+        0,
+        85.428776799036,
+        0
+      ],
+      "scale": [
+        0.9188055962940694,
+        0.9188055962940694,
+        0.9188055962940694
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-shrub_04-58",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-shrub_04.glb",
+      "position": [
+        83.63234148365147,
+        2.3479599380493164,
+        1363.0701240219591
+      ],
+      "rotation": [
+        0,
+        36.08698516385037,
+        0
+      ],
+      "scale": [
+        1.96883618499436,
+        1.96883618499436,
+        1.96883618499436
+      ],
+      "visible": true
+    },
+    {
+      "name": "camp-ph-namaqualand_boulder_02-59",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        89.42714918342972,
+        3.8144025230407714,
+        1374.3201944715474
+      ],
+      "rotation": [
+        0,
+        181.53766546392984,
+        0
+      ],
+      "scale": [
+        0.7579832827063371,
+        0.7579832827063371,
+        0.7579832827063371
+      ],
+      "visible": true
+    },
+    {
+      "name": "campfire-logs",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-stone_fire_pit.glb",
+      "position": [
+        74.26400000000001,
+        1.6800000000000002,
+        1349.6240000000003
+      ],
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "scale": [
+        0.85,
+        0.85,
+        0.85
+      ],
+      "visible": false
+    },
+    {
+      "name": "campfire-teepee",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/campfire/campfire-v1.glb",
+      "position": [
+        74.26400000000001,
+        1.6800000000000002,
+        1349.6240000000003
+      ],
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "scale": [
+        0.85,
+        0.85,
+        0.85
+      ],
+      "visible": false,
+      "animation": {
+        "state": "burn",
+        "cullDistance": 800.0,
+        "speed": 1.0
+      }
+    },
+    {
+      "name": "campfire-flames",
+      "kind": "particles",
+      "visible": false,
+      "particles": {
+        "enabled": true,
+        "capacity": 2400,
+        "seed": 31,
+        "shape": "sphere",
+        "position": [
+          74.26400000000001,
+          1.9900000000000002,
+          1349.6240000000003
+        ],
+        "extent": [
+          0.3,
+          0.06,
+          0.3
+        ],
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spawnRate": 300.0,
+        "lifetimeMin": 0.35,
+        "lifetimeMax": 0.8,
+        "spread": 0.1,
+        "speedMin": 1.3,
+        "speedMax": 2.6,
+        "gravity": [
+          0.0,
+          2.4,
+          0
+        ],
+        "drag": 0.9,
+        "turbulence": 1.3,
+        "turbulenceScale": 0.5,
+        "sizeStart": 0.2,
+        "sizeEnd": 0.03,
+        "sizeVariance": 0.5,
+        "colorStart": [
+          1.0,
+          0.36,
+          0.06,
+          0.55
+        ],
+        "colorEnd": [
+          0.7,
+          0.06,
+          0.0,
+          0.0
+        ],
+        "emissive": 2.4,
+        "blend": "additive",
+        "velocityStretch": 1.1,
+        "stretchMax": 2.0
+      }
+    },
+    {
+      "name": "campfire-core",
+      "kind": "particles",
+      "visible": false,
+      "particles": {
+        "enabled": true,
+        "capacity": 900,
+        "seed": 33,
+        "shape": "sphere",
+        "position": [
+          74.26400000000001,
+          1.9400000000000004,
+          1349.6240000000003
+        ],
+        "extent": [
+          0.16,
+          0.04,
+          0.16
+        ],
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spawnRate": 160.0,
+        "lifetimeMin": 0.2,
+        "lifetimeMax": 0.45,
+        "spread": 0.08,
+        "speedMin": 0.9,
+        "speedMax": 1.7,
+        "gravity": [
+          0.0,
+          2.0,
+          0
+        ],
+        "drag": 0.8,
+        "turbulence": 0.9,
+        "turbulenceScale": 0.35,
+        "sizeStart": 0.14,
+        "sizeEnd": 0.03,
+        "sizeVariance": 0.3,
+        "colorStart": [
+          1.0,
+          0.72,
+          0.28,
+          0.35
+        ],
+        "colorEnd": [
+          1.0,
+          0.3,
+          0.03,
+          0.0
+        ],
+        "emissive": 1.2,
+        "blend": "additive",
+        "velocityStretch": 0.8,
+        "stretchMax": 1.4
+      }
+    },
+    {
+      "name": "campfire-embers",
+      "kind": "particles",
+      "visible": false,
+      "particles": {
+        "enabled": true,
+        "capacity": 600,
+        "seed": 37,
+        "shape": "sphere",
+        "position": [
+          74.26400000000001,
+          2.14,
+          1349.6240000000003
+        ],
+        "extent": [
+          0.25,
+          0.1,
+          0.25
+        ],
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spawnRate": 30.0,
+        "lifetimeMin": 0.6,
+        "lifetimeMax": 1.6,
+        "spread": 0.3,
+        "speedMin": 0.8,
+        "speedMax": 1.8,
+        "gravity": [
+          0.1,
+          0.2,
+          0.05
+        ],
+        "drag": 0.6,
+        "turbulence": 0.9,
+        "turbulenceScale": 0.5,
+        "sizeStart": 0.03,
+        "sizeEnd": 0.008,
+        "colorStart": [
+          1.0,
+          0.7,
+          0.25,
+          1.0
+        ],
+        "colorEnd": [
+          1.0,
+          0.15,
+          0.0,
+          0.0
+        ],
+        "emissive": 16.0,
+        "blend": "additive"
+      }
+    },
+    {
+      "name": "campfire-smoke",
+      "kind": "particles",
+      "visible": false,
+      "particles": {
+        "enabled": true,
+        "capacity": 700,
+        "seed": 41,
+        "shape": "sphere",
+        "position": [
+          74.26400000000001,
+          2.9400000000000004,
+          1349.6240000000003
+        ],
+        "extent": [
+          0.08,
+          0.1,
+          0.08
+        ],
+        "direction": [
+          0,
+          1,
+          0
+        ],
+        "spawnRate": 30.0,
+        "lifetimeMin": 5.0,
+        "lifetimeMax": 8.0,
+        "spread": 0.06,
+        "speedMin": 0.6,
+        "speedMax": 0.9,
+        "gravity": [
+          0.1,
+          0.3,
+          0.04
+        ],
+        "drag": 0.6,
+        "turbulence": 0.25,
+        "turbulenceScale": 0.4,
+        "sizeStart": 0.12,
+        "sizeEnd": 0.75,
+        "colorStart": [
+          0.9,
+          0.62,
+          0.42,
+          0.07
+        ],
+        "colorEnd": [
+          0.45,
+          0.42,
+          0.48,
+          0.0
+        ],
+        "emissive": 0.35,
+        "blend": "alpha"
+      }
+    }
+  ],
+  "looks": [
+    {
+      "name": "dusk",
+      "from": 1,
+      "params": {
+        "attractorWorld/sunAzimuth": -130.0,
+        "attractorWorld/sunElevation": 8.0,
+        "env/intensity": 0.13,
+        "env/sky/zenithColor": [
+          0.022,
+          0.02,
+          0.115
+        ],
+        "env/sky/horizonColor": [
+          0.36,
+          0.22,
+          0.46
+        ],
+        "env/sky/groundColor": [
+          0.012,
+          0.01,
+          0.045
+        ],
+        "env/sky/haze": 0.18,
+        "env/sky/sunColor": [
+          1.0,
+          0.52,
+          0.26
+        ],
+        "env/sky/sunIntensity": 7.0,
+        "env/sky/sunSize": 0.05,
+        "env/sky/sunGlow": 0.55,
+        "scene/fogColor": [
+          0.1,
+          0.075,
+          0.22
+        ],
+        "lights/canyon-bounce/intensity": 0.0,
+        "lights/floor-bounce/color": [
+          0.55,
+          0.38,
+          0.62
+        ],
+        "lights/floor-bounce/intensity": 0.25,
+        "lights/dusk-sky/intensity": 0.6,
+        "lights/dusk-bounce/intensity": 0.3,
+        "lights/campfire/intensity": 30.0,
+        "lights/fire-bounce/intensity": 4.0,
+        "attractorWorld/contourGain": 0.0,
+        "nodes/sasquatch-a/visible": true,
+        "nodes/sasquatch-b/visible": true,
+        "nodes/sasquatch-c/visible": true,
+        "nodes/campfire-logs/visible": true,
+        "nodes/campfire-teepee/visible": true,
+        "nodes/campfire-core/visible": true,
+        "nodes/campfire-embers/visible": true,
+        "nodes/campfire-smoke/visible": true
+      }
+    },
+    {
+      "name": "dusk-portal",
+      "from": 2,
+      "params": {
+        "attractorWorld/sunAzimuth": -130.0,
+        "attractorWorld/sunElevation": 8.0,
+        "env/intensity": 0.13,
+        "env/sky/zenithColor": [
+          0.022,
+          0.02,
+          0.115
+        ],
+        "env/sky/horizonColor": [
+          0.36,
+          0.22,
+          0.46
+        ],
+        "env/sky/groundColor": [
+          0.012,
+          0.01,
+          0.045
+        ],
+        "env/sky/haze": 0.18,
+        "env/sky/sunColor": [
+          1.0,
+          0.52,
+          0.26
+        ],
+        "env/sky/sunIntensity": 7.0,
+        "env/sky/sunSize": 0.05,
+        "env/sky/sunGlow": 0.55,
+        "scene/fogColor": [
+          0.1,
+          0.075,
+          0.22
+        ],
+        "lights/canyon-bounce/intensity": 0.0,
+        "lights/floor-bounce/color": [
+          0.55,
+          0.38,
+          0.62
+        ],
+        "lights/floor-bounce/intensity": 0.25,
+        "lights/dusk-sky/intensity": 0.6,
+        "lights/dusk-bounce/intensity": 0.3,
+        "lights/campfire/intensity": 30.0,
+        "lights/fire-bounce/intensity": 4.0,
+        "attractorWorld/contourGain": 0.0,
+        "nodes/sasquatch-a/visible": true,
+        "nodes/sasquatch-b/visible": true,
+        "nodes/sasquatch-c/visible": true,
+        "nodes/campfire-logs/visible": true,
+        "nodes/campfire-teepee/visible": true,
+        "nodes/campfire-core/visible": true,
+        "nodes/campfire-embers/visible": true,
+        "nodes/campfire-smoke/visible": true,
+        "corruption/radius": 30.0,
+        "corruption/fieldNear": 12.0,
+        "corruption/fieldFar": 160.0,
+        "corruption/openNear": 8.0,
+        "corruption/openFar": 55.0,
+        "corruption/width": 15.0,
+        "corruption/height": 13.0,
+        "corruption/depth": 6.0,
+        "corruption/echoOffset": 0.35
+      }
+    },
+    {
+      "name": "night",
+      "from": 3,
+      "params": {
+        "attractorWorld/sunAzimuth": 150.0,
+        "attractorWorld/sunElevation": 24.0,
+        "attractorWorld/sunIntensity": 0.3,
+        "attractorWorld/sunWarmth": 0.0,
+        "attractorWorld/contourGain": 0.0,
+        "env/intensity": 0.035,
+        "env/sky/zenithColor": [
+          0.004,
+          0.007,
+          0.028
+        ],
+        "env/sky/horizonColor": [
+          0.035,
+          0.05,
+          0.12
+        ],
+        "env/sky/groundColor": [
+          0.003,
+          0.003,
+          0.01
+        ],
+        "env/sky/haze": 0.1,
+        "env/sky/sunColor": [
+          0.62,
+          0.72,
+          1.0
+        ],
+        "env/sky/sunIntensity": 0.6,
+        "env/sky/sunSize": 0.03,
+        "env/sky/sunGlow": 0.2,
+        "scene/fogColor": [
+          0.008,
+          0.01,
+          0.03
+        ],
+        "lights/canyon-bounce/intensity": 0.0,
+        "lights/floor-bounce/color": [
+          0.35,
+          0.42,
+          0.7
+        ],
+        "lights/floor-bounce/intensity": 0.012,
+        "lights/dusk-sky/intensity": 0.02,
+        "lights/dusk-bounce/intensity": 0.0,
+        "attractorWorld/sunShadowBias": 0.2,
+        "attractorWorld/sunContact": 0.0,
+        "scene/shadowRange": 200.0,
+        "scene/volumeDensity": 0.0007,
+        "scene/volumeLocalLights": 1.0,
+        "lights/moon-rim/intensity": 0.5,
+        "lights/ufo-glow/intensity": 30.0,
+        "lights/fire-bounce/intensity": 5.0,
+        "lights/ufo-rim-0/intensity": 4.0,
+        "lights/ufo-rim-1/intensity": 4.0,
+        "lights/ufo-rim-2/intensity": 4.0,
+        "lights/ufo-rim-3/intensity": 4.0,
+        "lights/ufo-spill/intensity": 9.0,
+        "lights/campfire/intensity": 34.0,
+        "lights/campfire/color": [
+          1.0,
+          0.46,
+          0.15
+        ],
+        "lights/campfire/range": 17.0,
+        "nodes/gray/visible": true,
+        "nodes/ufo-parked/visible": true,
+        "nodes/sasquatch-a/visible": true,
+        "nodes/sasquatch-b/visible": true,
+        "nodes/sasquatch-c/visible": true,
+        "nodes/campfire-logs/visible": true,
+        "nodes/campfire-teepee/visible": true,
+        "nodes/campfire-core/visible": true,
+        "nodes/campfire-embers/visible": true,
+        "nodes/campfire-smoke/visible": true
+      }
+    },
+    {
+      "name": "night-portal",
+      "from": 4,
+      "params": {
+        "attractorWorld/sunAzimuth": 150.0,
+        "attractorWorld/sunElevation": 24.0,
+        "attractorWorld/sunIntensity": 0.3,
+        "attractorWorld/sunWarmth": 0.0,
+        "attractorWorld/contourGain": 0.0,
+        "env/intensity": 0.035,
+        "env/sky/zenithColor": [
+          0.004,
+          0.007,
+          0.028
+        ],
+        "env/sky/horizonColor": [
+          0.035,
+          0.05,
+          0.12
+        ],
+        "env/sky/groundColor": [
+          0.003,
+          0.003,
+          0.01
+        ],
+        "env/sky/haze": 0.1,
+        "env/sky/sunColor": [
+          0.62,
+          0.72,
+          1.0
+        ],
+        "env/sky/sunIntensity": 0.6,
+        "env/sky/sunSize": 0.03,
+        "env/sky/sunGlow": 0.2,
+        "scene/fogColor": [
+          0.008,
+          0.01,
+          0.03
+        ],
+        "lights/canyon-bounce/intensity": 0.0,
+        "lights/floor-bounce/color": [
+          0.35,
+          0.42,
+          0.7
+        ],
+        "lights/floor-bounce/intensity": 0.012,
+        "lights/dusk-sky/intensity": 0.02,
+        "lights/dusk-bounce/intensity": 0.0,
+        "attractorWorld/sunShadowBias": 0.2,
+        "attractorWorld/sunContact": 0.0,
+        "scene/shadowRange": 200.0,
+        "scene/volumeDensity": 0.0007,
+        "scene/volumeLocalLights": 1.0,
+        "lights/moon-rim/intensity": 0.5,
+        "lights/ufo-glow/intensity": 30.0,
+        "lights/fire-bounce/intensity": 5.0,
+        "lights/ufo-rim-0/intensity": 4.0,
+        "lights/ufo-rim-1/intensity": 4.0,
+        "lights/ufo-rim-2/intensity": 4.0,
+        "lights/ufo-rim-3/intensity": 4.0,
+        "lights/ufo-spill/intensity": 9.0,
+        "lights/campfire/intensity": 34.0,
+        "lights/campfire/color": [
+          1.0,
+          0.46,
+          0.15
+        ],
+        "lights/campfire/range": 17.0,
+        "nodes/gray/visible": true,
+        "nodes/ufo-parked/visible": true,
+        "nodes/sasquatch-a/visible": true,
+        "nodes/sasquatch-b/visible": true,
+        "nodes/sasquatch-c/visible": true,
+        "nodes/campfire-logs/visible": true,
+        "nodes/campfire-teepee/visible": true,
+        "nodes/campfire-core/visible": true,
+        "nodes/campfire-embers/visible": true,
+        "nodes/campfire-smoke/visible": true,
+        "corruption/radius": 24.0,
+        "corruption/fieldNear": 6.0,
+        "corruption/fieldFar": 110.0,
+        "corruption/openNear": 2.5,
+        "corruption/openFar": 55.0,
+        "corruption/width": 8.0,
+        "corruption/height": 8.0,
+        "corruption/depth": 4.0,
+        "corruption/echoOffset": 0.35
+      }
+    },
+    {
+      "name": "dawn",
+      "from": 5,
+      "params": {
+        "attractorWorld/sunAzimuth": 150.0,
+        "attractorWorld/sunElevation": 7.0,
+        "attractorWorld/sunIntensity": 0.9,
+        "attractorWorld/sunWarmth": 1.0,
+        "attractorWorld/contourGain": 0.0,
+        "env/intensity": 0.32,
+        "env/sky/zenithColor": [
+          0.09,
+          0.15,
+          0.36
+        ],
+        "env/sky/horizonColor": [
+          0.95,
+          0.62,
+          0.42
+        ],
+        "env/sky/groundColor": [
+          0.03,
+          0.025,
+          0.03
+        ],
+        "env/sky/haze": 0.3,
+        "env/sky/sunColor": [
+          1.0,
+          0.66,
+          0.38
+        ],
+        "env/sky/sunIntensity": 6.0,
+        "env/sky/sunSize": 0.05,
+        "env/sky/sunGlow": 0.6,
+        "scene/fogColor": [
+          0.42,
+          0.34,
+          0.36
+        ],
+        "lights/canyon-bounce/intensity": 0.0,
+        "lights/floor-bounce/color": [
+          0.9,
+          0.6,
+          0.5
+        ],
+        "lights/floor-bounce/intensity": 0.2,
+        "lights/dusk-sky/intensity": 0.35,
+        "lights/dusk-bounce/intensity": 0.2,
+        "lights/campfire/intensity": 0.0,
+        "corruption/amount": 0.0,
+        "nodes/sasquatch-a/visible": true,
+        "nodes/sasquatch-b/visible": true,
+        "nodes/sasquatch-c/visible": true,
+        "nodes/campfire-logs/visible": true,
+        "nodes/campfire-teepee/visible": true,
+        "nodes/campfire-smoke/visible": true
+      }
+    }
+  ],
+  "portals": [
+    {
+      "lookAhead": 0.35,
+      "lookDown": 0.02,
+      "climbLook": 1.0,
+      "world": "strange-attractor-mars.scene.json",
+      "exit": [
+        560.0,
+        95.0,
+        2343.0
+      ],
+      "exitYaw": 0.0,
+      "exitAxis": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "entryUp": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "exitUp": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "entry": [
+        91.55,
+        10.0,
+        1343.21
+      ],
+      "entryAxis": [
+        0.8083,
+        0.0,
+        -0.5888
+      ],
+      "flight": [
+        [
+          564.0,
+          48.0,
+          2292.0,
+          71.4
+        ],
+        [
+          575.2857142857143,
+          29.827748915619782,
+          2235.3405530089085,
+          73.10861051861961
+        ],
+        [
+          586.5714285714286,
+          18.840301186725828,
+          2178.6811060178165,
+          74.51659517365208
+        ],
+        [
+          597.8571428571429,
+          6.1080069562206525,
+          2122.021659026725,
+          75.93297961677602
+        ],
+        [
+          609.1428571428571,
+          5.527441201405472,
+          2065.3622120356335,
+          77.31624111797161
+        ],
+        [
+          620.4285714285714,
+          6.510561767809199,
+          2008.7027650445416,
+          78.69963303865616
+        ],
+        [
+          631.7142857142857,
+          10.678904370935822,
+          1952.04331805345,
+          80.0864203131913
+        ],
+        [
+          643.0,
+          14.06699104714618,
+          1895.3838710623584,
+          81.47198852128592
+        ],
+        [
+          654.2857142857142,
+          19.53702840657752,
+          1838.7244240712666,
+          82.86136633701965
+        ],
+        [
+          665.5714285714286,
+          27.569884249872906,
+          1782.0649770801751,
+          84.25786457067406
+        ],
+        [
+          676.8571428571429,
+          30.758788907144467,
+          1725.4055300890834,
+          85.64316176923874
+        ],
+        [
+          688.1428571428571,
+          39.752380082374,
+          1668.7460830979917,
+          87.04301319868115
+        ],
+        [
+          699.4285714285714,
+          49.0240094340939,
+          1612.0866361069002,
+          88.44390401876616
+        ],
+        [
+          710.7142857142858,
+          55.43607319170506,
+          1555.4271891158082,
+          89.8355889435578
+        ],
+        [
+          722.0,
+          66.0,
+          1498.7677421247167,
+          91.66414813590147
+        ],
+        [
+          722.0,
+          71.0,
+          1443.7677421247167,
+          93.48081480256813
+        ],
+        [
+          722.0,
+          71.0,
+          1418.7677421247167,
+          94.26414813590146
+        ]
+      ],
+      "aims": [
+        [
+          722.0,
+          110.0,
+          1362.0,
+          69.9,
+          89.46414813590147
+        ]
+      ]
+    },
+    {
+      "lookAhead": 0.35,
+      "lookDown": 0.02,
+      "climbLook": 1.0,
+      "world": "strange-attractor-ocean.scene.json",
+      "exit": [
+        1834.0,
+        62.7,
+        -143.0
+      ],
+      "exitYaw": 0.0,
+      "exitAxis": [
+        -0.8277887139391402,
+        -0.5610399674488301,
+        0.0
+      ],
+      "exitUp": [
+        -0.5610399674488301,
+        0.8277887139391402,
+        0.0
+      ],
+      "entryUp": [
+        -0.7108495922003382,
+        0.0,
+        0.7033440532688201
+      ],
+      "entry": [
+        28.0,
+        -0.5,
+        1418.0
+      ],
+      "entryAxis": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "flight": [
+        [
+          1820.8,
+          42.560570907592776,
+          -143.0,
+          123.41666666666667
+        ],
+        [
+          1812.3932098566418,
+          42.623165155696746,
+          -143.01329281862672,
+          124.59666666666668
+        ],
+        [
+          1797.00276290692,
+          41.25437944143403,
+          -143.07499429074429,
+          125.77666666666667
+        ],
+        [
+          1770.3318473502413,
+          42.849333746588925,
+          -143.25959226862122,
+          126.95666666666668
+        ],
+        [
+          1731.0168080076987,
+          38.28671578153603,
+          -143.77871105282478,
+          128.13666666666668
+        ],
+        [
+          1680.6276596976786,
+          42.30632041580321,
+          -144.85114348887706,
+          129.31666666666666
+        ],
+        [
+          1623.6688930426799,
+          41.434060449236476,
+          -146.65615545746132,
+          130.49666666666667
+        ],
+        [
+          1565.6484918862952,
+          41.57472525871459,
+          -149.0296281488829,
+          131.67666666666668
+        ],
+        [
+          1507.6569365201028,
+          41.83989204414373,
+          -152.02648539131798,
+          132.85666666666668
+        ],
+        [
+          1449.6930072561236,
+          42.57479175147658,
+          -155.51770068505252,
+          134.0366666666667
+        ],
+        [
+          1391.762893997446,
+          43.142800389497054,
+          -159.53103837670218,
+          135.21666666666667
+        ],
+        [
+          1333.8650268164365,
+          25.174862889854083,
+          -163.98655275839397,
+          136.39666666666668
+        ],
+        [
+          1275.9998966362243,
+          43.27702482200449,
+          -168.8488695802449,
+          137.57666666666668
+        ],
+        [
+          1218.16643358814,
+          43.247067682075,
+          -174.0752460043551,
+          138.7566666666667
+        ],
+        [
+          1160.359440408608,
+          43.24181967399784,
+          -179.58691736325738,
+          139.93666666666667
+        ],
+        [
+          1102.5779150364083,
+          43.63077272752149,
+          -185.35993257836932,
+          141.11666666666667
+        ],
+        [
+          1044.813211079532,
+          44.245041084674696,
+          -191.2990668446638,
+          142.29666666666668
+        ],
+        [
+          987.0624256307837,
+          44.234712926905445,
+          -197.37222210820832,
+          143.4766666666667
+        ],
+        [
+          930.3692538195123,
+          39.34972962608961,
+          -203.0,
+          144.6566666666667
+        ],
+        [
+          890.3723925946232,
+          26.182984916343642,
+          -203.0,
+          145.83666666666667
+        ],
+        [
+          874.0,
+          23.999999237060543,
+          -203.0,
+          147.01666666666668
+        ],
+        [
+          854.0,
+          23.99999923706055,
+          -203.0,
+          149.21666666666667
+        ]
+      ]
+    }
+  ]
+}

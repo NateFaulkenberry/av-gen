@@ -47,7 +47,7 @@ TEST_CASE("A basic test scene: each wrong key is refused with its correction, an
     auto sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
     plane.setTransactionSink(sink.get());
     rig.apply(plane, "acc-a");
-    REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     REQUIRE(engine.composition()->toJson().contains("environment"));
 
     const json lobes = json::array({json{{"center", {0, 40, -120}}, {"radius", 20}}});

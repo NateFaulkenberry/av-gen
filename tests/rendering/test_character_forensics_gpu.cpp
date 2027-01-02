@@ -1,6 +1,6 @@
 // Renderer forensics Phase 5.3: one character, on its own, taken apart.
 //
-// The isolation scene (`examples/qa/renderer-qa-character.scene.json`) is a camera, a ground grid,
+// The isolation scene (`tests/fixtures/qa/renderer-qa-character.scene.json`) is a camera, a ground grid,
 // one skinned alien and one key light. Nothing else -- no particles, no water, no terrain, no
 // second rig, no procedural scatter -- so when a pose jumps, a limb disappears or a frame will not
 // reproduce, there is exactly one place it can have come from. That is the whole reason the scene
@@ -81,7 +81,7 @@ constexpr double kFps = 60.0;
 constexpr double kPieceSeconds = 30.0;
 
 fs::path sceneFile() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa-character.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa-character.scene.json";
 }
 
 std::unique_ptr<gpu::Context> makeContext() {

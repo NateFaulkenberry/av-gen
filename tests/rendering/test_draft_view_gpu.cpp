@@ -15,6 +15,8 @@
 #include "rendering/volumetric_light_renderer.hpp"
 #include "scene/scene.hpp"
 
+#include "../support/fixture_projects.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -470,7 +472,7 @@ TEST_CASE("Draft's clouds Reduced amortise the march: a quarter of the pixels, a
 
 TEST_CASE("the crowd's Draft treatment removes the Crowd Lab agents' shadows and reports it",
           "[gpu][renderer][draft][crowd][adr2201]") {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd";
     if (!fs::is_regular_file(fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf")) {
         SKIP("the crowd lab's cast is not linked into this checkout (tools/link-worktree-assets.sh)");
     }
@@ -543,7 +545,7 @@ TEST_CASE("the crowd's Draft treatment removes the Crowd Lab agents' shadows and
 // Volumetric Lab's dense-atmosphere case draws differently and says so, and Full gives the frame back.
 TEST_CASE("volumetric light's Draft treatment draws the preview grid and reports it",
           "[gpu][renderer][draft][volumetric][adr2200]") {
-    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric";
+    const fs::path lab = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "volumetric";
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SOURCE_DIR) / "shaders"});
     std::ifstream in(lab / "e02-dense-atmosphere.scene.json");
@@ -1238,18 +1240,10 @@ TEST_CASE("survey: the Layers each example scene offers", "[.][gpu][layers-surve
             hideable.insert(std::string(d.feature));
         }
     }
-    const fs::path root = fs::path(AVGEN_SOURCE_DIR) / "examples";
-    std::ifstream in(root / "index.json");
-    const nlohmann::json index = nlohmann::json::parse(in);
     std::ofstream table(out);
-    table << "| Example | Layers offered |\n|---|---|\n";
-    for (const auto& e : index.at("examples")) {
-        const std::string name = e.value("name", std::string{});
-        const fs::path project = root / e.value("project", std::string{});
-        if (e.value("project", std::string{}).empty() || !fs::exists(project)) {
-            table << "| " << name << " | (project file not in this checkout) |\n";
-            continue;
-        }
+    table << "| Project | Layers offered |\n|---|---|\n";
+    for (const fs::path& project : testsupport::fixtureProjects()) {
+        const std::string name = project.stem().string();
         app::Engine engine(app::EngineMode::Offline);
         if (!engine.loadProject(project).has_value()) {
             table << "| " << name << " | (does not load here) |\n";

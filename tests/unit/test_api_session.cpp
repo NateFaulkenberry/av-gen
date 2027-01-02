@@ -35,7 +35,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json"; }
 
 fs::path freshDir(const std::string& name) {
     const fs::path dir = fs::temp_directory_path() / ("avgen_session_" + name + "_" + std::to_string(getpid()));

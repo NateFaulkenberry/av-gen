@@ -437,7 +437,7 @@ TEST_CASE("the benchmark JSON carries the conditions that make a number comparab
     // with nothing recorded that could explain the gap. A record that omits its conditions invites
     // exactly that comparison.
     BenchmarkRecord record;
-    record.conditions.scene = "examples/world/glowmere-stylized.scene.json";
+    record.conditions.scene = "tests/fixtures/landscape/glowmere-stylized.scene.json";
     record.conditions.arm = "baseline";
     record.conditions.width = 1280;
     record.conditions.height = 800;

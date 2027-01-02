@@ -74,7 +74,7 @@ struct Studio {
 
     explicit Studio(const std::string& name, const testsupport::WebServer* site = nullptr) : rig(name), plane(engine, &jobs, options(site)) {
         // A composition, so that undo has a document to restore.
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         sink = std::make_unique<app::EditHistoryTransactionSink>(engine, edits, plane.transactionSink());
         plane.setTransactionSink(sink.get());
         plane.setRelay(AVGEN_ATTACH_HELPER, {"mcp", "--attach"});

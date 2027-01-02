@@ -18,7 +18,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path labScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd" / "e03-bottleneck.scene.json"; }
+fs::path labScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd" / "e03-bottleneck.scene.json"; }
 
 std::unique_ptr<api::Session> makeSession(api::Host& host) {
     api::SessionOptions o;

@@ -1,5 +1,5 @@
 // Volumetric lighting (ADR-2210..2214) on the GPU: the Volumetric Lighting Lab's environments
-// (examples/labs/volumetric/eNN-*.json, written by build.py) read through the renderer.
+// (tests/fixtures/labs/volumetric/eNN-*.json, written by build.py) read through the renderer.
 //
 //   e02  the analytic check: what reaches the eye from a slab in a medium that scatters nothing is its own
 //        radiance times exp(-sigma_t * d), read against the density-0 arm (lab case 201)
@@ -44,7 +44,7 @@ struct Bench {
     FrameTime time{};
 
     static fs::path lab(const char* file) {
-        return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "volumetric" / file;
+        return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "volumetric" / file;
     }
 
     static Bench make(const char* sceneFile) {

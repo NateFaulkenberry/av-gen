@@ -66,7 +66,7 @@ double median(std::vector<double> v) {
 
 TEST_CASE("Glowmere Valley 2 frame cost", "[.perf][glowmere2]") {
     const fs::path sceneFile =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the Glowmere Valley 2 scene is not present");
     }

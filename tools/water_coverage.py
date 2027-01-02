@@ -31,7 +31,7 @@
 # z, which fit to a median of -0.20 m where the vertical-FOV and ray-length readings did not.
 #
 #   tools/water_coverage.py --a red/frame_000000.png --b blue/frame_000000.png \
-#       --depth red/frame_000000.depth.exr --scene examples/world/x.scene.json \
+#       --depth red/frame_000000.depth.exr --scene tests/fixtures/landscape/x.scene.json \
 #       --river glowmere-run-2 --eye -85.22,51.79,-52.30 --target -6.02,6.59,47.98 --out map.png
 #
 # The AOV export refuses to run with supersampling, so the arms must set render.supersample to 1.

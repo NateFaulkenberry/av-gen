@@ -37,7 +37,7 @@ double msSince(std::chrono::steady_clock::time_point t) {
 
 int main(int argc, char** argv) {
     const fs::path scenePath =
-        argc > 1 ? fs::path(argv[1]) : fs::path("examples/world/glowmere-valley-2.scene.json");
+        argc > 1 ? fs::path(argv[1]) : fs::path("tests/fixtures/landscape/glowmere-valley-2.scene.json");
     const int repeats = argc > 2 ? std::atoi(argv[2]) : 5;
 
     log::setLevel(log::Level::Info);

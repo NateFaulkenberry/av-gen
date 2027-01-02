@@ -59,7 +59,7 @@ std::unique_ptr<gpu::Context> makeContext() {
     return std::move(*ctx);
 }
 
-fs::path lab(const char* name) { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / name; }
+fs::path lab(const char* name) { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / name; }
 
 struct Rig {
     std::unique_ptr<gpu::Context> ctx;

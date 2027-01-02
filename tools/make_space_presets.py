@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Procedural Space POC: the art presets (brief Phases 7-8, section 18) and the showcase (sections 21, 41).
 
-Writes examples/space/<preset>.json + <preset>.scene.json for every preset in PRESETS, sharing
-examples/space/space.rig.json. Each project is one raymarched, compiled `sdf` node named `space`,
+Writes tests/fixtures/sdf-presets/<preset>.json + <preset>.scene.json for every preset in PRESETS, sharing
+tests/fixtures/sdf-presets/space.rig.json. Each project is one raymarched, compiled `sdf` node named `space`,
 so every preset's parameters read `sdf/space/node/<name>/<field>`.
 
     python3 tools/make_space_presets.py            # all presets
@@ -18,7 +18,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT = ROOT / "examples" / "space"
+OUT = ROOT / "tests" / "fixtures" / "sdf-presets"
 
 
 # ---- SDF node helpers --------------------------------------------------------------------------
@@ -267,7 +267,7 @@ def project(key, scene_file, params=None, routes=None, sources=None, presets=Non
         "version": 4,
         "app": {"name": "avgen", "version": "0.1.0"},
         "assets": {
-            "audio": {"path": "../../assets/audio/night-shift.wav"},
+            "audio": {"path": "../../../assets/audio/night-shift.wav"},
             "scene": {"kind": "composition", "path": scene_file},
         },
         "parameters": dict(BASE_PARAMS, **(params or {})),

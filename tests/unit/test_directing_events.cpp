@@ -103,7 +103,7 @@ TEST_CASE("an event time is placed by the watched film, never guessed", "[direct
 TEST_CASE("the watched film is the played film: an event-driven marker lands on the event", "[directing][events][benchmark]") {
     testsupport::skipUnlessGlowmereBenchmarkAssetsPresent();
     app::Engine live(app::EngineMode::Offline);
-    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const auto first = app::watchWorldEvents(live, 30.0);
     REQUIRE(first.has_value());
     const auto second = app::watchWorldEvents(live, 30.0);
@@ -138,7 +138,7 @@ TEST_CASE("the watched film is the played film: an event-driven marker lands on 
 
     // Played, the project raises that event at that second (audio off, as watched).
     app::Engine played(app::EngineMode::Offline);
-    REQUIRE(played.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(played.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     scene::DetailLimits limits = played.detailLimits();
     limits.entityDistanceCull = false;
     played.setDetailLimits(limits);
@@ -170,7 +170,7 @@ TEST_CASE("runtime candidate shots: watched, precedence is exact -- a locked sho
     // one (a locked shot on its rig at its seconds), or keep the frame from it (lock), and the
     // validator says exactly which will happen -- then the play agrees.
     app::Engine live(app::EngineMode::Offline);
-    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const auto watched = app::watchWorldEvents(live, 100.0);
     REQUIRE(watched.has_value());
     const auto span = std::find_if(watched->events.begin(), watched->events.end(), [](const ObservedEvent& e) {
@@ -213,7 +213,7 @@ TEST_CASE("runtime candidate shots: watched, precedence is exact -- a locked sho
     // Played: who has the frame a second into the shot is what the validator said.
     const auto whoHasTheFrame = [&](const Compilation& c) {
         app::Engine engine(app::EngineMode::Offline);
-        REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+        REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
         scene::DetailLimits limits = engine.detailLimits();
         limits.entityDistanceCull = false;
         engine.setDetailLimits(limits);

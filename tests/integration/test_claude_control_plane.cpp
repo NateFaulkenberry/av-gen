@@ -143,7 +143,7 @@ TEST_CASE("A usage limit pauses the iteration with its transaction open; resumed
           "[integration][ai][claude][u20]") {
     Rig r;
     // A composition, so the iteration's undo has a document to restore (Cmd+Z edits compositions).
-    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+    REQUIRE(r.engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
     const double fogBefore = r.param("scene/volumeDensity");
     const double brightBefore = r.param("scene/brightness");
     r.rig.script({

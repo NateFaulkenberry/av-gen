@@ -42,7 +42,7 @@ struct Panels {
     ImVec2 size;
 
     explicit Panels(ImVec2 display) : page(display), size(display) {
-        const std::filesystem::path project = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/city/night-shift.json";
+        const std::filesystem::path project = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/city/night-shift.json";
         const auto opened = engine.loadProject(project);
         INFO((opened ? std::string() : opened.error().message));
         REQUIRE(opened.has_value());

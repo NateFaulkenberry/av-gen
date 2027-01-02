@@ -199,7 +199,7 @@ TEST_CASE("lab case: a camera is a name or an eye and an aim, and the reproduce 
           "[labs][case][adr2231]") {
     nlohmann::json doc = {{"lab", "volumetric"},       {"number", 301},  {"title", "t"},
                           {"question", "q"},           {"expectation", "e"},
-                          {"fixture", "examples/labs/volumetric-atmosphere-lab.scene.json"},
+                          {"fixture", "tests/fixtures/labs/volumetric-atmosphere-lab.scene.json"},
                           {"timeSeconds", 0.5},        {"camera", "cam-overview"}};
     auto named = labs::caseFromJson(doc);
     REQUIRE(named.has_value());

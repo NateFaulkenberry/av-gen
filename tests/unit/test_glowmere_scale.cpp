@@ -119,7 +119,7 @@ const std::map<std::string, float>& beforeFungi() {
 }
 
 fs::path sourceDir() { return fs::path(AVGEN_SOURCE_DIR); }
-fs::path worldDir() { return sourceDir() / "examples" / "world"; }
+fs::path worldDir() { return sourceDir() / "tests" / "fixtures" / "landscape"; }
 
 // The four valley-2-family scenes. Valley 3 was here too until ADR-351 retired it; what that
 // scene proved about this file survives it, because the tree line below is *derived* from the

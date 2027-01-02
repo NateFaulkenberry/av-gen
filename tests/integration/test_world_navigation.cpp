@@ -145,7 +145,7 @@ Walk walkFor(app::Engine& engine, const std::string& name, double seconds) {
 }
 
 bool glowmereAvailable(const fs::path& root) {
-    return fs::exists(root / "examples/world/glowmere-stylized.json") &&
+    return fs::exists(root / "tests/fixtures/landscape/glowmere-stylized.json") &&
            fs::exists(root / "assets/quaternius/glTF/CommonTree_1.gltf") &&
            fs::exists(root / "assets/imported/alien.gltf");
 }
@@ -159,7 +159,7 @@ TEST_CASE("Glowmere's walker crosses its world, stays on the ground and keeps ou
         SKIP("Glowmere's assets are not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(root / "examples/world/glowmere-stylized.json"));
+    REQUIRE(engine.loadProject(root / "tests/fixtures/landscape/glowmere-stylized.json"));
     REQUIRE(engine.composition() != nullptr);
     const scene::Composition& composition = *engine.composition();
 
@@ -386,11 +386,11 @@ TEST_CASE("The same world and the same seed produce the same walk", "[integratio
     // for a wall clock or an unseeded generator to get in. Two independent loads, compared frame by
     // frame, is the only check that actually forbids one.
     app::Engine first(app::EngineMode::Offline);
-    REQUIRE(first.loadProject(root / "examples/world/glowmere-stylized.json"));
+    REQUIRE(first.loadProject(root / "tests/fixtures/landscape/glowmere-stylized.json"));
     const Walk a = walkFor(first, "wanderer", 20.0);
 
     app::Engine second(app::EngineMode::Offline);
-    REQUIRE(second.loadProject(root / "examples/world/glowmere-stylized.json"));
+    REQUIRE(second.loadProject(root / "tests/fixtures/landscape/glowmere-stylized.json"));
     const Walk b = walkFor(second, "wanderer", 20.0);
 
     REQUIRE(a.positions.size() == b.positions.size());
@@ -418,7 +418,7 @@ TEST_CASE("seeking to a time puts the walker where that time would have put it",
     // its whole history of routes and avoidances, and the audio analysis is not replayed -- and it
     // is not needed for the thing seeking is for. An offline render plays from zero and is exact.
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(root / "examples/world/glowmere-stylized.json"));
+    REQUIRE(engine.loadProject(root / "tests/fixtures/landscape/glowmere-stylized.json"));
     const entity::Entity* who = engine.composition()->entityWorld().find("wanderer");
     REQUIRE(who != nullptr);
 
@@ -470,7 +470,7 @@ TEST_CASE("navigation costs what it claims to", "[integration][glowmere][navigat
     // bounded" is what the ceiling below was really trying to catch, and a count catches it exactly
     // where a millisecond catches it through a proxy that a faster machine hides.
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(root / "examples/world/glowmere-stylized.json"));
+    REQUIRE(engine.loadProject(root / "tests/fixtures/landscape/glowmere-stylized.json"));
     const entity::Navigator& nav = engine.composition()->entityWorld().navigator();
     REQUIRE(nav.obstacles() != nullptr);
     REQUIRE(nav.grid() != nullptr);
@@ -547,7 +547,7 @@ TEST_CASE("the navigation grid builds in under its wall-clock ceiling",
         SKIP("Glowmere's assets are not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(root / "examples/world/glowmere-stylized.json"));
+    REQUIRE(engine.loadProject(root / "tests/fixtures/landscape/glowmere-stylized.json"));
     const entity::Navigator& nav = engine.composition()->entityWorld().navigator();
     REQUIRE(nav.grid() != nullptr);
     const entity::NavGridStats& grid = nav.grid()->stats();
@@ -577,7 +577,7 @@ TEST_CASE("the navigator follows the world when it is rebuilt",
         SKIP("Glowmere's assets are not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(root / "examples/world/glowmere-stylized.json").has_value());
+    REQUIRE(engine.loadFile(root / "tests/fixtures/landscape/glowmere-stylized.json").has_value());
     scene::Composition* composition = engine.composition();
     REQUIRE(composition != nullptr);
 
@@ -654,7 +654,7 @@ TEST_CASE("a scene that declares a wade band gets a walkable ford out of it",
         SKIP("Glowmere's assets are not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(root / "examples/world/glowmere-stylized.json").has_value());
+    REQUIRE(engine.loadFile(root / "tests/fixtures/landscape/glowmere-stylized.json").has_value());
     scene::Composition* composition = engine.composition();
     REQUIRE(composition != nullptr);
 
@@ -719,7 +719,7 @@ TEST_CASE("a walker given a jump finds something to jump over",
         SKIP("Glowmere's assets are not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadFile(root / "examples/world/glowmere-stylized.json").has_value());
+    REQUIRE(engine.loadFile(root / "tests/fixtures/landscape/glowmere-stylized.json").has_value());
     scene::Composition* composition = engine.composition();
     REQUIRE(composition != nullptr);
 
@@ -767,12 +767,12 @@ TEST_CASE("a walker given a jump finds something to jump over",
 TEST_CASE("Glowmere's four aliens behave as four different creatures",
           "[.probe][integration][glowmere][navigation][aliens]") {
     const fs::path root = AVGEN_SOURCE_DIR;
-    if (!fs::exists(root / "examples/world/glowmere-valley-2.scene.json") ||
+    if (!fs::exists(root / "tests/fixtures/landscape/glowmere-valley-2.scene.json") ||
         !fs::exists(root / "assets/aliens/alien-scout.glb")) {
         SKIP("Glowmere Valley 2 or the alien pack is not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadComposition(root / "examples/world/glowmere-valley-2.scene.json").has_value());
+    REQUIRE(engine.loadComposition(root / "tests/fixtures/landscape/glowmere-valley-2.scene.json").has_value());
     scene::Composition* composition = engine.composition();
     REQUIRE(composition != nullptr);
 
@@ -835,7 +835,7 @@ TEST_CASE("how often do Glowmere's aliens walk without going anywhere",
         SKIP("the alien pack is not installed");
     }
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadComposition(root / "examples/world/glowmere-valley-2.scene.json").has_value());
+    REQUIRE(engine.loadComposition(root / "tests/fixtures/landscape/glowmere-valley-2.scene.json").has_value());
     scene::Composition* composition = engine.composition();
     REQUIRE(composition != nullptr);
 

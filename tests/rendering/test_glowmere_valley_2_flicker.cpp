@@ -47,7 +47,7 @@ std::unique_ptr<gpu::Context> makeContext() {
 
 TEST_CASE("Glowmere Valley 2 spore-fall flicker", "[.flicker][glowmere2]") {
     const fs::path sceneFile =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the scene is not present");
     }

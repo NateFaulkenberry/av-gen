@@ -379,7 +379,7 @@ TEST_CASE("capture: the abduction fade, on the film", "[.fadecapture]") {
 
     app::Engine engine(app::EngineMode::Offline);
     REQUIRE(engine
-                .loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" /
+                .loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" /
                              "glowmere-valley-2-multicam.json")
                 .has_value());
     scene::Composition* comp = engine.composition();

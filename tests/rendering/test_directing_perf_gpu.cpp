@@ -58,7 +58,7 @@ TEST_CASE("the renderer's cost of the Director's golden plans", "[.perf][directi
     REQUIRE(renderer.init().has_value());
 
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     constexpr std::uint32_t kWidth = 640;
     constexpr std::uint32_t kHeight = 360;
     engine.setViewport(kWidth, kHeight);

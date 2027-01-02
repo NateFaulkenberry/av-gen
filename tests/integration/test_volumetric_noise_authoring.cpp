@@ -84,12 +84,12 @@ TEST_CASE("a scene's authored volumetric noise reaches the parameter that runs i
 TEST_CASE("the owner's project runs the noise its scene asks for", "[volumetrics][project]") {
     // The whole chain, on the owner's own film: scene key -> parameter default -> project override
     // -> the value a render uses. Before the correction this was 0 at both ends.
-    const fs::path project = repoRoot() / "examples/world/glowmere-valley-2-multicam.json";
+    const fs::path project = repoRoot() / "tests/fixtures/landscape/glowmere-valley-2-multicam.json";
     REQUIRE(fs::is_regular_file(project));
 
     // What the scene asks for, read from the file rather than quoted, so this case cannot drift
     // from the art direction if somebody retunes it.
-    const fs::path scene = repoRoot() / "examples/world/glowmere-valley-2-multicam.scene.json";
+    const fs::path scene = repoRoot() / "tests/fixtures/landscape/glowmere-valley-2-multicam.scene.json";
     const json sceneDoc = readJson(scene);
     REQUIRE(sceneDoc.contains("environment"));
     REQUIRE(sceneDoc["environment"].contains("volumeNoise"));
@@ -118,7 +118,7 @@ TEST_CASE("no project overrides its scene's volumetric noise back to zero", "[vo
     // As..." from a session running at zero because of it -- and it is deliberately left alone,
     // because its authored intent is not recoverable from the file and inventing one would be an
     // art direction rather than a repair.
-    const fs::path examples = repoRoot() / "examples";
+    const fs::path examples = repoRoot() / "tests/fixtures";
     REQUIRE(fs::is_directory(examples));
     int projects = 0;
     int checked = 0;

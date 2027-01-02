@@ -569,7 +569,7 @@ TEST_CASE("astral port: GPU cost of the compiled face latent, tendons and heat",
     auto ctx = makeContext();
     spatial::SdfTree face;
     {
-        std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/examples/astral-forge/compare-t01-face.scene.json");
+        std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/tests/fixtures/particle-figure/compare-t01-face.scene.json");
         REQUIRE(in.good());
         const nlohmann::json scene = nlohmann::json::parse(in);
         for (const auto& n : scene.at("nodes")) {
@@ -582,7 +582,7 @@ TEST_CASE("astral port: GPU cost of the compiled face latent, tendons and heat",
     }
     std::vector<std::vector<glm::vec3>> faceCurves;
     {
-        std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/examples/astral-forge/compare-t01-face.scene.json");
+        std::ifstream in(std::string(AVGEN_SOURCE_DIR) + "/tests/fixtures/particle-figure/compare-t01-face.scene.json");
         const nlohmann::json scene = nlohmann::json::parse(in);
         for (const auto& n : scene.at("nodes")) {
             if (n.at("name") == "tendons") {

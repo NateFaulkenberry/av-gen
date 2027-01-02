@@ -181,7 +181,7 @@ def render_frames(tree: Path, name: str, out: Path, build_dir: str) -> tuple[int
     t0 = time.time()
     log = out.parent / f"{out.name}.log"
     with open(log, "wb") as fh:
-        rc = subprocess.run([str(tree / build_dir / "src" / "avgen"), "--headless", "--project", d["project"],
+        rc = subprocess.run([str(tree / build_dir / "src" / "avgen"), "--headless", "--project", os.path.expandvars(d["project"]),
                              "--render", str(out), "--format", "png", "--range", d["range"], "--size", d["size"],
                              "--fps", str(d["fps"])], cwd=tree, stdout=fh, stderr=subprocess.STDOUT).returncode
     md5 = {p.name: hashlib.md5(p.read_bytes()).hexdigest() for p in sorted(out.glob("*.png"))}

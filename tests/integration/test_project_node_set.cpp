@@ -1,6 +1,6 @@
 // The measurement that named ADR-330, on the project it was taken on.
 //
-// `examples/world/glowmere-valley-2-multicam.json` is the owner's own film. Load it, delete an
+// `tests/fixtures/landscape/glowmere-valley-2-multicam.json` is the owner's own film. Load it, delete an
 // object, save, reload: **80 nodes, 79, then 80 again.** The object came back, so it was in every
 // frame of every export -- and an offline render builds its own `Engine` and loads the project
 // document, so nothing about the window it was deleted in ever reached a deliverable.
@@ -59,7 +59,7 @@ std::string aLeaf(app::Engine& engine) {
 } // namespace
 
 TEST_CASE("an object deleted from the owner's own film stays deleted", "[nodes][project][world]") {
-    const fs::path project = repoRoot() / "examples/world/glowmere-valley-2-multicam.json";
+    const fs::path project = repoRoot() / "tests/fixtures/landscape/glowmere-valley-2-multicam.json";
     REQUIRE(fs::is_regular_file(project));
 
     app::Engine engine(app::EngineMode::Offline);

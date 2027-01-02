@@ -375,7 +375,7 @@ TEST_CASE("a material-class mask selects by the identifier's material half", "[q
 
 TEST_CASE("an object splits into an interior that cannot alias and a silhouette that can",
           "[quality][aov][adr257]") {
-    // ADR-257. `examples/quality/aliasing*.scene.json` called its large smooth orb a control -- "it
+    // ADR-257. `tests/fixtures/quality/aliasing*.scene.json` called its large smooth orb a control -- "it
     // cannot alias, so a metric that moves on this scene's arms must not be moving here" -- and a
     // reviewer handed it as one correctly reported that it differed. A sphere's INTERIOR shading is
     // unaffected by anti-aliasing; its SILHOUETTE is a curved edge like any other. This is the

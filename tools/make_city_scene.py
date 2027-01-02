@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the city for the "Night Shift" proof-of-concept music video (ADR-089).
 
-Writes three scene files under examples/city/:
+Writes three scene files under tests/fixtures/city/:
 
     plaza.scene.json      a residential block: houses, a street, trees, lamps, a park
     downtown.scene.json   a tower cluster: glass, neon, a wide plaza
@@ -32,7 +32,7 @@ matters:
     the middle is what makes a wide shot of a city read as a model of a city, and it is one
     parameter.
 
-Usage: make_city_scene.py [--out examples/city] [--seed 20260911]
+Usage: make_city_scene.py [--out tests/fixtures/city] [--seed 20260911]
 Pure standard library.
 """
 import argparse
@@ -423,10 +423,10 @@ def piece_scene(asset_dir, rig_path):
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", default="examples/city")
+    parser.add_argument("--out", default="tests/fixtures/city")
     parser.add_argument("--seed", type=int, default=20260911)
-    parser.add_argument("--assets", default="../../assets/quaternius/glTF")
-    parser.add_argument("--imported", default="../../assets/imported")
+    parser.add_argument("--assets", default="../../../assets/quaternius/glTF")
+    parser.add_argument("--imported", default="../../../assets/imported")
     parser.add_argument("--rig", default="../lightrigs/night-shift.rig.json")
     args = parser.parse_args()
 

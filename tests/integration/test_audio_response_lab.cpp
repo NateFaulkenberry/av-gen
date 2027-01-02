@@ -1,4 +1,4 @@
-// ADR-1720: the Audio Response Lab (examples/audio-response-lab, written by tools/audio_lab/make_lab_scene.py) is a board
+// ADR-1720: the Audio Response Lab (tests/fixtures/response-board, written by tools/audio_lab/make_lab_scene.py) is a board
 // of indicators, each a route from a production signal. What makes it a diagnostic rather than a picture is that an
 // indicator shows exactly the value the bus published, on that frame, and shows NOTHING for a signal the bus does
 // not carry. These cases hold it to that on the stem fixture (tests/support/stem_fixture.hpp), whose source keys
@@ -35,7 +35,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path labDir() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "audio-response-lab";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "response-board";
 }
 
 nlohmann::json labProject() {

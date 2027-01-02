@@ -2,7 +2,7 @@
 """Measure a set of world presets headless and print what they cost.
 
 The renderer laboratory's measuring instrument (Renderer 2.0 §60, §68). It runs
-`avgen --headless` over the density ladder in `examples/recipes/glowmere-*.recipe.json` and
+`avgen --headless` over the density ladder in `tests/fixtures/recipes/glowmere-*.recipe.json` and
 reports the frame times and the geometry counters the engine already logs, so a renderer change
 can be shown to help or hurt rather than argued about.
 
@@ -10,7 +10,7 @@ can be shown to help or hurt rather than argued about.
     tools/render_bench.py low medium --repeats 5
     tools/render_bench.py --frames 300 --size 2880x1800
     tools/render_bench.py --wait-idle 600               # let another agent's build finish first
-    tools/render_bench.py examples/world/glowmere-stylized.json   # a project, for comparison
+    tools/render_bench.py tests/fixtures/landscape/glowmere-stylized.json   # a project, for comparison
     tools/render_bench.py --json out.json               # everything, machine-readable
 
 Three things it does that a shell loop over `avgen` does not, each because the naive version
@@ -46,7 +46,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BINARY = os.path.join(REPO, "build", "release", "src", "avgen")
-RECIPE_DIR = os.path.join(REPO, "examples", "recipes")
+RECIPE_DIR = os.path.join(REPO, "tests/fixtures", "recipes")
 LADDER = ["low", "medium", "dense", "extreme"]
 
 # The engine already logs everything below. Parsing its own output rather than adding a reporting

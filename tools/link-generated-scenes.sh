@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Give a git worktree the GENERATED scenes it cannot get from git (ADR-2234).
 #
-# Several reference scenes are build outputs, gitignored: Neon Dreams' scene (examples/neon-dreams/build.py), Rainbow
+# Several reference scenes are build outputs, gitignored: Rainbow
 # World and Musical Geography (Blender, about 20 minutes each), the Rift and Aurora Borealis. A fresh worktree has none
 # of them, so every test and benchmark that names one either skips or fails in a way that looks like a code defect.
 # Generated OUTPUTS only: input assets (Neon Dreams' meshes/_thirdparty, assets/*) are tools/link-worktree-assets.sh's.
@@ -73,11 +73,10 @@ esac
 # rift.scene.json in place, and a read-only file fails ten [rift] cases (coordinator, 2026-12-01: the read-only rule
 # is Neon Dreams' scene only). A copy is the worktree's own file, so nothing can write through it.
 entries=(
-    "examples/neon-dreams/scene|python3 examples/neon-dreams/build.py (needs meshes/_thirdparty and the linked assets)"
-    "examples/rainbow-world/scene|python3 examples/rainbow-world/build.py (Blender 5, about 20 minutes)"
-    "examples/musical-geography/scene|python3 examples/musical-geography/build.py (Blender)"
-    "examples/bioluminescent/rift.scene.json|python3 examples/bioluminescent/build.py|copy"
-    "examples/aurora-borealis/scene|python3 examples/aurora-borealis/build.py"
+    "tests/fixtures/painted-sky/scene|python3 tests/fixtures/painted-sky/build.py (Blender 5, about 20 minutes)"
+    "tests/fixtures/beat-terrain/scene|python3 tests/fixtures/beat-terrain/build.py (Blender)"
+    "tests/fixtures/night-canyon/rift.scene.json|python3 tests/fixtures/night-canyon/build.py|copy"
+    "tests/fixtures/night-river/scene|python3 tests/fixtures/night-river/build.py"
 )
 
 # A read-only snapshot of <primary>/<rel>, in a shadow of the repository so relative references resolve.

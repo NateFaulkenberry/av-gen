@@ -137,7 +137,7 @@ TEST_CASE("a render started part-way poses the cast as a whole render does", "[s
     const auto start = [] {
         auto engine = std::make_unique<app::Engine>(app::EngineMode::Offline);
         engine->setLiveControl(false);
-        REQUIRE(engine->loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-3.json").has_value());
+        REQUIRE(engine->loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-3.json").has_value());
         engine->setDetailLimits(scene::DetailLimits::offlineDefault());
         engine->setSeekFrameRate(60.0);
         engine->setViewport(640, 360);

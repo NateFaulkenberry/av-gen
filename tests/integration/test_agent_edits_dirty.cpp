@@ -53,7 +53,7 @@ struct DirtyRig {
         sink->setAuthor("Claude");
         plane.setTransactionSink(sink.get());
         rig.apply(plane, "acc-a");
-        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json").has_value());
+        REQUIRE(engine.loadComposition(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json").has_value());
         plane.session().pump();
         // A project with a file, saved: the baseline a later edit is measured against. The history starts from it, as
         // it does when Studio opens a project.

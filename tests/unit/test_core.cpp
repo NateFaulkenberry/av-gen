@@ -153,7 +153,7 @@ TEST_CASE("TripleBuffer delivers the latest published value", "[core][triple]") 
 }
 
 // A per-frame nonce that is a function of the time on the timeline, not of how many frames this
-// particular render has drawn. The bug this guards was measured on examples/city/night-shift.json:
+// particular render has drawn. The bug this guards was measured on tests/fixtures/city/night-shift.json:
 // rendering 0:105, 50:105 and 100:105 produced three different pictures of t=104s, disagreeing over
 // 83% of the frame, because the volumetric ray-march offset, the tonemap dither and the AO sample
 // rotation were all keyed to `frameIndex` -- which is 104, 54 and 4 for that same second.

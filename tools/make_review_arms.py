@@ -17,7 +17,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-WORLD = ROOT / "examples" / "world"
+WORLD = ROOT / "tests" / "fixtures" / "landscape"
 FILM = WORLD / "glowmere-valley-2-multicam.json"
 ALIENS = ("rook", "tide", "sage", "ember", "vane")
 
@@ -42,8 +42,8 @@ def arm_scene(name, scene):
                     e["motionMatching"] = {
                         "joints": ["foot.l", "foot.r", "head.x"], "contacts": ["foot.l", "foot.r"],
                         "trajectory": [0.2, 0.4, 0.6],
-                        "pack": "../../assets/aliens/scout-pack",
-                        "database": "../../assets/aliens/scout-pack/databases/scout.motiondb"}
+                        "pack": "../../../assets/aliens/scout-pack",
+                        "database": "../../../assets/aliens/scout-pack/databases/scout.motiondb"}
     else:
         raise SystemExit(f"unknown arm '{name}'")
     return scene

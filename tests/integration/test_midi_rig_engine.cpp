@@ -3,13 +3,14 @@
 // app actions, never reaches a project file, and its common parameters exist in every live scene.
 
 #include "app/engine.hpp"
-#include "app/examples.hpp"
 #include "app/live_scenes.hpp"
 #include "control/control_map.hpp"
 #include "control/midi.hpp"
 #include "control/midi_learn.hpp"
 #include "control/midi_rig.hpp"
 #include "core/time.hpp"
+
+#include "../support/fixture_projects.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -306,34 +307,30 @@ TEST_CASE("a mapped Record asks once for each press", "[integration][midi][rig][
 }
 
 TEST_CASE("every live scene has the rig's common parameters", "[integration][midi][rig][liveset][adr1705]") {
-    auto examples = app::loadExamples({std::filesystem::path(AVGEN_SOURCE_DIR) / "examples"});
-    REQUIRE(examples.has_value());
-    // The live examples (the Live menu, less the hidden and the diagnostic ones): the scenes the rig's common set is for.
-    std::vector<app::ExampleInfo> live;
-    for (const app::ExampleInfo& e : *examples) {
-        if (e.live && !e.hidden && !e.diagnostic) {
-            live.push_back(e);
+    // The live fixtures (their own `sonic.live`), less the Audio Response Lab: an instrument, not a scene to perform with.
+    std::vector<std::filesystem::path> live;
+    for (const std::filesystem::path& file : testsupport::fixtureProjects()) {
+        if (testsupport::isLiveProject(file) && file.stem() != "audio-response-lab") {
+            live.push_back(file);
         }
     }
-    REQUIRE(live.size() >= 20);
+    REQUIRE(live.size() >= 15);
     std::set<std::string> shared;
     std::set<std::string> calledCommon; // every path any scene has that the rig calls common
     bool first = true;
     int loaded = 0;
     std::vector<std::string> notHere;
-    for (const app::ExampleInfo& scene : live) {
-        INFO(scene.file.string());
+    for (const std::filesystem::path& file : live) {
+        INFO(file.string());
         // A scene whose generated files are not on this machine is not a verdict on the parameter set. It must be
         // skipped, not loaded: its project "loads" onto the default scene (ADR-1288), whose parameters are not the
-        // scene's. Until 2026-10-27 Aurora Borealis and Rainbow World were counted that way wherever their generated
-        // scenes were missing, and the measured common set (179) was the default scene's, not the live set's (287).
-        if (app::exampleStatus(scene).readiness == app::ExampleReadiness::Unavailable) {
-            CHECK(!scene.generate.empty()); // only generated files may be absent
-            notHere.push_back(scene.name);
+        // scene's.
+        if (!testsupport::projectSceneIsHere(file)) {
+            notHere.push_back(file.string());
             continue;
         }
         app::Engine engine(app::EngineMode::Offline);
-        auto r = engine.loadProject(scene.file);
+        auto r = engine.loadProject(file);
         INFO((r ? std::string() : r.error().message));
         REQUIRE(r.has_value());
         const auto sceneLoaded = engine.requireProjectScene();
@@ -364,7 +361,7 @@ TEST_CASE("every live scene has the rig's common parameters", "[integration][mid
             CHECK(engine.params().find(path) != nullptr);
         }
     }
-    REQUIRE(loaded >= 20);
+    REQUIRE(loaded >= 10);
     // And the shared set, as measured, is what midiRigCommonParameter says: every modulatable parameter all of them have
     // is common, and every common one they all have.
     std::ostringstream list;

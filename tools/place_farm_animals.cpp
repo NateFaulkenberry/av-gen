@@ -29,7 +29,7 @@
 // Deterministic: a seeded PCG32 over a fixed candidate sequence. The same seed writes the same
 // scene file, which is what makes the fingerprint test's job possible at all.
 //
-//   avgen_place_farm_animals examples/world/glowmere-valley-2.scene.json \
+//   avgen_place_farm_animals tests/fixtures/landscape/glowmere-valley-2.scene.json \
 //       --emit /tmp/farm.json && tools/splice_farm_animals.py /tmp/farm.json
 
 #include "assets/asset_registry.hpp"
@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
         json node;
         node["name"] = p.name;
         node["kind"] = "gltf";
-        node["asset"] = fmt::format("../../assets/farm/{}.glb", p.species->file);
+        node["asset"] = fmt::format("../../../assets/farm/{}.glb", p.species->file);
         node["position"] = vec3({round2(p.position.x), round2(p.position.y), round2(p.position.z)});
         node["rotation"] = json::array({0.0f, round2(p.yaw), 0.0f});
         node["scale"] = json::array({1.0f, 1.0f, 1.0f});

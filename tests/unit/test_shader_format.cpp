@@ -692,12 +692,12 @@ TEST_CASE("input type names round-trip", "[shaders]") {
     CHECK_FALSE(inputTypeFromName("").has_value());
 }
 
-TEST_CASE("the bundled example shaders satisfy the contract", "[shaders]") {
-    // tests/unit/<this file> -> repository root -> shaders/examples.
+TEST_CASE("the sample shader layers satisfy the contract", "[shaders]") {
+    // tests/unit/<this file> -> repository root -> tests/fixtures/shader-layers.
     const std::filesystem::path examples =
-        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "shaders" / "examples";
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "tests" / "fixtures" / "shader-layers";
     if (!std::filesystem::is_directory(examples)) {
-        SKIP("shaders/examples not found next to the test sources");
+        SKIP("tests/fixtures/shader-layers not found next to the test sources");
     }
 
     const auto plasma = parseShaderFile(examples / "plasma.wgsl");

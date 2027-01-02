@@ -56,7 +56,7 @@ TEST_CASE("a proposal's stills come from a scratch copy with it installed, and l
     gpu::ShaderLibrary shaders(**ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
 
     app::Engine live(app::EngineMode::Offline);
-    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     live.update(FrameTime{0.0, 0.0, 0});
     const nlohmann::json golden =
         testsupport::readJson(fs::path(AVGEN_SOURCE_DIR) / "tests/data/directing/golden/rook_run_past_umbra.json");
@@ -122,7 +122,7 @@ TEST_CASE("the stills session keeps the editor's frames short, reuses its scratc
     }
     gpu::ShaderLibrary shaders(**ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
     app::Engine live(app::EngineMode::Offline);
-    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(live.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     live.update(FrameTime{0.0, 0.0, 0});
     const nlohmann::json golden =
         testsupport::readJson(fs::path(AVGEN_SOURCE_DIR) / "tests/data/directing/golden/rook_run_past_umbra.json");

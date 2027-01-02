@@ -758,7 +758,7 @@ TEST_CASE("scanGraphLibrary lists graph files with their metadata and thumbnails
 // ---- examples ---------------------------------------------------------------------------------
 
 TEST_CASE("The example graphs load, validate and evaluate", "[graph]") {
-    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "graphs";
+    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "graphs";
     REQUIRE(std::filesystem::is_directory(dir));
     const std::vector<LibraryEntry> entries = scanGraphLibrary({dir});
     CHECK(entries.size() == 3);

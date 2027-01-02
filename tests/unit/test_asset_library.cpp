@@ -289,7 +289,7 @@ TEST_CASE("The shipped recipe loads, and its library resolves", "[world][recipe]
     // is worse than no example. This also pins the aliases: the file is written in the brief's
     // spelling (negative_space, crystals, creatures, floating_elements, moon).
     const fs::path path =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "recipes" / "bioluminescent-valley.recipe.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "recipes" / "bioluminescent-valley.recipe.json";
     REQUIRE(fs::exists(path));
     auto r = world::WorldRecipe::loadFile(path);
     INFO((r ? std::string() : r.error().message));

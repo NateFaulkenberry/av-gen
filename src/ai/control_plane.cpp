@@ -244,8 +244,13 @@ ReadAccess ControlPlane::readAccessNow() const {
 // The one place it is worked out: each launch's rules for Claude Code's file tools, and every path the engine tools read.
 ReadAccess ControlPlane::readAccessLocked() const {
     ReadAccess access = resolveReadAccess(readableEntries_, fileAccessEnv_);
-    // The app's own examples and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment).
-    for (std::string& d : appContentDenials(appContent_, project_.empty() ? scratch_ : project_)) {
+    // The app's own content and assets: closed to every role, whatever a readable folder holds (ADR-3101 amendment). The
+    // AV Gen/Examples projects are closed the same way unless the person lists that folder.
+    std::vector<fs::path> content = appContent_;
+    for (fs::path& f : leftOutFolders(readableEntries_, fileAccessEnv_.home)) {
+        content.push_back(std::move(f));
+    }
+    for (std::string& d : appContentDenials(content, project_.empty() ? scratch_ : project_)) {
         if (std::find(access.denied.begin(), access.denied.end(), d) == access.denied.end()) {
             access.denied.push_back(std::move(d));
         }

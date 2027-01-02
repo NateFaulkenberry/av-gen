@@ -15,7 +15,7 @@ ArtDirectionProfile glowmere() {
     ArtDirectionProfile p;
     p.name = "glowmere";
     p.description = "A cool alien night valley lit by its own flora, with one warm hero.";
-    // Read out of examples/world/glowmere-stylized.scene.json rather than invented.
+    // Read out of tests/fixtures/landscape/glowmere-stylized.scene.json rather than invented.
     p.palette.shadow = glm::vec3(0.008f, 0.016f, 0.048f);     // the night sky's zenith
     p.palette.secondary = glm::vec3(0.3085f, 0.1208f, 1.0f);  // the flowers' violet
     p.palette.primary = glm::vec3(0.06f, 0.82f, 1.0f);        // the beacons' cyan

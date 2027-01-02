@@ -717,7 +717,7 @@ TEST_CASE("loadProject keeps the routes a subsystem installed and drops the rest
     // third, a world macro, was not: its routes were installed by `Engine::applyWorldMacros`,
     // bound, counted, and then erased sixty lines later by the second parameter pass.
     //
-    // examples/machine/machine.json loaded with exactly its twelve authored LFO and audio routes
+    // tests/fixtures/machine/machine.json loaded with exactly its twelve authored LFO and audio routes
     // and none of its three macros' eight. The knobs existed, appeared in the panel and took part
     // in cue presets, and moved nothing at all.
     Fixture f;

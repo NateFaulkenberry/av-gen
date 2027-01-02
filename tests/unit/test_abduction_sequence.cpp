@@ -40,7 +40,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world"; }
+fs::path worldDir() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape"; }
 fs::path filmProject() { return worldDir() / "glowmere-valley-2-multicam.json"; }
 fs::path labScene() { return worldDir() / "tractor-beam-lab.scene.json"; }
 

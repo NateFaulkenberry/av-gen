@@ -75,7 +75,7 @@ struct Cast {
     const char* entity;
     const char* asset;
 };
-// Verified against examples/world/glowmere-valley-2.scene.json rather than assumed; see
+// Verified against tests/fixtures/landscape/glowmere-valley-2.scene.json rather than assumed; see
 // `the scene names the four aliens this file measures`.
 constexpr std::array<Cast, 4> kCast{{{"rook", "alien-scout.glb"},
                                      {"tide", "alien-diver.glb"},
@@ -89,7 +89,7 @@ constexpr std::array<const char*, 5> kLocomotorClips{{"Idle", "Walking", "Runnin
 
 fs::path alienDir() { return fs::path(AVGEN_SOURCE_DIR) / "assets" / "aliens"; }
 fs::path valleyScene() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
 }
 bool aliensPresent() { return fs::exists(alienDir() / "alien-scout.glb"); }
 
@@ -718,7 +718,7 @@ TEST_CASE("every implemented gait transition blends without a snap or a bind pos
 }
 
 TEST_CASE("a playback-rate change does not jump the clip", "[aliens][animation][rate]") {
-    const auto sceneFile = fs::path(AVGEN_SOURCE_DIR) / "examples" / "characters" / "alien.scene.json";
+    const auto sceneFile = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "characters" / "alien.scene.json";
     if (!fs::is_regular_file(sceneFile)) {
         SKIP("the character example is not present");
     }
@@ -1572,7 +1572,7 @@ TEST_CASE("a standing character turning to look is classified as turning, not id
     // that bypassed it would be the flicker the class exists to stop -- and together they classify
     // a body that is visibly rotating as standing still.
     //
-    // `examples/labs/character/guard-post.scene.json` is the scene this defect is named after: its
+    // `tests/fixtures/labs/character/guard-post.scene.json` is the scene this defect is named after: its
     // `sentry` stands at a post and turns to look at things, with `lookAt` at 120 deg/s, and is the
     // one entity in it whose whole premise this defeats. It is reproduced here as a fixture rather
     // than loaded, so the measurement is of the mechanism rather than of that file's contents.

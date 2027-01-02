@@ -2,7 +2,6 @@
 #
 #   bin/avgen                        the engine; `avgen serve --stdio`, `avgen call`, `avgen --describe`
 #   bin/shaders/**.wgsl              the shader library (ShaderLibrary::defaultSearchDirs: <exe>/shaders),
-#                                    without shaders/examples/ (the example projects' sample layers)
 #   share/avgen/schemas/*.json       the generated contracts (schemas/)
 #   share/avgen/docs/README.md       the package's entry point (docs/api/README.md)
 #   share/avgen/docs/api/*.md        the generated and hand-written API reference (docs/api/)
@@ -11,7 +10,7 @@
 #   VERSION.json                     `avgen --describe version`, run on the installed binary
 #   THIRD-PARTY.md                   CREDITS.md and the licences of everything linked into bin/avgen
 #
-# Nothing under assets/, examples/, docs/help or labs is installed: `serve` reads none of them, and the
+# Nothing under assets/, tests/, docs/help or labs is installed: `serve` reads none of them, and the
 # repository's assets include commercial and third-party files that must never leave it (the repo is
 # public). tools/package_poc.sh checks the staged tree against this list and fails on anything else.
 #
@@ -35,9 +34,8 @@ install(TARGETS avgen RUNTIME DESTINATION "${AVGEN_INSTALL_BINDIR}")
 if(AVGEN_HAVE_OIDN)
     set_property(TARGET avgen APPEND PROPERTY INSTALL_RPATH "${oidn_prebuilt_SOURCE_DIR}/lib")
 endif()
-# shaders/examples/ holds the sample shader layers the example projects use, not the engine's library: not installed.
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/shaders/" DESTINATION "${_avgen_shaders_dir}"
-        FILES_MATCHING PATTERN "*.wgsl" PATTERN "examples" EXCLUDE)
+        FILES_MATCHING PATTERN "*.wgsl")
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/schemas/" DESTINATION "${_avgen_schemas_dir}"
         FILES_MATCHING PATTERN "*.json")
 if(AVGEN_PACKAGE_APP)

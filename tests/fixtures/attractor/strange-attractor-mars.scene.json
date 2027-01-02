@@ -1,0 +1,4164 @@
+{
+  "format": "avgen-scene",
+  "version": 1,
+  "name": "the-strange-attractor-mars",
+  "_note": "The Strange Attractor's Mars, Cydonia (Art Pass 2, M2), written by build_mars.py; reached by the canyon's second portal (ADR-1895), left by the pyramid portal home to the canyon at night.",
+  "camera": {
+    "mode": 1,
+    "position": [
+      0,
+      60,
+      300
+    ],
+    "target": [
+      0,
+      40,
+      -1000
+    ],
+    "fov": 44.0,
+    "orbitSpeed": 0.0,
+    "far": 60000.0
+  },
+  "lights": [
+    {
+      "name": "sky-fill",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        0.1,
+        -1.0,
+        0.2
+      ],
+      "color": [
+        0.95,
+        0.72,
+        0.5
+      ],
+      "intensity": 0.22,
+      "castsShadow": false,
+      "shadowStrength": 0.0
+    },
+    {
+      "name": "ground-bounce",
+      "type": "directional",
+      "role": "fill",
+      "direction": [
+        0.7285329146245966,
+        0.38112979946303616,
+        0.5691922946332427
+      ],
+      "color": [
+        0.85,
+        0.5,
+        0.3
+      ],
+      "intensity": 0.18,
+      "castsShadow": false,
+      "shadowStrength": 0.0
+    },
+    {
+      "name": "rover-flash-light",
+      "type": "point",
+      "position": [
+        620.4816527266812,
+        37.31,
+        2051.600136709761
+      ],
+      "color": [
+        1.0,
+        0.97,
+        0.9
+      ],
+      "intensity": 0.0,
+      "range": 12.0,
+      "castsShadow": false,
+      "volumetric": 0.0
+    }
+  ],
+  "environment": {
+    "intensity": 0.08,
+    "background": [
+      0.6,
+      0.41,
+      0.26
+    ],
+    "fogColor": [
+      0.52,
+      0.36,
+      0.23
+    ],
+    "volumeDensity": 0.00024,
+    "sky": {
+      "enabled": true,
+      "background": true,
+      "useKeyLight": true,
+      "zenithColor": [
+        0.2,
+        0.12,
+        0.075
+      ],
+      "horizonColor": [
+        0.6,
+        0.41,
+        0.26
+      ],
+      "groundColor": [
+        0.25,
+        0.14,
+        0.08
+      ],
+      "haze": 0.3,
+      "sunColor": [
+        1.0,
+        0.86,
+        0.7
+      ],
+      "sunIntensity": 3.0,
+      "sunSize": 0.025,
+      "sunGlow": 0.6,
+      "intensity": 1.0
+    },
+    "shadowRange": 2400.0,
+    "shadowCascades": 4,
+    "ambientOcclusion": false,
+    "shadowCasterReach": 5000.0,
+    "contactShadows": false,
+    "shadowSplitLambda": 0.9
+  },
+  "post": {
+    "bloomIntensity": 0.04,
+    "tonemap": 1
+  },
+  "materialPrograms": [
+    {
+      "name": "marsRock",
+      "ops": [
+        {
+          "kind": "input",
+          "dst": 0,
+          "input": "uv"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 0,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "palette",
+          "dst": 2,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            0.32,
+            0.18,
+            0,
+            0
+          ],
+          "constant3": [
+            0.06919780134430233,
+            0.17113434741064013,
+            0,
+            0
+          ],
+          "constant4": [
+            -0.13859153983567327,
+            0.020563403256222076,
+            0,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "add",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 2
+        },
+        {
+          "kind": "swizzle",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 2
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "quantize",
+          "dst": 2,
+          "srcA": 1,
+          "value": 1.0
+        },
+        {
+          "kind": "swizzle",
+          "dst": 5,
+          "srcA": 2,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 5,
+          "srcA": 5,
+          "constant": [
+            0,
+            1,
+            0,
+            -1
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 5,
+          "srcA": 1,
+          "srcB": 5
+        },
+        {
+          "kind": "noise",
+          "dst": 4,
+          "srcA": 2,
+          "value": 0.23,
+          "seed": 7
+        },
+        {
+          "kind": "input",
+          "dst": 6,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "gradient",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0,
+            0
+          ],
+          "value": 0.0035714285714285713
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0.3,
+            -0.3
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 6
+        },
+        {
+          "kind": "remap",
+          "dst": 4,
+          "srcA": 4,
+          "constant": [
+            0.28,
+            0.8,
+            0,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "oklabRamp",
+          "dst": 4,
+          "srcA": 4,
+          "constant": [
+            0.66,
+            0.44,
+            0.25,
+            1
+          ],
+          "constant2": [
+            0.64,
+            0.31,
+            0.12,
+            1
+          ],
+          "constant3": [
+            0.38,
+            0.11,
+            0.065,
+            1
+          ],
+          "constant4": [
+            0.4,
+            0.22,
+            0.24,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "swizzle",
+          "dst": 3,
+          "srcA": 2,
+          "constant": [
+            3,
+            3,
+            3,
+            3
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0,
+            1,
+            0.74,
+            1.12
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 3
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 6,
+          "srcA": 5,
+          "constant": [
+            -0.5,
+            -0.45,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0.72,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 6
+        },
+        {
+          "kind": "input",
+          "dst": 7,
+          "input": "normal"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 7,
+          "srcA": 7,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 7,
+          "srcA": 7,
+          "constant": [
+            0.66,
+            0.4,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "constant",
+          "dst": 6,
+          "constant": [
+            0.22,
+            0.1,
+            0.045,
+            1
+          ]
+        },
+        {
+          "kind": "mix",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 4,
+          "value": 0.25
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "noise",
+          "dst": 3,
+          "srcA": 3,
+          "value": 0.006578947368421052,
+          "seed": 61
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0,
+            1,
+            0.6,
+            1.3
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "mixBy",
+          "dst": 4,
+          "srcA": 6,
+          "srcB": 4,
+          "srcC": 7
+        },
+        {
+          "kind": "swizzle",
+          "dst": 3,
+          "srcA": 0,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "quantize",
+          "dst": 6,
+          "srcA": 3,
+          "value": 1.0
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            0,
+            -1
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 3,
+          "srcA": 3,
+          "srcB": 6
+        },
+        {
+          "kind": "remap",
+          "dst": 0,
+          "srcA": 3,
+          "constant": [
+            -0.5,
+            -0.45,
+            0.15000000000000002,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            -0.5,
+            -0.45,
+            0.55,
+            1
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 1,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "triplanar",
+          "dst": 1,
+          "srcA": 1,
+          "value": 0.22499999999999998,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            4,
+            0,
+            0,
+            0
+          ],
+          "seed": 23
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 6,
+          "srcA": 5,
+          "constant": [
+            -0.5,
+            -0.4,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 6,
+          "srcA": 6,
+          "constant": [
+            0,
+            1,
+            -1.5,
+            0
+          ]
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 3,
+          "srcA": 5,
+          "constant": [
+            0.36,
+            0.5,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0,
+            1,
+            0,
+            0.8250000000000001
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 1,
+          "constant": [
+            0.3,
+            0.7,
+            0.35,
+            1.45
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "palette",
+          "dst": 3,
+          "srcA": 5,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            0.22,
+            0.22,
+            0.22,
+            0
+          ],
+          "constant3": [
+            5,
+            5,
+            5,
+            0
+          ],
+          "constant4": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "input",
+          "dst": 2,
+          "input": "depth"
+        },
+        {
+          "kind": "remap",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            112.0,
+            280.0,
+            1,
+            0
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 3,
+          "srcA": 3,
+          "srcB": 2
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 7
+        },
+        {
+          "kind": "remap",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            0.25,
+            0.75,
+            -0.15,
+            0.15
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 2
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 7,
+          "constant": [
+            0,
+            1,
+            0.35,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 1,
+          "srcA": 1,
+          "srcB": 3
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 1
+        },
+        {
+          "kind": "constant",
+          "dst": 3,
+          "constant": [
+            1,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "constant",
+          "dst": 3,
+          "constant": [
+            0,
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 1,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "palette",
+          "dst": 2,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            1,
+            1,
+            1,
+            0
+          ],
+          "constant3": [
+            0.16666666666666666,
+            0.16666666666666666,
+            0.16666666666666666,
+            0.0
+          ],
+          "constant4": [
+            0.4,
+            0.4,
+            0.4,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            0.985,
+            1.0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "palette",
+          "dst": 3,
+          "srcA": 1,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "constant2": [
+            1,
+            1,
+            1,
+            0
+          ],
+          "constant3": [
+            0.03333333333333333,
+            0.03333333333333333,
+            0.03333333333333333,
+            0.0
+          ],
+          "constant4": [
+            0.08,
+            0.08,
+            0.08,
+            0
+          ],
+          "value": 0.0
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0.997,
+            1.0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "remap",
+          "dst": 2,
+          "srcA": 2,
+          "constant": [
+            0,
+            1,
+            0,
+            0.5
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "depth"
+        },
+        {
+          "kind": "remap",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            108.0,
+            360.0,
+            1,
+            0
+          ],
+          "value": 1
+        },
+        {
+          "kind": "multiply",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 3
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "materialEmission"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 1,
+          "srcA": 3,
+          "constant": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 1
+        },
+        {
+          "kind": "constant",
+          "dst": 1,
+          "constant": [
+            1.0,
+            0.42,
+            0.14,
+            1
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 2,
+          "srcA": 2,
+          "srcB": 1
+        },
+        {
+          "kind": "textureTriplanar",
+          "dst": 0,
+          "texture": "sand",
+          "value": 0.2,
+          "constant3": [
+            1.0,
+            0.5,
+            6.0,
+            0.7
+          ]
+        },
+        {
+          "kind": "constant",
+          "dst": 1,
+          "constant": [
+            1.05,
+            0.6,
+            0.42,
+            1.0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 0,
+          "srcA": 0,
+          "srcB": 1
+        },
+        {
+          "kind": "input",
+          "dst": 3,
+          "input": "normal"
+        },
+        {
+          "kind": "swizzle",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "kind": "input",
+          "dst": 1,
+          "input": "worldPosition"
+        },
+        {
+          "kind": "noise",
+          "dst": 1,
+          "srcA": 1,
+          "value": 0.1111111111111111,
+          "seed": 67
+        },
+        {
+          "kind": "remap",
+          "dst": 1,
+          "srcA": 1,
+          "constant": [
+            0.0,
+            1.0,
+            -0.12,
+            0.12
+          ]
+        },
+        {
+          "kind": "add",
+          "dst": 3,
+          "srcA": 3,
+          "srcB": 1
+        },
+        {
+          "kind": "smoothstep",
+          "dst": 3,
+          "srcA": 3,
+          "constant": [
+            0.2,
+            0.45,
+            0,
+            0
+          ]
+        },
+        {
+          "kind": "mixBy",
+          "dst": 4,
+          "srcA": 4,
+          "srcB": 0,
+          "srcC": 3
+        },
+        {
+          "kind": "textureTriplanarNormal",
+          "dst": 1,
+          "texture": "sandN",
+          "value": 0.2,
+          "constant3": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "kind": "mixBy",
+          "dst": 6,
+          "srcA": 6,
+          "srcB": 1,
+          "srcC": 3
+        },
+        {
+          "kind": "constant",
+          "dst": 5,
+          "constant": [
+            0.95,
+            0.95,
+            0.95,
+            1.0
+          ]
+        }
+      ],
+      "baseColor": 4,
+      "metallic": -1,
+      "roughness": 5,
+      "emission": 2,
+      "opacity": -1,
+      "normal": 6,
+      "occlusion": 0,
+      "textures": [
+        {
+          "name": "sand",
+          "path": "../../../assets/strange-attractor/polyhaven/textures/aerial_sand/aerial_sand_diff_2k.jpg"
+        },
+        {
+          "name": "sandN",
+          "path": "../../../assets/strange-attractor/polyhaven/textures/aerial_sand/aerial_sand_nor_gl_2k.jpg",
+          "colorSpace": "linear"
+        }
+      ]
+    },
+    {
+      "name": "marsDrift",
+      "baseColor": 0,
+      "metallic": -1,
+      "roughness": 5,
+      "emission": -1,
+      "opacity": -1,
+      "normal": 2,
+      "occlusion": 0,
+      "textures": [
+        {
+          "name": "sand",
+          "path": "../../../assets/strange-attractor/polyhaven/textures/aerial_sand/aerial_sand_diff_2k.jpg"
+        },
+        {
+          "name": "sandN",
+          "path": "../../../assets/strange-attractor/polyhaven/textures/aerial_sand/aerial_sand_nor_gl_2k.jpg",
+          "colorSpace": "linear"
+        }
+      ],
+      "ops": [
+        {
+          "kind": "textureTriplanar",
+          "dst": 0,
+          "texture": "sand",
+          "value": 0.2,
+          "constant3": [
+            1.0,
+            0.5,
+            6.0,
+            0.7
+          ]
+        },
+        {
+          "kind": "constant",
+          "dst": 1,
+          "constant": [
+            1.05,
+            0.6,
+            0.42,
+            1.0
+          ]
+        },
+        {
+          "kind": "multiply",
+          "dst": 0,
+          "srcA": 0,
+          "srcB": 1
+        },
+        {
+          "kind": "textureTriplanarNormal",
+          "dst": 2,
+          "texture": "sandN",
+          "value": 0.2,
+          "constant3": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "kind": "constant",
+          "dst": 5,
+          "constant": [
+            0.95,
+            0.95,
+            0.95,
+            1.0
+          ]
+        }
+      ]
+    }
+  ],
+  "attractorWorld": {
+    "seed": 11,
+    "resolution": 4096,
+    "extent": 16000,
+    "worldScale": 0.5,
+    "camera": "scene",
+    "terrainScale": 1.0,
+    "roughness": 0.6,
+    "ridgeStrength": 0.6,
+    "domainWarp": 0.5,
+    "terraces": 0.6,
+    "erosion": 0.6,
+    "strataFold": 0.5,
+    "branchingDensity": 0.0,
+    "meshSpacing": 1.0,
+    "meshError": 0.003,
+    "meshMinError": 0.2,
+    "terrainProgram": "marsRock",
+    "sunLux": 7.0,
+    "sunShadowBias": 1.6,
+    "look": {
+      "sunAzimuth": 128.0,
+      "sunElevation": 14.0
+    },
+    "mars": {
+      "mesaCover": 0.45,
+      "yardangs": 10.0,
+      "wind": 30.0,
+      "dunes": 8.0
+    },
+    "pads": [
+      {
+        "x": 302.0,
+        "z": 1662.0,
+        "radius": 360.0,
+        "level": 35.0
+      },
+      {
+        "x": 722.0,
+        "z": 1362.0,
+        "radius": 336.0,
+        "level": 35.0
+      },
+      {
+        "x": 1032.0,
+        "z": 1062.0,
+        "radius": 168.0,
+        "level": 35.0
+      },
+      {
+        "x": 578.0,
+        "z": 2202.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 587.0,
+        "z": 2159.5,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 596.0,
+        "z": 2117.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 614.0,
+        "z": 2057.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 626.0,
+        "z": 2012.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 633.33,
+        "z": 1975.33,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 640.67,
+        "z": 1938.67,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 648.0,
+        "z": 1902.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 654.0,
+        "z": 1862.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 660.0,
+        "z": 1822.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 666.0,
+        "z": 1782.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 672.0,
+        "z": 1742.0,
+        "radius": 58.0,
+        "level": 35.0
+      },
+      {
+        "x": 618.5376310270074,
+        "z": 2061.8924959937735,
+        "radius": 60.0,
+        "level": 35.2
+      }
+    ]
+  },
+  "corruption": {
+    "targets": [
+      "pyramid-b"
+    ],
+    "focus": [
+      722.0,
+      106.0,
+      1443.7677421247167
+    ],
+    "axis": [
+      0.0,
+      0.0,
+      -1.0
+    ],
+    "amount": 1.0,
+    "radius": 120.0,
+    "inner": 0.2,
+    "fieldNear": 40.0,
+    "fieldFar": 611.1,
+    "openNear": 30.0,
+    "openFar": 411.1,
+    "seam": 0.3,
+    "width": 22.0,
+    "height": 17.0,
+    "depth": 12.0,
+    "block": 4.0,
+    "share": 0.22,
+    "slip": 2.5,
+    "rate": 0.5,
+    "strip": 3.5,
+    "stripSlip": 1.5,
+    "slide": 0.0,
+    "pull": 6.0,
+    "lift": 1.2,
+    "fold": 0.8,
+    "lag": 0.7,
+    "glyph": 5.5,
+    "glyphSize": 1.6,
+    "glow": 4.0,
+    "echoes": 1,
+    "echoOffset": 1.0,
+    "glowColor": [
+      1.0,
+      0.62,
+      0.3
+    ],
+    "light": 2400.0
+  },
+  "meshWire": {
+    "targets": [
+      "pyramid-b"
+    ],
+    "color": [
+      1.0,
+      0.62,
+      0.3
+    ],
+    "intensity": 0.0,
+    "width": 1.0,
+    "creaseLow": 2.0,
+    "creaseHigh": 12.0,
+    "reveal": 1.0,
+    "fadeNear": 60.0,
+    "fadeFar": 900.0,
+    "minPixels": 14.0,
+    "wave": 0.0,
+    "waveRadius": 300.0,
+    "waveWidth": 40.0,
+    "waveGain": 1.6,
+    "waveAhead": 200.0,
+    "clipBelow": -1000.0,
+    "fromFocus": 1.0,
+    "pulse": 1.2,
+    "pulseSpacing": 60.0,
+    "pulseSpeed": 40.0,
+    "pulseWidth": 6.0,
+    "focusGain": 0.5,
+    "rimGain": 6.0,
+    "frontColor": [
+      1.0,
+      0.82,
+      0.5
+    ],
+    "shards": 0.3,
+    "shardRate": 0.35
+  },
+  "portal": {
+    "lookAhead": 0.35,
+    "lookDown": 0.02,
+    "climbLook": 0.4,
+    "world": "@root",
+    "exit": [
+      38.0,
+      3.5,
+      1212.0
+    ],
+    "exitAxis": [
+      0.2276520109764648,
+      0.0,
+      0.9737425542197339
+    ],
+    "entryUp": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "exitUp": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "flight": [
+      [
+        41.585,
+        4.300000011920929,
+        1227.715,
+        94.46414813590147
+      ],
+      [
+        42.684444444444445,
+        4.300000011920929,
+        1232.8266666666668,
+        95.01006996591585
+      ],
+      [
+        43.7361111111111,
+        4.300000011920929,
+        1237.8749999999998,
+        95.64294721148187
+      ],
+      [
+        44.74,
+        4.300000011920929,
+        1242.8600000000001,
+        96.2931277033522
+      ],
+      [
+        45.69611111111111,
+        4.300000011920929,
+        1247.7816666666665,
+        96.93417875963678
+      ],
+      [
+        46.60444444444445,
+        4.300000011920929,
+        1252.6399999999999,
+        97.56613131187959
+      ],
+      [
+        47.464999999999996,
+        4.300000011920929,
+        1257.435,
+        98.1890176470776
+      ],
+      [
+        48.27777777777778,
+        4.300000011920929,
+        1262.1666666666667,
+        98.80287148280253
+      ],
+      [
+        49.04277777777777,
+        4.300000011920929,
+        1266.8349999999998,
+        99.40772804717095
+      ],
+      [
+        49.760000000000005,
+        4.300000011920929,
+        1271.4400000000003,
+        100.00362416400064
+      ],
+      [
+        50.42944444444444,
+        4.300000011920929,
+        1275.9816666666668,
+        100.59059834351217
+      ],
+      [
+        51.051111111111105,
+        4.300000011920929,
+        1280.46,
+        101.16869087896086
+      ],
+      [
+        51.625,
+        4.300000011920929,
+        1284.875,
+        101.73794394960463
+      ],
+      [
+        52.15111111111112,
+        4.300000011920929,
+        1289.226666666667,
+        102.29840173044175
+      ],
+      [
+        52.629444444444445,
+        4.300000011920929,
+        1293.5149999999999,
+        102.8501105091755
+      ],
+      [
+        53.059999999999995,
+        4.300000011920929,
+        1297.7399999999998,
+        103.39311881088975
+      ],
+      [
+        53.44277777777778,
+        4.300000011920929,
+        1301.9016666666666,
+        103.92747753094301
+      ],
+      [
+        53.777777777777786,
+        4.300000011920929,
+        1306.0,
+        104.45324007661438
+      ],
+      [
+        54.065000000000005,
+        4.300000011920929,
+        1310.0349999999999,
+        104.97046251805747
+      ],
+      [
+        54.304444444444435,
+        4.300000011920929,
+        1314.0066666666667,
+        105.47920374913818
+      ],
+      [
+        54.49611111111112,
+        4.300000011920929,
+        1317.915,
+        105.97952565875066
+      ],
+      [
+        54.64,
+        4.300000011920929,
+        1321.76,
+        106.47149331321855
+      ],
+      [
+        54.73611111111111,
+        4.300000011920929,
+        1325.5416666666665,
+        106.95517515039519
+      ],
+      [
+        54.78444444444444,
+        4.300000011920929,
+        1329.2599999999998,
+        107.43064318607603
+      ],
+      [
+        54.78500000000001,
+        4.300000011920929,
+        1332.9150000000002,
+        107.89797323332469
+      ],
+      [
+        54.73777777777778,
+        4.300000011920929,
+        1336.506666666667,
+        108.3572451352915
+      ],
+      [
+        54.64277777777778,
+        4.300000011920929,
+        1340.0349999999999,
+        108.80854301206314
+      ],
+      [
+        54.5,
+        4.300000011920929,
+        1343.5,
+        109.25195552202275
+      ],
+      [
+        54.309444444444445,
+        4.300000011920929,
+        1346.9016666666666,
+        109.68757613811697
+      ],
+      [
+        54.071111111111115,
+        4.300000011920929,
+        1350.24,
+        110.1155034393161
+      ],
+      [
+        53.785,
+        4.300000011920929,
+        1353.5149999999999,
+        110.53584141740566
+      ],
+      [
+        53.45111111111111,
+        4.300000011920929,
+        1356.7266666666667,
+        110.94869979906335
+      ],
+      [
+        53.06944444444444,
+        4.300000011920929,
+        1359.875,
+        111.35419438293975
+      ],
+      [
+        52.63999999999999,
+        4.300000011920929,
+        1362.96,
+        111.75244739117548
+      ],
+      [
+        52.16277777777778,
+        4.300000011920929,
+        1365.9816666666666,
+        112.14358783443353
+      ],
+      [
+        51.63777777777778,
+        4.300000011920929,
+        1368.94,
+        112.52775188910688
+      ],
+      [
+        51.065,
+        4.300000011920929,
+        1371.835,
+        112.90508328486077
+      ],
+      [
+        50.44444444444444,
+        4.3501702095534025,
+        1374.6666666666667,
+        113.27578920574577
+      ],
+      [
+        49.776111111111106,
+        4.875687153108756,
+        1377.435,
+        113.64606632336019
+      ],
+      [
+        49.06,
+        5.877503441276206,
+        1380.1399999999999,
+        114.0260825449023
+      ],
+      [
+        48.29611111111111,
+        7.23654423790274,
+        1382.7816666666668,
+        114.41828131510358
+      ],
+      [
+        47.48444444444445,
+        8.833734706835317,
+        1385.3600000000001,
+        114.8197229568598
+      ],
+      [
+        46.625,
+        10.550000011920929,
+        1387.875,
+        115.22424401067661
+      ],
+      [
+        45.717777777777776,
+        12.266265317006543,
+        1390.3266666666668,
+        115.6240874196168
+      ],
+      [
+        44.76277777777778,
+        13.863455785939118,
+        1392.715,
+        116.01121504432392
+      ],
+      [
+        43.76,
+        15.222496582565652,
+        1395.04,
+        116.37864832916142
+      ],
+      [
+        42.70944444444444,
+        16.2243128707331,
+        1397.3016666666667,
+        116.72226819104065
+      ],
+      [
+        41.61111111111111,
+        16.749829814288454,
+        1399.5,
+        117.04358168601908
+      ],
+      [
+        40.464999999999996,
+        16.73554688692093,
+        1401.6349999999998,
+        117.35341586909797
+      ],
+      [
+        39.27111111111111,
+        16.341666678587593,
+        1403.7066666666667,
+        117.66325837290431
+      ],
+      [
+        38.02944444444445,
+        15.589713553587595,
+        1405.715,
+        117.98009891424056
+      ],
+      [
+        36.739999999999995,
+        14.479687511920925,
+        1407.66,
+        118.31111947611225
+      ],
+      [
+        35.40277777777778,
+        13.011588553587599,
+        1409.5416666666665,
+        118.66612208123018
+      ],
+      [
+        34.01777777777777,
+        11.185416678587593,
+        1411.3600000000001,
+        119.05624576478176
+      ],
+      [
+        32.58500000000001,
+        9.001171886920934,
+        1413.115,
+        119.49389213204329
+      ],
+      [
+        31.10444444444444,
+        6.458854178587593,
+        1414.8066666666666,
+        119.99300740424886
+      ],
+      [
+        29.576111111111118,
+        3.558463553587604,
+        1416.435,
+        120.56669068373563
+      ],
+      [
+        28.0,
+        0.30000001192092896,
+        1418.0,
+        121.21666666666667
+      ],
+      [
+        26.08568784606836,
+        -3.673385814986945,
+        1419.894099798806,
+        122.01666666666667
+      ]
+    ]
+  },
+  "nodes": [
+    {
+      "name": "pyramid-a",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/pyramid-a-m3g.glb",
+      "position": [
+        302.0,
+        32.0,
+        1662.0
+      ],
+      "rotation": [
+        0,
+        8.0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true
+    },
+    {
+      "name": "pyramid-b",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/pyramid-b-m3g.glb",
+      "position": [
+        722.0,
+        32.0,
+        1362.0
+      ],
+      "rotation": [
+        0,
+        0.0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true
+    },
+    {
+      "name": "pyramid-c",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/pyramid-c-m3g.glb",
+      "position": [
+        1032.0,
+        32.0,
+        1062.0
+      ],
+      "rotation": [
+        0,
+        14.0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true
+    },
+    {
+      "name": "pyramid-a-sand",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/mars/pyramid-a-sand-p3.glb",
+      "position": [
+        302.0,
+        32.0,
+        1662.0
+      ],
+      "rotation": [
+        0,
+        8.0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "program": "marsDrift"
+    },
+    {
+      "name": "pyramid-b-sand",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/mars/pyramid-b-sand-p3.glb",
+      "position": [
+        722.0,
+        32.0,
+        1362.0
+      ],
+      "rotation": [
+        0,
+        0.0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "program": "marsDrift"
+    },
+    {
+      "name": "pyramid-c-sand",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/hero/mars/pyramid-c-sand-p3.glb",
+      "position": [
+        1032.0,
+        32.0,
+        1062.0
+      ],
+      "rotation": [
+        0,
+        14.0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true,
+      "program": "marsDrift"
+    },
+    {
+      "name": "rover",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover.glb",
+      "position": [
+        620.0,
+        35.2,
+        2052.0
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true
+    },
+    {
+      "name": "rover-flash",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/flash.glb",
+      "position": [
+        620.4816527266812,
+        37.31,
+        2051.600136709761
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": true
+    },
+    {
+      "name": "track-old--38",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        614.2090188669491,
+        35.2,
+        2091.174284135344
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.15,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.04999999999999982
+    },
+    {
+      "name": "track-old--37",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        614.3552557642485,
+        35.2,
+        2090.185034535966
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.15,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.07894736842105243
+    },
+    {
+      "name": "track-old--36",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        614.5014926615477,
+        35.2,
+        2089.195784936589
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.15,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.10789473684210504
+    },
+    {
+      "name": "track-old--35",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        614.647729558847,
+        35.2,
+        2088.206535337212
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.15,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.13684210526315788
+    },
+    {
+      "name": "track-old--34",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        614.7939664561462,
+        35.2,
+        2087.217285737834
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.15,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.16578947368421026
+    },
+    {
+      "name": "track-old--33",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        614.9402033534454,
+        35.2,
+        2086.228036138457
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.15,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.19473684210526299
+    },
+    {
+      "name": "track-old--32",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.0864402507448,
+        35.2,
+        2085.2387865390797
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.1578947368421053,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.2236842105263156
+    },
+    {
+      "name": "track-old--31",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.232677148044,
+        35.2,
+        2084.249536939702
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.1842105263157895,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.2526315789473683
+    },
+    {
+      "name": "track-old--30",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.3789140453433,
+        35.2,
+        2083.260287340325
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.21052631578947367,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.28157894736842093
+    },
+    {
+      "name": "track-old--29",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.5251509426425,
+        35.2,
+        2082.2710377409476
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.23684210526315785,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.31052631578947354
+    },
+    {
+      "name": "track-old--28",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.6713878399418,
+        35.2,
+        2081.28178814157
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.26315789473684215,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.33947368421052615
+    },
+    {
+      "name": "track-old--27",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.8176247372411,
+        35.2,
+        2080.2925385421927
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.2894736842105263,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.36842105263157876
+    },
+    {
+      "name": "track-old--26",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        615.9638616345403,
+        35.2,
+        2079.3032889428155
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.3157894736842105,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.3973684210526315
+    },
+    {
+      "name": "track-old--25",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.1100985318396,
+        35.2,
+        2078.314039343438
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.3421052631578947,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.426315789473684
+    },
+    {
+      "name": "track-old--24",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.2563354291389,
+        35.2,
+        2077.3247897440606
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.368421052631579,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.4552631578947367
+    },
+    {
+      "name": "track-old--23",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.4025723264381,
+        35.2,
+        2076.3355401446834
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.39473684210526316,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.4842105263157893
+    },
+    {
+      "name": "track-old--22",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.5488092237374,
+        35.2,
+        2075.3462905453057
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.42105263157894735,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.5131578947368419
+    },
+    {
+      "name": "track-old--21",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.6950461210366,
+        35.2,
+        2074.3570409459285
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.4473684210526315,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.5421052631578946
+    },
+    {
+      "name": "track-old--20",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.841283018336,
+        35.2,
+        2073.3677913465513
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.4736842105263158,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.5710526315789473
+    },
+    {
+      "name": "track-old--19",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        616.9875199156352,
+        35.2,
+        2072.3785417471736
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.5,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.5999999999999999
+    },
+    {
+      "name": "track-old--18",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        617.1337568129344,
+        35.2,
+        2071.3892921477964
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.5263157894736843,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.6289473684210525
+    },
+    {
+      "name": "track-old--17",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        617.2799937102337,
+        35.2,
+        2070.400042548419
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.5526315789473684,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.6578947368421051
+    },
+    {
+      "name": "track-old--16",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        617.426230607533,
+        35.2,
+        2069.4107929490415
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.5789473684210527,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.6868421052631577
+    },
+    {
+      "name": "track-old--15",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        617.5724675048323,
+        35.2,
+        2068.4215433496643
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.6052631578947368,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.7157894736842104
+    },
+    {
+      "name": "track-old--14",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        617.7187044021315,
+        35.2,
+        2067.432293750287
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.631578947368421,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.744736842105263
+    },
+    {
+      "name": "track-old--13",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        617.8649412994307,
+        35.2,
+        2066.4430441509094
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.6578947368421053,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.7736842105263158
+    },
+    {
+      "name": "track-old--12",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.01117819673,
+        35.2,
+        2065.453794551532
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.6842105263157895,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.8026315789473684
+    },
+    {
+      "name": "track-old--11",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.1574150940293,
+        35.2,
+        2064.464544952155
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.7105263157894737,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.831578947368421
+    },
+    {
+      "name": "track-old--10",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.3036519913286,
+        35.2,
+        2063.4752953527773
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.736842105263158,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.8605263157894736
+    },
+    {
+      "name": "track-old--9",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.4498888886278,
+        35.2,
+        2062.4860457534
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.7631578947368421,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.8894736842105262
+    },
+    {
+      "name": "track-old--8",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.596125785927,
+        35.2,
+        2061.496796154023
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.7894736842105263,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.9184210526315788
+    },
+    {
+      "name": "track-old--7",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.7423626832264,
+        35.2,
+        2060.507546554645
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.8157894736842105,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.9473684210526314
+    },
+    {
+      "name": "track-old--6",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        618.8885995805256,
+        35.2,
+        2059.518296955268
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.8421052631578947,
+        1
+      ],
+      "visible": true,
+      "opacity": 0.9763157894736841
+    },
+    {
+      "name": "track-old--5",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.0348364778249,
+        35.2,
+        2058.5290473558907
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.868421052631579,
+        1
+      ],
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "name": "track-old--4",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.1810733751241,
+        35.2,
+        2057.539797756513
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.8947368421052632,
+        1
+      ],
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "name": "track-old--3",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.3273102724233,
+        35.2,
+        2056.550548157136
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.9210526315789473,
+        1
+      ],
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "name": "track-old--2",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.4735471697227,
+        35.2,
+        2055.5612985577586
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.9473684210526316,
+        1
+      ],
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "name": "track-old--1",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.6197840670219,
+        35.2,
+        2054.572048958381
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        0.9736842105263158,
+        1
+      ],
+      "visible": true,
+      "opacity": 1.0
+    },
+    {
+      "name": "track-new-0",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.7660209643212,
+        35.2,
+        2053.5827993590037
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-1",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        619.9122578616204,
+        35.2,
+        2052.5935497596265
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-2",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.0584947589197,
+        35.2,
+        2051.604300160249
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-3",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.204731656219,
+        35.2,
+        2050.6150505608716
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-4",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.3509685535182,
+        35.2,
+        2049.6258009614944
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-5",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.4972054508175,
+        35.2,
+        2048.6365513621167
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-6",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.6434423481168,
+        35.2,
+        2047.6473017627395
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-7",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.789679245416,
+        35.2,
+        2046.6580521633623
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-8",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        620.9359161427153,
+        35.2,
+        2045.6688025639849
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "track-new-9",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/rover-tracks.glb",
+      "position": [
+        621.0821530400145,
+        35.2,
+        2044.6795529646074
+      ],
+      "rotation": [
+        0,
+        171.5910882673993,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "visible": false
+    },
+    {
+      "name": "rock-0",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        599.9449990058378,
+        35.15014779501613,
+        2048.8462405869377
+      ],
+      "rotation": [
+        0,
+        243.042223515687,
+        0
+      ],
+      "scale": [
+        0.4154350415322691,
+        0.4154350415322691,
+        0.4154350415322691
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-1",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        611.3124668688731,
+        35.13342288351018,
+        2018.7980774918663
+      ],
+      "rotation": [
+        0,
+        109.38815749840239,
+        0
+      ],
+      "scale": [
+        0.5548093040818517,
+        0.5548093040818517,
+        0.5548093040818517
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-2",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        654.9900304589243,
+        35.15954041801765,
+        2035.605218344203
+      ],
+      "rotation": [
+        0,
+        180.9726377117473,
+        0
+      ],
+      "scale": [
+        0.33716318318627103,
+        0.33716318318627103,
+        0.33716318318627103
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-3",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        652.5065296257004,
+        35.11714880649995,
+        2054.540946237407
+      ],
+      "rotation": [
+        0,
+        254.6789392842901,
+        0
+      ],
+      "scale": [
+        0.6904266125004765,
+        0.6904266125004765,
+        0.6904266125004765
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-4",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        637.7973654020846,
+        35.15002803822496,
+        2019.9668188177727
+      ],
+      "rotation": [
+        0,
+        4.633174284811319,
+        0
+      ],
+      "scale": [
+        0.4164330147920212,
+        0.4164330147920212,
+        0.4164330147920212
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-5",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        655.0968037305972,
+        35.10760433085322,
+        2059.417283863696
+      ],
+      "rotation": [
+        0,
+        161.95010120864293,
+        0
+      ],
+      "scale": [
+        0.7699639095565125,
+        0.7699639095565125,
+        0.7699639095565125
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-6",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        660.4950985767744,
+        35.12194256216757,
+        2021.122919958263
+      ],
+      "rotation": [
+        0,
+        55.26711539552169,
+        0
+      ],
+      "scale": [
+        0.6504786486036258,
+        0.6504786486036258,
+        0.6504786486036258
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-7",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        629.97755746829,
+        35.14274731382606,
+        2014.9158671471662
+      ],
+      "rotation": [
+        0,
+        196.6069074991788,
+        0
+      ],
+      "scale": [
+        0.4771057181162477,
+        0.4771057181162477,
+        0.4771057181162477
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-8",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        633.9012451446483,
+        35.14289757131776,
+        2066.2423561274404
+      ],
+      "rotation": [
+        0,
+        255.7407375519451,
+        0
+      ],
+      "scale": [
+        0.47585357235199094,
+        0.47585357235199094,
+        0.47585357235199094
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-9",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        652.5153560164155,
+        35.129116394819796,
+        2073.4692593170766
+      ],
+      "rotation": [
+        0,
+        270.11358801083753,
+        0
+      ],
+      "scale": [
+        0.5906967098350311,
+        0.5906967098350311,
+        0.5906967098350311
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-10",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        649.48308271154,
+        35.15456613916586,
+        2079.1869615608744
+      ],
+      "rotation": [
+        0,
+        150.59142689149502,
+        0
+      ],
+      "scale": [
+        0.3786155069512314,
+        0.3786155069512314,
+        0.3786155069512314
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-11",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        580.5159334729684,
+        35.146908095861086,
+        2071.6476367357395
+      ],
+      "rotation": [
+        0,
+        132.0323336327985,
+        0
+      ],
+      "scale": [
+        0.4424325344909673,
+        0.4424325344909673,
+        0.4424325344909673
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-12",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        611.2611918309908,
+        35.15120352466316,
+        2100.7333801693694
+      ],
+      "rotation": [
+        0,
+        248.3653287109882,
+        0
+      ],
+      "scale": [
+        0.40663729447371805,
+        0.40663729447371805,
+        0.40663729447371805
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-13",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        593.219483063138,
+        35.1172220282923,
+        2089.144745384416
+      ],
+      "rotation": [
+        0,
+        355.0963280619705,
+        0
+      ],
+      "scale": [
+        0.6898164308975074,
+        0.6898164308975074,
+        0.6898164308975074
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-14",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        604.4486689820928,
+        35.15270567805926,
+        2018.7480414754812
+      ],
+      "rotation": [
+        0,
+        281.58458069162447,
+        0
+      ],
+      "scale": [
+        0.3941193495061505,
+        0.3941193495061505,
+        0.3941193495061505
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-15",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        660.9719182627174,
+        35.16647911951441,
+        2058.8506301360408
+      ],
+      "rotation": [
+        0,
+        82.76778797859575,
+        0
+      ],
+      "scale": [
+        0.27934067071325047,
+        0.27934067071325047,
+        0.27934067071325047
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-16",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        592.2054801309988,
+        35.129399564399215,
+        2043.9984910315916
+      ],
+      "rotation": [
+        0,
+        35.533077491187434,
+        0
+      ],
+      "scale": [
+        0.5883369633398962,
+        0.5883369633398962,
+        0.5883369633398962
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-17",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        655.6982111764903,
+        35.128891768182065,
+        2046.4030393755952
+      ],
+      "rotation": [
+        0,
+        240.633878451409,
+        0
+      ],
+      "scale": [
+        0.5925685984827975,
+        0.5925685984827975,
+        0.5925685984827975
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-18",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        578.9174819022232,
+        35.14231704369807,
+        2056.786963045705
+      ],
+      "rotation": [
+        0,
+        276.31133572904406,
+        0
+      ],
+      "scale": [
+        0.4806913025160896,
+        0.4806913025160896,
+        0.4806913025160896
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-19",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        570.3982145412564,
+        35.11386993141078,
+        2048.7049970778658
+      ],
+      "rotation": [
+        0,
+        257.4402404308454,
+        0
+      ],
+      "scale": [
+        0.7177505715768152,
+        0.7177505715768152,
+        0.7177505715768152
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-20",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        612.4702658717143,
+        35.150965771465266,
+        2010.883718104159
+      ],
+      "rotation": [
+        0,
+        284.9469324310609,
+        0
+      ],
+      "scale": [
+        0.40861857112282796,
+        0.40861857112282796,
+        0.40861857112282796
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-21",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        649.8054104390931,
+        35.13164192788134,
+        2085.323841693977
+      ],
+      "rotation": [
+        0,
+        309.5472986267622,
+        0
+      ],
+      "scale": [
+        0.5696506009888559,
+        0.5696506009888559,
+        0.5696506009888559
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-22",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        607.3074878529411,
+        35.15412717705914,
+        2084.5381104105286
+      ],
+      "rotation": [
+        0,
+        304.5021020086669,
+        0
+      ],
+      "scale": [
+        0.38227352450718416,
+        0.38227352450718416,
+        0.38227352450718416
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-23",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        668.9719677777873,
+        35.148850151395465,
+        2035.6969056168641
+      ],
+      "rotation": [
+        0,
+        353.7397616972987,
+        0
+      ],
+      "scale": [
+        0.4262487383711433,
+        0.4262487383711433,
+        0.4262487383711433
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-24",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        633.2384540268878,
+        35.11992793050363,
+        2010.335379291376
+      ],
+      "rotation": [
+        0,
+        355.8945295717017,
+        0
+      ],
+      "scale": [
+        0.6672672458030962,
+        0.6672672458030962,
+        0.6672672458030962
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-25",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        645.6869913549028,
+        35.124390791833555,
+        2041.2866759042156
+      ],
+      "rotation": [
+        0,
+        342.72904649742514,
+        0
+      ],
+      "scale": [
+        0.6300767347204108,
+        0.6300767347204108,
+        0.6300767347204108
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-26",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        662.7882882031672,
+        35.11596537168539,
+        2050.4365490960204
+      ],
+      "rotation": [
+        0,
+        243.8832355302704,
+        0
+      ],
+      "scale": [
+        0.7002885692884545,
+        0.7002885692884545,
+        0.7002885692884545
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-27",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        623.6465105903973,
+        35.125823212268145,
+        2085.7990736675206
+      ],
+      "rotation": [
+        0,
+        314.9168081546376,
+        0
+      ],
+      "scale": [
+        0.6181398977654836,
+        0.6181398977654836,
+        0.6181398977654836
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-28",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        645.4922699368689,
+        35.11647582535611,
+        2054.7146488365606
+      ],
+      "rotation": [
+        0,
+        117.58229695317085,
+        0
+      ],
+      "scale": [
+        0.6960347886990642,
+        0.6960347886990642,
+        0.6960347886990642
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-29",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        607.6911305170439,
+        35.1359520528361,
+        2034.5263635908614
+      ],
+      "rotation": [
+        0,
+        140.35095566556248,
+        0
+      ],
+      "scale": [
+        0.5337328930325014,
+        0.5337328930325014,
+        0.5337328930325014
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-30",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        591.943021300376,
+        35.145409353218035,
+        2068.7447917036548
+      ],
+      "rotation": [
+        0,
+        127.57756045838991,
+        0
+      ],
+      "scale": [
+        0.45492205651642165,
+        0.45492205651642165,
+        0.45492205651642165
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-31",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        656.1894994677175,
+        35.151123178642635,
+        2023.3294400365749
+      ],
+      "rotation": [
+        0,
+        142.4388038109543,
+        0
+      ],
+      "scale": [
+        0.40730684464470224,
+        0.40730684464470224,
+        0.40730684464470224
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-32",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        653.564180402308,
+        35.11408875022127,
+        2092.3211855275053
+      ],
+      "rotation": [
+        0,
+        267.0022132516266,
+        0
+      ],
+      "scale": [
+        0.7159270814894395,
+        0.7159270814894395,
+        0.7159270814894395
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-33",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        597.282107101972,
+        35.15466577876997,
+        2010.8873682897183
+      ],
+      "rotation": [
+        0,
+        22.29344892744598,
+        0
+      ],
+      "scale": [
+        0.37778517691698515,
+        0.37778517691698515,
+        0.37778517691698515
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-34",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        637.0650750578206,
+        35.15084745502058,
+        2021.7315490571937
+      ],
+      "rotation": [
+        0,
+        44.33771068833008,
+        0
+      ],
+      "scale": [
+        0.4096045414951816,
+        0.4096045414951816,
+        0.4096045414951816
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-35",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        661.8560993876748,
+        35.12483952286151,
+        2083.1483982589316
+      ],
+      "rotation": [
+        0,
+        348.34650594882817,
+        0
+      ],
+      "scale": [
+        0.6263373094874936,
+        0.6263373094874936,
+        0.6263373094874936
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-36",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        662.7344645818384,
+        35.119266861644235,
+        2048.362247406513
+      ],
+      "rotation": [
+        0,
+        208.08671185602182,
+        0
+      ],
+      "scale": [
+        0.6727761529647105,
+        0.6727761529647105,
+        0.6727761529647105
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-37",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        600.7118310448665,
+        35.16425322966414,
+        2042.2302664387132
+      ],
+      "rotation": [
+        0,
+        44.1397154823739,
+        0
+      ],
+      "scale": [
+        0.29788975279886876,
+        0.29788975279886876,
+        0.29788975279886876
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-38",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        595.2860572190837,
+        35.13281020416166,
+        2053.58781535185
+      ],
+      "rotation": [
+        0,
+        28.760001549558925,
+        0
+      ],
+      "scale": [
+        0.5599149653195326,
+        0.5599149653195326,
+        0.5599149653195326
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-39",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        641.5881135355609,
+        35.125565791219884,
+        2079.236164877729
+      ],
+      "rotation": [
+        0,
+        155.4842603120957,
+        0
+      ],
+      "scale": [
+        0.6202850731676376,
+        0.6202850731676376,
+        0.6202850731676376
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-40",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        609.3380032246771,
+        35.14461834662723,
+        2096.170392483439
+      ],
+      "rotation": [
+        0,
+        185.6974853192441,
+        0
+      ],
+      "scale": [
+        0.4615137781064142,
+        0.4615137781064142,
+        0.4615137781064142
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-41",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        644.8107957942,
+        35.12239560064581,
+        2030.9713728054317
+      ],
+      "rotation": [
+        0,
+        355.0982873317014,
+        0
+      ],
+      "scale": [
+        0.6467033279516263,
+        0.6467033279516263,
+        0.6467033279516263
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-42",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_04.glb",
+      "position": [
+        599.6792466780519,
+        35.118466634084875,
+        2010.0380884377594
+      ],
+      "rotation": [
+        0,
+        131.3684518510532,
+        0
+      ],
+      "scale": [
+        0.6794447159594148,
+        0.6794447159594148,
+        0.6794447159594148
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-43",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_05.glb",
+      "position": [
+        641.1931108289972,
+        35.16522029553119,
+        2012.4638653130082
+      ],
+      "rotation": [
+        0,
+        168.25738012713123,
+        0
+      ],
+      "scale": [
+        0.28983087057342166,
+        0.28983087057342166,
+        0.28983087057342166
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-44",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_02.glb",
+      "position": [
+        618.9988195525135,
+        35.135784353542334,
+        2026.318884065686
+      ],
+      "rotation": [
+        0,
+        186.39033667119014,
+        0
+      ],
+      "scale": [
+        0.5351303871472658,
+        0.5351303871472658,
+        0.5351303871472658
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    },
+    {
+      "name": "rock-45",
+      "kind": "gltf",
+      "asset": "../../../assets/strange-attractor/build/ph-namaqualand_boulder_03.glb",
+      "position": [
+        627.0649346886161,
+        35.09250418753161,
+        2097.7496420031957
+      ],
+      "rotation": [
+        0,
+        276.3617615825643,
+        0
+      ],
+      "scale": [
+        0.8957984372366106,
+        0.8957984372366106,
+        0.8957984372366106
+      ],
+      "visible": true,
+      "tint": [
+        1.0,
+        0.58,
+        0.4
+      ]
+    }
+  ]
+}

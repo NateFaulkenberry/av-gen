@@ -5,8 +5,8 @@
     python3 tools/make_glowmere_valley_3.py --scout    # a location scout instead of the cut
     python3 tools/make_glowmere_valley_3.py --final    # the film, configured for the 4K final render
 
-It reads examples/world/glowmere-valley-2-multicam.{json,scene.json} and never writes to them (the
-brief: the original stays unmodified), and writes examples/world/glowmere-valley-3.{json,scene.json},
+It reads tests/fixtures/landscape/glowmere-valley-2-multicam.{json,scene.json} and never writes to them (the
+brief: the original stays unmodified), and writes tests/fixtures/landscape/glowmere-valley-3.{json,scene.json},
 build/gv3/shots.json (the cut, for tools/contact_sheet.py) and, for the film,
 docs/glowmere-valley-3/04-shot-plan.md.
 
@@ -40,7 +40,7 @@ from gv3 import cast, heroes, look, music, musicians, songcut, world  # noqa: E4
 from gv3.ground import Ground  # noqa: E402
 
 ROOT = HERE.parent
-WORLD = ROOT / "examples" / "world"
+WORLD = ROOT / "tests" / "fixtures" / "landscape"
 SRC_PROJECT = WORLD / "glowmere-valley-2-multicam.json"
 SRC_SCENE = WORLD / "glowmere-valley-2-multicam.scene.json"
 OUT_PROJECT = WORLD / "glowmere-valley-3.json"
@@ -347,8 +347,8 @@ def main():
 
     render = project.setdefault("render", {})
     # The render path resolves against the project's folder. Into build/, which git ignores: the film
-    # carries the song, which must never be committed, and examples/world/ is not ignored.
-    render.update({"path": "../../build/gv3/glowmere-valley-3.mov", "start": 0.0, "end": FILM_END if end else shots[-1].end,
+    # carries the song, which must never be committed, and tests/fixtures/landscape/ is not ignored.
+    render.update({"path": "../../../build/gv3/glowmere-valley-3.mov", "start": 0.0, "end": FILM_END if end else shots[-1].end,
                    "fps": 60.0, "width": 1920, "height": 1080, "tier": "offline", "limits": "unlimited",
                    "muxAudio": True, "output": "video", "codec": "h264", "quality": 90})
     if args.final:

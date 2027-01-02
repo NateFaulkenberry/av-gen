@@ -134,7 +134,7 @@ TEST_CASE("Stop declines a proposal that waits for approval, and nothing is writ
 TEST_CASE("the Rook/Umbra request: inspected, proposed, waited on, approved, one undo",
           "[directing][agent][integration][benchmark]") {
     Session s;
-    REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const json sequenceBefore = s.engine.sequence().toJson();
     const json camerasBefore = s.engine.composition()->cameraDirection().toJson();
 
@@ -316,7 +316,7 @@ TEST_CASE("the assistant asks for a recording; the host records, and the person 
     // ADR-765: `director.record_plan` goes through the host's hook and the approval gate. The
     // fake `claude` stands in for the model; every tool and the recorder are real.
     Session s;
-    REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     const json goal = testsupport::readJson(fs::path(AVGEN_SOURCE_DIR) /
                                             "tests/data/directing/goal_proposal.ai-script.json")["turns"][0]["toolCalls"][0]
                           ["arguments"]["plan"];
@@ -372,7 +372,7 @@ TEST_CASE("event-driven: the assistant watches the film, proposes on what happen
     // ADR-767. The model never copies a time: it watches, then writes {"event": ...}; the tool
     // attaches the observation it got, and the plan's times are placed from that.
     Session s;
-    REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "examples/world/glowmere-valley-2-multicam.json"));
+    REQUIRE(s.engine.loadProject(fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures/landscape/glowmere-valley-2-multicam.json"));
     s.plane.setWatchHook(app::makeWatchHook());
     const json plan = json::parse(R"({"schemaVersion": 1, "id": "beams", "title": "Mark the second beam", "tier": "baked",
         "subjects": [{"alias": "visitor", "text": "the visitor", "hint": "hero"}],

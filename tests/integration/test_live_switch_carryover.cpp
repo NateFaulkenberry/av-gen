@@ -51,10 +51,10 @@ void play(app::Engine& engine, int frames) {
 } // namespace
 
 TEST_CASE("A live scene switch carries no parameter from the scene before it", "[integration][live][switch]") {
-    const fs::path ex = fs::path(AVGEN_SOURCE_DIR) / "examples";
+    const fs::path ex = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
     for (const auto mode : {app::EngineMode::Live, app::EngineMode::Offline}) {
-        for (const char* to : {"sonic-abstract/neon-vector.json", "sonic-abstract/glitch-signal.json",
-                               "sonic-vfx/event-horizon.json", "sonic-garden/sonic-live.json"}) {
+        for (const char* to : {"live-stages/neon-vector.json", "live-stages/glitch-signal.json",
+                               "live-effects/event-horizon.json", "live-garden/sonic-live.json"}) {
             INFO((mode == app::EngineMode::Live ? "live: " : "offline: ") << "feedback-mirror -> " << to);
             // Live control off on both engines (ADR-1390's audit): in Live mode an engine opens this machine's MIDI and
             // OSC, and with a controller connected the two engines read different knob positions -- 2026-10-15 this
@@ -62,7 +62,7 @@ TEST_CASE("A live scene switch carries no parameter from the scene before it", "
             // test is about what a switch carries, not about what a device sends.
             app::Engine switched(mode);
             switched.setLiveControl(false);
-            REQUIRE(switched.loadProject(ex / "sonic-vfx" / "feedback-mirror.json").has_value());
+            REQUIRE(switched.loadProject(ex / "live-effects" / "feedback-mirror.json").has_value());
             play(switched, 30);
             const double beatsBefore = switched.musicalBeats();
             REQUIRE(switched.loadProject(ex / to).has_value());

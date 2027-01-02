@@ -4,7 +4,7 @@
 #   - Python with tools/ci/requirements.txt (numpy), first on PATH. tools/ci/generate-audio.sh makes the seven
 #     sonic-* scores with it, and test_rift makes the gitignored rift.scene.json with it. Without numpy both
 #     quietly SKIP: from 2026-10-07 to 2026-10-14 the sonic cases skipped on every run.
-#   - avgen_world_preview where examples/bioluminescent/land.py and test_rift look for it,
+#   - avgen_world_preview where tests/fixtures/night-canyon/land.py and test_rift look for it,
 #     build/release/tools/, when the job's binaries include it.
 #
 #   - uses: ./.github/actions/test-inputs

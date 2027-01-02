@@ -12,10 +12,10 @@ import subprocess
 import sys
 
 SCENES = {
-    "Hyperspace": [150, 600, 1200, 1800],
-    "The Infinite Temple": [300, 1200, 2400, 3600],
-    "The Living Machine": [200, 900, 1800],
-    "Metallic Reassembly": [90, 600, 1200, 1650],
+    "tests/fixtures/hyperspace/hyperspace.json": [150, 600, 1200, 1800],
+    "tests/fixtures/infinite/infinite.json": [300, 1200, 2400, 3600],
+    "tests/fixtures/machine/machine.json": [200, 900, 1800],
+    "tests/fixtures/reassembly/reassembly.json": [90, 600, 1200, 1650],
 }
 
 
@@ -41,7 +41,7 @@ def main() -> int:
 
     failures = 0
     for scene, frames in SCENES.items():
-        stem = scene.lower().replace(" ", "_")
+        stem = pathlib.Path(scene).stem
         for frame in frames:
             target = out / f"{stem}_{frame:05d}.png"
             command = [str(binary), "--headless", "--example", scene, "--audio", str(audio),

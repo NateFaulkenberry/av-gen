@@ -1,7 +1,7 @@
 """Talking Heads: the background's shapes (docs/prototypes/talking-heads/10-brief-background.md, 11-background-plan.md).
 
     /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P tools/talking_heads/make_background.py -- \
-        --out examples/sonic-abstract/meshes
+        --out tests/fixtures/live-stages/meshes
 
 Writes, each in its own frame (glTF: +Y up, +Z toward the camera, metres), all deterministic:
 - th-bg-membrane-a.glb, th-bg-membrane-b.glb: the warped spatial planes, and th-bg-membrane-{a,b}-lines.glb their

@@ -6,7 +6,7 @@
 import os, re, sys
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
-path = os.path.join(root, 'examples', 'world', 'glowmere-valley-2-multicam.scene.json')
+path = os.path.join(root, 'tests', 'fixtures', 'landscape', 'glowmere-valley-2-multicam.scene.json')
 text = open(path).read()
 if '"mind": {' in text:
     sys.exit('already applied')

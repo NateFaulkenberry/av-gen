@@ -3,7 +3,9 @@
 
     python3 tools/make_tornado_showcase.py [--render] [--size 1280x720]
 
-`examples/labs/tornado-showcase.scene.json` authors all seven of the brief's §47 variants in one
+WARNING: never render `tornado-showcase.scene.json` on the development Mac; it has hung its GPU.
+
+`tests/fixtures/labs/tornado-showcase.scene.json` authors all seven of the brief's §47 variants in one
 scene, which is the file §47 asks for and the shot to render the day the volumetric slot array
 exists. **Today only one of them renders**: `EffectBucket::Tornado` caps at a single live medium,
 so six resolve into `AtmosphericCounts::dropped` and contribute nothing to the picture.
@@ -53,8 +55,8 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
-SHOWCASE = HERE / "examples" / "labs" / "tornado-showcase.scene.json"
-OUT = HERE / "examples" / "labs"
+SHOWCASE = HERE / "tests" / "fixtures" / "labs" / "tornado-showcase.scene.json"
+OUT = HERE / "tests" / "fixtures" / "labs"
 
 
 def arms(scene: dict) -> list[tuple[str, dict]]:

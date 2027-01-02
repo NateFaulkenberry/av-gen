@@ -404,7 +404,7 @@ TEST_CASE("A character an agent adds has it, one that was there does not, and an
     api::LocalHost host{engine};
     api::SessionOptions o;
     o.client = api::ClientInfo{api::ClientKind::Test, "test", "1"};
-    o.permissions.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
+    o.permissions.readRoots = {root, fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures", fs::path(AVGEN_SOURCE_DIR) / "assets"};
     o.permissions.writeRoots = {root};
     auto session = api::Session::create(std::move(o), host);
     REQUIRE(session.has_value());

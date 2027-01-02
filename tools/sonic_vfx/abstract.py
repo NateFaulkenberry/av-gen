@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """SONIC ABSTRACT: the abstract direction's nine prototypes (04-brief-abstract-direction.md as amended by briefs 05-08),
-their own project (examples/sonic-abstract/, the index category "Sonic Abstract"). Builds them, and makes the review
+their own project (tests/fixtures/live-stages/, the index category "Sonic Abstract"). Builds them, and makes the review
 media: each a still, reactive clips with real music, a MIDI clip, and its modulation map.
 
-    python3 tools/sonic_vfx/abstract.py build [module ...]             # write examples/sonic-abstract/ (no module: all
+    python3 tools/sonic_vfx/abstract.py build [module ...]             # write tests/fixtures/live-stages/ (no module: all
                                                                        #   nine, and the index's Sonic Abstract entries)
     python3 tools/sonic_vfx/abstract.py build <module> --projects DIR  # look development elsewhere
     python3 tools/sonic_vfx/abstract.py music                          # cut the real-music excerpts (gitignored)
@@ -86,7 +86,7 @@ def build(modules, out_dir=None):
             entry = getattr(importlib.import_module("tools.sonic_vfx.scenes." + name), "INDEX_ENTRY", None)
             if entry:
                 kit.upsert_index_entry(entry)
-        print("examples/index.json: the %s category lists %d scenes" % (kit.ABSTRACT_CATEGORY, len(built)))
+        print("%s: %d scenes" % (kit.ABSTRACT_CATEGORY, len(built)))
 
 
 def numbered(sid):
@@ -233,7 +233,7 @@ def write_map(sid):
     for r in routes:
         groups.setdefault(dimension_of(r["source"]), []).append(r)
     lines = ["# %s: %s" % (numbered(sid), d.get("title", sid)), "", d.get("thesis", ""), "",
-             "Project: `examples/sonic-abstract/%s.json`. %d routes; `[S]` marks a STRUCTURAL target (a count, an "
+             "Project: `tests/fixtures/live-stages/%s.json`. %d routes; `[S]` marks a STRUCTURAL target (a count, an "
              "order, a spacing, a recursion depth, a spline's shape)." % (sid, len(routes)), "",
              "## In plain words", ""]
     for row in d.get("vocabulary", []):
@@ -326,7 +326,7 @@ def write_note(sid):
     title = proj.get("sonicScene", {}).get("title", sid)
     num = numbered(sid)
     lines = ["# %s: %s (%s)" % (num.split("-", 1)[0], title, n["working_title"]), "",
-             "**Open it:** File > Examples > Sonic Abstract > %s (`examples/sonic-abstract/%s.json`). Live input turns "
+             "**Open it:** File > Examples > Sonic Abstract > %s (`tests/fixtures/live-stages/%s.json`). Live input turns "
              "on when it opens." % (title, sid), "",
              "## What it is", "", n["language"], "",
              "## What drives what", ""]

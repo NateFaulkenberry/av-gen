@@ -489,7 +489,7 @@ TEST_CASE("density: a volume with no consumer changes no pixel of the frame", "[
 
 namespace {
 
-// The example's crude mask (examples/astral-forge/latent-entity.scene.json): a rounded plate, two
+// The example's crude mask (tests/fixtures/particle-figure/latent-entity.scene.json): a rounded plate, two
 // eyes and a mouth, smooth-unioned.
 spatial::SdfTree crudeMask() {
     const auto prim = [](spatial::SdfNodeKind kind) {

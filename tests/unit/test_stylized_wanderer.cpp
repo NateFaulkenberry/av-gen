@@ -55,7 +55,7 @@ constexpr float kRunStrideUnits = 114.27f;
 constexpr std::array<std::string_view, 2> kToes{{"mixamorig:LeftToeBase", "mixamorig:RightToeBase"}};
 
 fs::path stylizedScene() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
 }
 fs::path wandererAsset() {
     return fs::path(AVGEN_SOURCE_DIR) / "assets" / "imported" / "alien.gltf";

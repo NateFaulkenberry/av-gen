@@ -4,7 +4,6 @@
 #include "../unit/export_copy.hpp"
 
 #include "app/engine.hpp"
-#include "app/examples.hpp"
 #include "entity/entity.hpp"
 #include "world/world_recipe.hpp"
 #include "assets/image.hpp"
@@ -13,6 +12,8 @@
 #include "core/time.hpp"
 #include "support/gltf_fixture.hpp"
 #include "support/synth.hpp"
+
+#include "../support/fixture_projects.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -424,7 +425,7 @@ TEST_CASE("Glowmere's directed shot stays grounded, bounded and fully connected"
     SECTION("current look") {}
     SECTION("painted look") { project = "glowmere-stylized.json"; stylized = true; }
     SECTION("matched painted scene with PBR") { project = "glowmere-stylized-pbr.json"; }
-    REQUIRE(engine.loadProject(root / "examples/world" / project));
+    REQUIRE(engine.loadProject(root / "tests/fixtures/landscape" / project));
     REQUIRE(engine.projectWarnings().empty());
     REQUIRE(engine.composition() != nullptr);
     const auto* valley = engine.composition()->findNode("valley");
@@ -708,137 +709,37 @@ TEST_CASE("A composition's post block reaches the post parameters, and the proje
     CHECK_THAT(w->base(), Catch::Matchers::WithinAbs(0.75, 1e-5));       // ...and the scene's, where it said nothing
 }
 
-// examples/index.json is what the application's example list is built from, and nothing checked
-// that its entries point at anything. A renamed folder or a typo in a path produced an entry that
-// simply failed to open, at runtime, in front of whoever picked it.
-TEST_CASE("Every example in the index exists and loads", "[integration][project][examples]") {
+// Every project kept as a test file opens, with its own scene. A renamed folder or a typo in a path would otherwise
+// fail only in whichever case happened to read it.
+TEST_CASE("Every fixture project loads with its scene", "[integration][project][fixtures]") {
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const std::filesystem::path examples = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples";
-    const auto indexPath = examples / "index.json";
-    REQUIRE(std::filesystem::exists(indexPath));
-    const auto index = readJson(indexPath);
-    REQUIRE(index.contains("examples"));
-    REQUIRE(index["examples"].is_array());
-    REQUIRE(!index["examples"].empty());
-
-    for (const auto& entry : index["examples"]) {
-        REQUIRE(entry.contains("category"));
-        REQUIRE(entry.contains("description"));
-    }
-
-    // Read the menu with the application's own parser rather than a second copy of the key rules.
-    // Checking the raw JSON for a 'project' key passed happily on an index the application then
-    // refused to open -- the test agreed with itself while the example list came up empty.
-    const auto listed = app::loadExampleIndex(indexPath);
-    INFO((listed ? std::string() : listed.error().message));
-    REQUIRE(listed.has_value());
-    CHECK(listed->size() == index["examples"].size());
-
-    std::set<std::string> names;
+    const auto projects = testsupport::fixtureProjects();
+    REQUIRE(projects.size() >= 90);
     std::size_t loaded = 0;
     std::vector<std::string> notHere;
-    for (const app::ExampleInfo& info : *listed) {
-        INFO("example: " << info.name);
-        CHECK(names.insert(info.name).second);     // the list is a menu; two identical rows is a bug
-        CHECK(!info.description.empty());
-        // An entry whose files are not on this machine is listed greyed with what is missing (the menu reads the
-        // same app::exampleStatus). That is only acceptable for generated files, so it must name its generator --
-        // and it is reported below, not counted as a load. Before 2026-10-14 a project whose generated scene was
-        // missing (THE RIFT) "loaded" here as an empty world, and the case passed.
-        const app::ExampleStatus status = app::exampleStatus(info);
-        if (status.readiness == app::ExampleReadiness::Unavailable) {
-            INFO("missing " << status.missing.front().string() << "; an entry whose files may be absent must say how "
-                            "to make them (\"generate\")");
-            CHECK(!info.generate.empty());
-            notHere.push_back(info.name);
+    for (const std::filesystem::path& file : projects) {
+        INFO(file.string());
+        // A scene a script writes (never committed) is not there on a clean checkout: reported below, not counted.
+        if (!testsupport::projectSceneIsHere(file)) {
+            notHere.push_back(file.string());
             continue;
         }
+        app::Engine engine(app::EngineMode::Offline);
+        const auto opened = engine.loadProject(file);
+        INFO((opened ? std::string() : opened.error().message));
+        CHECK(opened.has_value());
+        // A project whose scene failed opens on the default orb (ADR-1288).
+        const auto scene = engine.requireProjectScene();
+        INFO((scene ? std::string() : scene.error().message));
+        CHECK(scene.has_value());
         ++loaded;
-        // An index entry is a project or a recipe, and they open by different verbs: a project is
-        // loaded, a recipe is composed. The routing rule is shared with the application rather
-        // than restated here, so the menu and the test cannot disagree about what a file is.
-        if (world::isRecipeFile(info.file)) {
-            const auto recipe = world::WorldRecipe::loadFile(info.file);
-            INFO((recipe ? std::string() : recipe.error().message));
-            CHECK(recipe.has_value());
-        } else {
-            app::Engine engine(app::EngineMode::Offline);
-            const auto opened = engine.loadProject(info.file);
-            INFO((opened ? std::string() : opened.error().message));
-            CHECK(opened.has_value());
-            // ...and its scene loaded: a project whose scene failed opens on the default orb (ADR-1288), which is
-            // not the example the menu promised.
-            const auto scene = engine.requireProjectScene();
-            INFO((scene ? std::string() : scene.error().message));
-            CHECK(scene.has_value());
-        }
     }
-    // What this machine could not load, by name, so a green run says what it did not cover.
     for (const auto& name : notHere) {
-        WARN("not loaded here (its generated files are missing): " << name);
+        WARN("not loaded here (its generated scene is missing): " << name);
     }
-    CHECK(loaded + notHere.size() == listed->size());
-#endif
-}
-
-// File > Examples > Live lists the index entries marked `"live": true`. What makes a project one to play is its own
-// `sonic.live` (ADR-1025: opening it turns live input on), so the flag and the project must agree both ways: a live
-// entry whose project would open with live input off is a dead item in a performer's menu, and a `sonic.live` project
-// anywhere under examples/ that the index does not list as live is one the owner made and the menu forgot.
-TEST_CASE("Examples > Live lists exactly the sonic.live projects", "[integration][project][examples][live]") {
-#ifndef AVGEN_SOURCE_DIR
-    SKIP("AVGEN_SOURCE_DIR not defined");
-#else
-    const std::filesystem::path examples = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples";
-    const auto listed = app::loadExampleIndex(examples / "index.json");
-    INFO((listed ? std::string() : listed.error().message));
-    REQUIRE(listed.has_value());
-
-    const auto sonicLive = [](const std::filesystem::path& file) {
-        std::ifstream in(file);
-        const auto doc = nlohmann::json::parse(in, nullptr, false);
-        if (!doc.is_object() || doc.value("format", std::string()) != "avgen-project") {
-            return false;
-        }
-        const auto s = doc.find("sonic");
-        return s != doc.end() && s->is_object() && s->value("live", false);
-    };
-
-    std::set<std::filesystem::path> liveEntries;
-    for (const app::ExampleInfo& info : *listed) {
-        INFO("example: " << info.name);
-        if (!std::filesystem::exists(info.file)) {
-            CHECK(!info.generate.empty()); // a generated project (Biovalley's macro) not made on this machine
-            CHECK_FALSE(info.live);        // a live entry must always be playable from a checkout
-            continue;
-        }
-        CHECK(info.live == sonicLive(info.file));
-        if (info.live) {
-            liveEntries.insert(info.file);
-        }
-    }
-    // The owner's request (2026-10-07) named these; they are the floor, not the list.
-    CHECK(liveEntries.size() >= 28);
-    for (const char* must : {"astral-forge/astral-forge-live.json", "digital-mosh/digital-mosh-live.json",
-                             "sonic-garden/sonic-live.json", "sonic-abstract/glitch-signal.json"}) {
-        INFO(must);
-        CHECK(liveEntries.contains((examples / must).lexically_normal()));
-    }
-
-    std::size_t scanned = 0;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(examples)) {
-        if (!entry.is_regular_file() || entry.path().extension() != ".json") {
-            continue;
-        }
-        if (sonicLive(entry.path())) {
-            ++scanned;
-            INFO("a sonic.live project the index does not list as live: " << entry.path().string());
-            CHECK(liveEntries.contains(entry.path().lexically_normal()));
-        }
-    }
-    CHECK(scanned == liveEntries.size());
+    CHECK(loaded >= 80);
 #endif
 }
 
@@ -1366,9 +1267,9 @@ TEST_CASE("A live project's transport is endless; any other project's is not", "
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const std::filesystem::path examples = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples";
+    const std::filesystem::path examples = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
     app::Engine live(app::EngineMode::Offline);
-    REQUIRE(live.loadProject(examples / "sonic-abstract" / "glitch-signal.json").has_value());
+    REQUIRE(live.loadProject(examples / "live-stages" / "glitch-signal.json").has_value());
     CHECK(live.projectIsLive());
     CHECK(live.transport().endless());
     CHECK(live.transport().durationSeconds() > 0.0); // the timeline still has a length for the editor to draw
@@ -1387,9 +1288,9 @@ TEST_CASE("A project's live.targetFps is not read, and says so", "[integration][
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const std::filesystem::path examples = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples";
-    for (const char* live : {"astral-forge/astral-forge-live.json", "digital-mosh/digital-mosh-live.json",
-                             "bioluminescent/rift-live.json"}) {
+    const std::filesystem::path examples = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
+    for (const char* live : {"particle-figure/astral-forge-live.json", "paint-feedback/digital-mosh-live.json",
+                             "night-canyon/rift-live.json"}) {
         INFO(live);
         const auto doc = readJson(examples / live);
         CHECK_FALSE((doc.contains("live") && doc["live"].contains("targetFps")));

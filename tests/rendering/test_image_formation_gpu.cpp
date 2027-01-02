@@ -436,7 +436,7 @@ TEST_CASE("The Hyperspace core frame is no longer blown out to white", "[gpu][po
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "hyperspace" / "hyperspace.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "hyperspace" / "hyperspace.json";
     if (!fs::exists(project)) {
         SKIP("hyperspace example not present");
     }

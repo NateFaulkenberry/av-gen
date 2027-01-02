@@ -25,8 +25,8 @@ MEASURE=$(python3 -c "print(int(float('$DUR') + 30))")
 python3 - "$ROOT" "$OUT/project.json" <<'EOF'
 import json, sys
 root, out = sys.argv[1], sys.argv[2]
-p = json.load(open(f"{root}/examples/audio-response-lab/audio-response-lab.json"))
-p["assets"]["scene"]["path"] = f"{root}/examples/audio-response-lab/" + p["assets"]["scene"]["path"]
+p = json.load(open(f"{root}/tests/fixtures/response-board/audio-response-lab.json"))
+p["assets"]["scene"]["path"] = f"{root}/tests/fixtures/response-board/" + p["assets"]["scene"]["path"]
 p["sonic"]["live"] = True  # live input: no audio file, the capture is the music
 json.dump(p, open(out, "w"), indent=1)
 EOF

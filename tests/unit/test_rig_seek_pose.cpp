@@ -84,7 +84,7 @@ nlohmann::json document() {
         }
         doc["nodes"].push_back({{"name", n},
                                 {"kind", "gltf"},
-                                {"asset", "../../../assets/imported/alien.gltf"},
+                                {"asset", "../../../../assets/imported/alien.gltf"},
                                 {"position", {-12.0 + 6.0 * i, 0.0, 0.0}},
                                 {"scale", {0.02, 0.02, 0.02}},
                                 {"animation", anim}});
@@ -117,7 +117,7 @@ struct Stage {
     long long frame = 0;
 
     explicit Stage(double rate) : fps(rate) {
-        assets::AssetRegistry registry{fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "crowd"};
+        assets::AssetRegistry registry{fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "crowd"};
         auto loaded = scene::Composition::fromJson(document(), registry);
         INFO((loaded ? std::string{} : loaded.error().message));
         REQUIRE(loaded.has_value());

@@ -8,8 +8,8 @@ did not anchor happily stamped the scene's digest onto the audio.
 
 Every project that *references* the scene, not the one beside it. The sibling rule was true for the
 four Glowmere valley scenes and false the moment a scene was shared: `glowmere-stylized.scene.json`
-backs three projects, and one of them is `examples/composition/glowmere-lyrics.json`, which names it
-`"../world/glowmere-stylized.scene.json"` -- another directory and another spelling, so both the
+backs three projects, and one of them is `tests/fixtures/lyrics/glowmere-lyrics.json`, which names it
+`"../landscape/glowmere-stylized.scene.json"` -- another directory and another spelling, so both the
 sibling lookup and a regex anchored on the basename walked straight past it. That is this tool's own
 argument one level up: a tool that could only refresh the sibling is a tool that guarantees every
 other reference goes stale.
@@ -17,13 +17,13 @@ other reference goes stale.
 import hashlib, json, re, sys, os
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT = os.path.join(REPO, 'examples/world/glowmere-valley-2.scene.json')
-EXAMPLES = os.path.join(REPO, 'examples')
+DEFAULT = os.path.join(REPO, 'tests/fixtures/landscape/glowmere-valley-2.scene.json')
+FIXTURES = os.path.join(REPO, 'tests', 'fixtures')
 
 
 def projects():
-    """(path, document) for every avgen project under examples/, generated benchmarks excluded."""
-    for root, _dirs, names in os.walk(EXAMPLES):
+    """(path, document) for every avgen project under tests/fixtures/, generated benchmarks excluded."""
+    for root, _dirs, names in os.walk(FIXTURES):
         if os.sep + '_bench' in root:
             continue
         for name in sorted(names):

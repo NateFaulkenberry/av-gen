@@ -77,7 +77,7 @@ TEST_CASE("a project without user mappings saves exactly as it was written", "[m
     // Every tracked project that ships MIDI bindings: fromJson -> toJson leaves its midi block unchanged, so
     // adding the user layer rewrote nothing an author wrote.
     int checked = 0;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(std::string(AVGEN_SOURCE_DIR) + "/examples")) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(std::string(AVGEN_SOURCE_DIR) + "/tests/fixtures")) {
         if (entry.path().extension() != ".json") continue;
         std::ifstream in(entry.path());
         const json doc = json::parse(in, nullptr, false);

@@ -29,7 +29,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path demo() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "character" / "autonomy-demo.scene.json"; }
+fs::path demo() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "character" / "autonomy-demo.scene.json"; }
 bool present() { return fs::exists(fs::path(AVGEN_SOURCE_DIR) / "assets" / "aliens" / "alien-scout.glb"); }
 
 seq::SequenceEvent characterGoal(double at, double seconds) {

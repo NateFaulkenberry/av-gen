@@ -526,7 +526,7 @@ TEST_CASE("two scenes share one behaviour profile", "[entity][serialisation]") {
     // "A saucer that answers a mix" is a thing more than one scene wants. The profile carries the
     // mapping and nothing about size or place, which is what lets a 16 m craft over Glowmere and a
     // 2.6 m scout in a field be configured by the same file.
-    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "entities";
+    const std::filesystem::path dir = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "entities";
     const auto profile = entity::loadProfile(dir / "craft-lights.profile.json");
     REQUIRE(profile);
     CHECK(profile->reactions.size() >= 8);
@@ -562,7 +562,7 @@ TEST_CASE("two scenes share one behaviour profile", "[entity][serialisation]") {
 TEST_CASE("a profile that is not there is an error naming the file", "[entity][diagnostics]") {
     nlohmann::json j = nlohmann::json::array();
     j.push_back({{"name", "visitor"}, {"profile", "no-such-profile.json"}});
-    const auto read = entity::entitiesFromJson(j, std::filesystem::path(AVGEN_SOURCE_DIR) / "examples");
+    const auto read = entity::entitiesFromJson(j, std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures");
     REQUIRE_FALSE(read);
     CHECK_THAT(read.error().message, ContainsSubstring("no-such-profile.json"));
 }

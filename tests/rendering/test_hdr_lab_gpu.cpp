@@ -310,7 +310,7 @@ namespace {
 constexpr std::uint32_t kFixW = 1280;
 constexpr std::uint32_t kFixH = 720;
 
-// The whole renderer over examples/labs/hdr-lab.scene.json, read back twice: the scene-linear HDR
+// The whole renderer over tests/fixtures/labs/hdr-lab.scene.json, read back twice: the scene-linear HDR
 // the tonemap pass was handed, and the display bytes it produced. Nothing here models a tone
 // operator; the operator is the difference between the two readbacks.
 struct HdrBench {
@@ -322,7 +322,7 @@ struct HdrBench {
     FrameTime time{};
 
     static fs::path scenePath() {
-        return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "hdr-lab.scene.json";
+        return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "hdr-lab.scene.json";
     }
 
     static HdrBench make() {

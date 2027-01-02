@@ -64,7 +64,7 @@ struct Fixture {
 // The helix example: a composition with procedural nodes, a free camera and fog. Small, ships in
 // the repository, and loads without an external asset.
 std::filesystem::path helixScene() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json";
 }
 
 } // namespace
@@ -938,7 +938,7 @@ TEST_CASE("sequence.get_state reports the music video, not the timeline", "[ai][
     // rather than a fixture: five shots cutting between two scenes, a character with animation
     // cues, lyric overlays, and the song's own sections.
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "night-shift.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "night-shift.json";
     if (!std::filesystem::exists(project)) {
         SKIP("night-shift.json is not present in this checkout");
     }
@@ -1000,7 +1000,7 @@ TEST_CASE("sequence.get_state reports the music video, not the timeline", "[ai][
 
 TEST_CASE("sequence.get_state hands back beats only where they were asked for", "[ai][tools][sequence]") {
     const std::filesystem::path project =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "city" / "night-shift.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "city" / "night-shift.json";
     if (!std::filesystem::exists(project)) {
         SKIP("night-shift.json is not present in this checkout");
     }
@@ -1156,12 +1156,12 @@ TEST_CASE("Saving without a project says which tool to use instead", "[ai][tools
 // ---- generating a world -------------------------------------------------------------------------
 
 TEST_CASE("The assistant can find a recipe and generate the world it describes", "[ai][tools][world]") {
-    const std::filesystem::path recipes = std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "recipes";
+    const std::filesystem::path recipes = std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "recipes";
     if (!std::filesystem::is_directory(recipes)) {
-        SKIP("examples/recipes is not present in this checkout");
+        SKIP("tests/fixtures/recipes is not present in this checkout");
     }
     Fixture f;
-    f.allow({std::filesystem::path(AVGEN_SOURCE_DIR) / "examples", std::filesystem::path(AVGEN_SOURCE_DIR) / "assets"});
+    f.allow({std::filesystem::path(AVGEN_SOURCE_DIR) / "tests/fixtures", std::filesystem::path(AVGEN_SOURCE_DIR) / "assets"});
 
     const auto listed = f.call("world.list_recipes");
     REQUIRE(listed.success);

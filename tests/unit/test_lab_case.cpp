@@ -26,7 +26,7 @@ labs::LabCase goodCase() {
     c.title = "a case";
     c.question = "what is being measured";
     c.expectation = "it moves";
-    c.fixture = "examples/quality/aliasing.json";
+    c.fixture = "tests/fixtures/quality/aliasing.json";
     c.timeSeconds = 1.25;
     c.width = 1280;
     c.height = 720;
@@ -199,7 +199,7 @@ TEST_CASE("the reproduce command carries every arm the case set", "[labs][case]"
     c.supersample = 2.0;
     const std::string cmd = labs::reproduceCommand(c);
     INFO(cmd);
-    CHECK(cmd.find("examples/quality/aliasing.json") != std::string::npos);
+    CHECK(cmd.find("tests/fixtures/quality/aliasing.json") != std::string::npos);
     CHECK(cmd.find("--size 1280x720") != std::string::npos);
     CHECK(cmd.find("--tier offline") != std::string::npos);
     CHECK(cmd.find("--disable fxaa,ao") != std::string::npos);

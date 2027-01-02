@@ -438,7 +438,7 @@ TEST_CASE("the example projects draw the same in bands", "[gpu][renderer][slices
                                          "temple/temple.json", "helix/helix.json", "constellation/constellation.json",
                                          "gpu-regression/echo-field.json", "gpu-regression/endless-meadow.json",
                                          "gpu-regression/mycelium.json");
-    const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "examples" / project;
+    const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures" / project;
     if (!fs::exists(file)) {
         SKIP(project << " is not here");
     }

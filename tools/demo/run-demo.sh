@@ -85,7 +85,7 @@ for arm in "${LIST[@]}"; do
   if [ "$arm" = c2demo ]; then
     P="$D/project"
     mkdir -p "$P"
-    cp "$ROOT/examples/audio-response-lab/audio-response-lab.json" "$ROOT/examples/audio-response-lab/audio-response-lab.scene.json" "$P/"
+    cp "$ROOT/tests/fixtures/response-board/audio-response-lab.json" "$ROOT/tests/fixtures/response-board/audio-response-lab.scene.json" "$P/"
     if [ "$PROVOKE" = 1 ]; then
       mkdir -p "$P/assets/models"
       cp "$ROOT/assets/kenney/grass.glb" "$P/assets/models/obelisk_body.glb" # CC0; any other bytes under the name

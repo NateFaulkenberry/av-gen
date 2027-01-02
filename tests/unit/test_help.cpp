@@ -790,7 +790,7 @@ TEST_CASE("Every parameter path the documentation cites is one the engine regist
     }
     {
         app::Engine engine(app::EngineMode::Offline);
-        const auto scene = sourceRoot() / "examples" / "chamber" / "chamber.scene.json";
+        const auto scene = sourceRoot() / "tests" / "fixtures" / "chamber" / "chamber.scene.json";
         if (std::filesystem::exists(scene)) {
             const auto loaded = engine.loadComposition(scene);
             if (!loaded) {

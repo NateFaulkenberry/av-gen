@@ -54,7 +54,6 @@
 
 #include "app/camera_director.hpp"
 #include "app/world_director.hpp"
-#include "app/examples.hpp"
 #include "app/open_history.hpp"
 #include "app/project_users.hpp"
 #include "assets/video_writer.hpp"
@@ -310,7 +309,6 @@ std::string usageText() {
            "  --lab-case <lab>:<n>                open a lab case: its fixture, second, size, tier,\n"
            "                                      arms and overlays (docs/engineering-labs.md)\n"
            "  --output <d>[:fullscreen|:WxH]      add an output window on display index <d> (repeatable)\n"
-           "  --example <name>    open a built-in example by name (see examples/index.json)\n"
            "  --syphon <name>     publish the frame as a Syphon server (macOS)\n"
            "  --ndi <name>        publish the frame as an NDI source (needs the NDI runtime installed)\n"
            "  --shader <file>     add a user shader layer behind the scene (repeatable)\n"
@@ -333,7 +331,7 @@ std::string usageText() {
            "                      proposal (routes at three levels with the reason for each, their\n"
            "                      liveness verdicts and the JSON to install them) to <f> (\"-\" = stdout),\n"
            "                      and exit. Headless, no GPU; the project file is not changed\n"
-           "  --generate <file>   compose a world from a recipe (see examples/recipes/) at start-up\n"
+           "  --generate <file>   compose a world from a recipe (see tests/fixtures/recipes/) at start-up\n"
            "  --direct            cut the camera to the loaded track: folds the audio into\n"
            "                      musical sections and shoots the world's heroes\n"
            "  --director <k=v,..> --direct with the Auto-director panel's settings:\n"
@@ -708,11 +706,6 @@ Result<AppOptions> parseArgsImpl(int argc, char** argv) {
             options.noOsc = true;
         } else if (arg == "--drop-pinned-overrides") {
             options.dropPinnedOverrides = true;
-        } else if (arg == "--example") {
-            auto v = need(i, "--example");
-            if (!v) return std::unexpected(v.error());
-            options.example = *v;
-            ++i;
         } else if (arg == "--syphon" || arg == "--ndi") {
             auto v = need(i, arg.c_str());
             if (!v) return std::unexpected(v.error());
@@ -1688,10 +1681,10 @@ Application::~Application() {
 }
 
 namespace {
-// The app's own content (its examples, its looks, and its source tree's assets/ in a development build), absolute and normal: the
+// The app's own content (its looks, and its source tree's assets/ in a development build), absolute and normal: the
 // person's session reads it; Studio's agents are offered none of it (ADR-3101 amendment).
 std::vector<std::filesystem::path> appContentFolders(const std::filesystem::path& executablePath) {
-    std::vector<std::filesystem::path> folders = exampleSearchDirs(executablePath);
+    std::vector<std::filesystem::path> folders;
     folders.push_back(executablePath.parent_path() / ".." / "Resources" / "assets"); // the app bundle's library
     for (const std::filesystem::path& looks : lookSearchDirs(executablePath)) {
         folders.push_back(looks);
@@ -4283,10 +4276,6 @@ void Application::initProjectExperience() {
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
                 .count());
     };
-    std::vector<std::filesystem::path> exampleFiles;
-    for (const ExampleInfo& ex : bundledExamples_) {
-        exampleFiles.push_back(ex.file);
-    }
     homeFiles_ = std::make_unique<ui::studio::HomeFiles>(platform::preferencesDirectory() / "project-pictures");
     {
         std::vector<std::filesystem::path> known;
@@ -4299,7 +4288,7 @@ void Application::initProjectExperience() {
     hooks.recentMoved = [this](const std::filesystem::path& from, const std::filesystem::path& to) { homeFiles_->moved(from, to); };
     hooks.recentRemoved = [this](const std::filesystem::path& file) { homeFiles_->removed(file); };
     projectUi_ = std::make_unique<ui::studio::ProjectController>(*operatorClient_, *store_, recent_,
-                                                                 std::move(exampleFiles), std::move(settings),
+                                                                 std::vector<std::filesystem::path>{}, std::move(settings),
                                                                  std::move(hooks));
     shell_.landing.setRule(projectUi_->landingRule());
 
@@ -5469,7 +5458,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             session.policy = api::HostPolicy::Live;
             // What an assistant may read: the open project's own folder (the session's rule) and the folders the person
             // lists in Settings > Folders and files, asked for at each call (ADR-3192). No folder is given to it here: not Downloads,
-            // not the Desktop, nor the app's own examples and its source tree's assets/ (ADR-3449). The engine still loads
+            // not the Desktop, nor the app's own content and its source tree's assets/ (ADR-3449). The engine still loads
             // whatever an open scene references.
             autosaveAppContent_ = appContentFolders(executablePath);
             const std::vector<std::filesystem::path> appContent = autosaveAppContent_;
@@ -5481,7 +5470,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             if (ai_ != nullptr) {
                 ai_->setAppContentFolders(appContent); // closed to Claude Code's Read, Glob and Grep too
             }
-            // The person's own session: the app's examples and assets, and the two places a person keeps the file they are
+            // The person's own session: the app's content and assets, and the two places a person keeps the file they are
             // about to point at. What they pick themselves, from anywhere, is added as they pick it.
             std::vector<std::filesystem::path> operatorRoots = appContent;
             if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
@@ -5855,11 +5844,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         // ADR-2270: missing entries stay in the list (Home marks them, with Locate and Remove); the legacy menu, which
         // has neither, shows the present ones.
         panel_->recentProjects = recent_.presentPaths();
-        if (auto examples = loadExamples(exampleSearchDirs(executablePath))) {
-            bundledExamples_ = std::move(*examples);
-        } else {
-            log::warn("examples: {}", examples.error().message);
-        }
         initStudioShell();
         initProjectExperience();
         // Opening a lab is opening its fixture *and* selecting what to look at while it is open.
@@ -6005,25 +5989,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
         };
     }
 
-    if (options.example) {
-        auto examples = loadExamples(exampleSearchDirs(executablePath));
-        bool found = false;
-        if (examples) {
-            for (const auto& ex : *examples) {
-                if (ex.name == *options.example) {
-                    if (auto r = openAny(ex.file); !r) {
-                        log::error("example '{}': {}", ex.name, r.error().message);
-                        if (options.headless) return std::unexpected(r.error());
-                    }
-                    found = true;
-                }
-            }
-        }
-        if (!found) {
-            log::error("example '{}' not found", *options.example);
-            if (options.headless) return fail("example '{}' not found", *options.example);
-        }
-    }
     // The project restores its own audio/scene/environment; explicit flags below override it.
     if (options.project) {
         if (auto r = engine_->loadProject(*options.project); !r) {
@@ -6988,18 +6953,6 @@ void Application::serviceOpenSequence(int framesRendered) {
         }
         log::info("open-sequence: lab {}", labs::lab(*id).title);
         openLab_(labs::lab(*id));
-    } else if (item.starts_with("example:")) {
-        const std::string name = item.substr(8);
-        const auto it = std::find_if(bundledExamples_.begin(), bundledExamples_.end(),
-                                     [&](const ExampleInfo& ex) { return ex.name == name; });
-        if (it == bundledExamples_.end()) {
-            log::error("open-sequence: no example named '{}'", name);
-            return;
-        }
-        // The measurement opens directly, as it always has: the project flows are asynchronous and would let the
-        // next item start before this one had loaded.
-        log::info("open-sequence: example {}", name);
-        loadAny(it->file);
     } else {
         log::info("open-sequence: open {}", item);
         loadAny(std::filesystem::path(item));
@@ -11611,7 +11564,6 @@ int Application::runHeadless() {
     shared.scene = options_.composition  ? options_.composition->string()
                    : options_.project    ? options_.project->string()
                    : options_.scene      ? options_.scene->string()
-                   : options_.example    ? *options_.example
                                          : "";
     shared.sceneKind = options_.composition ? "composition" : options_.project ? "project" : "scene";
     shared.width = w;

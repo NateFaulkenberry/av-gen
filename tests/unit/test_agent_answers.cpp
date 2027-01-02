@@ -54,7 +54,7 @@ void put(const fs::path& p, const std::string& text) {
 // Studio's assistant session as Application::init builds it: the shipped examples and assets readable, no write root.
 api::SessionOptions studioLike() {
     api::SessionOptions o = ai::studioSessionOptions();
-    o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "examples", fs::path(AVGEN_SOURCE_DIR) / "assets"};
+    o.permissions.readRoots = {fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures", fs::path(AVGEN_SOURCE_DIR) / "assets"};
     return o;
 }
 

@@ -105,7 +105,7 @@ TEST_CASE("the sky and the water across a day", "[water][sky][gpu][.probe]") {
         logInit = true;
     }
     const fs::path project =
-        fs::path(AVGEN_SOURCE_DIR) / "examples" / "treeisland" / "tree-of-life-ocean-world.json";
+        fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "island-tree" / "tree-of-life-ocean-world.json";
     REQUIRE(fs::is_regular_file(project));
     // The environment maps are gitignored and a fresh worktree does not have them. Skipping is
     // right here and a failure would be wrong: it would be a failure about the checkout.

@@ -118,7 +118,7 @@ TEST_CASE("Projects round-trip procedural scenes and the example worlds load", "
     fs::remove_all(dir);
 
 #ifdef AVGEN_SOURCE_DIR
-    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "examples";
+    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
     for (const char* name : {"temple/temple.json", "lab/lab.json", "cathedral/cathedral.json", "helix/helix.json",
                              "machine/machine.json", "infinite/infinite.json", "stress/stress.json", "reassembly/reassembly.json",
                              "chamber/chamber.json", "hyperspace/hyperspace.json", "worlds/worlds.json",

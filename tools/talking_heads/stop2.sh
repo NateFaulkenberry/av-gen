@@ -4,7 +4,7 @@
 #   tools/talking_heads/stop2.sh [project.json]
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-P="${1:-$REPO/examples/sonic-abstract/talking-heads.json}"
+P="${1:-$REPO/tests/fixtures/live-stages/talking-heads.json}"
 OUT="$HOME/Desktop/av-gen-review/92-talking-heads/stop2"
 mkdir -p "$OUT"
 R() { python3 "$REPO/tools/talking_heads/review.py" "$@" --project "$P"; }

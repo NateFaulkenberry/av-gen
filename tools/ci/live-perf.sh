@@ -7,8 +7,8 @@
 #
 # Local, on the owner's machine, on AC power: not a hosted job, and not on the parked self-hosted runner either
 # (docs/development/gpu-ci-private-assets.md). It needs what neither repository may hold: assets/audio/
-# feline-footwear.wav (the analysis track) and the generated scenes (examples/rainbow-world/build.py,
-# examples/bioluminescent/build.py). Every avgen run takes tools/gpu-lock.sh itself; about 20 minutes for 3 reps.
+# feline-footwear.wav (the analysis track) and the generated scenes (tests/fixtures/painted-sky/build.py,
+# tests/fixtures/night-canyon/build.py). Every avgen run takes tools/gpu-lock.sh itself; about 20 minutes for 3 reps.
 # Change the baseline only on purpose: `python3 tools/live_perf_baseline.py write --out <a run you reviewed>`.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

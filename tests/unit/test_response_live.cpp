@@ -34,7 +34,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path example(const char* rel) {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / rel;
+    return fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures" / rel;
 }
 
 sonic::SonicSetup setupOf(const char* project) {
@@ -113,8 +113,8 @@ SwitchRun playSwitch(const audio::AudioFile& file, double switchAt, std::ofstrea
     analysis::AnalyzerConfig config;
     config.sampleRate = file.sampleRate();
     Runner runner(config);
-    const sonic::SonicSetup sceneA = setupOf("sonic-garden/sonic-live.json");
-    const sonic::SonicSetup sceneB = setupOf("sonic-abstract/bit-ocean.json");
+    const sonic::SonicSetup sceneA = setupOf("live-garden/sonic-live.json");
+    const sonic::SonicSetup sceneB = setupOf("live-stages/bit-ocean.json");
     const double endAt = std::min(file.durationSeconds(), switchAt + 20.0);
     Session carried(config);
     std::unique_ptr<Session> restarted;
@@ -215,7 +215,7 @@ TEST_CASE("The first bars of a live set read high without holding at 1", "[sonic
     analysis::AnalyzerConfig config;
     config.sampleRate = song.file.sampleRate();
     Runner runner(config);
-    const sonic::SonicSetup scene = setupOf("sonic-garden/sonic-live.json");
+    const sonic::SonicSetup scene = setupOf("live-garden/sonic-live.json");
     Session s(config);
     const auto mono = song.file.mono();
     const double frameSeconds = 1.0 / 30.0;
@@ -248,7 +248,7 @@ TEST_CASE("Loading another live project keeps the live session (and its referenc
     app::Engine engine(app::EngineMode::Live);
     engine.setLiveControl(false);
     FixedStepClock clock(60.0);
-    REQUIRE(engine.loadProject(example("sonic-garden/sonic-live.json")).has_value());
+    REQUIRE(engine.loadProject(example("live-garden/sonic-live.json")).has_value());
     REQUIRE(engine.setLiveSonic(true).has_value());
     REQUIRE(engine.liveSonic());
     engine.control().injectMidi(std::array<std::uint8_t, 3>{0x90, 60, 100});
@@ -258,7 +258,7 @@ TEST_CASE("Loading another live project keeps the live session (and its referenc
     REQUIRE(engine.liveSonicStatus().notes == 1);
     // The switcher's open: another live scene. LiveSonic::begin (which resets the runtime, and with it the
     // reference) clears the status; a carried session keeps it.
-    REQUIRE(engine.loadProject(example("sonic-abstract/bit-ocean.json")).has_value());
+    REQUIRE(engine.loadProject(example("live-stages/bit-ocean.json")).has_value());
     for (int i = 0; i < 3; ++i) {
         engine.update(engine.tick(clock));
     }

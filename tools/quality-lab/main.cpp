@@ -1249,7 +1249,7 @@ int compare(const Args& args) {
 // ---- control -----------------------------------------------------------------------------------
 //
 // **A scene that calls a shape "the control" is making a claim, and the claim is testable.**
-// `examples/quality/aliasing*.scene.json` calls its large smooth orb a control -- "it cannot alias,
+// `tests/fixtures/quality/aliasing*.scene.json` calls its large smooth orb a control -- "it cannot alias,
 // so a metric that moves on this scene's arms must not be moving here" -- and half of that is
 // wrong: a sphere's *interior shading* is unaffected by anti-aliasing and its *silhouette* is a
 // curved edge like any other, affected exactly as much as the fence is. The half that is true is

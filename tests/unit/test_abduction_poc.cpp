@@ -53,7 +53,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path sceneFile() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2.scene.json";
 }
 
 using testsupport::farmAssetsPresent;
@@ -916,7 +916,7 @@ TEST_CASE("Where the stall happens and what the navigator says there", "[.report
 // **It did not survive a reload**, and that is what was being seen. `retired_` is runtime state and
 // `visible` is saved as a parameter, so reopening a project whose cows had already been abducted
 // gave a fresh scenario an empty retired list and a farm full of invisible animals it was perfectly
-// willing to fly to, hover over and beam at nothing. `examples/world/glowmere-valley-2.json` was
+// willing to fly to, hover over and beam at nothing. `tests/fixtures/landscape/glowmere-valley-2.json` was
 // carrying exactly that: **seven animals saved invisible** by an earlier run, which is how this was
 // found -- the fix changed which animals the saucer chose, and a camera test lost the precondition
 // it was written around.

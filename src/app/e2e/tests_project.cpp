@@ -1602,7 +1602,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                       if (repo == nullptr || *repo == 0) {
                           return StepResult::skip("AVGEN_E2E_REPO is not set (tools/studio-e2e/run.sh sets it)");
                       }
-                      const fs::path from = fs::path(repo) / "examples" / "audio-response-lab";
+                      const fs::path from = fs::path(repo) / "tests" / "fixtures" / "response-board";
                       const fs::path to = projectsFolder() / "Big Show";
                       std::error_code ec;
                       fs::remove_all(to, ec);
@@ -1955,7 +1955,7 @@ void addProjectTests(std::vector<TestDef>& out) {
                       if (repo == nullptr || *repo == 0) {
                           return StepResult::skip("AVGEN_E2E_REPO is not set (tools/studio-e2e/run.sh sets it)");
                       }
-                      const fs::path from = fs::path(repo) / "examples" / "audio-response-lab";
+                      const fs::path from = fs::path(repo) / "tests" / "fixtures" / "response-board";
                       const fs::path to = d.scratch() / "Missing Row" / "Soon Gone";
                       std::error_code ec;
                       fs::remove_all(d.scratch() / "Missing Row", ec);

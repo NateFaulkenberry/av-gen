@@ -1056,7 +1056,7 @@ TEST_CASE("the shipped profile library loads and is asset-agnostic", "[entity][f
     // that stops parsing the week after it is written, and because "nothing here names an asset" is
     // a claim worth checking rather than asserting in a comment.
     const auto library = entity::loadProfileLibrary(std::filesystem::path(AVGEN_SOURCE_DIR) /
-                                                    "examples" / "entities" / "crowd.profiles.json");
+                                                    "tests" / "fixtures" / "entities" / "crowd.profiles.json");
     REQUIRE(library);
     CHECK(library->size() == 3);
     REQUIRE(library->find("dancer") != nullptr);

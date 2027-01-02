@@ -58,7 +58,7 @@ namespace {
 
 fs::path repoRoot() { return fs::path(AVGEN_SOURCE_DIR); }
 fs::path fixture() {
-    return repoRoot() / "examples" / "labs" / "character" / "character-intelligence-lab.scene.json";
+    return repoRoot() / "tests" / "fixtures" / "labs" / "character" / "character-intelligence-lab.scene.json";
 }
 fs::path golden() { return repoRoot() / "tests" / "data" / "explore-position-trace.txt"; }
 bool assetsPresent() { return fs::exists(repoRoot() / "assets" / "aliens" / "alien-scout.glb"); }
@@ -148,7 +148,7 @@ TEST_CASE("the extracted goal model walks the same route to the bit", "[entity][
 
     if (std::getenv("AVGEN_WRITE_EXPLORE_GOLDEN") != nullptr) {
         std::ofstream out(golden());
-        out << "# Sixty seconds of examples/labs/character/character-intelligence-lab.scene.json at a\n"
+        out << "# Sixty seconds of tests/fixtures/labs/character/character-intelligence-lab.scene.json at a\n"
                "# fixed 60 Hz, every fifth frame: <entity> <frame> <x> <y> <z> <yaw>, each float as\n"
                "# its raw 32 bits. Written by the build BEFORE ADR-333's goal-model extraction and\n"
                "# compared by tests/unit/test_decision_extraction.cpp after it. Regenerating this is\n"

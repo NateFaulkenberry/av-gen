@@ -1249,7 +1249,7 @@ TEST_CASE("the wanderer's travel agrees with its facing", "[.probe][entity][nav]
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
     if (!std::filesystem::exists(scene)) {
         SKIP("the Glowmere scene is not present");
     }
@@ -1358,7 +1358,7 @@ TEST_CASE("the wanderer does not strand itself over a long walk", "[.probe][enti
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
     const std::filesystem::path scene =
-        std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-stylized.scene.json";
+        std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-stylized.scene.json";
     if (!std::filesystem::exists(scene)) {
         SKIP("the Glowmere scene is not present");
     }

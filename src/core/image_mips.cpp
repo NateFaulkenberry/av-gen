@@ -17,7 +17,7 @@ float srgbToLinearExact(std::uint8_t v) {
 
 // ---- the mip chain's `std::pow` bill (the interactive-performance pass, §4/§29) ------------------
 //
-// Opening `examples/world/glowmere-valley-2-multicam.json` spends **2.1 seconds uploading 58
+// Opening `tests/fixtures/landscape/glowmere-valley-2-multicam.json` spends **2.1 seconds uploading 58
 // textures** -- 37 ms each -- out of a 3.2 second project load. That is the single largest
 // component of the load waterfall and it is not the GPU: `uploadTexture` builds the whole mip
 // chain on the CPU, one level at a time, and a box filter over an sRGB image decodes every source

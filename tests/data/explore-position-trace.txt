@@ -1,4 +1,4 @@
-# Sixty seconds of examples/labs/character/character-intelligence-lab.scene.json at a
+# Sixty seconds of tests/fixtures/labs/character/character-intelligence-lab.scene.json at a
 # fixed 60 Hz, every fifth frame: <entity> <frame> <x> <y> <z> <yaw>, each float as
 # its raw 32 bits. Written by the build BEFORE ADR-333's goal-model extraction and
 # compared by tests/unit/test_decision_extraction.cpp after it. Regenerating this is

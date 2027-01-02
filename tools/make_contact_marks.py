@@ -3,7 +3,7 @@
 end. A visitor walks through all of it, two more cross over and under the bridge, a craft lands, and a crowd wears a path. Everything else is in
 the repository already.
 
-    python3 tools/make_contact_marks.py      writes assets/contact-lab/snowfield.glb and examples/labs/contact/contact-snow.*
+    python3 tools/make_contact_marks.py      writes assets/contact-lab/snowfield.glb and tests/fixtures/labs/contact/contact-snow.*
 """
 import json
 import math
@@ -58,7 +58,7 @@ def bridge():
 
 
 def person(name, at, facing=90, **more):
-    return {"name": name, "kind": "gltf", "asset": "../../../assets/imported/alien.gltf", "position": at, "rotation": [0, facing, 0],
+    return {"name": name, "kind": "gltf", "asset": "../../../../assets/imported/alien.gltf", "position": at, "rotation": [0, facing, 0],
             "scale": [0.02, 0.02, 0.02], "animation": {"state": "Idle", "blend": 0.25, "cullDistance": 0.0, **more}}
 
 
@@ -71,7 +71,7 @@ def mind(name, segments):
 
 
 def scene():
-    a = "../../../assets/"
+    a = "../../../../assets/"
     x, z, _, _ = BRIDGE
     nodes = [{"name": "field", "kind": "gltf", "asset": a + "contact-lab/snowfield.glb"},
              {"name": "tall grass", "kind": "procedural",
@@ -123,7 +123,7 @@ def main():
     colours = {"Snow": (0.80, 0.84, 0.90), "Sand": (0.52, 0.42, 0.28), "Mud": (0.20, 0.14, 0.09), "Meadow": (0.10, 0.17, 0.05)}
     write_glb(ROOT / "assets/contact-lab/snowfield.glb",
               [(f"{k}_Ground", k, colours[k], *parts[k]) for k in colours] + [("Footbridge", "Planks", (0.24, 0.15, 0.08), *bridge())])
-    lab = ROOT / "examples/labs/contact"
+    lab = ROOT / "tests/fixtures/labs/contact"
     (lab / "contact-snow.scene.json").write_text(json.dumps(scene(), indent=1) + "\n")
     keys = [(0.0, 9.0), (3.0, 9.0), (8.0, 0.2), (11.0, 0.2), (15.0, 9.0), (60.0, 9.0)]  # down, and away again
     (lab / "contact-snow.json").write_text(json.dumps({

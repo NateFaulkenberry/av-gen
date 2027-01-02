@@ -341,7 +341,7 @@ void place(json& doc, const std::string& pointer, const json& value) {
 } // namespace
 
 TEST_CASE("Every guide's example is a value the engine accepts where the guide puts it", "[api][documents][guidance][adr2681]") {
-    Rig rig("examples");
+    Rig rig("tests/fixtures");
     const json base = rig.scene();
     for (const api::BlockGuide& g : api::blockGuides()) {
         INFO("guide " << g.pointer);

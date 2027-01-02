@@ -36,7 +36,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path weatherDir() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "weather";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "weather";
 }
 
 const std::vector<std::string>& weatherScenes() {

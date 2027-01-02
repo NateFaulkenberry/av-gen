@@ -4,10 +4,10 @@
 Runs the profiler on one scene, prints its human report, and prints the JSON record's path as the last line
 (`LIVE_PROFILE_JSON <path>`) so a calling agent can read the machine-readable record (schema avgen.liveprofile/1).
 
-    tools/live_scene_profile.py examples/world/glowmere-valley-2.json --target-fps 60
-    tools/live_scene_profile.py examples/liminal/all-you-got.json --start 60 --mode live --verify-candidates 3
-    tools/live_scene_profile.py examples/world/glowmere-valley-2.json --quality ultra --optimize     # ADR-1111
-    tools/live_scene_profile.py examples/world/glowmere-valley-2.json --compare scale85,volumequarter  # ADR-1110
+    tools/live_scene_profile.py tests/fixtures/landscape/glowmere-valley-2.json --target-fps 60
+    tools/live_scene_profile.py tests/fixtures/rooms/all-you-got.json --start 60 --mode live --verify-candidates 3
+    tools/live_scene_profile.py tests/fixtures/landscape/glowmere-valley-2.json --quality ultra --optimize     # ADR-1111
+    tools/live_scene_profile.py tests/fixtures/landscape/glowmere-valley-2.json --compare scale85,volumequarter  # ADR-1110
 
 Every GPU run goes through tools/gpu-lock.sh (one job per lock hold), so two agents never measure at once.
 Estimated savings and measured savings stay separate fields in the record; read docs/live-optimizer/ for what

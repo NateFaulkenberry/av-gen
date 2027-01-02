@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json"; }
+fs::path helixScene() { return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json"; }
 
 std::unique_ptr<api::Session> makeSession(api::Host& host) {
     api::SessionOptions o;
@@ -151,7 +151,7 @@ TEST_CASE("a values transaction commits as one undo entry holding only its param
 TEST_CASE("E40 timing: a values gesture's begin and rollback on Neon Dreams", "[neon][generated][values][.e40-timing]") {
     AVGEN_REQUIRE_NEON_DREAMS();
     app::Engine engine(app::EngineMode::Offline);
-    REQUIRE(engine.loadProject(testsupport::generatedInput("examples/neon-dreams/scene/neon-dreams.json")).has_value());
+    REQUIRE(engine.loadProject(testsupport::neonDreamsProject()).has_value());
     app::EditSystem edits;
     edits.attach(&engine);
     api::LocalHost host(engine);

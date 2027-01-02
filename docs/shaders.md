@@ -134,8 +134,8 @@ or compile errors keep the previous pipelines (or show a magenta stripe pattern 
 none) and the message appears in the Shaders tab with Tint's line numbers; `bodyLineOffset` and
 the generated prologue length map them back to the file.
 
-**Examples:** `shaders/examples/plasma.wgsl` (single pass, audio-reactive) and
-`shaders/examples/feedback.wgsl` (persistent half-resolution trail, beat-driven).
+**Examples:** `tests/fixtures/shader-layers/plasma.wgsl` (single pass, audio-reactive) and
+`tests/fixtures/shader-layers/feedback.wgsl` (persistent half-resolution trail, beat-driven).
 
 ### Layers an agent writes
 

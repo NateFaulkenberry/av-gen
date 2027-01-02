@@ -50,7 +50,7 @@ std::string joinList(const std::vector<std::string>& values) {
 } // namespace
 
 std::filesystem::path caseFilePath(std::string_view labKey) {
-    return std::filesystem::path("examples") / "labs" / std::string(labKey) / "cases.json";
+    return std::filesystem::path("tests") / "fixtures" / "labs" / std::string(labKey) / "cases.json";
 }
 
 json toJson(const LabCase& c) {
@@ -255,7 +255,7 @@ Result<LabCase> findCase(const std::vector<LabCase>& cases, int number) {
 std::filesystem::path repositoryRoot() {
     std::error_code ec;
     const std::filesystem::path here = std::filesystem::current_path(ec);
-    if (!ec && std::filesystem::is_directory(here / "examples" / "labs", ec)) {
+    if (!ec && std::filesystem::is_directory(here / "tests" / "fixtures" / "labs", ec)) {
         return here;
     }
 #ifdef AVGEN_SOURCE_DIR

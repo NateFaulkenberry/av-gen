@@ -120,7 +120,7 @@ else
     echo "  note: no Beat This! model in this package (tools/models/fetch_beat_this.py); it uses the engine's own beats"
 fi
 nshaders="$(find "$STAGE/bin/shaders" -name '*.wgsl' | wc -l | tr -d ' ')"
-nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/shaders/examples/*" | wc -l | tr -d ' ')"
+nsrc="$(find "$ROOT/shaders" -name '*.wgsl' -not -path "$ROOT/tests/fixtures/shader-layers/*" | wc -l | tr -d ' ')"
 [ "$nshaders" = "$nsrc" ] || die "bin/shaders has $nshaders .wgsl files; shaders/ has $nsrc"
 echo "  ok: $(find "$STAGE" -type f | wc -l | tr -d ' ') files, $nshaders shaders, nothing outside the layout"
 

@@ -29,7 +29,9 @@ import sys
 import zlib
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCENES = ["Sonic Abstract - Glitch Signal", "Hyperspace"]
+FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tests", "fixtures")
+HYPERSPACE = os.path.join(FIXTURES, "hyperspace", "hyperspace.json")
+SCENES = [os.path.join(FIXTURES, "live-stages", "glitch-signal.json"), HYPERSPACE]
 
 
 def png_mean(path):
@@ -102,9 +104,9 @@ def main():
         print("%s  %s%s" % ("ok  " if ok else "FAIL", what, (": " + detail) if detail else ""), flush=True)
 
     # ---- live ----
-    seq = ";".join("example:" + SCENES[i % 2] for i in range(a.switches))
+    seq = ";".join(SCENES[i % 2] for i in range(a.switches))
     cap = os.path.join(out, "live-last.png")
-    rc, log = run("live", [avgen, "--example", "Hyperspace", "--audio", track, "--play", "--size", "1280x720",
+    rc, log = run("live", [avgen, "--project", HYPERSPACE, "--audio", track, "--play", "--size", "1280x720",
                            "--ui-script", "midi", "--open-sequence", seq, "--open-every", "90",
                            "--frames", str(a.frames), "--capture", cap], out)
     check("live: exit 0", rc == 0, "exit %d" % rc)
@@ -126,7 +128,7 @@ def main():
 
     # ---- headless: an offline render from 4 s (a seek), 60 frames ----
     frames = os.path.join(out, "headless-frames")
-    rc, log = run("headless", [avgen, "--headless", "--example", SCENES[0], "--audio", track, "--render", frames,
+    rc, log = run("headless", [avgen, "--headless", "--project", SCENES[0], "--audio", track, "--render", frames,
                                "--range", "4:6", "--fps", "30", "--size", "640x360"], out)
     check("headless: exit 0", rc == 0, "exit %d" % rc)
     written = sorted(f for f in os.listdir(frames) if f.endswith(".png")) if os.path.isdir(frames) else []

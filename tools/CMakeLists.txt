@@ -77,8 +77,7 @@ set(AVGEN_TOOL_ENGINE_APP_SOURCES
     "${CMAKE_SOURCE_DIR}/src/app/world_builder.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/ai_edit_sink.cpp"
     "${CMAKE_SOURCE_DIR}/src/app/edit_capture.cpp"
-    "${CMAKE_SOURCE_DIR}/src/app/viewport_camera.cpp"
-    "${CMAKE_SOURCE_DIR}/src/app/examples.cpp")
+    "${CMAKE_SOURCE_DIR}/src/app/viewport_camera.cpp")
 set(AVGEN_TOOL_ENGINE_UI_SOURCES
     "${CMAKE_SOURCE_DIR}/src/ui/edit_history.cpp"
     "${CMAKE_SOURCE_DIR}/src/ui/world_edit.cpp"

@@ -60,7 +60,7 @@ else:  # run as a script
     sys.path.insert(0, str(HERE.parent))
     from gv3 import music  # noqa: E402
 PLAN = HERE / "ufo.plan.json"
-PROJECT = ROOT / "examples" / "world" / "glowmere-valley-3.json"
+PROJECT = ROOT / "tests" / "fixtures" / "landscape" / "glowmere-valley-3.json"
 TOOL = ROOT / "build" / "release" / "tools" / "avgen_cast_trace"
 BUILD = ROOT / "build" / "gv3"
 TRACE = BUILD / "cast-ufo.json"

@@ -49,7 +49,7 @@ capture from a previous run it prints the pixel difference between them.
 It compares against **the previous run**, not against a committed reference image, and that is a
 decision rather than an omission.  A renderer upgrade changes pixels on purpose; an image baseline
 committed at the start of one is discarded on its first day and then teaches everybody to ignore
-the check (the same reasoning `examples/qa/baselines` gives for recording derived *state* instead of
+the check (the same reasoning `tests/fixtures/qa/baselines` gives for recording derived *state* instead of
 pixels).  What a run-to-run diff answers is the question actually worth asking during an upgrade:
 *this* change, did it move the image, and where.  §50 of the spec then requires a person to look at
 the frame -- a diff of zero and a diff of eight million both need an eye on the picture, and this
@@ -93,9 +93,9 @@ CHECKED_COUNTERS = [
 
 
 def discover_subjects() -> list[dict]:
-    """Every scene file under examples/ carrying a `certification` block, in name order."""
+    """Every scene file under tests/fixtures/ carrying a `certification` block, in name order."""
     found = []
-    for path in sorted(ROOT.glob("examples/**/*.json")):
+    for path in sorted(ROOT.glob("tests/fixtures/**/*.json")):
         try:
             doc = json.loads(path.read_text())
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -292,7 +292,7 @@ def main() -> int:
             sys.stderr.write(f"no declared subject named: {', '.join(sorted(missing))}\n")
             return 2
     if not subjects:
-        sys.stderr.write("no scene under examples/ carries a `certification` block\n")
+        sys.stderr.write("no scene under tests/fixtures/ carries a `certification` block\n")
         return 2
 
     out_dir = args.out or pathlib.Path(os.environ.get("TMPDIR", "/tmp")) / "avgen-certify"

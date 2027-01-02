@@ -1,6 +1,6 @@
 // Light rigs (ADR-033): the placement frame, the photometric conversion, validation, the JSON
 // round trip, the structural hash, the parameters, and the six rigs shipped under
-// examples/lightrigs/.
+// tests/fixtures/lightrigs/.
 
 #include "params/parameter_set.hpp"
 #include "scene/light_rig.hpp"
@@ -50,7 +50,7 @@ scene::LightRig threePoint() {
 }
 
 std::filesystem::path rigDirectory() {
-    return std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "lightrigs";
+    return std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "lightrigs";
 }
 
 // The angle, in degrees, between two directions.

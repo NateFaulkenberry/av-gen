@@ -31,7 +31,7 @@ out as different films of the same music, which is the evidence that Song Mode i
 
     python3 tools/make_song_demo.py
 
-writes `examples/world/glowmere-valley-2-song.scene.json` and `.json` beside the originals and
+writes `tests/fixtures/landscape/glowmere-valley-2-song.scene.json` and `.json` beside the originals and
 leaves them untouched.
 """
 
@@ -42,7 +42,7 @@ import json
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-WORLD = ROOT / "examples" / "world"
+WORLD = ROOT / "tests" / "fixtures" / "landscape"
 SRC_SCENE = WORLD / "glowmere-valley-2-multicam.scene.json"
 SRC_PROJECT = WORLD / "glowmere-valley-2-multicam.json"
 OUT_SCENE = WORLD / "glowmere-valley-2-song.scene.json"

@@ -21,7 +21,7 @@ deterministic. The classes:
   sustained  very long held notes and a held chord                       (slow sustained)
   full       pad, bass, drums and lead together                          (a full mix)
 
-Writes assets/audio/sonic-vfx-<class>.wav (gitignored; regenerate) and examples/sonic-vfx/test/<class>.mid (the
+Writes assets/audio/sonic-vfx-<class>.wav (gitignored; regenerate) and tests/fixtures/live-effects/test/<class>.mid (the
 notes each class played, tracked). Drum notes are written to the MIDI file on channel 10 only in `edrums` and
 `drumloop` (`<class>-drums.mid`); a scene's drum response comes from the audio, as it would from a kit's output.
 """
@@ -40,7 +40,7 @@ RATE = msm.RATE
 BPM = 120.0
 BEAT = 60.0 / BPM
 AUDIO_DIR = os.path.join(REPO, "assets", "audio")
-MIDI_DIR = os.path.join(REPO, "examples", "sonic-vfx", "test")
+MIDI_DIR = os.path.join(REPO, "tests/fixtures", "sonic-vfx", "test")
 
 
 # ---- voices --------------------------------------------------------------------------------------------------------

@@ -7,7 +7,7 @@
 // `readDrawArgs`, which reads what `DrawIndirect` was actually handed. ADR-387: a correct value is
 // not a reached value, and a count that is right in the counters says nothing about the draw.
 //
-// The fixture is `examples/labs/particle-vfx-lab.scene.json`. Its design argument is in the file's
+// The fixture is `tests/fixtures/labs/particle-vfx-lab.scene.json`. Its design argument is in the file's
 // own `_note` and in section 5 of the doc; the part that matters for reading these assertions is
 // that `metered` and `saturated` are THE SAME EMITTER at two capacities, so the control shares the
 // frame with the measurement and cannot be explained away by anything about the frame.
@@ -59,7 +59,7 @@ struct ParticleBench {
     FrameTime time{};
 
     static fs::path scenePath() {
-        return fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "particle-vfx-lab.scene.json";
+        return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "particle-vfx-lab.scene.json";
     }
 
     static ParticleBench make() {

@@ -62,7 +62,7 @@ TEST_CASE("Showcase projects render bit-identically across fresh engines and ren
 #else
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "examples";
+    const fs::path examples = fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures";
     const auto tmp = fs::temp_directory_path() / "avgen_proc_examples";
     fs::remove_all(tmp);
     struct Case {
@@ -109,7 +109,7 @@ TEST_CASE("RendererQA stays deterministic across output sizes", "[gpu][procedura
 #else
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "qa" / "renderer-qa.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "qa" / "renderer-qa.json";
     if (!fs::exists(project)) {
         SKIP("RendererQA project is not present");
     }
@@ -133,7 +133,7 @@ TEST_CASE("The flagship world is reproducible at fixed points along its arc", "[
 #else
     auto ctx = makeContext();
     gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
-    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "examples" / "infinite" / "infinite.json";
+    const fs::path project = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "infinite" / "infinite.json";
     if (!fs::exists(project)) {
         SKIP("the flagship example is not present");
     }

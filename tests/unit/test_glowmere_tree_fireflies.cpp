@@ -54,7 +54,7 @@ namespace fs = std::filesystem;
 namespace {
 
 fs::path filmProject() {
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
 }
 
 const std::array<const char*, 8> kTreeLayers{{"canopy", "canopy-broad", "twisted", "twisted-low", "pine-upper",

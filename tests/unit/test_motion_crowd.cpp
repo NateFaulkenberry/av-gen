@@ -33,7 +33,7 @@ TEST_CASE("§67 a crowd of matched scouts: all matched, one database, not in loc
     }
     std::string report = "  N  matched  databases  distinct(clip,sample)  ms/frame (under load unless noted)\n";
     for (const int n : {10, 50, 100}) {
-        const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "examples" / "labs" / "motionmatch" /
+        const fs::path file = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "labs" / "motionmatch" /
                               fmt::format("glowmere-match-crowd-{}.scene.json", n);
         assets::AssetRegistry registry(file.parent_path());
         auto loaded = scene::Composition::loadFile(file, registry);

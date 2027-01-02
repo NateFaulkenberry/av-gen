@@ -452,6 +452,22 @@ std::string readableFoldersRoleText(const std::vector<fs::path>& folders) {
            list;
 }
 
+std::vector<fs::path> leftOutFolders(const std::vector<std::string>& entries, const fs::path& home) {
+    std::vector<fs::path> out;
+    if (home.empty()) {
+        return out;
+    }
+    const fs::path examples = normal(home / "Documents" / "AV Gen" / "Examples");
+    for (const std::string& entry : entries) {
+        const auto listed = expandFolderEntry(entry, home);
+        if (listed && pathWithin(*listed, examples)) {
+            return out;
+        }
+    }
+    out.push_back(examples);
+    return out;
+}
+
 std::vector<std::string> appContentDenials(const std::vector<fs::path>& folders, const fs::path& projectDir) {
     std::vector<std::string> out;
     for (const fs::path& folder : folders) {

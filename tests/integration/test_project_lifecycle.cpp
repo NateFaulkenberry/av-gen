@@ -40,8 +40,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path examples() { return fs::path(AVGEN_SOURCE_DIR) / "examples"; }
-fs::path projectA() { return examples() / "world" / "glowmere-valley-2-multicam.json"; }
+fs::path examples() { return fs::path(AVGEN_SOURCE_DIR) / "tests/fixtures"; }
+fs::path projectA() { return examples() / "landscape" / "glowmere-valley-2-multicam.json"; }
 fs::path projectB() { return examples() / "hero" / "hero.json"; }
 
 // A parameter that exists in exactly one of the two, checked by name. `fx/aurora/...` is one of
@@ -347,7 +347,7 @@ TEST_CASE("opening B over A never binds A's timeline against B", "[project][life
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const fs::path a = examples() / "sonic-abstract" / "glitch-signal.json";
+    const fs::path a = examples() / "live-stages" / "glitch-signal.json";
     const fs::path b = examples() / "hyperspace" / "hyperspace.json";
     REQUIRE(fs::exists(a));
     REQUIRE(fs::exists(b));
@@ -375,7 +375,7 @@ TEST_CASE("a live project's audio routes are not reported dead before its input 
 #ifndef AVGEN_SOURCE_DIR
     SKIP("AVGEN_SOURCE_DIR not defined");
 #else
-    const fs::path live = examples() / "sonic-abstract" / "talking-heads.json";
+    const fs::path live = examples() / "live-stages" / "talking-heads.json";
     REQUIRE(fs::exists(live));
     for (const app::EngineMode mode : {app::EngineMode::Offline, app::EngineMode::Live}) {
         app::Engine engine(mode);

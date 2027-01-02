@@ -870,7 +870,7 @@ struct Environment {
     // is the right answer for a scene shot from inside itself and the wrong one for a monument
     // photographed from two hundred metres away: the whole subject then sits past the last
     // cascade, every fragment reads as unshadowed, and a shadow-casting key light casts nothing.
-    // Measured on examples/treeisland: the range was 77 m and the nearest geometry was at 110.
+    // Measured on tests/fixtures/island-tree: the range was 77 m and the nearest geometry was at 110.
     //
     // Lengthening the range coarsens the far texel in proportion -- 2 * k * range / resolution,
     // k about 1.06 at 16:9 -- so a scene that sets this is trading small-detail shadows for having

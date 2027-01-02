@@ -202,7 +202,7 @@ TEST_CASE("The project is dirty when it differs from what was saved", "[app][edi
     app::Engine engine(app::EngineMode::Offline);
     // A composition: an undo with none to edit reports a problem, and an undo that could not apply is
     // not trusted to land on a known state.
-    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "examples" / "helix" / "helix.scene.json")
+    REQUIRE(engine.loadFile(std::filesystem::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "helix" / "helix.scene.json")
                 .has_value());
     engine.markProjectSaved(); // a document to lose: before one, nothing is ever dirty
     app::EditSystem edits;

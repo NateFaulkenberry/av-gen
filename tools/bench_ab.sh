@@ -18,18 +18,18 @@
 # copy -- the baseline otherwise runs the new shader, which is how an afternoon was spent chasing a
 # rendering bug that did not exist.
 #
-# Scenes are the variants tools/make_bench_scenes.py writes into examples/world/_bench.
+# Scenes are the variants tools/make_bench_scenes.py writes into tests/fixtures/landscape/_bench.
 #
 #   tools/bench_ab.sh REPS SIZE FRAMES "binA[@dir] binB[@dir] ..." "scene1 scene2 ..."
 set -e
 REPS=${1:-5}; SIZE=${2:-2880x1800}; FRAMES=${3:-80}; BINS=${4:?binaries}; SCENES=${5:?scenes}
-[ -d examples/world/_bench ] || { echo "run tools/make_bench_scenes.py first"; exit 1; }
+[ -d tests/fixtures/landscape/_bench ] || { echo "run tools/make_bench_scenes.py first"; exit 1; }
 OUT=$(mktemp -d); : > "$OUT/raw"
 for r in $(seq 1 "$REPS"); do
   for s in $SCENES; do
     for b in $BINS; do
       case "$b" in *@*) BIN=${b%%@*}; export AVGEN_SHADER_DIR=${b##*@};; *) BIN=$b; unset AVGEN_SHADER_DIR;; esac
-      M=$("$BIN" --headless --composition "examples/world/_bench/$s.scene.json" --frames "$FRAMES" \
+      M=$("$BIN" --headless --composition "tests/fixtures/landscape/_bench/$s.scene.json" --frames "$FRAMES" \
             --fps 30 --size "$SIZE" --log info 2>&1 |
           sed -nE 's/.*frame wall clock.*median ([0-9.]+) ms.*/\1/p')
       echo "$b $s ${M:-nan}" >> "$OUT/raw"

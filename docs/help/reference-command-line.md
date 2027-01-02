@@ -26,7 +26,6 @@ This page covers the flags most work needs; it is not complete. `avgen --help` p
 | `--composition <file>` | load a scene composition (`avgen-scene` JSON) |
 | `--project <file>` | load a project |
 | `--workspace <name>` | the workspace to land in: `overview`, `create`, `inspect`, `edit`, `render` or `advanced`; `advanced` works without a project |
-| `--example <name>` | open a built-in example by name |
 | `--generate <file>` | compose a world from a recipe |
 | `--shader <file>` | add a background shader layer (repeatable) |
 | `--post <file>` | add a post shader layer (repeatable) |
@@ -192,7 +191,6 @@ bad arguments, 7 if the session could not be created.
 | `AVGEN_PREFS_DIR` | Studio's preferences folder instead of the per-user one (made if missing): the Recent list, the layout, the window's dock tree, the settings, the MIDI rig and the assistant's `projects/` folder. Every scripted, captured or test run of the app sets it, so it never changes your own. A folder that cannot be made means no preferences at all, never your own |
 | `AVGEN_AGENT` | `serve`, `call`, `--render`, `--queue` and Studio's Render workspace: the name a render job writes into the machine GPU lock's `holder` file (else `avgen-<pid>`), as `tools/gpu-lock.sh` does |
 | `AVGEN_GPU_LOCK_TIMEOUT` | `serve`, `call`, `--render`, `--queue` and Studio's Render workspace: seconds a render job waits for the machine GPU lock before it fails `BUSY` (default 3600, as `tools/gpu-lock.sh`) |
-| `AVGEN_EXAMPLES_DIR` | prepended to the examples search path |
 | `AVGEN_NAV_CACHE` | where built navigation meshes are cached, keyed by a hash of the geometry and the settings (default `~/Library/Caches/avgen/navmesh`). Deleting the directory only costs the next build |
 | `AVGEN_ANALYSIS_CACHE` | where audio analyses (the song's, its timbre, each stem's) are kept between opens, keyed by a hash of the audio, every analysis setting and the analyzers' own fingerprint (default `~/Library/Caches/avgen/analysis`); `off` (or `0`) analyses every time. Deleting the directory only costs the next open its analysis time |
 | `AVGEN_ANALYSIS_CACHE_MB` | the analysis cache's size limit in MB (default 2048); past it the least recently used analyses are deleted |

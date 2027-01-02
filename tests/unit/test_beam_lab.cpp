@@ -94,7 +94,7 @@ fs::path labScene() {
     if (const char* override = std::getenv("AVGEN_BEAM_LAB_SCENE"); override != nullptr) {
         return fs::path(override);
     }
-    return fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "tractor-beam-lab.scene.json";
+    return fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "tractor-beam-lab.scene.json";
 }
 
 // The **project** beside a scene, when one is asked for. `AVGEN_BEAM_LAB_PROJECT` makes the probe
@@ -569,7 +569,7 @@ TEST_CASE("The pre-ADR-262 scenario fails every one of those checks", "[stage][b
     if (!farmAssetsPresent()) {
         SKIP("assets/farm is not present (the GLBs are gitignored; run tools/make_farm_animals.sh)");
     }
-    Run run(fs::path(AVGEN_SOURCE_DIR) / "examples" / "world" / "tractor-beam-lab-legacy.scene.json");
+    Run run(fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape" / "tractor-beam-lab-legacy.scene.json");
     run.play(190.0);
     REQUIRE(run.lifts.size() >= 20);
 
@@ -631,7 +631,7 @@ TEST_CASE("The pre-ADR-262 scenario fails every one of those checks", "[stage][b
 // in this file by three orders of magnitude.
 TEST_CASE("Every Glowmere project agrees with its scene about the abduction",
           "[stage][beam][abduction][project]") {
-    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world";
+    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape";
     std::size_t checked = 0;
     std::size_t compared = 0;
     for (const fs::directory_entry& entry : fs::directory_iterator(world)) {
@@ -763,7 +763,7 @@ std::set<std::string> stagedBodies(const nlohmann::json& scene) {
 
 TEST_CASE("No project contradicts its scene about a body its scenario owns",
           "[stage][beam][abduction][project]") {
-    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world";
+    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape";
     std::size_t pairs = 0;
     std::size_t compared = 0;
     for (const fs::directory_entry& entry : fs::directory_iterator(world)) {
@@ -854,7 +854,7 @@ TEST_CASE("The shipped Glowmere project abducts the way its scene says it does",
     if (!farmAssetsPresent()) {
         SKIP("assets/farm is not present (the GLBs are gitignored; run tools/make_farm_animals.sh)");
     }
-    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world";
+    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape";
     const fs::path scene = world / "glowmere-valley-2-multicam.scene.json";
     const fs::path project = world / "glowmere-valley-2-multicam.json";
     REQUIRE(fs::is_regular_file(scene));
@@ -939,7 +939,7 @@ TEST_CASE("The shipped Glowmere project abducts the way its scene says it does",
 // first frame is a minute of nothing.
 TEST_CASE("The beam probe still sees a node scale that resizes the emitter",
           "[stage][beam][abduction][project][glowmere]") {
-    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "examples" / "world";
+    const fs::path world = fs::path(AVGEN_SOURCE_DIR) / "tests" / "fixtures" / "landscape";
     const fs::path scene = world / "glowmere-valley-2-multicam.scene.json";
     const fs::path project = world / "glowmere-valley-2-multicam.json";
     REQUIRE(fs::is_regular_file(project));

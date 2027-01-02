@@ -85,7 +85,7 @@ TEST_CASE("probe: Save As into another folder keeps the scene reference resolvab
 // The reported case exactly: glowmere-valley-2-multicam, Save As to a folder outside the repo.
 TEST_CASE("probe: Save As of the multicam project to an outside folder", "[probe][saveas]") {
     const fs::path repo(AVGEN_SOURCE_DIR);
-    const auto source = repo / "examples" / "world" / "glowmere-valley-2-multicam.json";
+    const auto source = repo / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
     if (!fs::is_regular_file(source)) {
         SKIP("multicam project not present");
     }
@@ -144,8 +144,8 @@ TEST_CASE("probe: Save As of the multicam project to an outside folder", "[probe
 // opened with, Save As is a snapshot rather than a move and the defect survives its own fix.
 TEST_CASE("Save As takes its own copies and stops writing back to the original", "[saveas]") {
     const fs::path repo(AVGEN_SOURCE_DIR);
-    const auto source = repo / "examples" / "world" / "glowmere-valley-2-multicam.json";
-    const auto originalScene = repo / "examples" / "world" / "glowmere-valley-2-multicam.scene.json";
+    const auto source = repo / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.json";
+    const auto originalScene = repo / "tests" / "fixtures" / "landscape" / "glowmere-valley-2-multicam.scene.json";
     if (!fs::is_regular_file(source) || !fs::is_regular_file(originalScene)) {
         SKIP("multicam project not present");
     }
