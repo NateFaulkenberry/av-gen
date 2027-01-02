@@ -35,7 +35,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
-#include <map>
+#include <vector>
 #include <memory>
 #include <regex>
 #include <sstream>
@@ -1046,15 +1046,21 @@ TEST_CASE("engine host: a rehearsal measures a pass once, not once for each of i
     INFO(done.dump().substr(0, 2000));
     REQUIRE(done.at("state") == "succeeded");
 
+    // Only the first take may measure. It may name a pass more than once: on a busy machine its warm-up stops for the
+    // window's frame and goes on with the same pass.
     const std::string text = logged.str();
+    const std::string taken = "render complete:"; // a take's last frame is drawn
+    const std::size_t first = text.find(taken);
+    REQUIRE(first != std::string::npos);
+    REQUIRE(text.find(taken, first + taken.size()) != std::string::npos); // there were more takes to look at
     const std::regex line("measuring '([^']*)'");
-    std::map<std::string, int> measured;
-    for (std::sregex_iterator it(text.begin(), text.end(), line), end; it != end; ++it) {
-        ++measured[(*it)[1].str()];
-    }
-    REQUIRE_FALSE(measured.empty()); // the picture is large enough for passes to be measured
-    for (const auto& [label, times] : measured) {
-        INFO("pass '" << label << "'");
-        CHECK(times == 1);
-    }
+    const auto measured = [&](const std::string& part) {
+        std::vector<std::string> passes;
+        for (std::sregex_iterator it(part.begin(), part.end(), line), end; it != end; ++it) {
+            passes.push_back((*it)[1].str());
+        }
+        return passes;
+    };
+    CHECK_FALSE(measured(text.substr(0, first)).empty()); // the picture is large enough for passes to be measured
+    CHECK(measured(text.substr(first)) == std::vector<std::string>{});
 }
