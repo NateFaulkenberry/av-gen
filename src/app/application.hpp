@@ -772,6 +772,7 @@ private:
     void serviceProjection();
     // ADR-3459: the projection is black with the logo until the scene is ready. Once a frame, after serviceProjection.
     void serviceOpening();
+    void endOpening(); // the projection ended first: what waited for the scene does not start
     void coverProjection();
     void startWithScene();
     [[nodiscard]] ShowOpening::Facts openingFacts() const;

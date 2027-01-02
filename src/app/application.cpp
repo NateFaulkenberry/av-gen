@@ -1580,6 +1580,10 @@ Application::~Application() {
     if (const auto compiles = gpu::pipelineCompileProgress(); window_ != nullptr && compiles.started > compiles.landed) {
         window_->hide();
     }
+    if (opening_.running()) { // ADR-3459: nor does the logo go on moving on the projector through all that follows
+        outputs_.remove(kProjectionOutputName);
+        openingMix_.reset();
+    }
     // Destruction order matters: UI before GPU context, renderer before context, window last.
     // The control plane goes first of all: it cancels the running task and waits for it, and both
     // the panel (a raw pointer) and the engine (a reference) outlive it only if it goes now.
@@ -6510,7 +6514,8 @@ void Application::serviceLiveScenes() {
         return;
     }
     // ADR-1342: the scene a switch asked to keep playing has loaded (its load parked the transport): play it.
-    if (resumePlayAfterSwitch_ && !pendingOpen_) {
+    // ADR-3459: one cued under the logo plays when the scene begins to come, not before the audience sees it.
+    if (resumePlayAfterSwitch_ && !pendingOpen_ && !opening_.holds()) {
         const int loaded = setList_.indexOf(engine_->projectPath());
         resumeAfterSwitch(*engine_, resumePlayAfterSwitch_,
                           loaded >= 0 && setList_.indexOf(*resumePlayAfterSwitch_) == loaded);
@@ -12228,10 +12233,17 @@ void Application::coverProjection() {
     }
 }
 
+void Application::endOpening() {
+    opening_.stop();
+    if (std::exchange(playWithScene_, false)) {
+        resumePlayAfterSwitch_.reset(); // a project cued meanwhile was to start with the scene too
+    }
+    recordWithScene_ = false;
+}
+
 void Application::serviceOpening() {
     if (!projection_.active() && opening_.running()) {
-        opening_.stop(); // stopped, closed or unplugged
-        playWithScene_ = recordWithScene_ = false;
+        endOpening(); // closed or unplugged
     }
     opening_.update(openingFacts());
     if (opening_.takeSceneStarts()) {
@@ -12270,8 +12282,7 @@ wgpu::Texture Application::openingPicture() {
 }
 
 void Application::stopProjection() {
-    opening_.stop();
-    playWithScene_ = recordWithScene_ = false;
+    endOpening();
     if (projection_.stop() == Projection::Action::CloseWindow) {
         outputs_.remove(kProjectionOutputName);
         log::info("projection stopped");
@@ -12298,7 +12309,7 @@ void Application::toggleRecording() {
         return;
     }
     // ADR-3459: under the logo it is only asked for, and starts with the scene. Pressed again, it is taken back.
-    if (opening_.running() && !opening_.sceneCame()) {
+    if (opening_.holds()) {
         recordWithScene_ = !recordWithScene_;
         return;
     }

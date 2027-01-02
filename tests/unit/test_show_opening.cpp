@@ -184,8 +184,10 @@ TEST_CASE("stopping at any moment leaves nothing behind", "[opening]") {
         Show s;
         s.run(at);
         const int before = s.sceneStarts;
+        CHECK(s.opening.holds() == (before == 0)); // until the scene begins to come, and never after
         s.opening.stop();
         CHECK_FALSE(s.opening.running());
+        CHECK_FALSE(s.opening.holds());
         s.run(10.0);
         CHECK(s.sceneStarts == before);
         CHECK(s.opening.view().text.empty());
