@@ -29,9 +29,12 @@ TEST_CASE("Perform's controls are whole at every size", "[ui][perform][perform-l
         bool showing;
         bool takes;
         bool over;
+        ui::workspace::OpeningView opening = {}; // ADR-3459: what the Monitor's heading says under the logo, and after it
     };
     for (const Shot& shot : {Shot{"perform", {1440.0f, 900.0f}, false, false, false}, Shot{"perform-showing", {1440.0f, 900.0f}, true, false, false},
-                             Shot{"perform-takes", {1440.0f, 900.0f}, false, true, false}, Shot{"perform-small", {1120.0f, 720.0f}, true, false, true}}) {
+                             Shot{"perform-takes", {1440.0f, 900.0f}, false, true, false}, Shot{"perform-small", {1120.0f, 720.0f}, true, false, true},
+                             Shot{"perform-opening", {1440.0f, 900.0f}, true, false, false, {true, 12, 31, "Preparing, 12 of 31", false}},
+                             Shot{"perform-opening-late", {1120.0f, 720.0f}, true, false, true, {false, 28, 31, "Started, 3 not loaded yet", true}}}) {
         app::Engine engine{app::EngineMode::Offline};
         api::LocalHost host{engine};
         st::StudioStore store;
@@ -49,6 +52,7 @@ TEST_CASE("Perform's controls are whole at every size", "[ui][perform][perform-l
         perform.host.startProjection = [] {};
         perform.host.stopProjection = [] {};
         perform.host.toggleRecord = [] {};
+        perform.host.openingView = [&] { return shot.opening; };
         perform.host.recordFacts = [&] {
             ui::workspace::RecordFacts f;
             f.recording = shot.showing && !shot.over;
@@ -125,6 +129,7 @@ TEST_CASE("Perform's controls are whole at every size", "[ui][perform][perform-l
         page.frames(4);
         CHECK(page.cut() == "");
         CHECK(page.find("Beat 1 now") != nullptr);
+        CHECK(page.shows(shot.opening.text.empty() ? "Last 10 seconds" : shot.opening.text));
         if (out == nullptr) {
             continue;
         }
