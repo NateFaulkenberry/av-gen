@@ -6,6 +6,7 @@
 // and leaves the left half alone, so a frame says at a glance whether the layer is drawn, where, and with which value.
 // With AVGEN_SHADER_LAYER_DUMP set to a folder, the previews and captures are copied there.
 
+#include "rendering/shader_probe.hpp"
 #include "api/engine_host.hpp"
 #include "api/session.hpp"
 #include "app/engine.hpp"
@@ -209,6 +210,34 @@ struct Rig {
 namespace {
 double distance(const Rgb& a, const Rgb& b) { return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b); }
 } // namespace
+
+TEST_CASE("A layer that looks too slow is timed again before it is refused", "[shader-layer-tool][adr3500]") {
+    const rendering::ShaderProbeOptions options;
+    int rounds = 0;
+    const auto timed = [&](auto large) {
+        rounds = 0;
+        return rendering::shaderCost([&rounds, large](std::uint32_t w, std::uint32_t, double& best) {
+            best = w == 64 ? 0.2 : large(rounds++);
+            return true;
+        }, options);
+    };
+    // As measured on a GPU that had just woken: 29 ms a frame by the first round, 0.06 ms a moment later.
+    auto cost = timed([](int n) { return n == 0 ? 3.4 : 0.207; });
+    REQUIRE(cost);
+    CHECK(cost->msAt1080p < 1.0);
+    CHECK(rounds == 2);
+    // One that is quick at once is not timed twice.
+    CHECK(timed([](int) { return 0.3; })->msAt1080p < options.refuseMsAt1080p);
+    CHECK(rounds == 1);
+    // One that is slow stays slow, and the trying ends.
+    CHECK(timed([](int) { return 4.0; })->msAt1080p > options.refuseMsAt1080p);
+    CHECK(rounds > 10);
+    CHECK(rounds < 60);
+    CHECK(timed([](int) { return 400.0; })->msAt1080p > options.refuseMsAt1080p);
+    CHECK(rounds == 1);
+    // A frame that did not finish ends it.
+    CHECK_FALSE(rendering::shaderCost([](std::uint32_t, std::uint32_t, double&) { return false; }, options));
+}
 
 TEST_CASE("shader.check compiles, times and previews a layer; shader.add puts it in the project and its input drives it",
           "[gpu][shader-layer-tool]") {

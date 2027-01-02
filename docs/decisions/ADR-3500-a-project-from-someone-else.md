@@ -27,7 +27,8 @@ Outside is outside the project's folder, or outside the topmost folder macOS mar
 documents rather than being "everything else", so that the program's own files and what the person adds are never in it.
 
 **Shaders.** One that fails the check is not installed and is kept as written. One that passes is installed but not drawn
-until a short timed run (ADR-3187's) found nothing. In a show that run waits for the show to end.
+until a short timed run (ADR-3187's) found nothing. A GPU that has just woken makes any layer look slow, so one over
+the limit is timed again, for half a second at most, before it is refused. In a show that run waits for the show to end.
 
 **Sending.** Off until the person turns it on. Until then the place is not opened, nor its name looked up.
 
