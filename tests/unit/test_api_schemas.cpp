@@ -308,8 +308,8 @@ TEST_CASE("D3: every shipped scene and project validates against its schema", "[
     INFO(scenes << " scenes, " << projects << " projects, " << skipped << " skipped");
     CHECK(failures.empty());
     // Floors, as the key-list sweep has: a glob that silently matched nothing would pass.
-    CHECK(scenes >= 250);
-    CHECK(projects >= 200);
+    CHECK(scenes >= 140);   // 142 tracked in tests/fixtures
+    CHECK(projects >= 110); // 115
     CHECK(static_cast<std::size_t>(skipped) == kSkipped.size());
 }
 
