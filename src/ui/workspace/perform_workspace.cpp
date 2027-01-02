@@ -218,6 +218,7 @@ void PerformWorkspace::begin() {
     live_ = true;
     afterShow_ = {};
     rides_.begin(*port_);
+    ridesProject_ = store_->session.generation;
     port_->quiet = true; // rides do not mark the project unsaved
     const studio::MonitorInputs in = host.monitorInputs ? host.monitorInputs() : studio::MonitorInputs{};
     monitor_.beginShow(in.controllerMissedDeadlines, now_);
@@ -281,6 +282,15 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
     now_ += dtSeconds;
     (void)controller_->sync();
     const bool on = controller_->active();
+    if (rides_.active() && ridesProject_ != store_->session.generation) {
+        // Another project (the set list): what was remembered is the last one's, and is not asked about or written here.
+        question_.reset();
+        rides_.end();
+        if (live_) {
+            rides_.begin(*port_);
+        }
+        ridesProject_ = store_->session.generation;
+    }
     if (on && !live_) {
         begin(); // something else turned it on: the same bookkeeping
     } else if (!on && live_) {
@@ -995,7 +1005,12 @@ void PerformWorkspace::drawGoLiveSheet() {
 }
 
 void PerformWorkspace::drawQuestion() {
-    if (!question_ || !kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 480.0f, question_->title)) {
+    if (!kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, question_.has_value(), 480.0f,
+                          question_ ? std::string_view(question_->title) : std::string_view())) {
+        return;
+    }
+    if (!question_) { // another project came while it was up
+        kit::endDialog(host.modals, kQuestionModal, true);
         return;
     }
     ImGui::TextWrapped("You moved these while the show ran. They did not mark the project unsaved.");
