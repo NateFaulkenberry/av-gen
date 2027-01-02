@@ -17,7 +17,8 @@ struct DecodeFormat {
     std::uint32_t sampleRate = 0;
     std::uint32_t channels = 0;
     std::uint64_t frames = 0;         // frames delivered so far (the total once decoding returns)
-    std::uint64_t declaredFrames = 0; // the length the container declares, 0 when unknown (some MP3 streams)
+    std::uint64_t declaredFrames = 0; // the length the container declares, 0 when unknown (some MP3 streams), and
+                                      // never more than a file of its size can hold: what a reader may reserve (ADR-3524)
 };
 
 class AudioFile {

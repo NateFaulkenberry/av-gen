@@ -1251,6 +1251,8 @@ std::optional<DirectCommand> parseDirectOsc(const OscMessage& message, std::stri
     for (std::size_t i = 0; i < message.args.size(); ++i) {
         if (message.hasNumber(i)) {
             cmd.values.push_back(message.number(i));
+        } else if (std::holds_alternative<float>(message.args[i]) || std::holds_alternative<double>(message.args[i])) {
+            return std::nullopt; // NaN or infinite (ADR-3521): left out, the values after it would each move up one place
         }
     }
     using K = DirectCommand::Kind;

@@ -177,7 +177,8 @@ struct ProcessorChain {
 
     [[nodiscard]] double delaySeconds() const;
 
-    // ADR-1041: the spring's largest internal step (1/480 s): stable for springHz up to ~50 Hz.
+    // ADR-1041: the spring's largest internal step (1/480 s): stable for springHz up to ~50 Hz,
+    // at any damping (ADR-3521).
     static constexpr double kSpringStepSeconds = 1.0 / 480.0;
     static constexpr float kMaxSpringHz = 50.0f;
 

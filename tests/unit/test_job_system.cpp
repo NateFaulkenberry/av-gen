@@ -225,3 +225,37 @@ TEST_CASE("Finished jobs are cleared only when asked", "[app][jobs]") {
     jobs.clearFinished();
     CHECK(jobs.statuses().empty());
 }
+
+TEST_CASE("A paused job always wakes when it is resumed", "[app][jobs][adr3523]") {
+    app::JobSystem jobs(1);
+    std::atomic<std::uint64_t> laps{0};
+    const auto id = jobs.submit({"test", "pausable", [&](app::JobContext& ctx) -> Result<void> {
+        ctx.setStages({"turn"});
+        while (ctx.waitWhilePaused()) {
+            ++laps;
+        }
+        return {};
+    }});
+    while (laps.load() == 0) {
+        std::this_thread::yield();
+    }
+    // The resume at every distance from the pause: the wake must never fall between the job's look and its sleep.
+    bool asleep = false;
+    const auto until = std::chrono::steady_clock::now() + 1s;
+    for (int n = 0; !asleep && std::chrono::steady_clock::now() < until; ++n) {
+        jobs.pause(id);
+        for (int spin = n % 400; spin > 0; --spin) {
+            asm volatile("" ::: "memory");
+        }
+        jobs.resume(id);
+        const auto before = laps.load();
+        const auto resumed = std::chrono::steady_clock::now();
+        while (!asleep && laps.load() == before) {
+            asleep = std::chrono::steady_clock::now() - resumed > 20s;
+            std::this_thread::yield();
+        }
+    }
+    CHECK_FALSE(asleep);
+    jobs.cancel(id);
+    CHECK(jobs.waitFor(id, 20s));
+}

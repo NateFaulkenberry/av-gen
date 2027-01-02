@@ -27,6 +27,7 @@
 #include <memory>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <set>
 #include <tuple>
 #include <span>
@@ -112,6 +113,87 @@ scene::PunctualLight::Type toLightType(fastgltf::LightType type) {
         break;
     }
     return scene::PunctualLight::Type::Directional;
+}
+
+// ---- what an accessor says it holds (ADR-3524) ----
+
+std::size_t bytesLoaded(const fastgltf::Buffer& buffer) {
+    return std::visit(
+        [](const auto& source) -> std::size_t {
+            using Source = std::decay_t<decltype(source)>;
+            if constexpr (std::is_same_v<Source, fastgltf::sources::Array> ||
+                          std::is_same_v<Source, fastgltf::sources::Vector> ||
+                          std::is_same_v<Source, fastgltf::sources::ByteView>) {
+                return source.bytes.size();
+            } else {
+                return 0;
+            }
+        },
+        buffer.data);
+}
+
+// Whether `count` elements of `size` bytes, each `stride` after the last, are in the view from `offset` on.
+bool viewHolds(const fastgltf::Asset& asset, std::size_t viewIndex, std::size_t offset, std::size_t count,
+               std::size_t size, std::size_t stride) {
+    if (viewIndex >= asset.bufferViews.size()) {
+        return false;
+    }
+    const auto& view = asset.bufferViews[viewIndex];
+    if (view.bufferIndex >= asset.buffers.size()) {
+        return false;
+    }
+    const std::size_t loaded = bytesLoaded(asset.buffers[view.bufferIndex]);
+    if (view.byteOffset > loaded || view.byteLength > loaded - view.byteOffset || offset > view.byteLength ||
+        size > view.byteLength - offset || stride == 0) {
+        return false;
+    }
+    return count == 0 || count - 1 <= (view.byteLength - offset - size) / stride;
+}
+
+bool holdsWhatItSays(const fastgltf::Asset& asset, const fastgltf::Accessor& accessor, std::size_t longestWithBytes) {
+    const std::size_t size = fastgltf::getElementByteSize(accessor.type, accessor.componentType);
+    if (accessor.sparse.has_value() && accessor.sparse->count > 0) {
+        const auto& sparse = *accessor.sparse;
+        const std::size_t index = fastgltf::getElementByteSize(fastgltf::AccessorType::Scalar, sparse.indexComponentType);
+        if (!viewHolds(asset, sparse.indicesBufferView, sparse.indicesByteOffset, sparse.count, index, index) ||
+            !viewHolds(asset, sparse.valuesBufferView, sparse.valuesByteOffset, sparse.count, size, size)) {
+            return false;
+        }
+    }
+    if (!accessor.bufferViewIndex.has_value()) {
+        return accessor.count <= longestWithBytes; // zeros, as a morph target's may be: as many as a mesh has vertices
+    }
+    const std::size_t view = *accessor.bufferViewIndex;
+    return view < asset.bufferViews.size() &&
+           viewHolds(asset, view, accessor.byteOffset, accessor.count, size,
+                     asset.bufferViews[view].byteStride.value_or(size));
+}
+
+// The reader trusts every count: one larger than its bytes read past them, and one with no bytes at all could ask for
+// any amount of memory. Such an accessor is made empty here, once; everything that reads one already leaves an empty one
+// out and says so.
+std::vector<std::string> emptyWhatIsNotThere(fastgltf::Asset& asset) {
+    std::vector<std::string> said;
+    std::size_t longest = 0;
+    for (const bool withBytes : {true, false}) {
+        for (std::size_t i = 0; i < asset.accessors.size(); ++i) {
+            fastgltf::Accessor& accessor = asset.accessors[i];
+            if (accessor.bufferViewIndex.has_value() != withBytes) {
+                continue;
+            }
+            if (!holdsWhatItSays(asset, accessor, longest)) {
+                said.push_back(fmt::format("accessor {} says it holds {} values, which are not in the file; it is read as "
+                                           "empty",
+                                           i, accessor.count));
+                accessor.count = 0;
+                accessor.sparse.reset();
+            }
+            if (withBytes) {
+                longest = std::max(longest, accessor.count);
+            }
+        }
+    }
+    return said;
 }
 
 // All import state for one loadGltf call. Builds into `local`; the caller merges on success.
@@ -924,24 +1006,33 @@ private:
                 });
         }
 
-        // Options::GenerateMeshIndices guarantees an index accessor for triangle lists.
-        if (!primitive.indicesAccessor.has_value() || *primitive.indicesAccessor >= asset_.accessors.size()) {
+        const auto vertexCount = static_cast<std::uint32_t>(data.vertices.size());
+        bool indexOutOfRange = false;
+        if (!primitive.indicesAccessor.has_value()) {
+            // The vertices in order. Made here and not by the parser (Options::GenerateMeshIndices), which makes them for
+            // whatever number of vertices the file states, before that is checked (ADR-3524).
+            if (vertexCount % 3 != 0) {
+                warn(fmt::format("{}: its vertices are not a triangle list; primitive skipped", where));
+                return std::nullopt;
+            }
+            data.indices.resize(vertexCount);
+            std::iota(data.indices.begin(), data.indices.end(), 0u);
+        } else if (*primitive.indicesAccessor >= asset_.accessors.size()) {
             warn(fmt::format("{}: missing index accessor; primitive skipped", where));
             return std::nullopt;
+        } else {
+            const auto& indices = asset_.accessors[*primitive.indicesAccessor];
+            if (indices.type != fastgltf::AccessorType::Scalar || indices.count % 3 != 0 || indices.count == 0) {
+                warn(fmt::format("{}: index accessor is not a triangle list; primitive skipped", where));
+                return std::nullopt;
+            }
+            data.indices.resize(indices.count);
+            fastgltf::iterateAccessorWithIndex<std::uint32_t>(
+                asset_, indices, [&](std::uint32_t index, std::size_t i) {
+                    data.indices[i] = index;
+                    indexOutOfRange = indexOutOfRange || index >= vertexCount;
+                });
         }
-        const auto& indices = asset_.accessors[*primitive.indicesAccessor];
-        if (indices.type != fastgltf::AccessorType::Scalar || indices.count % 3 != 0 || indices.count == 0) {
-            warn(fmt::format("{}: index accessor is not a triangle list; primitive skipped", where));
-            return std::nullopt;
-        }
-        data.indices.resize(indices.count);
-        bool indexOutOfRange = false;
-        const auto vertexCount = static_cast<std::uint32_t>(data.vertices.size());
-        fastgltf::iterateAccessorWithIndex<std::uint32_t>(
-            asset_, indices, [&](std::uint32_t index, std::size_t i) {
-                data.indices[i] = index;
-                indexOutOfRange = indexOutOfRange || index >= vertexCount;
-            });
         if (indexOutOfRange) {
             warn(fmt::format("{}: index out of range; primitive skipped", where));
             return std::nullopt;
@@ -1615,7 +1706,6 @@ Result<GltfLoadSummary> loadGltf(const std::filesystem::path& path, scene::Scene
     // ADR-2110: external images are NOT loaded by the parser: their URI survives, so decodeImage reads the file itself
     // and records which file it was (the key a flattened scene shares textures by)
     constexpr auto kOptions = fastgltf::Options::LoadExternalBuffers |
-                              fastgltf::Options::GenerateMeshIndices |
                               fastgltf::Options::DecomposeNodeMatrices | fastgltf::Options::AllowDouble;
     // A mesh's `extras.targetNames`: the names of its morph targets, as Blender's exporter writes them (the shape keys').
     std::map<std::size_t, std::vector<std::string>> targetNames;
@@ -1644,6 +1734,7 @@ Result<GltfLoadSummary> loadGltf(const std::filesystem::path& path, scene::Scene
         return fail("failed to parse glTF '{}': {}", path.string(), fastgltf::getErrorMessage(asset.error()));
     }
 
+    const std::vector<std::string> missing = emptyWhatIsNotThere(asset.get());
     Importer importer(asset.get(), path.parent_path(), options, path.stem().string(), std::move(targetNames));
     importer.run();
 
@@ -1661,7 +1752,8 @@ Result<GltfLoadSummary> loadGltf(const std::filesystem::path& path, scene::Scene
         summary.clips += rig.clips.size();
     }
     std::tie(summary.boundsMin, summary.boundsMax) = local.bounds();
-    summary.warnings = std::move(importer.warnings());
+    summary.warnings = missing;
+    summary.warnings.insert(summary.warnings.end(), importer.warnings().begin(), importer.warnings().end());
 
     merge(local, into);
 

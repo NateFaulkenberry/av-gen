@@ -181,8 +181,11 @@ JobSystem::~JobSystem() {
         // Everything still queued or running is asked to stop, so a destructor cannot hang on a job
         // that would otherwise have run for another ten minutes.
         for (auto& job : all_) {
-            job->cancelRequested.store(true);
-            job->pauseRequested.store(false);
+            {
+                std::lock_guard<std::mutex> jobLock(job->mutex); // see resume()
+                job->cancelRequested.store(true);
+                job->pauseRequested.store(false);
+            }
             job->resumed.notify_all();
         }
     }
@@ -266,6 +269,9 @@ bool JobSystem::resume(JobId id) {
         if (!job) {
             return false;
         }
+        // Under the job's own mutex, which its wait holds from looking at the flag until it sleeps. Without it the change
+        // and the wake could both fall between the two, and the job slept on with nobody left to wake it (ADR-3523).
+        std::lock_guard<std::mutex> jobLock(job->mutex);
         job->pauseRequested.store(false);
     }
     job->resumed.notify_all();

@@ -243,7 +243,7 @@ void AudioInput::Impl::capture(const float* in, std::uint32_t frameCount) {
             monoScratch[f] = v;
             blockPeak = std::max(blockPeak, std::fabs(v));
         }
-        stream.write(std::span<const float>(monoScratch.data(), chunk));
+        stream.writeOrDrop(std::span<const float>(monoScratch.data(), chunk));
         src += chunk * channels;
         remaining -= static_cast<std::uint32_t>(chunk);
     }
@@ -330,7 +330,7 @@ void AudioInput::Impl::capturePlanar(const float* const* in, std::uint32_t chann
             monoScratch[f] = v;
             blockPeak = std::max(blockPeak, std::fabs(v));
         }
-        stream.write(std::span<const float>(monoScratch.data(), chunk));
+        stream.writeOrDrop(std::span<const float>(monoScratch.data(), chunk));
         done += static_cast<std::uint32_t>(chunk);
     }
     const std::uint32_t metered = std::min<std::uint32_t>(channelCount, kMaxMeteredChannels);
@@ -387,7 +387,10 @@ void AudioInput::Impl::feedTap(Tap& tap, const float* a, const float* b, std::si
                 p = std::max(p, std::fabs(x));
             }
         }
-        tap.stream->write(std::span<const float>(tapScratch.data(), chunk * per));
+        if (tap.stream->write(std::span<const float>(tapScratch.data(), chunk * per)) < chunk * per) {
+            tap.pending = true; // no room for its marker; marked by frame here, since a stereo source writes two samples a frame
+            break;
+        }
         done += static_cast<std::uint32_t>(chunk);
     }
     tap.peak.store(std::min(p, 1.0f), std::memory_order_relaxed);

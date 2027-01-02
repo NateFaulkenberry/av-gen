@@ -3454,6 +3454,10 @@ void Engine::carryRouteStates(std::vector<params::ModRoute> before) {
 }
 
 void Engine::seekSeconds(double seconds) {
+    seekTo(seconds, true);
+}
+
+void Engine::seekTo(double seconds, bool movePlayer) {
     // ADR-182's control, and it is here rather than in the instrument on purpose: this is inside the
     // work a seek performs, so a calibration run slows the *pipeline* by a known amount and the
     // latency harness either sees it or is not a latency harness. Zero unless --latency-inject asked.
@@ -3475,7 +3479,7 @@ void Engine::seekSeconds(double seconds) {
         lastRenderTime_ = target;
     }
     settledOnce_ = false;
-    if (player_) {
+    if (player_ && movePlayer) {
         player_->seekSeconds(target);
     }
     // ADR-870: offline, with an analysed track, the signal pipeline is replayed to the target with
@@ -4673,6 +4677,8 @@ Result<void> Engine::syncAudioToTransport(bool seekDevice) {
     // ADR-102 refuses to fake one: a device left running at 1x under a 2x transport drifts a second
     // out every second, which is worse than silence and much harder to notice.
     const bool wants = transport_.isPlaying() && transport_.rate() == 1.0;
+    audioRate_ = transport_.rate();
+    player_->setWrap(songWrap());
     if (seekDevice) {
         player_->seekSeconds(transport_.positionSeconds());
     }
@@ -4691,6 +4697,17 @@ Result<void> Engine::syncAudioToTransport(bool seekDevice) {
         return r;
     }
     return {};
+}
+
+// Where the player goes on from at the song's end: the start of a loop that ends where the song does. A loop that ends
+// before it is the transport's, and has no gap since the song is still there; one that ends after it has a silence to keep.
+std::optional<std::uint64_t> Engine::songWrap() const {
+    const TransportLoop& loop = transport_.loop();
+    const double rate = static_cast<double>(player_->sampleRate());
+    if (!loop.usable() || std::abs(loop.endSeconds - player_->durationSeconds()) * rate > 1.0) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(loop.startSeconds * rate);
 }
 
 void Engine::stepFrames(std::int64_t frames) {
@@ -5264,10 +5281,25 @@ FrameTime Engine::tick(FrameClock& clock) {
         // visuals drift away from the sound. With no audio -- or at any rate but 1x, where the
         // device is deliberately silent -- it integrates the elapsed wall time instead, which is the
         // case that did not exist before and is the whole point of this class.
+        // The speed is the transport's and nobody tells the device of a change (ADR-3526).
+        if (transport_.rate() != audioRate_) {
+            if (auto r = syncAudioToTransport(true); !r) {
+                log::warn("audio: {}", r.error().message);
+            }
+        }
         const bool follow = audioFollowing_ && player_ && player_->isPlaying();
-        const TransportTick tick = follow ? transport_.follow(player_->positionSeconds())
-                                          : transport_.advance(time.deltaTime);
-        if (tick.looped) {
+        if (follow) {
+            player_->setWrap(songWrap());
+        }
+        const double heard = follow ? player_->positionSeconds() : 0.0;
+        // ADR-3525: a player only goes back by itself at a wrap. A millisecond: a seek lands on the sample before.
+        const bool wrapped = follow && heard < transport_.positionSeconds() - 0.001;
+        const TransportTick tick = wrapped  ? TransportTick{heard, true, false}
+                                   : follow ? transport_.follow(heard)
+                                            : transport_.advance(time.deltaTime);
+        if (wrapped) {
+            seekTo(heard, false); // as below, but the sound is there already
+        } else if (tick.looped) {
             // A wrap is a discontinuity like any seek, and everything a seek resynchronises has to
             // be resynchronised here too -- the entities, the event scheduler, the cue state, the
             // music classifier -- or the second lap is not the first lap.

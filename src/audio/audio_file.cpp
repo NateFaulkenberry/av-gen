@@ -7,8 +7,36 @@
 
 #include <algorithm>
 #include <cstring>
+#include <new>
+#include <stdexcept>
 
 namespace avgen::audio {
+
+namespace {
+
+// ADR-3524: a damaged length must not decide how much memory is asked for. No common format packs more than this many
+// samples into a byte; a file that does (long digital silence) is still read whole, into a buffer that grows.
+constexpr std::uint64_t kMostSamplesPerByte = 16;
+
+std::uint64_t framesAtMost(const std::filesystem::path& path, std::uint32_t channels) {
+    std::error_code ec;
+    const std::uint64_t bytes = std::filesystem::file_size(path, ec);
+    return ec ? 0 : bytes * kMostSamplesPerByte / channels;
+}
+
+// Runs `read`, and says in the ordinary way that the memory for it is not there.
+template <typename Read>
+Result<void> withinMemory(const std::filesystem::path& path, const Read& read) {
+    try {
+        read();
+        return {};
+    } catch (const std::bad_alloc&) {
+    } catch (const std::length_error&) {
+    }
+    return fail("'{}' is too long to hold in memory", path.string());
+}
+
+} // namespace
 
 Result<DecodeFormat> AudioFile::decode(const std::filesystem::path& path,
                                        const std::function<void(const DecodeFormat&, std::span<const float>)>& chunk) {
@@ -37,7 +65,7 @@ Result<DecodeFormat> AudioFile::decode(const std::filesystem::path& path,
 
     ma_uint64 declared = 0;
     if (ma_decoder_get_length_in_pcm_frames(&decoder, &declared) == MA_SUCCESS) {
-        format.declaredFrames = declared;
+        format.declaredFrames = std::min<std::uint64_t>(declared, framesAtMost(path, format.channels));
     }
 
     constexpr ma_uint64 kChunkFrames = 16384;
@@ -46,7 +74,14 @@ Result<DecodeFormat> AudioFile::decode(const std::filesystem::path& path,
         ma_uint64 framesRead = 0;
         const ma_result r = ma_decoder_read_pcm_frames(&decoder, buffer.data(), kChunkFrames, &framesRead);
         if (framesRead > 0) {
-            chunk(format, std::span<const float>(buffer.data(), static_cast<std::size_t>(framesRead * format.channels)));
+            if (auto taken = withinMemory(path, [&] {
+                    chunk(format, std::span<const float>(buffer.data(),
+                                                         static_cast<std::size_t>(framesRead * format.channels)));
+                });
+                !taken) {
+                ma_decoder_uninit(&decoder);
+                return std::unexpected(taken.error());
+            }
             format.frames += framesRead;
         }
         if (r == MA_AT_END || framesRead == 0) {
@@ -83,7 +118,9 @@ Result<AudioFile> AudioFile::load(const std::filesystem::path& path) {
     file.sampleRate_ = format->sampleRate;
     file.channels_ = format->channels;
     file.frameCount_ = format->frames;
-    file.buildMono();
+    if (auto mixed = withinMemory(path, [&] { file.buildMono(); }); !mixed) {
+        return std::unexpected(mixed.error());
+    }
     log::info("loaded '{}': {} Hz, {} ch, {} frames ({:.2f} s)", path.filename().string(), file.sampleRate_,
               file.channels_, file.frameCount_, file.durationSeconds());
     return file;

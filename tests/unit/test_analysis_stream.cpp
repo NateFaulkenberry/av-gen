@@ -160,6 +160,75 @@ TEST_CASE("AnalysisStream drops samples when the consumer is behind but keeps ma
     CHECK(b.startFrame == 900);
 }
 
+TEST_CASE("AnalysisStream says where samples are after some were dropped", "[audio][analysis][adr3522]") {
+    AnalysisStream stream(64);
+    stream.markDiscontinuity(1000);
+    std::uint64_t frame = 1000;
+    const auto give = [&](std::size_t n) {
+        stream.writeOrDrop(indexed(frame, n));
+        frame += n;
+    };
+    std::vector<float> out(64);
+    std::uint64_t at = 0;
+    std::size_t wrong = 0;
+    const auto take = [&] {
+        for (;;) {
+            const auto r = stream.read(out);
+            if (r.count == 0) {
+                return;
+            }
+            at = r.discontinuity ? r.startFrame : at;
+            for (std::size_t i = 0; i < r.count; ++i) {
+                wrong += out[i] != static_cast<float>(at++) ? 1 : 0;
+            }
+        }
+    };
+    for (int round = 0; round < 50; ++round) { // the reader sleeps through up to three times what the ring holds
+        for (int i = 0; i <= round % 20; ++i) {
+            give(10);
+        }
+        take();
+    }
+    CHECK(wrong == 0);
+    CHECK(at == frame - 36); // the last round offered 100 and the ring took 64
+    give(5);
+    take();
+    CHECK(wrong == 0);
+    CHECK(at == frame);
+}
+
+TEST_CASE("AnalysisStream keeps the last of many marks made while nothing is written", "[audio][analysis][adr3522]") {
+    AnalysisStream stream(1024);
+    for (std::uint64_t i = 1; i <= 100; ++i) { // seeks while paused: more than the queue of marks holds
+        stream.markDiscontinuity(i * 1000);
+    }
+    stream.write(indexed(100'000, 4));
+    std::vector<float> out(16);
+    auto r = stream.read(out);
+    CHECK(r.count == 4);
+    CHECK(r.discontinuity);
+    CHECK(r.startFrame == 100'000);
+
+    // The queue full of marks that do have samples: what has no room for its mark is dropped, never given a wrong place.
+    for (std::uint64_t i = 1; i <= 100; ++i) {
+        stream.markDiscontinuity(i * 1000);
+        stream.writeOrDrop(indexed(i * 1000, 2));
+    }
+    std::size_t wrong = 0;
+    std::size_t runs = 0;
+    while ((r = stream.read(out)).count > 0) {
+        ++runs;
+        wrong += !r.discontinuity || out[0] != static_cast<float>(r.startFrame) ? 1 : 0;
+    }
+    CHECK(runs == 32);
+    CHECK(wrong == 0);
+    stream.writeOrDrop(indexed(100'002, 2));
+    r = stream.read(out);
+    CHECK(r.discontinuity);
+    CHECK(r.startFrame == 100'002);
+    CHECK(out[0] == 100'002.0f);
+}
+
 TEST_CASE("AnalysisStream concurrent producer/consumer keeps frame indices contiguous", "[audio][analysis]") {
     constexpr std::size_t kCapacity = 4096;
     constexpr std::size_t kMarkEvery = 1000; // samples between marks

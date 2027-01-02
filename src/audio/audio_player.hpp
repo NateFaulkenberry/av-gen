@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -47,6 +48,10 @@ public:
     [[nodiscard]] double positionSeconds() const;
     [[nodiscard]] double durationSeconds() const;
     [[nodiscard]] std::uint32_t sampleRate() const;
+
+    // ADR-3525: at the song's end, go on from this frame in the same block, so that a loop over the song's end has no gap.
+    // Nobody is told: the position goes back. Nothing, or a frame outside the song: it ends. A new source forgets it.
+    void setWrap(std::optional<std::uint64_t> frame);
 
     void setVolume(float volume); // 0..1 linear, clamped
     [[nodiscard]] float volume() const;

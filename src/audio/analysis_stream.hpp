@@ -18,10 +18,13 @@ public:
     explicit AnalysisStream(std::size_t sampleCapacity);
 
     // ---- producer (audio callback) ----
-    // Declares that the next samples written start at PCM frame `frameIndex`.
+    // Declares that the next samples written start at PCM frame `frameIndex`. The marker goes in with the first of them.
     void markDiscontinuity(std::uint64_t frameIndex);
-    // Writes mono samples; drops samples if the consumer is behind.
+    // Writes as many of the samples as fit and says how many. The rest are the caller's: to write again, or to drop
+    // with a markDiscontinuity.
     std::size_t write(std::span<const float> samples);
+    // For a callback, which cannot wait: what does not fit is dropped and the place after it marked (ADR-3522).
+    void writeOrDrop(std::span<const float> samples);
     // Samples write() can take now without dropping (producer view). Lets a producer drop a whole block rather than
     // split one (stems-multichannel, ADR-1521).
     [[nodiscard]] std::size_t freeSpace() const { return ring_.freeSpace(); }
@@ -44,7 +47,11 @@ private:
     };
     static constexpr std::size_t kMaxMarkers = 32;
 
+    bool publishMarker(std::uint64_t frameIndex);
+
     SpscRingBuffer ring_;
+    std::uint64_t nextFrame_ = 0; // producer: the PCM frame of the next sample to go in
+    bool markerOwed_ = false;     // producer: it does not follow the last one in the ring
     std::array<Marker, kMaxMarkers> markers_{};
     std::atomic<std::size_t> markerHead_{0};
     std::atomic<std::size_t> markerTail_{0};

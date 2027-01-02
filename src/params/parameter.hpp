@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -152,13 +153,13 @@ public:
     [[nodiscard]] float baseComponent(std::size_t i) const override { return Comp::get(base_, i); }
     void setBaseComponent(std::size_t i, float v) override {
         const float was = Comp::get(base_, i);
-        Comp::set(base_, i, clampComponent(i, v));
+        setClamped(base_, i, v);
         if (Comp::get(base_, i) != was) {
             edited();
         }
     }
     [[nodiscard]] float finalComponent(std::size_t i) const override { return Comp::get(final_, i); }
-    void setFinalComponent(std::size_t i, float v) override { Comp::set(final_, i, clampComponent(i, v)); }
+    void setFinalComponent(std::size_t i, float v) override { setClamped(final_, i, v); }
     [[nodiscard]] float defaultComponent(std::size_t i) const override { return Comp::get(desc_.defaultValue, i); }
     [[nodiscard]] float hardMin(std::size_t i) const override { return Comp::get(desc_.hardMin, i); }
     [[nodiscard]] float hardMax(std::size_t i) const override { return Comp::get(desc_.hardMax, i); }
@@ -185,10 +186,15 @@ public:
     [[nodiscard]] const ParamDesc<T>& desc() const { return desc_; }
 
 private:
-    [[nodiscard]] float clampComponent(std::size_t i, float v) const {
+    // ADR-3521: every write to a parameter comes through here. What is not a number, or is infinite where the range is
+    // open, changes nothing: no comparison with a NaN is true, so a clamp alone would let it through.
+    void setClamped(T& into, std::size_t i, float v) const {
         const float lo = hardMin(i);
         const float hi = hardMax(i);
-        return v < lo ? lo : (v > hi ? hi : v);
+        const float clamped = v < lo ? lo : (v > hi ? hi : v);
+        if (std::isfinite(clamped)) {
+            Comp::set(into, i, clamped);
+        }
     }
 
     ParamDesc<T> desc_;
@@ -212,7 +218,7 @@ Parameter<T>::Parameter(ParamDesc<T> desc) : desc_(std::move(desc)) {
     }
     base_ = desc_.defaultValue;
     for (std::size_t i = 0; i < Comp::count; ++i) {
-        Comp::set(base_, i, clampComponent(i, Comp::get(base_, i)));
+        setClamped(base_, i, Comp::get(base_, i));
     }
     final_ = base_;
 }

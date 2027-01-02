@@ -2044,6 +2044,10 @@ private:
     // follows, and it only follows at unit rate, because `AudioPlayer` has no rate control and a
     // silent device is honest where a resampled one would be a lie (see ADR-102).
     [[nodiscard]] Result<void> syncAudioToTransport(bool seekDevice);
+    double audioRate_ = 1.0; // the speed it was last put there at
+    // `seekSeconds`, with the player left where it is when it went there by itself (ADR-3525).
+    void seekTo(double seconds, bool movePlayer);
+    [[nodiscard]] std::optional<std::uint64_t> songWrap() const;
     void applyCues();
     // Logs (and records in projectWarnings()) every value a cue preset will overwrite that the
     // scene file or the project set to something else. Presets are meant to win; they are not

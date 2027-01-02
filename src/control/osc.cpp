@@ -18,6 +18,7 @@
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -504,35 +505,32 @@ std::string describeSender(const sockaddr_storage& from, socklen_t length) {
 
 // ---- OscMessage ----
 
-float OscMessage::number(std::size_t index, float fallback) const {
-    if (index >= args.size()) {
-        return fallback;
-    }
-    return std::visit(
-        [fallback](const auto& value) -> float {
+namespace {
+// What an argument is as a number. The one door numbers from the network come through: a NaN or an infinity is not one
+// (ADR-3521), since a signal or a knob that held it would spoil every value computed from it.
+std::optional<float> asNumber(const OscArg& arg) {
+    const float number = std::visit(
+        [](const auto& value) -> float {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, bool>) {
                 return value ? 1.0f : 0.0f;
-            } else if constexpr (std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::int64_t> ||
-                                 std::is_same_v<T, double>) {
+            } else if constexpr (std::is_arithmetic_v<T>) {
                 return static_cast<float>(value);
-            } else if constexpr (std::is_same_v<T, float>) {
-                return value;
             } else {
-                return fallback;
+                return std::numeric_limits<float>::quiet_NaN();
             }
         },
-        args[index]);
+        arg);
+    return std::isfinite(number) ? std::optional(number) : std::nullopt;
+}
+} // namespace
+
+float OscMessage::number(std::size_t index, float fallback) const {
+    return index < args.size() ? asNumber(args[index]).value_or(fallback) : fallback;
 }
 
 bool OscMessage::hasNumber(std::size_t index) const {
-    if (index >= args.size()) {
-        return false;
-    }
-    const OscArg& arg = args[index];
-    return std::holds_alternative<bool>(arg) || std::holds_alternative<std::int32_t>(arg) ||
-           std::holds_alternative<std::int64_t>(arg) || std::holds_alternative<float>(arg) ||
-           std::holds_alternative<double>(arg);
+    return index < args.size() && asNumber(args[index]).has_value();
 }
 
 std::string_view OscMessage::text(std::size_t index, std::string_view fallback) const {

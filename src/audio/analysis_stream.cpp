@@ -16,6 +16,11 @@ namespace avgen::audio {
 // visible, so it is guaranteed to be seen. Reading in the other order could let the consumer
 // pull samples across a marker it has not observed yet.
 //
+// A marker is published only with a sample to go with it (ADR-3522): a mark waits in the producer until the next write
+// that fits. So seeks while nothing plays take one place in the queue, not one each, and a full queue always has
+// samples the consumer can read to empty it. While there is no room for the marker nothing is written: a sample with
+// the wrong frame is worse than none.
+//
 // If a marker's ringPosition is behind readTotal() (only possible after drain()), the implied
 // frame index of the next sample is frameIndex + (readTotal() - ringPosition), since the samples
 // after a mark are contiguous in the source.
@@ -24,19 +29,38 @@ AnalysisStream::AnalysisStream(std::size_t sampleCapacity)
     : ring_(sampleCapacity) {}
 
 void AnalysisStream::markDiscontinuity(std::uint64_t frameIndex) {
+    nextFrame_ = frameIndex;
+    markerOwed_ = true;
+}
+
+bool AnalysisStream::publishMarker(std::uint64_t frameIndex) {
     const std::size_t head = markerHead_.load(std::memory_order_relaxed);
     const std::size_t tail = markerTail_.load(std::memory_order_acquire);
     if (head - tail >= kMaxMarkers) {
-        // Queue full: the consumer is far behind (32 unconsumed seeks). Dropping the mark is the
-        // only allocation-free option; the consumer resyncs on the next mark that fits.
-        return;
+        return false; // the consumer is far behind: kMaxMarkers runs of samples wait for it
     }
     markers_[head % kMaxMarkers] = Marker{ring_.writtenTotal(), frameIndex};
     markerHead_.store(head + 1, std::memory_order_release);
+    return true;
 }
 
 std::size_t AnalysisStream::write(std::span<const float> samples) {
-    return ring_.write(samples);
+    if (samples.empty()) {
+        return 0;
+    }
+    if (markerOwed_ && (ring_.freeSpace() == 0 || !publishMarker(nextFrame_))) {
+        return 0;
+    }
+    markerOwed_ = false;
+    const std::size_t written = ring_.write(samples);
+    nextFrame_ += written;
+    return written;
+}
+
+void AnalysisStream::writeOrDrop(std::span<const float> samples) {
+    if (const std::size_t dropped = samples.size() - write(samples); dropped > 0) {
+        markDiscontinuity(nextFrame_ + dropped);
+    }
 }
 
 AnalysisStream::ReadResult AnalysisStream::read(std::span<float> out) {

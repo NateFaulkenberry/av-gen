@@ -26,10 +26,14 @@ namespace avgen::audio {
 // playing the callback emits silence and pushes nothing into the analysis stream. Shared state
 // is a handful of atomics. The callback never allocates, locks, logs or calls miniaudio.
 //
-// Seeks are handed to the callback through seekTarget_/seekPending_ so the discontinuity marker
-// is placed by the producer side of the AnalysisStream at exactly the right ring position.
-// The UI thread also stores playhead_ directly so positionFrames() is right immediately; the
-// callback may overwrite it for at most one buffer before it consumes the pending seek.
+// Every shared value has ONE writer while the device runs (ADR-3520). The UI thread writes `playing` (what was asked
+// for), `seekTarget` and `seekRequested`; the callback writes `playhead`, `atEnd` and `seekDone`. So the end of the song
+// never overwrites a play, and a buffer that ends while a seek arrives never overwrites the seek.
+//
+// A seek is the target and then the next number in `seekRequested`; it is waiting until the callback has stored that
+// number in `seekDone`, and while it waits the position IS the target. The callback places the discontinuity marker,
+// at exactly the right ring position (ADR-3520 says how the two threads were checked against each other). So is a loop
+// over the song's end: the callback makes it, and writes only what is its own (ADR-3525).
 
 struct AudioPlayer::Impl {
     static constexpr std::size_t kScratchFrames = 8192;
@@ -47,13 +51,23 @@ struct AudioPlayer::Impl {
     bool pulled = false; // no device: `pull` is the callback
     std::string deviceNameCache;
 
-    std::atomic<std::uint64_t> playhead{0};
-    std::atomic<bool> playing{false};
-    std::atomic<bool> atEnd{false};
+    std::atomic<std::uint64_t> playhead{0}; // the callback's
+    std::atomic<bool> playing{false};       // the UI thread's: play was asked for, and not paused since
+    std::atomic<bool> atEnd{false};         // the callback's: the song ran out at `playhead`
     std::atomic<float> volume{1.0f};
     std::atomic<bool> hushed{false}; // ADR-3379
-    std::atomic<std::uint64_t> seekTarget{0};
-    std::atomic<bool> seekPending{false};
+    std::atomic<std::uint64_t> seekTarget{0};    // the UI thread's
+    std::atomic<std::uint64_t> seekRequested{0}; // the UI thread's: how many seeks were asked for
+    std::atomic<std::uint64_t> seekDone{0};      // the callback's: the last of them it has made
+
+    static constexpr std::uint64_t kNoWrap = ~std::uint64_t{0};
+    std::atomic<std::uint64_t> wrapTo{kNoWrap}; // the UI thread's
+
+    // UI thread. Loaded before `atEnd` and `playhead`: both are right for a seek once it is done.
+    [[nodiscard]] bool seekWaits() const {
+        return seekDone.load(std::memory_order_acquire) != seekRequested.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] bool ended() const { return !seekWaits() && atEnd.load(std::memory_order_acquire); }
 
     AnalysisStream stream{kAnalysisCapacity};
     UnderPlayback under; // ADR-3241
@@ -83,13 +97,16 @@ void AudioPlayer::Impl::dataCallback(ma_device* device, void* output, const void
 void AudioPlayer::Impl::render(float* out, std::uint32_t frames) {
     std::fill_n(out, static_cast<std::size_t>(frames) * kOutputChannels, 0.0f);
 
-    if (seekPending.exchange(false, std::memory_order_acq_rel)) {
+    // A seek that arrives while this one is made leaves the two numbers different, and the next buffer makes it.
+    if (const std::uint64_t asked = seekRequested.load(std::memory_order_acquire);
+        asked != seekDone.load(std::memory_order_relaxed)) {
         const std::uint64_t target = seekTarget.load(std::memory_order_acquire);
         playhead.store(target, std::memory_order_release);
         atEnd.store(false, std::memory_order_release);
         stream.markDiscontinuity(target);
+        seekDone.store(asked, std::memory_order_release);
     }
-    if (!playing.load(std::memory_order_acquire) || filePtr == nullptr) {
+    if (!playing.load(std::memory_order_acquire) || atEnd.load(std::memory_order_relaxed) || filePtr == nullptr) {
         return;
     }
 
@@ -121,22 +138,28 @@ void AudioPlayer::Impl::render(float* out, std::uint32_t frames) {
             monoScratch[f] = sum * monoScale;
         }
         if (n > 0) {
-            stream.write(std::span<const float>(monoScratch.data(), n));
+            stream.writeOrDrop(std::span<const float>(monoScratch.data(), n));
             under.mix(dst, static_cast<std::uint32_t>(n), local, gain);
         }
 
         local += got;
         dst += n * kOutputChannels;
         remaining -= static_cast<std::uint32_t>(n);
-        if (n < chunk) {
-            reachedEnd = true;
+        if (n < chunk || local == frameCount) {
+            // At once also when the block ends with the song: the UI thread must never see the end of a song that loops.
+            const std::uint64_t to = wrapTo.load(std::memory_order_acquire);
+            if (to < frameCount) {
+                local = to;
+                stream.markDiscontinuity(to);
+            } else {
+                reachedEnd = n < chunk;
+            }
         }
     }
 
     playhead.store(local, std::memory_order_release);
     if (reachedEnd) {
-        playing.store(false, std::memory_order_release);
-        atEnd.store(true, std::memory_order_release);
+        atEnd.store(true, std::memory_order_release); // `playing` stays as asked: a seek back plays on
     }
 }
 
@@ -147,9 +170,10 @@ void AudioPlayer::Impl::releaseDevice() {
     }
     playing.store(false, std::memory_order_release);
     atEnd.store(false, std::memory_order_release);
-    seekPending.store(false, std::memory_order_release);
+    seekDone.store(seekRequested.load(std::memory_order_relaxed), std::memory_order_release);
     playhead.store(0, std::memory_order_release);
     seekTarget.store(0, std::memory_order_release);
+    wrapTo.store(kNoWrap, std::memory_order_release);
     filePtr = nullptr;
     file.reset();
     under.set(nullptr);
@@ -258,24 +282,20 @@ bool AudioPlayer::followDefaultOutput() {
         return false; // a reopen that failed is tried again once a second, not every frame
     }
     s.lastReopenTry = now;
-    const std::uint64_t position = s.playhead.load(std::memory_order_acquire);
-    const bool wasPlaying = s.playing.load(std::memory_order_acquire);
     const std::string was = s.deviceNameCache;
-    s.playing.store(false, std::memory_order_release);
     ma_device_uninit(&s.device); // stops the device; the callback cannot be running afterwards
     s.deviceReady = false;
+    const std::uint64_t position = positionFrames();
+    seekFrames(position); // waiting for the new device's first buffer: the analysis stream is told where it starts
     if (auto r = s.openDevice(); !r) {
+        s.playing.store(false, std::memory_order_release); // nothing plays, and nobody may follow a position that stands
         log::warn("audio: the default output changed from '{}' and reopening failed: {}", was, r.error().message);
         // seenDefaultGeneration is stale on purpose: the next poll tries again.
         s.seenDefaultGeneration = defaultDeviceGeneration(/*output=*/true) - 1;
         return true;
     }
-    s.playhead.store(position, std::memory_order_release);
-    s.seekTarget.store(position, std::memory_order_release);
-    s.seekPending.store(true, std::memory_order_release); // the analysis stream is told where the next samples start
-    s.playing.store(wasPlaying, std::memory_order_release);
     log::info("audio: the default output changed from '{}' to '{}'; reopened at {:.3f} s{}", was, s.deviceNameCache,
-              s.sampleRate > 0 ? static_cast<double>(position) / s.sampleRate : 0.0, wasPlaying ? ", playing" : "");
+              s.sampleRate > 0 ? static_cast<double>(position) / s.sampleRate : 0.0, isPlaying() ? ", playing" : "");
     return true;
 }
 
@@ -292,12 +312,9 @@ Result<void> AudioPlayer::play() {
     if ((!s.deviceReady && !s.pulled) || s.filePtr == nullptr) {
         return fail("no audio source loaded");
     }
-    if (s.atEnd.load(std::memory_order_acquire)) {
-        seekFrames(0);
-    }
-    // Re-mark on every resume so the analysis stream knows where the next samples start.
-    s.seekTarget.store(s.playhead.load(std::memory_order_acquire), std::memory_order_release);
-    s.seekPending.store(true, std::memory_order_release);
+    // From the start after the end. Otherwise where it stands: a seek on every resume, so the analysis stream knows
+    // where the next samples start.
+    seekFrames(s.ended() ? 0 : positionFrames());
     s.playing.store(true, std::memory_order_release);
     return {};
 }
@@ -312,20 +329,17 @@ void AudioPlayer::stop() {
 }
 
 bool AudioPlayer::isPlaying() const {
-    return impl_->playing.load(std::memory_order_acquire);
+    return impl_->playing.load(std::memory_order_acquire) && !impl_->ended();
 }
 
 bool AudioPlayer::atEnd() const {
-    return impl_->atEnd.load(std::memory_order_acquire);
+    return impl_->ended();
 }
 
 void AudioPlayer::seekFrames(std::uint64_t frame) {
     Impl& s = *impl_;
-    const std::uint64_t target = std::min(frame, s.frameCount);
-    s.playhead.store(target, std::memory_order_release);
-    s.atEnd.store(false, std::memory_order_release);
-    s.seekTarget.store(target, std::memory_order_release);
-    s.seekPending.store(true, std::memory_order_release);
+    s.seekTarget.store(std::min(frame, s.frameCount), std::memory_order_release);
+    s.seekRequested.fetch_add(1, std::memory_order_release);
 }
 
 void AudioPlayer::seekSeconds(double seconds) {
@@ -342,7 +356,8 @@ void AudioPlayer::seekSeconds(double seconds) {
 }
 
 std::uint64_t AudioPlayer::positionFrames() const {
-    return impl_->playhead.load(std::memory_order_acquire);
+    const Impl& s = *impl_;
+    return s.seekWaits() ? s.seekTarget.load(std::memory_order_relaxed) : s.playhead.load(std::memory_order_acquire);
 }
 
 double AudioPlayer::positionSeconds() const {
@@ -357,6 +372,10 @@ double AudioPlayer::durationSeconds() const {
 
 std::uint32_t AudioPlayer::sampleRate() const {
     return impl_->sampleRate;
+}
+
+void AudioPlayer::setWrap(std::optional<std::uint64_t> frame) {
+    impl_->wrapTo.store(frame.value_or(Impl::kNoWrap), std::memory_order_release);
 }
 
 void AudioPlayer::setVolume(float volume) {

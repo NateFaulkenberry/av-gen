@@ -14,7 +14,8 @@ namespace {
 template <typename F>
 float oddSymmetric(float x, F&& f) {
     const float magnitude = std::fabs(x);
-    const float shaped = f(magnitude);
+    // A shape past the largest float stops there: an infinity would stay in the chain's smoothing for good (ADR-3521).
+    const float shaped = std::min(f(magnitude), std::numeric_limits<float>::max());
     return x < 0.0f ? -shaped : shaped;
 }
 
@@ -25,6 +26,7 @@ float logistic(float x, float steepness) {
 } // namespace
 
 float applyCurve(float x, CurveType curve, float amount) {
+    amount = std::min(amount, std::numeric_limits<float>::max());
     switch (curve) {
     case CurveType::Linear:
         return x;
@@ -42,6 +44,11 @@ float applyCurve(float x, CurveType curve, float amount) {
         if (amount <= 0.0f) {
             return x;
         }
+        if (!std::isfinite(std::expm1(amount))) {
+            // Too steep for the division (an amount over about 88): the same curve with its -1s, lost in rounding
+            // here, left out (ADR-3521).
+            return oddSymmetric(x, [amount](float m) { return m > 0.0f ? std::exp(amount * (m - 1.0f)) : 0.0f; });
+        }
         return oddSymmetric(x, [amount](float m) { return std::expm1(amount * m) / std::expm1(amount); });
     case CurveType::SCurve: {
         if (amount <= 0.0f) {
@@ -49,6 +56,9 @@ float applyCurve(float x, CurveType curve, float amount) {
         }
         const float lo = logistic(0.0f, amount);
         const float hi = logistic(1.0f, amount);
+        if (!(hi > lo)) {
+            return x; // too gentle for a float to tell the ends apart: the straight line it tends to (ADR-3521)
+        }
         return oddSymmetric(x, [=](float m) { return (logistic(m, amount) - lo) / (hi - lo); });
     }
     }
@@ -326,8 +336,17 @@ float ProcessorChain::process(float x, bool event, double dt, State& state) cons
             double x = static_cast<double>(state.springPosition);
             double v = static_cast<double>(state.springVelocity);
             const double target = static_cast<double>(y);
+            // ADR-3521: that step overshoots more each time once 2a + b >= 4 (a = 2 zeta w h, b = (w h)^2): a stiff spring
+            // with much damping ran off to infinity. Past it the damping is taken at the step's end, which settles for
+            // every damping. Short of it the arithmetic is as it always was, bit for bit.
+            const double a = 2.0 * zeta * omega * h;
+            const bool settles = 2.0 * a + omega * omega * h * h < 4.0;
             for (int i = 0; i < steps; ++i) {
-                v += h * (omega * omega * (target - x) - 2.0 * zeta * omega * v);
+                if (settles) {
+                    v += h * (omega * omega * (target - x) - 2.0 * zeta * omega * v);
+                } else {
+                    v = (v + h * omega * omega * (target - x)) / (1.0 + a);
+                }
                 x += h * v;
             }
             state.springPosition = static_cast<float>(x);

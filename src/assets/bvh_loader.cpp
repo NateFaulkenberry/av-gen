@@ -87,6 +87,12 @@ private:
     std::size_t at_ = 0;
 };
 
+// What is counted follows in the same text, so there are fewer of them than characters (ADR-3524). It also keeps the
+// count within an integer: converting a NaN or a number past the range is undefined.
+bool possibleCount(float count, std::string_view text) {
+    return count >= 0.0f && static_cast<double>(count) <= static_cast<double>(text.size()) && count < 1e9f;
+}
+
 } // namespace
 
 Result<BvhClip> parseBvh(std::string_view text, const BvhLoadOptions& options) {
@@ -162,6 +168,9 @@ Result<BvhClip> parseBvh(std::string_view text, const BvhLoadOptions& options) {
             if (!tokens.nextFloat(countf)) {
                 return fail("BVH hierarchy: CHANNELS needs a count");
             }
+            if (!possibleCount(countf, text)) {
+                return fail("BVH hierarchy: CHANNELS has an impossible count, {}", countf);
+            }
             const auto count = static_cast<int>(countf);
             JointChannels& jc = channels[static_cast<std::size_t>(stack.back())];
             for (int i = 0; i < count; ++i) {
@@ -195,6 +204,9 @@ Result<BvhClip> parseBvh(std::string_view text, const BvhLoadOptions& options) {
     float framesf = 0.0f;
     if (!tokens.nextFloat(framesf) || framesf < 0.0f) {
         return fail("BVH motion: 'Frames:' needs a non-negative count");
+    }
+    if (!possibleCount(framesf, text)) {
+        return fail("BVH motion: 'Frames:' has an impossible count, {}", framesf);
     }
     out.frames = static_cast<std::uint32_t>(framesf);
     if (!tokens.next(token) || token != "Frame") {
