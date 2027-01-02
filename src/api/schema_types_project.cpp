@@ -186,6 +186,14 @@ void rootEntries(std::vector<TypingEntry>& e) {
                                         "drop")}},
                   "ADR-3371: what the person has approved. It locks nothing. Written only when there is an entry; undo and "
                   "rollback leave it. Not patchable: project.approve and project.withdraw_approval write it."));
+    add(e, "/arrived",
+        described(object({{"from", string("\"elsewhere\".")},
+                          {"id", string("Random, the project's own: what a person allowed it on this Mac is kept under it.")},
+                          {"session", string("Only in a copy AV Gen makes of an open project.")}},
+                         "drop"),
+                  "ADR-3500: the project came from someone else. Export for sharing writes it, and a save keeps it. Files outside "
+                  "the project, shaders that fail the check and a sender stay off until the person allows them. Not patchable, "
+                  "and no tool allows them."));
     add(e, "/songAnalysis",
         described(object({{"song", string("Hash of the song's decoded audio (32 hex characters). The block is read only "
                                           "while the loaded song has this hash.")},
