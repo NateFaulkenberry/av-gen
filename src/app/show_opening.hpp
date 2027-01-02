@@ -48,6 +48,8 @@ public:
     [[nodiscard]] bool takeSceneStarts();
 
     [[nodiscard]] bool sceneCame() const { return sceneCame_; }
+    // What starts with the scene is not to start yet.
+    [[nodiscard]] bool holds() const { return running() && !sceneCame_; }
 
     [[nodiscard]] bool logo() const { return logo_; }
     [[nodiscard]] double beganAt() const { return beganAt_; }
