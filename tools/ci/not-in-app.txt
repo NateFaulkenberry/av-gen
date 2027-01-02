@@ -9,7 +9,6 @@ docs/design/
 docs/development/
 docs/prototypes/
 docs/research/
-examples/
 tests/
 tools/ci/
 tools/gate/
