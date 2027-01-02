@@ -310,6 +310,7 @@ public:
     // toolbar and "Where in frame?" over the image rectangle and returns true while the pointer is on that chrome (the
     // canvas is then not hovered, so a click on a toolbar button is not also a pick).
     void drawWorldPreparing(const CanvasRect& image);
+    void drawProjectingNote(const CanvasRect& canvas);
     void drawInspectCanvas(app::Engine& engine, ImGuiID node, const std::function<bool(const CanvasRect&)>& overlay,
                            const char* windowName = "Viewport###inspect.canvas");
     // Binds this panel's menu items, declared in ui/shell/command_table.cpp, to what they do and when they can.
