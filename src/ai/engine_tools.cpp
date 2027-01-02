@@ -1056,6 +1056,7 @@ json outputSchemaFor(std::string_view name) {
     if (name == "project.get_state") {
         return obj({{"projectFile", any("The project file's name, or null when never saved")},
                     {"sceneKind", schema::string("composition, gltf or orb")},
+                    {"shaderLayers", schema::integer("Shader layers")},
                     {"parameterCount", schema::integer("Parameters")},
                     {"modulationRoutes", schema::integer("Routes")},
                     {"timelineTracks", schema::integer("Tracks")},
@@ -1069,7 +1070,7 @@ json outputSchemaFor(std::string_view name) {
                     {"assetRoot", any("<projectFolder>/assets (absolute), or null")},
                     {"assetRootState", schema::string("none, ok, missing or unwritable",
                                                       {"none", "ok", "missing", "unwritable"})},
-                    {"degraded", schema::boolean("unresolvedCount > 0 or assetRootState is not ok")},
+                    {"degraded", schema::boolean("unresolvedCount > 0 or assetRootState is unwritable")},
                     {"unresolvedCount", schema::integer("Broken references, in all")},
                     {"unresolved", schema::array(any("{pointer, path, kind, reason: missing | undecodable | refused, "
                                                      "message}"),
@@ -1906,6 +1907,7 @@ void registerProjectTools(ToolRegistry& registry) {
             if (auto* comp = engine.composition()) {
                 j["nodeCount"] = comp->nodes().size();
             }
+            j["shaderLayers"] = engine.shaderLayers().size();
             j["parameterCount"] = engine.params().size();
             j["modulationRoutes"] = engine.modulator().routes().size();
             j["timelineTracks"] = engine.timeline().tracks().size();
@@ -2489,7 +2491,7 @@ void registerParameterTools(ToolRegistry& registry) {
 
     addContract(registry, "project.list_fixes", "List the repairs AV Gen can make",
         "The warnings about this project that AV Gen can repair deterministically, each with the one repair it makes: "
-        "assets_folder (create the missing assets folder), relink (a missing file that is in the project folder now: "
+        "assets_folder (create the missing assets folder, when a file of the project should be in it), relink (a missing file that is in the project folder now: "
         "point the reference at it) and stem_offset (the stem-set check found one clear lag that lines a stem up with the "
         "mix: set its offset). A stem that matches nothing, or matches weakly, is not listed: AV Gen does not guess. "
         "Read-only.",

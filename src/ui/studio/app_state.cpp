@@ -1,5 +1,6 @@
 #include "ui/studio/app_state.hpp"
 
+#include "assets/asset_folder.hpp"
 #include "app/project_package.hpp"
 #include "core/file_fence.hpp"
 
@@ -198,11 +199,20 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
     // D5: a session that was never saved is never dirty, so only an open project (or scratch work) can be.
     s.dirty = (open || s.scratch) && flag(member(info, "revisions"), "dirty");
 
-    // Degraded is the engine's word (ADR-2208): `degraded`, which is unresolvedCount > 0 or a root that is not "ok".
+    // Degraded is the engine's word (ADR-2208): `degraded`, which is unresolvedCount > 0 or a root that can't be written.
     // Studio computes it only when an older engine sends the parts without the flag. External and unmanaged files
     // are information and never degrade a project. The open's free-text warnings (a route that does nothing, an
     // unknown parameter) are warnings, never missing files (owner report, 2026-11-30).
-    const bool rootBad = s.assetRootState && *s.assetRootState != "ok";
+    // A missing assets folder is said only when a file that should be in it is missing too.
+    const auto rootIsBad = [&] {
+        if (!s.assetRootState || *s.assetRootState == "ok") {
+            return false;
+        }
+        return *s.assetRootState != "missing" || std::ranges::any_of(s.unresolved, [&](const AssetItem& u) {
+            return assets::inAssetsFolder(u.path, s.assetRoot.value_or(std::string()));
+        });
+    };
+    bool rootBad = rootIsBad();
     const bool reported = member(project, "degraded").is_boolean();
     s.degraded = open && (reported ? flag(project, "degraded")
                                    : (s.unresolvedCount.value_or(0) > 0 || rootBad));
@@ -217,6 +227,7 @@ AppState deriveAppState(const json& info, const StudioFacts& facts) {
         });
         if (const std::size_t gone = before - s.unresolved.size(); gone > 0) {
             s.unresolvedCount = s.unresolvedCount.value_or(before) - std::min(gone, s.unresolvedCount.value_or(before));
+            rootBad = rootIsBad();
             s.degraded = *s.unresolvedCount > 0 || rootBad;
         }
     }

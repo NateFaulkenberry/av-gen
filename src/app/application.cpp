@@ -2800,7 +2800,7 @@ ui::studio::MonitorInputs Application::performMonitorInputs() {
     in.live.oscMessages = hubStatus.osc.messages;
     in.live.audioOpen = engine_->hasLiveInput();
     in.live.audioProblem = liveShow_ != nullptr ? liveShow_->problem() : std::string();
-    in.live.audioDevice = settings_.live.audioInput;
+    in.live.audioDevice = liveInputName(*engine_, settings_.live.audioInput);
     in.live.audioReceiving = live.audioReceiving;
     // ADR-3445: the same smoothed number Show setup shows.
     in.live.audioLevelDb = panel_ != nullptr && ImGui::GetCurrentContext() != nullptr
@@ -4207,15 +4207,7 @@ void Application::initProjectExperience() {
         }
         return {};
     };
-    hooks.leftOut = [this] { // ADR-3500
-        std::vector<ui::studio::LeftOut> out;
-        if (engine_->arrivedFromElsewhere()) {
-            for (Engine::LeftOut& l : engine_->leftOut(currentShowState().active)) {
-                out.push_back({std::move(l.kind), std::move(l.name), std::move(l.file), std::move(l.detail)});
-            }
-        }
-        return out;
-    };
+    hooks.leftOut = [this] { return leftOut(); };
     hooks.allowLeftOut = [this](const std::string& kind) { return allowLeftOut(kind); };
     hooks.projectGone = [this] { return engine_->projectGone() ? engine_->projectGoneMessage() : std::string(); };
     hooks.followProject = [this] { return followProject(); };
@@ -5088,9 +5080,10 @@ Result<void> Application::initLiveRenderer() {
         gpu::setPipelineWaitHook([this](const gpu::PipelineCompileProgress& p) { serviceStartWait(p); });
     }
     renderer_ = std::make_unique<rendering::SceneRenderer>(*context_, *shaders_);
-    mapper_ = std::make_unique<rendering::OutputMapper>(*context_, *shaders_);
-    if (auto r = mapper_->init(); !r) {
-        return r;
+    if (window_) { // before the scene's: a projection started while those compile does not wait behind them
+        if (auto r = outputs_.prepare(*context_, *shaders_); !r) {
+            return r;
+        }
     }
     if (auto r = renderer_->init(); !r) {
         return std::unexpected(r.error());
@@ -5347,12 +5340,16 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
                 return std::unexpected(r.error());
             }
         }
-        // OSC waits for the command line's port when there is one (below, after the load), so a run started with
-        // --osc-port never takes the project's port -- 9000, usually the editor's -- for the moment in between.
-        engine_->control().setLiveOsc(live.osc && !options.oscPort);
+        // Before anything is opened: a run started with --osc-port never takes the project's port -- 9000, usually the
+        // editor's -- and one started with --midi never another device.
+        ControlHub::RunAsk ask{.midi = options.midi, .osc = (options.oscPort || options.oscBind) && !options.noOsc};
+        if (options.oscPort) {
+            ask.oscPort = static_cast<std::uint16_t>(std::clamp(*options.oscPort, 0, 65535));
+        }
+        engine_->control().setRunAsk(std::move(ask));
+        engine_->control().setLiveOsc(live.osc);
         engine_->control().setSystemMidi(live.systemMidi);
         engine_->control().setLiveMidi(live.midi);
-        liveOscAfterLoad_ = live.osc;
     }
     if (options.headless) {
         // A headless run gets a control plane too, so `--ai-script` and `--ai-prompt` work without
@@ -6030,25 +6027,6 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             log::warn("--drop-pinned-overrides without --save-project changes nothing on disk");
         }
     }
-    if (options.midi) {
-        engine_->control().setStrictMidiFilter(*options.midi); // ADR-3419: --midi is taken as it is
-    }
-    if (options.oscPort || options.oscBind || options.midi) {
-        // ADR-2133: the command line's live-control requests, over whatever the project's control map said.
-        auto map = engine_->control().map();
-        if (options.oscPort) {
-            map.oscPort = static_cast<std::uint16_t>(std::clamp(*options.oscPort, 0, 65535));
-        }
-        if (options.oscPort || options.oscBind) {
-            map.oscEnabled = !options.noOsc;
-        }
-        if (options.midi) {
-            map.midiEnabled = true;
-            map.midiFilter = *options.midi;
-        }
-        engine_->control().setMap(std::move(map));
-    }
-    engine_->control().setLiveOsc(liveOscAfterLoad_); // ADR-2133: now on the port the command line asked for
     if (options.input && !options.headless) {
         if (auto r = openAudioInput(*options.input); !r) {
             log::error("audio input: {}", r.error().message);
@@ -7435,6 +7413,16 @@ void Application::saveProjectTo(const std::filesystem::path& path) {
     refreshWindowTitle();
 }
 
+std::vector<ui::studio::LeftOut> Application::leftOut() { // ADR-3500
+    std::vector<ui::studio::LeftOut> out;
+    if (engine_->arrivedFromElsewhere()) {
+        for (Engine::LeftOut& l : engine_->leftOut(currentShowState().active)) {
+            out.push_back({std::move(l.kind), std::move(l.name), std::move(l.file), std::move(l.detail)});
+        }
+    }
+    return out;
+}
+
 void Application::rememberProject(const std::filesystem::path& path) {
     if (context_ && shaders_) {
         applyOutputsFromProject();
@@ -7449,19 +7437,23 @@ void Application::rememberProject(const std::filesystem::path& path) {
     }
     if (panel_) {
         panel_->recentProjects = recent_.presentPaths();
-        if (!engine_->projectSceneError().empty()) {
+        // What was left out of a project from someone else has its own line and rows (ADR-3500): not said here too, where it
+        // would still stand after Allow.
+        const std::vector<ui::studio::LeftOut> off = leftOut();
+        std::vector<std::string> all = engine_->projectWarnings();
+        std::erase_if(all, [&](const std::string& w) { return ui::studio::coveredByLeftOut(w, off); });
+        if (const std::string& scene = engine_->projectSceneError(); !scene.empty() && !ui::studio::coveredByLeftOut(scene, off)) {
             // Not "N project warning(s): ..." with the cause somewhere in the first of them: the
             // whole world failed to load, and what is on screen is not the project's scene (QA
             // pass, 2026-09-28: GV3 opened outside the repository showed the orb and no error).
-            log::error("project '{}': its scene did not load: {}", path.filename().string(),
-                       engine_->projectSceneError());
-            panel_->setStatus("The project's scene can't be read, so this is not it. " +
-                              ui::fileTroubleInWords(engine_->projectSceneError()));
-        } else if (!engine_->projectWarnings().empty()) {
-            const std::vector<std::string>& all = engine_->projectWarnings();
+            log::error("project '{}': its scene did not load: {}", path.filename().string(), scene);
+            panel_->setStatus("The project's scene can't be read, so this is not it. " + ui::fileTroubleInWords(scene));
+        } else if (!all.empty()) {
             const auto said = ui::warningWords(all.front());
             panel_->setStatus((all.size() > 1 ? std::to_string(all.size()) + " things need attention. " : std::string()) +
                               (said ? said->sentence : all.front()));
+        } else if (!off.empty()) {
+            panel_->setStatus({});
         }
     }
     refreshWindowTitle();
@@ -10689,7 +10681,10 @@ int Application::runLive() {
             }
             const std::size_t rungBefore = autoResolution_.rung();
             const std::uint64_t revertsBefore = autoResolution_.stats().reverts;
-            livePassGrowth_.note(renderer_->timeline().passes());
+            autoResolution_.setHeld(opening_.holds()); // ADR-3459: under the logo nobody sees the scene
+            if (!autoResolution_.held()) {
+                livePassGrowth_.note(renderer_->timeline().passes());
+            }
             const InteractiveResolution::Decision decision = autoResolution_.note(stats.gpuFrameMs, stats.frameIntervalMs);
             if (decision.changed) {
                 // ADR-1600: a drop says why -- the misses that decided it and the pass that grew at the level left.
@@ -12238,6 +12233,7 @@ ShowOpening::Facts Application::openingFacts() const {
         f.missing = std::max(renderer_->compiledMaterialsPending(), renderer_->sdfs().pendingCompiles()) +
                     renderer_->onDemandPipelinesPending();
     }
+    f.missing += outputs_.pipelinesPending(); // without it there is no picture to show
     f.frameMs = lastFrameCostMs_;
     return f;
 }
@@ -12696,7 +12692,7 @@ void Application::startLiveQualityForProject() {
 // The rung a project holds for ten seconds of drawn frames is where its next open starts. Not while pinned (the person's
 // choice, not a measurement) and not for an untitled project (nothing to key it on).
 void Application::rememberLiveRung() {
-    if (liveRungProject_.empty() || livePinnedQuality().has_value() || !autoResolution_.settings().enabled) {
+    if (liveRungProject_.empty() || livePinnedQuality().has_value() || !autoResolution_.settings().enabled || autoResolution_.held()) {
         return;
     }
     // Held this long since the last move: counted here, restarting on every move.
@@ -12941,11 +12937,9 @@ void Application::serviceLiveSonic() {
     }
     // ADR-3389: none of this starts the transport outside a show the person started.
     LiveShow& show = liveShow();
-    // --midi overrides the saved MIDI filter for the run.
     const bool justOn = serviceLiveInput(*engine_, show, store_ != nullptr && store_->show.performanceMode,
                                          projection_.active(), liveSonicWasOn_,
-                                         options_.midi ? *options_.midi : settings_.live.midiInput,
-                                         settings_.live.smoothing);
+                                         settings_.live.midiInput, settings_.live.smoothing);
     panel_->liveAudioProblem = show.problem();
     // ADR-1408: an audio file named on the command line (--audio) is the scene's audio for this run -- a live
     // project measured or rendered against a known track -- so the saved capture device does not replace it

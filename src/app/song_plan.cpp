@@ -282,13 +282,11 @@ Result<SongPlan> SongPlan::fromJson(const nlohmann::json& doc) {
     SongPlan out;
     out.name = doc.value("name", std::string());
     const auto sections = doc.find("sections");
-    if (sections == doc.end()) {
-        return out; // an empty plan is a real plan: it means Song Mode has nothing to direct yet
-    }
-    if (!sections->is_array()) {
+    // No sections is a real plan: Song Mode has nothing of its own to cut to, but any events stay.
+    if (sections != doc.end() && !sections->is_array()) {
         return fail("song plan: 'sections' must be an array");
     }
-    for (const auto& j : *sections) {
+    for (const auto& j : sections != doc.end() ? *sections : nlohmann::json::array()) {
         if (!j.is_object()) {
             return fail("song plan: every section must be a JSON object");
         }

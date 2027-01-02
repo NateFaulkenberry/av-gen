@@ -111,7 +111,7 @@ json infoWithReport(const char* rootState, json unresolved = json::array(), bool
     j["project"]["unmanagedCount"] = 0;
     j["project"]["unmanaged"] = json::array();
     if (withFlag) {
-        j["project"]["degraded"] = !unresolved.empty() || std::string(rootState) != "ok";
+        j["project"]["degraded"] = !unresolved.empty() || std::string(rootState) == "unwritable";
     }
     return j;
 }
@@ -178,20 +178,40 @@ TEST_CASE("App state: each asset root state has its own wording", "[studio][app_
     CHECK_FALSE(s.degraded);
     CHECK(s.banners.empty());
 
+    // No assets folder, and nothing that needs one: nothing to say.
     s = deriveAppState(infoWithReport("missing"), {});
-    CHECK(s.degraded);
+    CHECK_FALSE(s.degraded);
+    CHECK(s.banners.empty());
+    CHECK(s.issues.empty());
+    CHECK(s.assetRootState == "missing");
+
+    // A file that is somewhere else does not need it either.
+    s = deriveAppState(infoWithReport("missing", json::array({broken("audio", "../song.wav", "missing")})), {});
+    CHECK(s.issues == std::vector<std::string>{"audio: ../song.wav (not found)"});
     REQUIRE(hasBanner(s, BannerKind::Degraded));
-    CHECK_THAT(s.banners.back().text, ContainsSubstring("assets folder is missing"));
-    CHECK_THAT(s.banners.back().text, ContainsSubstring("first import creates it"));
-    CHECK_THAT(s.banners.back().text, !ContainsSubstring("files are missing"));
-    CHECK_THAT(s.issues.front(), ContainsSubstring("assets folder is missing"));
+    CHECK_THAT(s.banners.back().text, !ContainsSubstring("assets folder"));
+
+    // One that should be in it does, however it is written.
+    for (const char* written : {"assets/models/tree.glb", "./assets/models/tree.glb", "asset://project/models/tree.glb",
+                                "/p/Tide Garden/assets/models/tree.glb"}) {
+        INFO(written);
+        json info = infoWithReport("missing", json::array({broken("environment", written, "missing")}));
+        info["project"]["assetRoot"] = "/p/Tide Garden/assets";
+        s = deriveAppState(info, {});
+        CHECK(s.degraded);
+        REQUIRE(hasBanner(s, BannerKind::Degraded));
+        CHECK_THAT(s.banners.back().text, ContainsSubstring("assets folder is missing"));
+        CHECK_THAT(s.banners.back().text, ContainsSubstring("1 file is missing"));
+        REQUIRE(s.issues.size() == 2);
+        CHECK_THAT(s.issues.front(), ContainsSubstring("assets folder is missing"));
+    }
 
     s = deriveAppState(infoWithReport("unwritable"), {});
     CHECK(s.degraded);
     REQUIRE(hasBanner(s, BannerKind::Degraded));
     CHECK_THAT(s.banners.back().text, ContainsSubstring("cannot be written to"));
 
-    s = deriveAppState(infoWithReport("none"), {});
+    s = deriveAppState(infoWithReport("none", json::array(), false), {});
     CHECK(s.degraded);
     REQUIRE(hasBanner(s, BannerKind::Degraded));
     CHECK_THAT(s.banners.back().text, ContainsSubstring("no assets folder"));
@@ -204,8 +224,10 @@ TEST_CASE("App state: each asset root state has its own wording", "[studio][app_
     CHECK(s.issues.size() == 2);
 
     // Without the engine's flag the parts decide (an engine that sends them without it).
-    s = deriveAppState(infoWithReport("missing", json::array(), false), {});
+    s = deriveAppState(infoWithReport("unwritable", json::array(), false), {});
     CHECK(s.degraded);
+    s = deriveAppState(infoWithReport("missing", json::array(), false), {});
+    CHECK_FALSE(s.degraded);
 }
 
 TEST_CASE("App state: external and unmanaged files are information, never degraded", "[studio][app_state]") {
@@ -280,12 +302,12 @@ TEST_CASE("App state: the engine's own degraded fields are read when it sends th
 
     // A root that is not ok is.
     json root = infoOpen();
-    root["project"]["assetRootState"] = "missing";
+    root["project"]["assetRootState"] = "unwritable";
     s = deriveAppState(root, {});
     CHECK(s.degraded);
-    CHECK(s.assetRootState == "missing");
+    CHECK(s.assetRootState == "unwritable");
     REQUIRE_FALSE(s.issues.empty());
-    CHECK_THAT(s.issues.front(), ContainsSubstring("assets folder is missing"));
+    CHECK_THAT(s.issues.front(), ContainsSubstring("cannot be written to"));
 }
 
 TEST_CASE("App state: an example is the index's file, opened in place", "[studio][app_state]") {

@@ -194,10 +194,10 @@ std::optional<ScatterNavigation> scatterNavigationFromName(std::string_view name
     return std::nullopt;
 }
 
-std::uint64_t ScatterLayer::structuralHash() const {
+std::uint64_t ScatterLayer::hashWith(const std::string& assetName) const {
     StructHash h;
     h.str(name);
-    h.str(asset);
+    h.str(assetName);
     // Densities are a set, not a list: they are written as a JSON object, whose key order is not
     // preserved, and naming the same biomes in a different order is the same layer. Hashing them in
     // the order they happen to be in makes a file that round-trips report itself as changed.
@@ -253,6 +253,20 @@ std::uint64_t ScatterLayer::structuralHash() const {
     return h.value();
 }
 
+std::uint64_t ScatterLayer::structuralHash() const {
+    if (variationAsset.empty()) {
+        return hashWith(asset);
+    }
+    StructHash h; // both names: the file decides what is built, the other what it is seeded with
+    h.u64(hashWith(asset));
+    h.str(variationAsset);
+    return h.value();
+}
+
+std::uint64_t ScatterLayer::variationHash() const {
+    return hashWith(variationAsset.empty() ? asset : variationAsset);
+}
+
 Result<void> Ecology::validate(const BiomeSet& biomes) const {
     if (layers.size() > 64) {
         return fail("{} scatter layers (max 64)", layers.size());
@@ -281,11 +295,15 @@ Result<void> Ecology::validate(const BiomeSet& biomes) const {
     return {};
 }
 
-std::uint64_t Ecology::structuralHash() const {
+std::uint64_t Ecology::structuralHash() const { return hashLayers(&ScatterLayer::structuralHash); }
+
+std::uint64_t Ecology::variationHash() const { return hashLayers(&ScatterLayer::variationHash); }
+
+std::uint64_t Ecology::hashLayers(std::uint64_t (ScatterLayer::*layerHash)() const) const {
     StructHash h;
     h.u64(layers.size());
     for (const ScatterLayer& l : layers) {
-        h.u64(l.structuralHash());
+        h.u64((l.*layerHash)());
     }
     // Clearances are structural: moving a corridor has to replant the world, not merely redraw it.
     h.u64(clearances.size());
@@ -685,6 +703,7 @@ Result<Ecology> ecologyFromJson(const json& j) {
             return fail("scatter '{}': needs a string 'asset'", l.name);
         }
         l.asset = e.at("asset").get<std::string>();
+        l.variationAsset = e.value("variationAsset", std::string());
         if (!e.contains("densities") || !e.at("densities").is_object()) {
             return fail("scatter '{}': 'densities' must be an object of biome name to density", l.name);
         }
@@ -873,6 +892,9 @@ json ecologyToJson(const Ecology& ecology) {
                            {"seed", l.seed},
                            {"maxInstances", l.maxInstances},
                            {"meshBudget", l.meshBudget}});
+        if (!l.variationAsset.empty()) {
+            out.back()["variationAsset"] = l.variationAsset;
+        }
         // Same rule as the habitat band below: written only when the author said something, so a
         // scene that never heard of the key round-trips byte-identically.
         if (l.navigation != ScatterNavigation::Auto) {

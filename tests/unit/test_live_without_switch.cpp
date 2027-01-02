@@ -498,3 +498,11 @@ TEST_CASE("a set list switched mid-show takes the next project's own answer, and
     CHECK_FALSE(live.engine.hasLiveInput());
     CHECK_FALSE(live.engine.projectDirtyOnDemand(false));
 }
+
+TEST_CASE("The audio input is called by its name, and by its id only where no name is known", "[live][audio]") {
+    Live rig;
+    CHECK(app::liveInputName(rig.engine, "BlackHole2ch_UID") == "BlackHole2ch_UID"); // none open
+    REQUIRE(rig.openInput().has_value());
+    REQUIRE_FALSE(rig.engine.audioInput()->deviceName().empty());
+    CHECK(app::liveInputName(rig.engine, "BlackHole2ch_UID") == rig.engine.audioInput()->deviceName());
+}

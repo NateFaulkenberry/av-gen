@@ -41,9 +41,11 @@ Save As, Close and Import.
 ADR-2208's report (`session.info.project`, `project.get_state`, `project.refresh_assets`) replaces the draft reading in
 point 2.
 
-- Degraded is the report's `degraded` (`unresolvedCount > 0` or `assetRootState` not `ok`). Studio computes the same
+- Degraded is the report's `degraded` (`unresolvedCount > 0` or `assetRootState` `unwritable`). Studio computes the same
   sum only when an engine sends the parts without the flag. The open's own `unresolved[]` no longer decides anything,
   so the report and the banner cannot disagree after a fix.
+- A `missing` assets folder is said only when a broken reference is to a file inside it (2027-01-01): a project that
+  needs nothing from it gets no line.
 - The banner has one sentence per root state (`none`, `missing`, `unwritable`) and, when files are broken, "N files
   are missing"; Overview lists each broken reference with its reason (`missing`, `undecodable`, `refused`).
 - `external[]` and `unmanaged[]` are information: Overview lists them (counts and the first 50 paths) and they never

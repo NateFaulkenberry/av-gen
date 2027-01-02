@@ -263,6 +263,9 @@ int runPrepare(const std::filesystem::path& executable) {
         if (auto r = mapper.init(); !r) {
             return fail(r.error().message);
         }
+        if (auto r = mapper.make(); !r) {
+            return fail(r.error().message);
+        }
         rendering::SceneRenderer renderer(**context, shaders);
         if (auto r = renderer.init(); !r) {
             return fail(r.error().message);

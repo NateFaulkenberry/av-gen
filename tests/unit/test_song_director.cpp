@@ -897,6 +897,40 @@ TEST_CASE("The song plan and the autonomy survive a project round trip", "[song]
     std::filesystem::remove(path);
 }
 
+TEST_CASE("A song plan of events alone survives a project round trip unchanged", "[song][plan][events]") {
+    const auto path = std::filesystem::temp_directory_path() / "avgen_song_plan_events_only.json";
+    app::SongPlan plan;
+    plan.events.push_back(app::SongEvent{"setpiece/e1/approach", "scout", 6.5, 0.0});
+    plan.events.push_back(app::SongEvent{"setpiece/e1/beam", "scout", 13.5, 20.0});
+    {
+        app::Engine engine(app::EngineMode::Offline);
+        engine.newComposition();
+        engine.songPlan() = plan;
+        REQUIRE(engine.saveProject(path).has_value());
+    }
+    {
+        app::Engine engine(app::EngineMode::Offline);
+        engine.newComposition();
+        REQUIRE(engine.loadProject(path).has_value());
+        CHECK(engine.songPlan() == plan);
+        REQUIRE(engine.saveProject(path).has_value());
+        REQUIRE(engine.loadProject(path).has_value());
+        CHECK(engine.songPlan() == plan);
+        // Events are not sections: Song Mode still has nothing to cut to without a song.
+        CHECK_FALSE(app::songPlanForEngine(engine).has_value());
+    }
+    std::filesystem::remove(path);
+
+    // A hand-written plan may leave "sections" out altogether; its name and events are still read.
+    nlohmann::json doc = plan.toJson();
+    doc.erase("sections");
+    doc["name"] = "events";
+    plan.name = "events";
+    auto back = app::songPlanFromJson(doc);
+    REQUIRE(back.has_value());
+    CHECK(*back == plan);
+}
+
 TEST_CASE("Song Mode needs a song, and says which one is missing", "[song][director][install]") {
     app::Engine engine(app::EngineMode::Offline);
     engine.newComposition();

@@ -121,6 +121,11 @@ TEST_CASE("Overview says in plain words what the project holds, and that a new o
     CHECK(empty.facts[4].none);
     CHECK(empty.fresh);
     CHECK(empty.next[0].label == "Describe your world...");
+    // Made of effects only, as a visualizer is.
+    const json effects{{"nodeCount", 0}, {"shaderLayers", 31}, {"hasAudio", false}, {"modulationRoutes", 632}, {"lights", 1}};
+    CHECK(buildOverview(state, effects, "/home/someone", false).facts[0].value == "31 effects");
+    CHECK_FALSE(buildOverview(state, effects, "/home/someone", false).facts[0].none);
+    CHECK(buildOverview(state, json{{"nodeCount", 0}, {"shaderLayers", 1}}, "/home/someone", false).facts[0].value == "1 effect");
     CHECK(buildOverview(state, nullptr, "/home/someone", false).facts.empty()); // not read yet
     CHECK(buildOverview(state, full, "/home/someone", true).next[0].id == "save"); // no assistants
 }

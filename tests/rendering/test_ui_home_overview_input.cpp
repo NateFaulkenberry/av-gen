@@ -185,7 +185,8 @@ TEST_CASE("Overview: a result opens from its picture, and what is wrong comes fi
         return r;
     };
     s.host.openResult = [&](const std::string& job) { opened.push_back(job); };
-    s.project("Night Harbor");
+    // The folder is said to be missing only where a file should be in it.
+    s.project("Night Harbor", {{"assets", {{"environment", "assets/skies/dusk.hdr"}}}});
     fs::remove_all(s.rig.controller->appState().folder / "assets");
     REQUIRE(s.rig.controller->refreshAssets());
     REQUIRE(s.until([&] { return s.page.find("Make it") != nullptr; }));

@@ -136,7 +136,9 @@ json assetRootReport(const app::Engine& engine, const PathPolicy& paths) {
     out["external"] = std::move(external);
     out["unmanagedCount"] = unmanagedCount;
     out["unmanaged"] = std::move(unmanaged);
-    out["degraded"] = count > 0 || std::string_view(state) != "ok";
+    // A missing folder alone is no fault: a project that uses nothing from it does not need it, and a file that should be
+    // in it is one of the unresolved.
+    out["degraded"] = count > 0 || std::string_view(state) == "unwritable";
     return out;
 }
 
@@ -162,7 +164,7 @@ json assetRootReportSchema() {
                                      "The asset store, <projectFolder>/assets; null with no project")},
          {"assetRootState", schema::string("none (no project), ok, missing (nothing imported yet) or unwritable",
                                            {"none", "ok", "missing", "unwritable"})},
-         {"degraded", schema::boolean("unresolvedCount > 0 or assetRootState is not ok")},
+         {"degraded", schema::boolean("unresolvedCount > 0 or assetRootState is unwritable")},
          {"unresolvedCount", schema::integer("Broken references, in all")},
          {"unresolved", schema::array(item, "The first 50 broken references")},
          {"externalCount", schema::integer("Working references outside the project folder, in all (never degrading)")},

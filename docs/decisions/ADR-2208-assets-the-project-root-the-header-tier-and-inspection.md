@@ -17,7 +17,8 @@
 - `session.info.project` and `project.get_state` report `projectFolder`, `assetRoot`, `assetRootState` and
   `degraded`.
   - `assetRootState` is `none` (no project), `ok`, `missing` or `unwritable`.
-  - `degraded` is true when `unresolvedCount > 0` or `assetRootState` is not `ok`.
+  - `degraded` is true when `unresolvedCount > 0` or `assetRootState` is `unwritable`. A folder that is only missing
+    is no fault (2027-01-01): a file that should be in it is one of the unresolved.
 - They also report `unresolvedCount` and `unresolved[]` (`pointer`, `path`, `kind`, `reason`, `message`), the
   latter capped at 50.
   - `reason` is `missing`, `undecodable` or `refused`, taken from ADR-2164's kept references.
@@ -28,8 +29,8 @@
   - Now that import replaces it, and a transaction rollback restores the empty one; it no longer deletes it.
   - Three existing tests encoded the old order, and their expectations changed with it: two rollback cases in
     `test_api_session.cpp` and the refused-import case in `test_api_assets.cpp`.
-  - An older project with no `assets/` still opens without anything being written. It reports `missing` and
-    `degraded` until its first import, which creates the store (`test_api_asset_root.cpp`, the legacy case).
+  - An older project with no `assets/` still opens without anything being written. It reports `missing`
+    until its first import, which creates the store (`test_api_asset_root.cpp`, the legacy case).
 - **Still to come:** `external[]`, `unmanaged[]` and their counts (slice 2, with `PathPolicy::classify`), and the
   operator session's `grant` (slice 5).
 - Code: `src/api/asset_root.{hpp,cpp}`, `src/api/session.cpp`, `src/ai/engine_tools.cpp`.

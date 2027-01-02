@@ -67,4 +67,4 @@ needs-assets | Save As takes its own copies and stops writing back to the origin
 # --- assets/treeisle, assets/aliens, assets/farm, assets/musicians, assets/terrain, named by the example projects
 # (first seen on 49441118641, 2026-12-15: 128 of 270 projects name a gitignored asset; the case's own allowed list is
 # for the generated scene files only, and a project that merely lacks a commercial asset is not a defect).
-needs-assets | D5: project.validate finds no error in any shipped example project | assets/treeisle, aliens, farm, musicians, terrain
+needs-assets | D5: project.validate finds no error in any fixture project | assets/treeisle, aliens, farm, musicians, terrain

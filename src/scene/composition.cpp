@@ -9679,9 +9679,9 @@ void Composition::rebuild() {
                 pg.source.meshBudget = layer.meshBudget;
                 pg.distribution.kind = DistributionKind::Scatter;
                 pg.distribution.scatterCloud = cloud;
-                pg.distribution.scatterHash = layer.structuralHash() ^ node.worldMap.structuralHash();
+                pg.distribution.scatterHash = layer.variationHash() ^ node.worldMap.structuralHash();
                 if (layer.proximity) {
-                    pg.distribution.scatterHash ^= node.ecology.structuralHash();
+                    pg.distribution.scatterHash ^= node.ecology.variationHash();
                 }
                 pg.visible = visible;
                 pg.castsShadow = layer.castsShadow;
@@ -9755,7 +9755,7 @@ void Composition::rebuild() {
                               r.steadyGain, r.gustGain, r.flutterGain, r.flutterOmega / wind::kTau,
                               r.swayDelay, r.bendCurve);
                 }
-                pg.variation.seed = static_cast<std::uint32_t>(layer.structuralHash());
+                pg.variation.seed = static_cast<std::uint32_t>(layer.variationHash());
                 // Measured over the whole asset, not over this part: a tree normalised to 14 m
                 // must scale its bark and its leaves by the same number or the canopy comes off
                 // the trunk.

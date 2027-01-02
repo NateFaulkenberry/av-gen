@@ -998,6 +998,43 @@ TEST_CASE("paced: when the frame gets cheaper underneath it, forgetting the back
     CHECK(forgotten <= 4 * 300); // four climbs at about the ordinary hold, not a minute each
 }
 
+TEST_CASE("a picture that is not the scene is not judged: the judging starts when the scene shows", "[unit][resolution][live-quality][adr3459]") {
+    PacedScene heavy; // the frames under the logo: every level far over the frame
+    heavy.levels.fill(PacedLevel{60.0, 0});
+    PacedScene light;
+    light.levels.fill(PacedLevel{16.0, 0});
+    const auto after = [&](bool held, const PacedScene& scene, int frames) {
+        app::InteractiveResolution c;
+        c.configure(live(30));
+        c.startAt(2);
+        c.setHeld(held);
+        runPaced(c, heavy, 300);
+        if (held) {
+            CHECK(c.rung() == 2); // neither down ...
+            runPaced(c, light, 3000);
+            CHECK(c.rung() == 2); // ... nor up
+            runPaced(c, heavy, 60);
+        }
+        c.setHeld(false);
+        runPaced(c, scene, frames);
+        return c.rung();
+    };
+    CHECK(after(false, light, 1) > 2);    // the paired arm: judged, the same frames take the quality down
+    CHECK(after(true, light, 60) == 2);   // none of them is counted against the scene that follows
+    CHECK(after(true, heavy, 300) > 2);   // the scene's own frames are judged
+    CHECK(after(true, light, 3000) < 2);
+
+    // Unpaced, the same.
+    app::InteractiveResolution c;
+    c.configure(fast());
+    c.startAt(1);
+    c.setHeld(true);
+    CHECK(feed(c, 200, 40.0, 41.0) == 1);
+    c.setHeld(false);
+    CHECK(feed(c, 4, 40.0, 41.0) == 1);
+    CHECK(feed(c, 40, 40.0, 41.0) > 1);
+}
+
 // ADR-1600: a drop carries the misses that decided it. recentMisses() restarts on the new level, so the controller keeps
 // the count the level being left had when the move was taken.
 TEST_CASE("paced: a drop remembers the misses that decided it", "[unit][resolution][live-quality][adr1600]") {

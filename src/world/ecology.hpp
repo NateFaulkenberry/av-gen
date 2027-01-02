@@ -105,6 +105,9 @@ enum class ScatterNavigation : std::uint8_t {
 struct ScatterLayer {
     std::string name;
     std::string asset;
+    // The name of `asset` that this layer's variation is drawn from, when a Save As gave the file another name: every
+    // instance's color and glow are seeded from the name, so a copy keeps the one it was made with. Empty: `asset` itself.
+    std::string variationAsset;
     // What kind of thing this is ("flora", "fungi", "rock", ...), as the composer's asset library
     // classified it. Carried on the layer so a region can act on a category without the placer
     // having to consult a library it does not have.
@@ -231,6 +234,9 @@ struct ScatterLayer {
 
     [[nodiscard]] Result<void> validate() const;
     [[nodiscard]] std::uint64_t structuralHash() const;
+    // The same, with the name the variation is drawn from in place of the file's: what seeds are made of.
+    [[nodiscard]] std::uint64_t variationHash() const;
+    [[nodiscard]] std::uint64_t hashWith(const std::string& assetName) const;
     [[nodiscard]] bool operator==(const ScatterLayer&) const = default;
 };
 
@@ -242,6 +248,9 @@ struct Ecology {
     std::vector<ScatterClearance> clearances;
     [[nodiscard]] Result<void> validate(const BiomeSet& biomes) const;
     [[nodiscard]] std::uint64_t structuralHash() const;
+    // The same, with the name the variation is drawn from in place of the file's: what seeds are made of.
+    [[nodiscard]] std::uint64_t variationHash() const;
+    [[nodiscard]] std::uint64_t hashLayers(std::uint64_t (ScatterLayer::*layerHash)() const) const;
     [[nodiscard]] bool empty() const { return layers.empty(); }
     [[nodiscard]] bool operator==(const Ecology&) const = default;
 };

@@ -37,14 +37,26 @@ void Output::setOpening(std::unique_ptr<platform::OpeningLayer> layer) {
 
 std::uint32_t Output::pixelHeight() const { return runtime ? runtime->surface->height() : 0; }
 
-Result<void> OutputManager::open(gpu::Context& context, gpu::ShaderLibrary& shaders) {
+Result<void> OutputManager::makeMapper(gpu::Context& context, gpu::ShaderLibrary& shaders) {
     if (!mapper_) {
         mapper_ = std::make_shared<rendering::OutputMapper>(context, shaders);
     }
-    if (!mapper_->initialised()) {
-        if (auto r = mapper_->init(); !r) {
-            return std::unexpected(r.error());
-        }
+    return mapper_->initialised() ? Result<void>{} : mapper_->init();
+}
+
+Result<void> OutputManager::prepare(gpu::Context& context, gpu::ShaderLibrary& shaders) {
+    if (auto r = makeMapper(context, shaders); !r) {
+        return r;
+    }
+    mapper_->prepare();
+    return {};
+}
+
+std::size_t OutputManager::pipelinesPending() const { return mapper_ ? mapper_->pending() : 0; }
+
+Result<void> OutputManager::open(gpu::Context& context, gpu::ShaderLibrary& shaders) {
+    if (auto r = makeMapper(context, shaders); !r) {
+        return r;
     }
     Result<void> first{};
     for (auto& o : outputs_) {
@@ -152,6 +164,11 @@ Result<void> OutputManager::presentAll(gpu::Context& context, const wgpu::Textur
         }
         auto& rt = *o->runtime;
         if (rt.window->minimised() || !rt.surface->configured()) {
+            continue;
+        }
+        // ADR-3459: still being made since the start; waiting for it here stood the whole window still behind a scene's
+        // compiles (7.5 s). The window stays as it is until it is there.
+        if (!mapper_->ready(rt.surface->format(), o->desc.mapping)) {
             continue;
         }
         // ADR-1089: a slow output is presented to less often rather than allowed to hold the loop.

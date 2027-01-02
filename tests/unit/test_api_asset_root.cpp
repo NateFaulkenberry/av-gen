@@ -54,11 +54,18 @@ TEST_CASE("the asset root: reported in session.info and project.get_state, missi
     CHECK(state.result.at("assetRoot") == p.at("assetRoot"));
     CHECK(state.result.at("assetRootState") == "ok");
 
-    // the store gone: missing, and the project is degraded
+    // the store gone: missing, and nothing is wrong with a project that has nothing in it
     fs::remove_all(folder / "assets");
     info = s->call("session.info", json::object());
     CHECK(info.result.at("project").at("assetRootState") == "missing");
+    CHECK(info.result.at("project").at("degraded") == false);
+    // one that can't be written is a fault whatever the project uses
+    fs::create_directories(folder / "assets");
+    fs::permissions(folder / "assets", fs::perms::owner_read | fs::perms::owner_exec);
+    info = s->call("session.info", json::object());
+    CHECK(info.result.at("project").at("assetRootState") == "unwritable");
     CHECK(info.result.at("project").at("degraded") == true);
+    fs::permissions(folder / "assets", fs::perms::owner_all);
     s->close();
     fs::remove_all(root);
 }
@@ -91,7 +98,7 @@ TEST_CASE("an older project with no asset manifest still opens and imports; the 
     REQUIRE(opened.success);
     auto info = s->call("session.info", json::object());
     CHECK(info.result.at("project").at("assetRootState") == "missing");
-    CHECK(info.result.at("project").at("degraded") == true);
+    CHECK(info.result.at("project").at("degraded") == false);
     CHECK_FALSE(fs::exists(folder / "assets")); // opening never writes
 
     const auto imported = s->call("asset.import", json{{"file", (root / "in" / "tree.glb").string()}});

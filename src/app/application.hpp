@@ -57,7 +57,6 @@
 #include "core/frame_laps.hpp"
 #include "core/phase_profiler.hpp"
 #include "rendering/debug_visualizer.hpp"
-#include "rendering/output_mapper.hpp"
 #include "rendering/transform_history.hpp"
 #include "ui/editor_layout.hpp"
 #include "ui/output_preview.hpp"
@@ -695,6 +694,7 @@ private:
     // Every frame: an audience opening (output, share, performance mode) forces Full while in Draft.
     void tryNewShaders(std::size_t most); // ADR-3500: the short timed run of shaders that came with a project
     std::string allowLeftOut(const std::string& kind); // ADR-3500: the person's Allow; "" when done
+    [[nodiscard]] std::vector<ui::studio::LeftOut> leftOut(); // what a project from someone else has off
     void enforceViewForShow();
     [[nodiscard]] Result<void> initLiveRenderer();
     [[nodiscard]] Result<void> validateRendererOptions() const;
@@ -882,7 +882,6 @@ private:
     wgpu::TextureView stillsView_;
     RenderJob::FramePreview renderPreviewFrame_;
     std::uint64_t renderPreviewJobId_ = 0; // which job the panel's frame came from (never an address)
-    std::unique_ptr<rendering::OutputMapper> mapper_;
     OutputManager outputs_;
     share::TextureShare share_;
     wgpu::Texture finalTexture_;
@@ -1355,7 +1354,6 @@ private:
     // ADR-1705: the MIDI rig's file (`<preferences>/midi-rig.json`; empty in a headless run: no rig) and the hub's rig
     // revision it last saved. serviceLiveScenes saves the rig when the hub's revision moves on.
     std::filesystem::path midiRigPath_;
-    bool liveOscAfterLoad_ = false; // ADR-2133: whether this run listens for OSC (liveControlFor)
     std::uint64_t midiRigSaved_ = 0;
     std::chrono::steady_clock::time_point midiRigSavedAt_{};
     void saveMidiRig(bool force);

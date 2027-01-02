@@ -5,6 +5,8 @@
 #include "support/temp_dir.hpp"
 #include "app/control_hub.hpp"
 #include "app/engine.hpp"
+#include "app/live_mode.hpp"
+#include "app/settings.hpp"
 #include "control/midi_backend.hpp"
 #include "control/midi_source_choice.hpp"
 #include "core/time.hpp"
@@ -13,6 +15,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,7 +39,7 @@ struct Show {
         auto& hub = engine.control();
         hub.setMidiBackend(rack.factory());
         if (strict != nullptr) {
-            hub.setStrictMidiFilter(strict);
+            hub.setRunAsk({.midi = strict});
         }
         hub.map().midiEnabled = true;
         hub.map().midiFilter = chosen;
@@ -120,6 +124,111 @@ TEST_CASE("A --midi filter that matches nothing stays as it was", "[control][mid
     CHECK_FALSE(status.midiOpen);
     CHECK_FALSE(status.midiChosenAbsent);
     CHECK(status.midiError.find("no MIDI source matches") != std::string::npos);
+}
+
+TEST_CASE("What --midi asked for holds through every project, and no project takes it", "[control][midi][adr3419][run-ask]") {
+    namespace fs = std::filesystem;
+    const fs::path dir = testsupport::processTempDir() / "midi-run-ask";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const fs::path plain = dir / "Plain.json";
+    const fs::path chosen = dir / "Chosen.json";
+    {
+        app::Engine made{app::EngineMode::Offline};
+        REQUIRE(made.saveProject(plain).has_value());
+        made.control().map().midiFilter = kPads;
+        REQUIRE(made.saveProject(chosen).has_value());
+    }
+    const std::string none = "none at all";
+    Show show({kKeys, kPads}, "*");
+    auto& hub = show.hub();
+    REQUIRE(show.engine.loadProject(plain).has_value());
+    REQUIRE(show.sources().size() == 2); // the paired arm: without the ask, the devices are heard
+    REQUIRE_FALSE(show.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+
+    hub.setRunAsk({.midi = none});
+    CHECK(show.sources().empty());
+    CHECK_FALSE(show.engine.compareWithSaved(app::UnrecordedChange::Report).differs); // the project is as it was saved
+    for (const fs::path& next : {plain, chosen}) { // a cue opens the next project of the set the same way
+        REQUIRE(show.engine.loadProject(next).has_value());
+        show.frames();
+        CHECK(hub.midiFilter() == none);
+        CHECK(show.sources().empty());
+        CHECK_FALSE(show.rack.noteOn(kPads, 36));
+        CHECK_FALSE(show.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+    }
+    CHECK(hub.map().midiFilter == kPads); // what the project says is still there to be saved
+
+    // Going live opens this machine's saved choice, but not over what the run asked for.
+    app::AppSettings settings;
+    settings.live.midiInput = kKeys;
+    app::LiveShow machine(show.engine, settings, {});
+    bool wasOn = false;
+    (void)app::serviceLiveInput(show.engine, machine, true, false, wasOn, settings.live.midiInput, settings.live.smoothing);
+    show.frames();
+    CHECK(hub.midiFilter() == none);
+    CHECK(show.sources().empty());
+    (void)app::serviceLiveInput(show.engine, machine, false, false, wasOn, settings.live.midiInput, settings.live.smoothing);
+    wasOn = false;
+    REQUIRE(show.engine.setLiveSonic(true).has_value());
+    (void)app::serviceLiveInput(show.engine, machine, false, false, wasOn, settings.live.midiInput, settings.live.smoothing);
+    show.frames();
+    CHECK(hub.midiFilter() == none);
+    CHECK(show.sources().empty());
+    CHECK(hub.map().midiFilter == kPads);
+}
+
+TEST_CASE("Going live listens to this Mac's choice and leaves the project as it was saved", "[control][midi][adr3419][run-ask]") {
+    namespace fs = std::filesystem;
+    const fs::path file = testsupport::processTempDir() / "midi-machine-choice.json";
+    Show show({kKeys, kPads}, "*");
+    auto& hub = show.hub();
+    REQUIRE(show.engine.saveProject(file).has_value());
+    REQUIRE(show.engine.loadProject(file).has_value());
+    REQUIRE_FALSE(show.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+
+    app::AppSettings settings;
+    settings.live.midiInput = kPads;
+    app::LiveShow machine(show.engine, settings, {});
+    bool wasOn = false;
+    const auto frame = [&] {
+        (void)app::serviceLiveInput(show.engine, machine, false, false, wasOn, settings.live.midiInput, settings.live.smoothing);
+        show.frames();
+    };
+    REQUIRE(show.engine.setLiveSonic(true).has_value());
+    frame();
+    REQUIRE(wasOn);
+    CHECK(hub.midiFilter() == kPads);
+    CHECK(show.sources() == std::vector<std::string>{kPads});
+    CHECK(hub.map().midiFilter == "*");
+    CHECK_FALSE(show.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+
+    // What a person picks in the app is the project's, and is saved with it.
+    hub.chooseMidi(kKeys);
+    settings.live.midiInput = kKeys; // as the picker remembers it for this Mac
+    frame();
+    CHECK(show.sources() == std::vector<std::string>{kKeys});
+    CHECK(show.engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+    REQUIRE(show.engine.saveProject(file).has_value());
+    app::Engine again{app::EngineMode::Offline};
+    REQUIRE(again.loadProject(file).has_value());
+    CHECK(again.control().map().midiFilter == kKeys);
+
+    // Switched off by a person, it stays off while live.
+    hub.chooseMidiOn(false);
+    frame();
+    CHECK(show.sources().empty());
+}
+
+TEST_CASE("A person's own pick of a MIDI input ends what --midi asked for", "[control][midi][adr3419][run-ask]") {
+    Show show({kKeys, kPads}, "*", "none at all");
+    REQUIRE(show.sources().empty());
+    show.hub().chooseMidi(kPads);
+    show.frames();
+    CHECK(show.hub().map().midiFilter == kPads);
+    CHECK(show.sources() == std::vector<std::string>{kPads});
+    CHECK_FALSE(show.hub().midiFilterIsStrict("none at all"));
 }
 
 TEST_CASE("A device switched off stays off, and switching it off lets go of its keys",

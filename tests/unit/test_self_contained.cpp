@@ -243,6 +243,16 @@ TEST_CASE("The assets folder, missing, is a repair offered once and made once", 
     Rig rig("folder");
     std::error_code ec;
     fs::remove_all(rig.folder / "assets", ec);
+    // Nothing in the project needs one: nothing to repair.
+    const auto none = rig.s->call("project.list_fixes", json::object());
+    REQUIRE(none.success);
+    CHECK(none.result.at("fixes").empty());
+    // A file that should be in it does.
+    REQUIRE(rig.engine.saveProject(rig.project).has_value());
+    json doc = json::parse(std::ifstream(rig.project));
+    doc["assets"]["environment"] = "assets/skies/dusk.hdr";
+    std::ofstream(rig.project) << doc.dump();
+    REQUIRE(rig.engine.loadProject(rig.project).has_value());
     const auto listed = rig.s->call("project.list_fixes", json::object());
     REQUIRE(listed.success);
     REQUIRE(listed.result.at("fixes").size() == 1);

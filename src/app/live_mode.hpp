@@ -94,6 +94,9 @@ private:
 [[nodiscard]] bool serviceLiveInput(Engine& engine, LiveShow& show, bool performing, bool projecting, bool& wasOn,
                                     const std::string& midiFilter, float smoothing);
 
+// What a person calls the audio input that is open: the device's name, or `saved` (its id) where no name is known.
+[[nodiscard]] std::string liveInputName(const Engine& engine, const std::string& saved);
+
 // `--play`, and the live speed test: the run asked for playback, with or without an audio file.
 void playOnLaunch(Engine& engine, bool autoplay);
 

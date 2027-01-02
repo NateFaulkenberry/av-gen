@@ -180,7 +180,12 @@ OverviewModel buildOverview(const AppState& state, const json& ps, const std::fi
         };
         const bool counted = ps.contains("nodeCount");
         const std::int64_t objects = number(ps, "nodeCount");
-        add("Scene", counted ? objects > 0 : state.hasComposition, counted ? count(objects, "object", "objects") : std::string("Yes"), "Empty");
+        // A project can be made of shader layers alone; a shader is an effect to the person, as in Needs attention.
+        if (const std::int64_t effects = number(ps, "shaderLayers"); effects > 0 && counted && objects == 0) {
+            add("Scene", true, count(effects, "effect", "effects"), "");
+        } else {
+            add("Scene", counted ? objects > 0 : state.hasComposition, counted ? count(objects, "object", "objects") : std::string("Yes"), "Empty");
+        }
         const bool music = ps.value("hasAudio", false);
         add("Music", music, "Yes", "None");
         const std::int64_t routes = number(ps, "modulationRoutes");

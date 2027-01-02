@@ -64,15 +64,36 @@ public:
     // setMap; call after editing the map's port/filter/feedback fields from the UI).
     void applyIo();
     void closeAll();
+    // What the command line asked for this run: --midi, --osc-port, --osc-bind. It goes before what map() and the show
+    // say for as long as the run lasts, whatever project is opened, and is never written in map(): no project takes it.
+    struct RunAsk {
+        std::optional<std::string> midi;
+        std::optional<std::uint16_t> oscPort;
+        bool osc = false; // listen for OSC whatever the project says
+    };
+    void setRunAsk(RunAsk ask);
+    [[nodiscard]] const RunAsk& runAsk() const { return run_; }
+    // What is listened for: the run's ask, then the show's and this machine's choice (MIDI), then map()'s.
+    [[nodiscard]] bool midiWanted() const { return run_.midi || showMidi_ || machineMidi_ || map_.midiEnabled; }
+    [[nodiscard]] bool oscWanted() const { return run_.osc || map_.oscEnabled; }
+    [[nodiscard]] std::uint16_t oscPort() const { return run_.oscPort.value_or(map_.oscPort); }
+    // A person picked an input to listen to: it goes in map(), and takes the place of the run's, the show's and the machine's.
+    void chooseMidi(std::string filter);
+    void chooseMidiOn(bool on);
+    void chooseOscOn(bool on);
+    void chooseOscPort(std::uint16_t port);
     // ADR-3419: map().midiFilter is what was chosen. While no connected device matches it, every input is listened
     // to; when one does again, only it. The exception is the command line's --midi filter, which is taken as it is.
-    void setStrictMidiFilter(std::string filter) { strictMidiFilter_ = std::move(filter); }
-    [[nodiscard]] bool midiFilterIsStrict(const std::string& filter) const { return strictMidiFilter_ == filter; }
+    [[nodiscard]] bool midiFilterIsStrict(const std::string& filter) const { return run_.midi == filter; }
     // ADR-3444: during a show, this machine's chosen device in place of map()'s. map() is not touched, so nothing the
     // show does reaches the project. None: map()'s again.
     void setShowMidi(std::optional<std::string> filter);
-    // The filter the input is listened with: the show's while there is one, otherwise map()'s.
-    [[nodiscard]] const std::string& midiFilter() const { return showMidi_ ? *showMidi_ : map_.midiFilter; }
+    // ADR-3419: the same while live input is on outside a show.
+    void setMachineMidi(std::optional<std::string> filter);
+    // The filter the input is listened with: the run's, the show's or this machine's while there is one, otherwise map()'s.
+    [[nodiscard]] const std::string& midiFilter() const {
+        return run_.midi ? *run_.midi : showMidi_ ? *showMidi_ : machineMidi_ ? *machineMidi_ : map_.midiFilter;
+    }
     void setMidiBackend(const control::MidiInput::BackendFactory& factory); // tests
     // Whether this hub may open live sources: the OSC receiver and feedback sender (`liveOsc`), and MIDI input
     // (`liveMidi`). ADR-2133: both OFF until something turns them on. The interactive editor does
@@ -242,6 +263,7 @@ private:
     void applyMidiWith(Engine& engine, const control::MidiMessage& message, control::MidiTargets& targets, double now);
     void syncDevices();
     void openMidi();
+    void listenInstead(std::optional<std::string>& slot, std::optional<std::string> filter);
     void followChosenMidi();
     void rebuildMappings(control::MidiTargets& targets);
     void noteRigChange();
@@ -265,8 +287,9 @@ private:
     std::optional<control::ControlMap> playing_; // ADR-3337
     control::OscReceiver osc_;
     control::MidiInput midi_;
-    std::optional<std::string> strictMidiFilter_; // ADR-3419
+    RunAsk run_;
     std::optional<std::string> showMidi_;          // ADR-3444
+    std::optional<std::string> machineMidi_;       // ADR-3419
     std::string midiOpenFilter_;                  // what midi_ was last opened with
     std::uint64_t followedGeneration_ = 0;
     std::vector<std::uint16_t> switchedOff_;      // ADR-3419: devices just switched off, to release on the next update

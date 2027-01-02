@@ -222,7 +222,9 @@ struct SongPlan {
     // generator's `"events"`), or gathered by the engine from a watched play (`songPlanForEngine`).
     std::vector<SongEvent> events;
 
-    [[nodiscard]] bool empty() const { return sections.empty(); }
+    // Nothing to keep: a save leaves the plan out only then. A plan of events alone is still a plan --
+    // whether there is something to direct is a question about `sections`.
+    [[nodiscard]] bool empty() const { return name.empty() && sections.empty() && events.empty(); }
     [[nodiscard]] double durationSeconds() const;
     [[nodiscard]] const SongPlanSection* sectionAt(double seconds) const;
 

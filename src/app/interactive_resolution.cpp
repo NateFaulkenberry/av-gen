@@ -481,6 +481,23 @@ void InteractiveResolution::forgetBackoff() {
     unsustainable_ = false;
 }
 
+void InteractiveResolution::setHeld(bool held) {
+    if (held_ && !held) {
+        // The windows start again, so that no decision reads a frame from before the scene showed.
+        count_ = 0;
+        cursor_ = 0;
+        sinceDecision_ = 0;
+        raiseStreak_ = 0;
+        atLevel_ = 0;
+        pending_ = {};
+        miss_.fill(0);
+        missCursor_ = 0;
+        lateWaiting_ = 0;
+        gpuFullAge_ = 1000;
+    }
+    held_ = held;
+}
+
 double InteractiveResolution::medianGpu() const {
     // The median of the window, not the mean: one 200 ms frame where a shader compiled or another
     // agent's process landed is not evidence that the world is too big, and a mean would let it
@@ -759,7 +776,7 @@ void InteractiveResolution::moveTo(std::size_t rung, double medianAtLeave) {
 
 InteractiveResolution::Decision InteractiveResolution::note(double gpuMs, double wallMs) {
     Decision d{rung_, false};
-    if (!settings_.enabled) {
+    if (!settings_.enabled || held_) {
         return d;
     }
     ++stats_.framesSeen;

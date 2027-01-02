@@ -339,6 +339,7 @@ TEST_CASE("Every setting the engine has is there, with its value, after the scen
                              "fn mainImage(uv: vec2<f32>, fragCoord: vec2<f32>) -> vec4<f32> { return "
                              "vec4<f32>(inputs.tint, 0.0, 0.0, 1.0); }\n";
     REQUIRE(rig.engine.addShaderLayer(shader, shaders::LayerStage::Background).has_value());
+    CHECK(rig.ok("project.get_state", json::object()).result.value("shaderLayers", 0) == 1);
     rig.ok("project.save", json::object());
 
     // What no tool adds goes in through the file, as a project that has it opens.

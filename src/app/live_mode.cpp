@@ -41,18 +41,20 @@ bool serviceLiveInput(Engine& engine, LiveShow& show, bool performing, bool proj
     const bool on = engine.liveSonic() && !engine.liveSonicFromEdit();
     const bool justOn = on && !wasOn;
     if (justOn) {
-        // Just turned on (by a live project or --live): this machine's rig. The MIDI filter goes into the hub's map,
-        // where the Control tab shows it too.
-        auto& hub = engine.control();
-        if (!hub.map().midiEnabled || hub.map().midiFilter != midiFilter) {
-            hub.map().midiEnabled = true;
-            hub.map().midiFilter = midiFilter;
-            hub.applyIo();
-        }
+        // Just turned on (by a live project or --live): this machine's rig. Not in the hub's map: that is the project's.
+        engine.control().setMachineMidi(midiFilter);
         engine.setLiveSonicSmoothing(smoothing);
+    }
+    if (!on) {
+        engine.control().setMachineMidi(std::nullopt);
     }
     wasOn = on;
     return justOn;
+}
+
+std::string liveInputName(const Engine& engine, const std::string& saved) {
+    const std::string name = engine.audioInput() != nullptr ? engine.audioInput()->deviceName() : std::string();
+    return name.empty() ? saved : name;
 }
 
 void playOnLaunch(Engine& engine, bool autoplay) {
@@ -153,7 +155,7 @@ void LiveShow::apply(bool startTransport) {
         return;
     }
     engine_->setShowReaction(Engine::ShowReaction::LiveInput);
-    if (!hub.midiFilterIsStrict(hub.map().midiFilter)) { // --midi stays the run's
+    if (!hub.runAsk().midi) { // --midi stays the run's
         hub.setShowMidi(settings_->live.midiInput);
     }
     engine_->setLiveSonicSmoothing(settings_->live.smoothing);

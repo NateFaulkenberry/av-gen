@@ -10,6 +10,7 @@
 
 #include "app/application.hpp"
 #include "audio/audio_file.hpp"
+#include "ui/control_panel.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/shell/status_logic.hpp"
 #include "ui/studio/project_surfaces.hpp"
@@ -396,6 +397,10 @@ void addProjectTests(std::vector<TestDef>& out) {
             .step("go to Create", [](Driver& d) { return goToWorkspace(d, "Create", "create"); })
             .waitFor("the line", [](Driver& d) { return d.present(exactly(kBannerStrip, "Review")); }, "Review under the top bar", 5.0)
             .check("three are off", [](Driver& d) { return stillOff(d, 3); })
+            .check("the bottom line does not say it again", [](Driver& d) -> std::optional<std::string> {
+                const std::string& said = d.advancedPanel()->statusMessage();
+                return said.empty() ? std::nullopt : std::optional<std::string>("the bottom line says: " + said);
+            })
             .capture("arrived-line")
             .click("Review", exactly(kBannerStrip, "Review"))
             .waitFor("Overview", [](Driver& d) { return d.workspace() == "overview"; }, "Overview", 5.0)

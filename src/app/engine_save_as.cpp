@@ -121,6 +121,34 @@ std::vector<fs::path> modelFiles(const fs::path& model) {
     return out;
 }
 
+// A scattered layer's variation is seeded from its asset's name. Where a rewriting gave the file another name, the
+// layer keeps the one it had, so the copy looks as the original does.
+void keepVariationNames(const json& before, json& after) {
+    if (before.is_object() && after.is_object()) {
+        for (const auto& [key, value] : before.items()) {
+            const auto it = after.find(key);
+            if (it == after.end()) {
+                continue;
+            }
+            if (key == "scatter" && value.is_array() && it->is_array() && value.size() == it->size()) {
+                for (std::size_t i = 0; i < value.size(); ++i) {
+                    const json& was = value[i];
+                    json& now = (*it)[i];
+                    if (was.is_object() && now.is_object() && was.contains("asset") && now.contains("asset") &&
+                        was["asset"] != now["asset"] && !now.contains("variationAsset")) {
+                        now["variationAsset"] = was["asset"];
+                    }
+                }
+            }
+            keepVariationNames(value, *it);
+        }
+    } else if (before.is_array() && after.is_array()) {
+        for (std::size_t i = 0; i < std::min(before.size(), after.size()); ++i) {
+            keepVariationNames(before[i], after[i]);
+        }
+    }
+}
+
 // ---- 1. decide ---------------------------------------------------------------------------------------------------
 
 struct Plan {
@@ -202,6 +230,8 @@ struct Plan {
         fs::path dest;
         if (mirrors) {
             dest = to / *inOld;
+        } else if (const auto shared = body == Body::Model ? folderShared(source, beside) : std::nullopt; shared) {
+            dest = *shared;
         } else {
             dest = api::placeForCopy(to / importFolder, source, std::move(beside), [&](const fs::path& at) {
                 const auto it = fileAt.find(at);
@@ -215,6 +245,36 @@ struct Plan {
         }
         follow(source, dest, body, depth);
         return dest;
+    }
+
+    // The place beside an already placed model from the same folder that names one of the same files, where everything
+    // `source` names fits: the file they share is then written, and loaded, once. Empty when there is none.
+    [[nodiscard]] std::optional<fs::path> folderShared(const fs::path& source, const std::vector<fs::path>& beside) const {
+        const auto fits = [&](const fs::path& file, const fs::path& at) {
+            if (const auto it = fileAt.find(at); it != fileAt.end()) {
+                return api::sameBytes(files[it->second].from, file);
+            }
+            return !api::occupied(at) || api::sameBytes(file, at);
+        };
+        for (const auto& [other, at] : models) {
+            if (other.parent_path() != source.parent_path() || below(at, to / "assets" / "models") == std::nullopt) {
+                continue;
+            }
+            const auto theirs = modelFiles(other);
+            if (std::none_of(beside.begin(), beside.end(), [&](const fs::path& rel) {
+                    return std::find(theirs.begin(), theirs.end(), rel) != theirs.end();
+                })) {
+                continue;
+            }
+            const fs::path dest = at.parent_path() / source.filename();
+            if (fits(source, dest) && std::all_of(beside.begin(), beside.end(), [&](const fs::path& rel) {
+                    const fs::path side = (dest.parent_path() / rel).lexically_normal();
+                    return below(side, to).has_value() && fits((source.parent_path() / rel).lexically_normal(), side);
+                })) {
+                return dest;
+            }
+        }
+        return std::nullopt;
     }
 
     // What `source` names comes too, and `source` is written again when a name in it changes.
@@ -279,8 +339,10 @@ struct Plan {
     }
 
     void rewriteScene(json& doc, const fs::path& oldFolder, const fs::path& newFolder, int depth) {
+        const json before = doc;
         scene::forEachSceneFile(doc, oldFolder,
                                 [&](const scene::SceneFileRef& ref) { rewrite(ref, oldFolder, newFolder, depth); });
+        keepVariationNames(before, doc);
     }
 
     void rewrite(const scene::SceneFileRef& ref, const fs::path& oldFolder, const fs::path& newFolder, int depth) {
@@ -587,6 +649,7 @@ struct Engine::SessionFiles {
         fs::path asset;
         std::string source;
         std::vector<std::string> layers;
+        std::vector<std::string> variations; // each layer's `variationAsset`
     };
     std::vector<NodeNames> nodes;
     fs::path rig;
@@ -632,7 +695,10 @@ Engine::SessionFiles Engine::sessionFiles() {
         }
         for (const auto& node : comp->nodes()) {
             SessionFiles::NodeNames names{node->asset, node->procedural.source.asset, {}};
-            for (const world::ScatterLayer& layer : node->ecology.layers) names.layers.push_back(layer.asset);
+            for (const world::ScatterLayer& layer : node->ecology.layers) {
+                names.layers.push_back(layer.asset);
+                names.variations.push_back(layer.variationAsset);
+            }
             s.nodes.push_back(std::move(names));
         }
         s.rig = comp->lightRigPath();
@@ -681,6 +747,7 @@ void Engine::restoreSessionFiles(SessionFiles&& s, bool rebuilt) {
             node.procedural.source.asset = s.nodes[i].source;
             for (std::size_t k = 0; k < std::min(node.ecology.layers.size(), s.nodes[i].layers.size()); ++k) {
                 node.ecology.layers[k].asset = s.nodes[i].layers[k];
+                node.ecology.layers[k].variationAsset = s.nodes[i].variations[k];
             }
         }
         if (!s.rig.empty()) comp->rebaseLightRigPath(s.rig);
@@ -1234,6 +1301,9 @@ std::expected<Engine::SaveAsReport, Engine::SaveAsFailure> Engine::saveProjectAs
                 if (const json* layer = at(node, fmt::format("/scatter/{}/asset", i)); layer != nullptr) {
                     live->ecology.layers[i].asset = layer->get<std::string>();
                 }
+                if (const json* name = at(node, fmt::format("/scatter/{}/variationAsset", i)); name != nullptr) {
+                    live->ecology.layers[i].variationAsset = name->get<std::string>();
+                }
             }
         }
         const json environment = document.value("environment", json::object());
@@ -1322,6 +1392,7 @@ json Engine::sceneFromHistory(json document) const {
             continue;
         }
         const fs::path here = realPath(registry_.resolve("."));
+        const json before = document;
         scene::forEachSceneFile(document, here, [&](const scene::SceneFileRef& ref) {
             const std::string written = ref.value.get<std::string>();
             if (written.starts_with("asset://builtin/") || isFile(registry_.resolve(written))) {
@@ -1339,6 +1410,7 @@ json Engine::sceneFromHistory(json document) const {
                 ref.value = now.lexically_relative(here).generic_string();
             }
         });
+        keepVariationNames(before, document);
     }
     return document;
 }

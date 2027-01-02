@@ -152,7 +152,7 @@
             "type": "string"
           },
           "degraded": {
-            "description": "unresolvedCount > 0 or assetRootState is not ok",
+            "description": "unresolvedCount > 0 or assetRootState is unwritable",
             "type": "boolean"
           },
           "external": {
@@ -193,6 +193,10 @@
           "sceneKind": {
             "description": "composition, gltf or orb",
             "type": "string"
+          },
+          "shaderLayers": {
+            "description": "Shader layers",
+            "type": "integer"
           },
           "songNotInUse": {
             "description": "{file, why}: the project's song, set aside while a live input is on"
@@ -817,7 +821,7 @@
         "supportsProgress": false,
         "undoable": false
       },
-      "description": "The warnings about this project that AV Gen can repair deterministically, each with the one repair it makes: assets_folder (create the missing assets folder), relink (a missing file that is in the project folder now: point the reference at it) and stem_offset (the stem-set check found one clear lag that lines a stem up with the mix: set its offset). A stem that matches nothing, or matches weakly, is not listed: AV Gen does not guess. Read-only.",
+      "description": "The warnings about this project that AV Gen can repair deterministically, each with the one repair it makes: assets_folder (create the missing assets folder, when a file of the project should be in it), relink (a missing file that is in the project folder now: point the reference at it) and stem_offset (the stem-set check found one clear lag that lines a stem up with the mix: set its offset). A stem that matches nothing, or matches weakly, is not listed: AV Gen does not guess. Read-only.",
       "domain": "project",
       "inputSchema": {
         "additionalProperties": false,
@@ -9890,7 +9894,7 @@
             "type": "string"
           },
           "degraded": {
-            "description": "unresolvedCount > 0 or assetRootState is not ok",
+            "description": "unresolvedCount > 0 or assetRootState is unwritable",
             "type": "boolean"
           },
           "external": {

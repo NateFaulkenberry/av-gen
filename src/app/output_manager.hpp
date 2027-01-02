@@ -205,6 +205,9 @@ public:
     [[nodiscard]] Result<void> fromJson(const nlohmann::json& outputs);
 
     // ---- windows and presentation (output_manager_gpu.cpp) ----
+    // Begins what the first picture in an output's window is drawn with, and does not wait for it: at the app's start.
+    [[nodiscard]] Result<void> prepare(gpu::Context& context, gpu::ShaderLibrary& shaders);
+    [[nodiscard]] std::size_t pipelinesPending() const;
     // Creates a window and a swapchain for every enabled output that is not open, and the mapper
     // on first use. Outputs that fail keep their error in Output::lastError; the first error is
     // returned after every output was tried.
@@ -227,6 +230,7 @@ public:
     [[nodiscard]] rendering::OutputMapper* mapper() { return mapper_.get(); }
 
 private:
+    [[nodiscard]] Result<void> makeMapper(gpu::Context& context, gpu::ShaderLibrary& shaders);
     std::vector<std::unique_ptr<Output>> outputs_;
     std::shared_ptr<rendering::OutputMapper> mapper_;
 };

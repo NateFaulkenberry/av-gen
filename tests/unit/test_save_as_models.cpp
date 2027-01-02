@@ -234,6 +234,54 @@ TEST_CASE("Two models that share a picture both have it in a saved copy", "[save
     CHECK(whatModelsHave(rig.root / "work" / "copy" / "copy.json") == before);
 }
 
+TEST_CASE("A saved copy scatters and colors its ground as the original does", "[saveas][references][scatter]") {
+    Rig rig("scatter");
+    const fs::path lib = rig.root / "library";
+    for (const char* name : {"first", "second"}) {
+        writeModel(lib, {std::string(name) + ".gltf", "shared.png", std::string(name) + ".bin"});
+        put(lib / (std::string(name) + ".bin"), bytesOfTriangle());
+    }
+    picture(lib / "shared.png", 10);
+    json layers = json::array();
+    for (const char* name : {"first", "second"}) {
+        layers.push_back(json{{"name", name}, {"asset", std::string("../../library/") + name + ".gltf"},
+                              {"densities", {{"meadow", 0.05}}}, {"hueRandom", 0.2}, {"emissiveRandom", 0.5}});
+    }
+    const json land{{"name", "land"}, {"kind", "terrain"}, {"world", {{"size", {64.0, 64.0}}}}, {"scatter", layers}};
+    const fs::path own = rig.root / "work" / "piece";
+    put(own / "piece.scene.json",
+        json{{"format", "avgen-scene"}, {"version", 1}, {"nodes", json::array({land})}}.dump());
+    put(own / "piece.json",
+        json{{"format", "avgen-project"}, {"version", 1}, {"assets", {{"scene", {{"kind", "composition"}, {"path", "piece.scene.json"}}}}}}.dump());
+    rig.ok("project.open", json{{"path", (own / "piece.json").string()}});
+
+    // What decides each instance's place and color, and how many pictures were loaded for it.
+    const auto made = [](app::Engine& engine) {
+        std::map<std::string, std::string> out;
+        for (const auto& object : engine.composition()->scene().procedurals) {
+            out[object.name] = fmt::format("variation {} scatter {}", object.variation.seed, object.distribution.scatterHash);
+        }
+        out["pictures"] = std::to_string(engine.composition()->scene().textures.size());
+        return out;
+    };
+    const auto loaded = [&](const fs::path& project) {
+        app::Engine engine(app::EngineMode::Offline);
+        REQUIRE(engine.loadProject(project).has_value());
+        return made(engine);
+    };
+    const auto before = loaded(own / "piece.json");
+    REQUIRE(before.size() == 3);
+    REQUIRE(rig.saveAs().success);
+    const fs::path copy = rig.root / "work" / "copy" / "copy.json";
+    CHECK(loaded(copy) == before);
+    CHECK(made(rig.engine) == before); // the session that saved goes on as it was
+
+    // And a copy of the copy.
+    rig.ok("project.open", json{{"path", copy.string()}});
+    rig.ok("project.save_as", json{{"path", (rig.root / "work" / "again" / "again.json").string()}});
+    CHECK(loaded(rig.root / "work" / "again" / "again.json") == before);
+}
+
 TEST_CASE("Every model in a saved copy has every file it had", "[saveas][references][adr3278]") {
     Rig rig("every");
     openEveryKind(rig);

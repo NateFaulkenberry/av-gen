@@ -507,6 +507,10 @@ public:
     // against the new cost, so their backoff and the miss window are forgotten; the level in force is kept, and the
     // climb proceeds at the ordinary hold.
     void forgetBackoff();
+    // ADR-3459: while held, no frame is judged: the picture shown is not the scene (the logo before a projection). When
+    // it ends, the judging starts with the frames that follow. The level in force and what was learned of it stay.
+    void setHeld(bool held);
+    [[nodiscard]] bool held() const { return held_; }
 
     // The cost ratio between rung k-1 and rung k (cost(k-1) / cost(k)) the controller would use to
     // predict a climb from k: measured on the way down when it has been, the prior otherwise.
@@ -568,6 +572,7 @@ private:
     int sinceDecision_ = 0;
     int raiseStreak_ = 0;
     std::array<double, 64> gpu_{};
+    bool held_ = false;
     std::array<double, 64> wall_{};
     // ADR-1362: per frame, whether it missed its deadline because of the GPU (paced only), its own ring: longer than
     // the GPU window, and filled even on frames the GPU timeline could not report.

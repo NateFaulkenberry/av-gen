@@ -391,10 +391,7 @@ void ControlPanel::drawLiveMidi(app::Engine& engine, bool locked) {
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(box.items[i].label.c_str(), static_cast<int>(i) == box.current)) {
                     const std::string chosen = box.items[i].filter;
-                    hub.setShowMidi(std::nullopt); // ADR-3444: a pick made during a show is the person's own
-                    hub.map().midiEnabled = true;
-                    hub.map().midiFilter = chosen;
-                    hub.applyIo();
+                    hub.chooseMidi(chosen); // ADR-3444: a pick made during a show is the person's own
                     if (onLiveMidiInput) {
                         onLiveMidiInput(chosen);
                     }
@@ -441,7 +438,6 @@ void ControlPanel::drawLiveTempoCard(app::Engine& engine, bool locked) {
 // ADR-2426 (F-8): the OSC receiver, for Show setup (the Control tab has the whole map).
 void ControlPanel::drawLiveOsc(app::Engine& engine, bool locked) {
     auto& hub = engine.control();
-    auto& map = hub.map();
     const auto status = hub.status();
     kit::Heading state{.text = "Off"};
     if (status.oscOpen) {
@@ -453,14 +449,15 @@ void ControlPanel::drawLiveOsc(app::Engine& engine, bool locked) {
     }
     if (kit::beginCard({.id = "OSC", .title = "OSC", .state = state, .startsOpen = false, .locked = locked})) {
         kit::fieldRow("Receive");
-        bool ioChanged = kit::check("##osc-on", &map.oscEnabled);
-        int port = map.oscPort;
+        if (bool on = hub.oscWanted(); kit::check("##osc-on", &on)) {
+            hub.chooseOscOn(on);
+        }
+        int port = hub.oscPort();
         kit::fieldRow("Port", 96.0f);
         {
             kit::MonoScope mono;
             if (kit::typed("##osc-port", &port, ImGuiInputTextFlags_EnterReturnsTrue)) {
-                map.oscPort = static_cast<std::uint16_t>(std::clamp(port, 0, 65535));
-                ioChanged = true;
+                hub.chooseOscPort(static_cast<std::uint16_t>(std::clamp(port, 0, 65535)));
             }
         }
         if (status.oscOpen) {
@@ -469,9 +466,6 @@ void ControlPanel::drawLiveOsc(app::Engine& engine, bool locked) {
             kit::textRow("Messages", fmt::format("{} received", status.osc.messages));
         } else if (!status.oscError.empty()) {
             kit::cardNote(Tone::Warning, status.oscError);
-        }
-        if (ioChanged) {
-            hub.applyIo();
         }
     }
     kit::endCard();

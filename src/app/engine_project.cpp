@@ -45,6 +45,7 @@
 #include <mutex>
 #include <set>
 
+#include "assets/asset_folder.hpp"
 #include "assets/image.hpp"
 #include "core/file_fence.hpp"
 #include "core/hash.hpp"
@@ -4965,12 +4966,14 @@ std::vector<Engine::ProjectFix> Engine::projectFixes() const {
     }
     const auto dir = projectBlockDir();
     std::error_code ec;
-    if (!std::filesystem::is_directory(dir / "assets", ec)) {
+    const std::vector<UnresolvedReference> broken = unresolvedReferences();
+    if (!std::filesystem::is_directory(dir / "assets", ec) &&
+        std::ranges::any_of(broken, [&](const UnresolvedReference& r) { return assets::inAssetsFolder(r.path, dir / "assets"); })) {
         out.push_back({"assets_folder", "assets_folder", "Create It", {}, "assets", "Creates the project's assets folder."});
     }
     // A reference to a missing file whose file is in the project folder now (the load relinks what it finds; this is
     // what turned up after, an import or a move).
-    for (const UnresolvedReference& r : unresolvedReferences()) {
+    for (const UnresolvedReference& r : broken) {
         std::filesystem::path missing;
         nlohmann::json ref;
         if (r.kind == "stem" || r.kind == "audioClip") {

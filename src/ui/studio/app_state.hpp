@@ -6,7 +6,7 @@
 // knows (that it is still compiling shaders, that it is in the middle of an open, the last open's answer, who closed
 // the project), to what the shell shows. It holds no project data and infers nothing the engine reports: dirty is
 // `revisions.dirty`, a show is `show.active` (never "the transport is playing"), read-only is `project.writable`,
-// degraded is the engine's own `degraded` (ADR-2208: unresolvedCount > 0 or an asset root that is not ok).
+// degraded is the engine's own `degraded` (ADR-2208: unresolvedCount > 0 or an asset root that cannot be written).
 //
 // States coexist: an open project can be dirty, degraded, an example and under a show at once. So the answer is one
 // phase (what fills the window) plus flags, the banners in the order they stack, and the availability of the

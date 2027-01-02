@@ -25,7 +25,7 @@ inline constexpr std::size_t kAssetListCap = 50;
 
 // {assetRoot, projectFolder, assetRootState: ok | missing | unwritable, degraded, unresolvedCount, unresolved[]
 // {pointer, path, kind, reason: missing | undecodable | refused, message}}. Nulls and "none" with no project open.
-// degraded: unresolvedCount > 0 or assetRootState != ok.
+// degraded: unresolvedCount > 0 or assetRootState unwritable. A missing folder is no fault by itself.
 [[nodiscard]] nlohmann::json assetRootReport(const app::Engine& engine, const PathPolicy& paths);
 
 // ADR-2208 §3: where a file a reference resolved to sits, and how the report names it.

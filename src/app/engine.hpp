@@ -497,7 +497,7 @@ public:
                                                             const std::function<bool(const std::filesystem::path&)>& canWrite = {});
 
     // One repair AV Gen can make without a creative judgement, as `project.list_fixes` reports it. Kinds:
-    //   assets_folder  the project's assets/ folder does not exist: create it
+    //   assets_folder  the project's assets/ folder does not exist and a file should be in it: create it
     //   relink         a reference to a missing file whose file is now found in the project folder (same name, size
     //                  and hash): point the reference at it
     //   stem_offset    the stem-set check found one clear place where the stems (target "*", all of them together) or a

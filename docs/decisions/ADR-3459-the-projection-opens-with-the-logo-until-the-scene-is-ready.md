@@ -44,6 +44,15 @@ A heavy, steady scene is ready. The logo is never cut short of its 4 s.
 90 s on one build, or 3 minutes in all. Perform then says what is missing ("Started, 3 not loaded yet") until it is there.
 Stop projection, Esc and closing the window end it at once. Leaving Perform does not stop a projection, and so not this.
 
+**Live quality does not judge under the logo.** Those frames run beside compiles and uploads and nobody sees them, and
+they took the quality down before the scene was shown. The level stays, none is remembered for the project, and the
+judging starts with the scene's own frames.
+
+**What the projection's window is drawn with is made at the start** (2027-01-02), in the background and before the scene's
+own, and by the installer's preparation. It used to be made at the window's first picture, and the control window waited:
+behind a scene that was still compiling it stood still for 7.5 s, and 13.3 s with shaders macOS had never seen. A window whose program is not there yet stays as it is,
+and the scene does not come before it.
+
 **The musician sees the progress, the audience does not**: "Preparing, 12 of 31" on Perform's Monitor heading, from the
 counts the engine keeps.
 
@@ -63,5 +72,10 @@ writers to one sender and a hand-over in the middle of the fade; not done.
 scene is ready, then the same fade.
 
 **One logo** (`core/logo.hpp`): the start's splash (ADR-3454) and this draw the same letters, bars and colors.
+
+**Known and not done: a cue to a scene with a simulation.** One that is opened where it has steps behind it (rd-pins) takes
+them all before its first picture, and the control window waits for the GPU between the parts (`Simulation::update`,
+`kStepsPerSubmit`). In one sampled cue that was about 2 s of 6; frames of 3.2 and 4 s were seen in two other runs. The
+steps could be spread over frames with the last picture held, which has to keep a seek the same as playing.
 
 A measured run (`--live-profile`) has no opening. Nothing in render, export or offline output uses any of this.

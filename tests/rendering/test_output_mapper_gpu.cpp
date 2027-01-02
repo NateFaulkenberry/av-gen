@@ -2,6 +2,7 @@
 // back: identity, crop, flip, blend margins, projective warp. Skipped without an adapter.
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/readback.hpp"
 #include "gpu/render_target.hpp"
 #include "gpu/shader_library.hpp"
@@ -9,10 +10,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace avgen;
@@ -249,4 +252,26 @@ TEST_CASE("OutputMapper brightness and gamma scale the colour", "[gpu][outputs]"
     const auto lifted = f.map(m);
     CHECK(near(lifted.pixel(32, 32)[2], 180, 4));
     CHECK(f.ctx->errorCount() == 0);
+}
+
+TEST_CASE("The first picture of a projection waits for no pipeline once they are prepared", "[gpu][output][adr3459]") {
+    Fixture f;
+    f.mapper->prepare(wgpu::TextureFormat::RGBA8Unorm);
+    CHECK(f.mapper->pending() == 2);
+    rendering::OutputMapping mapped;
+    mapped.brightness = 0.5f;
+    CHECK_FALSE(f.mapper->ready(wgpu::TextureFormat::RGBA8Unorm, mapped));
+    CHECK(f.mapper->ready(wgpu::TextureFormat::BGRA8Unorm, mapped)); // not prepared: made where it is drawn
+    for (int i = 0; i < 3000 && f.mapper->pending() > 0; ++i) {
+        f.ctx->instance().ProcessEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(f.mapper->pending() == 0);
+    CHECK(f.mapper->ready(wgpu::TextureFormat::RGBA8Unorm, {}));
+    gpu::clearPipelineStartLog();
+    const gpu::Image8 plain = f.map({});
+    const gpu::Image8 half = f.map(mapped);
+    CHECK(gpu::pipelineStartLog().empty());
+    CHECK(maxChannelDiff(plain.pixel(20, 40), f.sourceImage.pixel(20, 40)) <= 1);
+    CHECK(near(half.pixel(20, 40)[2], 64, 1));
 }

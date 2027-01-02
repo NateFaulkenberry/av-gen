@@ -213,22 +213,59 @@ ControlHub::Heard ControlHub::heard(const std::string& chosen) const {
 }
 
 std::string ControlHub::chosenMidiFilter(bool live, const std::string* saved) const {
-    if (!live && !showMidi_ && saved != nullptr && !midiFilterIsStrict(map_.midiFilter)) {
+    if (!live && !showMidi_ && saved != nullptr && !run_.midi) {
         return *saved;
     }
     return midiFilter();
 }
 
-void ControlHub::setShowMidi(std::optional<std::string> filter) {
-    if (showMidi_ == filter) {
+void ControlHub::setRunAsk(RunAsk ask) {
+    run_ = std::move(ask);
+    applyIo();
+}
+
+void ControlHub::chooseMidi(std::string filter) {
+    run_.midi.reset();
+    showMidi_.reset();
+    machineMidi_.reset();
+    map_.midiEnabled = true;
+    map_.midiFilter = std::move(filter);
+    applyIo();
+}
+
+void ControlHub::chooseMidiOn(bool on) {
+    run_.midi.reset();
+    showMidi_.reset();
+    machineMidi_.reset();
+    map_.midiEnabled = on;
+    applyIo();
+}
+
+void ControlHub::chooseOscOn(bool on) {
+    run_.osc = false;
+    map_.oscEnabled = on;
+    applyIo();
+}
+
+void ControlHub::chooseOscPort(std::uint16_t port) {
+    run_.oscPort.reset();
+    map_.oscPort = port;
+    applyIo();
+}
+
+void ControlHub::setShowMidi(std::optional<std::string> filter) { listenInstead(showMidi_, std::move(filter)); }
+
+void ControlHub::setMachineMidi(std::optional<std::string> filter) { listenInstead(machineMidi_, std::move(filter)); }
+
+void ControlHub::listenInstead(std::optional<std::string>& slot, std::optional<std::string> filter) {
+    if (slot == filter) {
         return;
     }
     const std::string before = midiFilter();
-    showMidi_ = std::move(filter);
+    slot = std::move(filter);
     // Reopened only where the device listened to changes: a reopen lets go of every held key.
-    if (liveMidi_ && systemMidi_ && control::hasMidiBackend() &&
-        (midiFilter() != before || midi_.isOpen() != (showMidi_.has_value() || map_.midiEnabled))) {
-        if (showMidi_ || map_.midiEnabled) {
+    if (liveMidi_ && systemMidi_ && control::hasMidiBackend() && (midiFilter() != before || midi_.isOpen() != midiWanted())) {
+        if (midiWanted()) {
             openMidi();
         } else {
             midi_.close();
@@ -486,10 +523,10 @@ Result<void> ControlHub::setOscBind(const std::string& address) {
 
 void ControlHub::applyIo() {
     // OSC -- ADR-2133: only on a hub that was asked to listen, and on the machine's bind address, never the map's.
-    if (liveOsc_ && map_.oscEnabled) {
-        if (!osc_.isOpen() || osc_.port() != map_.oscPort) {
+    if (liveOsc_ && oscWanted()) {
+        if (!osc_.isOpen() || osc_.port() != oscPort()) {
             osc_.close();
-            if (auto r = osc_.open(map_.oscPort, oscBind_); !r) {
+            if (auto r = osc_.open(oscPort(), oscBind_); !r) {
                 oscError_ = r.error().message;
                 log::warn("osc: {}", oscError_);
             } else {
@@ -538,11 +575,11 @@ void ControlHub::applyIo() {
     if (!liveMidi_ || !systemMidi_) {
         midi_.close();
         midiError_.clear();
-    } else if ((showMidi_ || map_.midiEnabled) && control::hasMidiBackend()) {
+    } else if (midiWanted() && control::hasMidiBackend()) {
         openMidi();
     } else {
         midi_.close();
-        midiError_ = map_.midiEnabled ? "no MIDI backend on this platform" : "";
+        midiError_ = midiWanted() ? "no MIDI backend on this platform" : "";
     }
     ioApplied_ = true;
 }

@@ -717,7 +717,7 @@ Result<SongPlan> songPlanForEngine(const Engine& engine) {
         }
     }
     // Then a plan somebody authored, for a project that has one and no film to derive from.
-    if (!engine.songPlan().empty()) {
+    if (!engine.songPlan().sections.empty()) {
         return withEvents(engine.songPlan());
     }
     // Otherwise, the analyzed structure read for its *measurements* -- never for its labels. Kept as

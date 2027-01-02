@@ -18,11 +18,13 @@
 #include "app/engine.hpp"
 #include "control/control_map.hpp"
 #include "control/osc.hpp"
+#include "support/temp_dir.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
 #include <string>
 
 using namespace avgen;
@@ -114,6 +116,33 @@ TEST_CASE("a port another program holds is reported, and nothing crashes or shar
     // the messages never split silently between two programs.
     control::OscReceiver wildcard;
     CHECK_FALSE(wildcard.open(taken, "0.0.0.0").has_value());
+}
+
+TEST_CASE("the port --osc-port asked for holds through every project, and no project takes it", "[control][osc][adr2133][run-ask]") {
+    const auto dir = avgen::testsupport::processTempDir() / "osc-run-ask";
+    std::filesystem::create_directories(dir);
+    const auto file = dir / "Plain.json";
+    app::Engine engine(app::EngineMode::Live);
+    engine.control().setMap(control::ControlMap{});
+    REQUIRE(engine.saveProject(file).has_value());
+    REQUIRE(engine.loadProject(file).has_value());
+    REQUIRE_FALSE(engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+
+    std::uint16_t port = 0;
+    {
+        control::OscReceiver probe; // a port that is free now
+        REQUIRE(probe.open(0, "127.0.0.1").has_value());
+        port = probe.port();
+    }
+    engine.control().setRunAsk({.oscPort = port, .osc = true});
+    engine.control().setLiveOsc(true);
+    CHECK(engine.control().status().oscPort == port);
+    CHECK_FALSE(engine.compareWithSaved(app::UnrecordedChange::Report).differs);
+    REQUIRE(engine.loadProject(file).has_value());
+    CHECK(engine.control().status().oscOpen);
+    CHECK(engine.control().status().oscPort == port);
+    CHECK(engine.control().map().oscPort == control::ControlMap{}.oscPort);
+    CHECK_FALSE(engine.compareWithSaved(app::UnrecordedChange::Report).differs);
 }
 
 TEST_CASE("a project cannot choose the interface OSC listens on", "[control][osc][adr2133]") {

@@ -1121,13 +1121,17 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
                      .tooltip = fmt::format("Listening on {}:{}{}", status.oscBind, status.oscPort, status.oscExposed ? ", which other machines can reach" : "")};
         } else if (!status.oscError.empty()) {
             state = {.text = "Problem", .tone = kit::Tone::Warning, .tooltip = status.oscError};
-        } else if (map.oscEnabled) {
+        } else if (hub.oscWanted()) {
             state = {.text = hub.liveOsc() ? "Closed" : "Off for now", .tone = kit::Tone::Warning};
         }
         if (kit::beginCard({.id = "OSC in", .title = "OSC in", .state = state})) {
-            ioChanged |= kit::checkRow("Receive", &map.oscEnabled);
+            if (bool on = hub.oscWanted(); kit::checkRow("Receive", &on)) {
+                hub.chooseOscOn(on);
+            }
             (void)kit::fieldRow("Port", 90.0f);
-            ioChanged |= port("##port", map.oscPort);
+            if (std::uint16_t at = hub.oscPort(); port("##port", at)) {
+                hub.chooseOscPort(at);
+            }
             (void)kit::fieldRow("Starts with");
             (void)typed("##prefix", map.oscPrefix);
             const std::string names = fmt::format("{0}/param/<value>, {0}/signal/<name>, {0}/pulse/<name>, {0}/preset/recall and {0}/transport/play work without learning them",
@@ -1147,16 +1151,18 @@ void ControlPanel::drawControlTab(app::Engine& engine) {
         kit::Heading state{.text = "Off"};
         if (status.midiOpen) {
             state = {.text = fmt::format("{} input{}", status.midiSources.size(), status.midiSources.size() == 1 ? "" : "s"), .dot = 1};
-        } else if (map.midiEnabled || !status.midiError.empty()) {
+        } else if (hub.midiWanted() || !status.midiError.empty()) {
             state = {.text = status.midiError.empty() ? "Closed" : "Problem", .tone = kit::Tone::Warning, .tooltip = status.midiError};
         }
         if (kit::beginCard({.id = "MIDI", .title = "MIDI", .state = state})) {
-            ioChanged |= kit::checkRow("Receive", &map.midiEnabled);
+            if (bool on = hub.midiWanted(); kit::checkRow("Receive", &on)) {
+                hub.chooseMidiOn(on);
+            }
             (void)kit::fieldRow("Only from");
-            if (typed("##filter", map.midiFilter)) {
-                ioChanged = true;
+            if (std::string from = hub.midiFilter(); typed("##filter", from) && from != hub.midiFilter()) {
+                hub.chooseMidi(from);
                 if (onLiveMidiInput) {
-                    onLiveMidiInput(map.midiFilter); // ADR-3419: going live opens the saved choice
+                    onLiveMidiInput(from); // ADR-3419: going live opens the saved choice
                 }
             }
             kit::rowTip("Inputs with this in their name. Empty: all of them.");

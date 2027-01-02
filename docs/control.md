@@ -11,7 +11,8 @@ smoothing, curves, polarity and remap exactly like audio.
 
 The receiver listens on `control.osc.port` (default 9000, UDP, IPv4) on **127.0.0.1**, and only in a
 session that may listen: the interactive editor, or a run started with `--osc-port`/`--osc-bind`
-(MIDI input likewise: the editor, or `--midi`). The interface is the machine's choice, `--osc-bind
+(MIDI input likewise: the editor, or `--midi`). What those options ask for holds for the whole run, whatever
+project is opened, and is not written into any. The interface is the machine's choice, `--osc-bind
 <addr>`; `0.0.0.0` exposes the unauthenticated direct scheme to the network and logs a warning. A
 project cannot set it (ADR-2133). A port already in use leaves OSC closed with the reason in
 `ControlHub::status().oscError`; nothing else is affected.

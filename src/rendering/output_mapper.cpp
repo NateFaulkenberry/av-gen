@@ -4,8 +4,10 @@
 
 #include "core/log.hpp"
 #include "gpu/context.hpp"
+#include "gpu/pipeline_compile.hpp"
 #include "gpu/shader_library.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -66,15 +68,20 @@ Result<void> OutputMapper::init() {
         uniforms_ = device.CreateBuffer(&desc);
     }
     pipelines_.clear();
+    prepared_.clear();
     initialised_ = true;
     return {};
 }
 
-Result<wgpu::RenderPipeline> OutputMapper::pipelineFor(wgpu::TextureFormat format, bool blit) {
-    const std::uint32_t key = (static_cast<std::uint32_t>(format) << 1) | (blit ? 1u : 0u);
-    if (auto it = pipelines_.find(key); it != pipelines_.end()) {
-        return it->second;
-    }
+namespace {
+std::uint32_t keyOf(wgpu::TextureFormat format, bool blit) {
+    return (static_cast<std::uint32_t>(format) << 1) | (blit ? 1u : 0u);
+}
+const char* labelOf(bool blit) { return blit ? "output-blit-pipeline" : "output-map-pipeline"; }
+} // namespace
+
+void OutputMapper::describe(wgpu::TextureFormat format, bool blit,
+                            const std::function<void(const wgpu::RenderPipelineDescriptor&)>& use) const {
     wgpu::ColorTargetState colorTarget{};
     colorTarget.format = format;
     colorTarget.writeMask = wgpu::ColorWriteMask::All;
@@ -83,9 +90,8 @@ Result<wgpu::RenderPipeline> OutputMapper::pipelineFor(wgpu::TextureFormat forma
     fragment.entryPoint = blit ? "fs_blit" : "fs_map";
     fragment.targetCount = 1;
     fragment.targets = &colorTarget;
-    const char* label = blit ? "output-blit-pipeline" : "output-map-pipeline";
     wgpu::RenderPipelineDescriptor desc{};
-    desc.label = label;
+    desc.label = labelOf(blit);
     desc.layout = pipelineLayout_;
     desc.vertex.module = module_;
     desc.vertex.entryPoint = "vs_main";
@@ -94,9 +100,20 @@ Result<wgpu::RenderPipeline> OutputMapper::pipelineFor(wgpu::TextureFormat forma
     desc.multisample.count = 1;
     desc.multisample.mask = 0xFFFFFFFFu;
     desc.fragment = &fragment;
+    use(desc);
+}
 
+Result<wgpu::RenderPipeline> OutputMapper::pipelineFor(wgpu::TextureFormat format, bool blit) {
+    const std::uint32_t key = keyOf(format, blit);
+    takePrepared(key);
+    if (auto it = pipelines_.find(key); it != pipelines_.end()) {
+        return it->second;
+    }
     context_.device().PushErrorScope(wgpu::ErrorFilter::Validation);
-    wgpu::RenderPipeline pipeline = gpu::createRenderPipeline(context_.device(), &desc);
+    wgpu::RenderPipeline pipeline;
+    describe(format, blit, [&](const wgpu::RenderPipelineDescriptor& desc) {
+        pipeline = gpu::createRenderPipeline(context_.device(), &desc);
+    });
     std::string error;
     auto future = context_.device().PopErrorScope(
         wgpu::CallbackMode::WaitAnyOnly, [&](wgpu::PopErrorScopeStatus, wgpu::ErrorType type, wgpu::StringView msg) {
@@ -106,10 +123,56 @@ Result<wgpu::RenderPipeline> OutputMapper::pipelineFor(wgpu::TextureFormat forma
         });
     context_.waitFor(future);
     if (!error.empty() || !pipeline) {
-        return fail("pipeline '{}' creation failed: {}", label, error);
+        return fail("pipeline '{}' creation failed: {}", labelOf(blit), error);
     }
     pipelines_[key] = pipeline;
     return pipeline;
+}
+
+void OutputMapper::prepare(wgpu::TextureFormat format) {
+    for (const bool blit : {true, false}) {
+        const std::uint32_t key = keyOf(format, blit);
+        if (!initialised_ || pipelines_.contains(key) || prepared_.contains(key)) {
+            continue;
+        }
+        auto into = std::make_shared<gpu::BackgroundPipeline>();
+        prepared_[key] = into;
+        describe(format, blit, [&](const wgpu::RenderPipelineDescriptor& desc) {
+            gpu::startBackgroundRenderPipeline(context_.device(), &desc, into);
+        });
+    }
+}
+
+bool OutputMapper::takePrepared(std::uint32_t key) {
+    const auto it = prepared_.find(key);
+    if (it == prepared_.end()) {
+        return true;
+    }
+    if (!it->second->done) {
+        return false;
+    }
+    if (!it->second->failed) { // failed: made again where it is drawn, which says why
+        pipelines_[key] = it->second->pipeline;
+    }
+    prepared_.erase(it);
+    return true;
+}
+
+bool OutputMapper::ready(wgpu::TextureFormat format, const OutputMapping& mapping) {
+    return takePrepared(keyOf(format, fastPath_ && mapping.isIdentity()));
+}
+
+std::size_t OutputMapper::pending() const {
+    return static_cast<std::size_t>(std::ranges::count_if(prepared_, [](const auto& p) { return !p.second->done; }));
+}
+
+Result<void> OutputMapper::make(wgpu::TextureFormat format) {
+    for (const bool blit : {true, false}) {
+        if (auto r = pipelineFor(format, blit); !r) {
+            return std::unexpected(r.error());
+        }
+    }
+    return {};
 }
 
 OutputMapUniforms OutputMapper::uniformsFor(const OutputMapping& mapping) {

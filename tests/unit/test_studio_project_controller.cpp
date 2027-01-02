@@ -379,7 +379,7 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
     // The folder changes behind Studio's back: session.info (as the store last saw it) still says ok.
     const fs::path assets = rig.projects / "Tide Garden.avgen" / "assets";
     REQUIRE(fs::is_directory(assets));
-    fs::remove_all(assets);
+    fs::permissions(assets, fs::perms::owner_read | fs::perms::owner_exec);
     CHECK_FALSE(rig.controller->appState().degraded);
 
     const std::uint64_t before = rig.store.session.revisions.project;
@@ -391,11 +391,12 @@ TEST_CASE("Check again: project.refresh_assets updates the banner without a revi
     }
     REQUIRE_FALSE(rig.controller->refreshingAssets());
     const AppState s = rig.controller->appState();
-    CHECK(s.assetRootState == "missing");
+    fs::permissions(assets, fs::perms::owner_all);
+    CHECK(s.assetRootState == "unwritable");
     CHECK(s.degraded);
     REQUIRE(!s.banners.empty());
     CHECK(s.banners.back().kind == BannerKind::Degraded);
-    CHECK_THAT(s.banners.back().text, ContainsSubstring("assets folder is missing"));
+    CHECK_THAT(s.banners.back().text, ContainsSubstring("assets folder cannot be written to"));
     CHECK(rig.store.session.revisions.project == before); // read-only: no revision moved
 
     // Nothing open: nothing to check.

@@ -1399,7 +1399,8 @@ void MidiPanel::drawDevices(app::Engine& engine) {
         kit::muted("This computer has no MIDI");
         return;
     }
-    const bool every = map.midiFilter.empty() || map.midiFilter == "*";
+    const std::string filter = hub.midiFilter();
+    const bool every = filter.empty() || filter == "*";
     const bool twoCards = ImGui::GetContentRegionAvail().x > 760.0f;
     const float shares[] = {1.0f, 1.0f};
     if (kit::beginColumns("##midi-device-cards", std::span(shares, twoCards ? 2u : 1u))) {
@@ -1409,18 +1410,16 @@ void MidiPanel::drawDevices(app::Engine& engine) {
         }
         if (kit::beginCard({.id = "Input", .title = "Input", .state = state})) {
             if (status.midiOpen) {
-                kit::textRow("Listening to", every || status.midiChosenAbsent ? std::string("All MIDI inputs") : map.midiFilter);
+                kit::textRow("Listening to", every || status.midiChosenAbsent ? std::string("All MIDI inputs") : filter);
             } else if (!status.midiError.empty()) {
                 kit::cardNote(kit::Tone::Warning, status.midiError);
             }
             if (status.midiChosenAbsent) {
-                kit::cardNote(kit::Tone::Warning, control::midiAbsentNotice(map.midiFilter));
+                kit::cardNote(kit::Tone::Warning, control::midiAbsentNotice(filter));
             }
             if (!every) {
                 if (kit::button("Listen to all inputs")) {
-                    map.midiEnabled = true;
-                    map.midiFilter = "*";
-                    hub.applyIo();
+                    hub.chooseMidi("*");
                     if (onInputChanged) {
                         onInputChanged("*");
                     }
@@ -1431,7 +1430,9 @@ void MidiPanel::drawDevices(app::Engine& engine) {
                 ImGui::SameLine(0.0f, 6.0f);
             }
             if (kit::button("Look again", {.icon = kit::icon::kAgain, .tooltip = "Opens MIDI again. With all inputs, a device that is plugged in is found by itself."})) {
-                map.midiEnabled = true;
+                if (!hub.midiWanted()) {
+                    map.midiEnabled = true;
+                }
                 hub.applyIo(); // reopens: every current source is connected again (and a new one appears)
             }
         }
