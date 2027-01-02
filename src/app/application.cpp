@@ -86,6 +86,7 @@
 #include "gpu/surface.hpp"
 #include "gpu/shader_library.hpp"
 #include "assets/texture_cache_store.hpp"
+#include "platform/system_quit.hpp"
 #include "platform/window.hpp"
 #include "rendering/environment.hpp"
 #include "rendering/particle_renderer.hpp" // ADR-360: kMaxWarmUpFrames, the --particle-warmup cap
@@ -1593,7 +1594,9 @@ Application::~Application() {
     saveMidiRig(true); // ADR-1705: an edit made in the last second
     cleanup_.reset(); // ADR-3385: stops between two files
     if (autosaver_ != nullptr) {
-        autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
+        if (!keepRecovery_) {
+            autosaver_->closed(); // ADR-3351: an ordinary quit needs no recovery copy
+        }
         autosaver_.reset();   // before the engine it watches
     }
     e2e_.reset();      // ADR-2690: it holds hooks on the window and the ImGui layer
@@ -5380,6 +5383,7 @@ Result<void> Application::init(const AppOptions& options, const std::filesystem:
             return std::unexpected(window.error());
         }
         window_ = std::move(*window);
+        platform::watchSystemQuit(); // ADR-3455
     }
 
     // ADR-2165: the GPU device and shader library are the host's. A run that draws frames itself -- the editor, the
@@ -6684,12 +6688,40 @@ bool Application::requestClose(ui::CloseIntent intent, std::function<void()> act
     const bool dirty = engine_->projectDirtyOnDemand(dirtyTouches_.touched());
     dirtyTouches_.restart();
     refreshWindowTitle();
-    if (closeGate_.requestClose(intent, dirty, path)) {
+    // ADR-3455: a quit also asks about renders it would cut short, in the same question.
+    if (closeGate_.requestClose(intent, dirty, path, quitRenderWork())) {
         action();
         return true;
     }
     pendingClose_ = std::move(action);
     return false;
+}
+
+ui::RenderWork Application::quitRenderWork() const {
+    ui::RenderWork work;
+    if (host_ != nullptr) {
+        const auto jobs = host_->unfinishedAtQuit(operator_ != nullptr ? operator_->session().jobTable().get() : nullptr);
+        work = {jobs.running, jobs.waiting};
+    }
+    if (render_ != nullptr) {
+        work.waiting += render_->queue().entries().size(); // the Render page's queue goes with the app
+    }
+    return work;
+}
+
+void Application::handleQuitEvent() {
+    stopTakePlayback(); // the prompt is about the person's project, not the take's
+    if (platform::takeSystemQuit()) {
+        // ADR-3455: macOS is logging out or shutting down: nothing is asked. Unsaved work goes to the recovery copy,
+        // which opening the project offers.
+        if (autosaver_ != nullptr && engine_->projectDirtyOnDemand(dirtyTouches_.touched())) {
+            autosaver_->keepForQuit();
+            keepRecovery_ = true;
+        }
+        quitting_ = true;
+        return;
+    }
+    requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
 }
 
 void Application::serviceCloseGate() {
@@ -6710,9 +6742,12 @@ void Application::serviceCloseGate() {
     } else {
         shell_.modals().release("unsaved-changes");
     }
+    if (closeGate_.prompting() && closeGate_.aboutRenders()) {
+        closeGate_.setRenders(quitRenderWork()); // they go on while it asks
+    }
     const ui::UnsavedAnswer answer = ui::drawUnsavedChangesModal(closeGate_, name, &answered);
     if (answered) {
-        if (answer == ui::UnsavedAnswer::Discard && autosaver_ != nullptr) {
+        if (answer == ui::UnsavedAnswer::Discard && closeGate_.dirty() && autosaver_ != nullptr) {
             if (auto r = autosaver_->discard(); !r) {
                 log::error("autosave: your last save could not be put back: {}", r.error().message);
             }
@@ -9547,9 +9582,8 @@ int Application::runLive() {
         // `quitting_` carries the answer back here. A project with nothing to lose still leaves on
         // this line, because `requestClose` runs the action immediately when it is not dirty.
         if (events.quit) {
-            stopTakePlayback(); // the prompt is about the person's project, not the take's
             quitting_ = quitting_ || (updates_ != nullptr && updates_->state() == updates::Updates::State::Restarting); // answered
-            requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
+            handleQuitEvent();
         }
         if (quitting_) {
             break;
@@ -9897,8 +9931,7 @@ int Application::runLive() {
             prof.add(kPhEvents,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lateStart).count());
             if (events.quit) {
-                stopTakePlayback();
-                requestClose(ui::CloseIntent::Quit, [this] { quitting_ = true; });
+                handleQuitEvent();
             }
             if (quitting_) {
                 break;

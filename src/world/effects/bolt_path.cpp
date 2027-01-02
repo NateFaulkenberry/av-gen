@@ -12,14 +12,9 @@ namespace avgen::world {
 namespace {
 
 // The finest grid a path is refined on: 2^kBoltMaxDepth segments. Every depth indexes the SAME grid
-// (a coarser depth visits every 2^(8-depth)-th point), which is what makes a lower depth a prefix of
+// (a coarser depth visits every 2^(max-depth)-th point), which is what makes a lower depth a prefix of
 // a higher one.
 constexpr int kGrid = 1 << kBoltMaxDepth;
-
-// tan(15 deg) and tan(45 deg): the range a branch leaves its heading by. A tangent rather than an
-// angle so the generator needs no trigonometry.
-constexpr float kTanMin = 0.26794919f;
-constexpr float kTanMax = 1.0f;
 
 std::uint32_t mix32(std::uint32_t a, std::uint32_t b) {
     const noise::U3 h = noise::pcg3d({a, b, 0x9e3779b9u});
@@ -34,27 +29,39 @@ void across(const glm::vec3& t, glm::vec3& e1, glm::vec3& e2) {
     e2 = glm::cross(t, e1);
 }
 
-// How steeply any segment may lean off its path's chord: 35 degrees. Two consecutive segments then
-// turn by at most 70 degrees, which is what separates a lightning channel (sharp kinks, always
-// going somewhere) from a random walk (hairpins, loops, doubling back).
-constexpr float kMaxLean = 0.70020754f; // tan(35 deg)
-// The top level's displacement is `jaggedness` times the chord; each level below is this much of
-// the one above -- a little more than the halving of the segment, so fine detail stays visible.
-constexpr float kLevelDecay = 0.55f;
+// How steeply any segment may lean off its path's chord: 37 degrees, so two consecutive segments turn
+// by at most 74, which is what separates a lightning channel (sharp kinks, always going somewhere)
+// from a random walk (hairpins, loops, doubling back).
+constexpr float kMaxLean = 0.75355405f; // tan(37 deg)
+// Each level of refinement may use only this much of that limit: 0.5 of it at the top, closing on all
+// of it. So a stretch that a coarse level leans as far as it may ALWAYS leaves the next level room to
+// kink (ADR-3462). With one limit for every level the coarse kinks took the whole allowance, and a
+// stretch at the limit can only be refined into a straight line: the more jagged, the straighter.
+constexpr float kLeanAtTop = 0.5f;
+constexpr float kLeanCarry = 0.72f; // how much of the unspent limit is still held back, per level
 
-// Midpoint displacement of one path from `p0` to `p1` on the fixed grid, refined `depth` times.
-// Writes the grid points the depth visits into `grid` (the rest are left alone).
+// A smooth value in [0, 1) along a path: hashed at `cells` places, eased between them. `u` is a
+// fraction of the path, so it is the same at every depth.
+float along(std::uint64_t seed, std::uint32_t index, std::uint32_t pathId, std::uint32_t channel, float u, float cells) {
+    const float x = std::clamp(u, 0.0f, 1.0f) * cells;
+    const auto i = static_cast<std::uint32_t>(x);
+    const float f = x - static_cast<float>(i);
+    const float a = boltHash(seed, index, pathId, 0xa110u + i, channel);
+    const float b = boltHash(seed, index, pathId, 0xa111u + i, channel);
+    return a + (b - a) * f * f * (3.0f - 2.0f * f);
+}
+
+// One path from `p0` to `p1` on the fixed grid, refined `depth` times. Writes the grid points the depth
+// visits into `grid` (the rest are left alone).
 //
-// Every point is `p0 + chord * (i / 256)` plus a LATERAL offset in the plane across the chord: a
-// point's position along the chord is fixed by its grid index, so the path advances strictly from
-// start to end (no backtracking, no loops) by construction. A midpoint's offset is uniform in
-// [-1, 1] on each lateral axis times `jag * |chord| * 0.55^level`, and then held so that neither
-// half of the segment it splits leans off the chord by more than 35 degrees. That is always
-// possible (the parent segment leaned at most 35 degrees over twice the length, so its midpoint
-// satisfies both halves), and it is found by a fixed 16-step bisection on the offset's scale -- the
-// same arithmetic on every platform.
-void refine(const glm::vec3& p0, const glm::vec3& p1, int depth, float jag, std::uint64_t seed,
-            std::uint32_t index, std::uint32_t pathId, std::array<glm::vec3, kGrid + 1>& grid) {
+// A refinement splits every stretch at a hashed place near its middle and pushes the split sideways,
+// ACROSS the chord, so the path advances strictly from start to end (no backtracking, no loops) by
+// construction. The push is measured against the stretch's OWN length, so the channel turns by about
+// as much at every scale -- what measured channels do (a mean of 16-17 degrees per joint, whether the
+// joints are 5 m or 100 m apart) -- and its size is uneven: mostly slight, now and then a hard elbow.
+// `bend` is a first push given rather than drawn (a branch that leaves wide and then turns to follow).
+void refine(const glm::vec3& p0, const glm::vec3& p1, int depth, float jag, const glm::vec2& bend, std::uint64_t seed,
+            std::uint32_t index, std::uint32_t pathId, std::vector<glm::vec3>& grid) {
     const glm::vec3 chord = p1 - p0;
     const float length = glm::length(chord);
     grid[0] = p0;
@@ -69,51 +76,71 @@ void refine(const glm::vec3& p0, const glm::vec3& p1, int depth, float jag, std:
     glm::vec3 e1;
     glm::vec3 e2;
     across(dir, e1, e2);
-    std::array<glm::vec2, kGrid + 1> lateral{};
-    float amplitude = jag * length;
-    for (int level = 0; level < depth; ++level, amplitude *= kLevelDecay) {
+    // xy = the offset across the chord, z = the place along it; all as fractions of the chord.
+    static thread_local std::vector<glm::vec3> at(static_cast<std::size_t>(kGrid) + 1u);
+    at[0] = glm::vec3(0.0f);
+    at[kGrid] = glm::vec3(0.0f, 0.0f, 1.0f);
+    float held = 1.0f - kLeanAtTop;
+    for (int level = 0; level < depth; ++level, held *= kLeanCarry) {
         const int half = kGrid >> (level + 1);
-        const float reach = kMaxLean * length * static_cast<float>(half) / static_cast<float>(kGrid);
+        const float limit = kMaxLean * (1.0f - held);
         for (int i = half; i < kGrid; i += 2 * half) {
-            const glm::vec2 a = lateral[static_cast<std::size_t>(i - half)];
-            const glm::vec2 b = lateral[static_cast<std::size_t>(i + half)];
-            const glm::vec2 centre = (a + b) * 0.5f;
-            glm::vec2 w(0.0f);
-            if (amplitude > 0.0f) {
-                const auto key = static_cast<std::uint32_t>((level << 16) | i);
-                w = glm::vec2(boltHash(seed, index, pathId, key, 0u) * 2.0f - 1.0f,
-                              boltHash(seed, index, pathId, key, 1u) * 2.0f - 1.0f) *
-                    amplitude;
+            const glm::vec3 a = at[static_cast<std::size_t>(i - half)];
+            const glm::vec3 b = at[static_cast<std::size_t>(i + half)];
+            const auto key = static_cast<std::uint32_t>((level << 16) | i);
+            const float dz = b.z - a.z;
+            const glm::vec2 lean = glm::vec2(b - a) / dz;
+            const float split = 0.5f + 0.36f * (boltHash(seed, index, pathId, key, 2u) - 0.5f);
+            glm::vec2 kick(0.0f);
+            if (jag > 0.0f) {
+                glm::vec2 way(boltHash(seed, index, pathId, key, 0u) * 2.0f - 1.0f,
+                              boltHash(seed, index, pathId, key, 1u) * 2.0f - 1.0f);
+                const float w = glm::length(way);
+                way = w > 0.05f ? way / w : glm::vec2(1.0f, 0.0f);
+                const float h = boltHash(seed, index, pathId, key, 3u);
+                // Level by level a little more: a fine kink is seen through the channel's own glow, which
+                // rounds it, so equal angles at every scale would read as smooth between the elbows.
+                kick = way * (jag * (0.3f + 1.9f * h * h * h) * (0.85f + 0.09f * static_cast<float>(level)));
             }
-            const auto fits = [&](float k) {
-                const glm::vec2 m = centre + w * k;
-                return glm::length(m - a) <= reach && glm::length(b - m) <= reach;
+            if (level == 0) {
+                kick += bend;
+            }
+            // The two halves lean by `lean + 2(1 - split) kick` and `lean - 2 split kick`: both within
+            // the level's limit. Where the kick does not fit, first the part of it along the lean goes
+            // (a stretch already leaning hard can still swing round), then its size, by bisection.
+            const auto fits = [&](const glm::vec2& k) {
+                return glm::length(lean + k * (2.0f * (1.0f - split))) <= limit && glm::length(lean - k * (2.0f * split)) <= limit;
             };
-            float scale = 1.0f;
-            if (!fits(1.0f)) {
-                float lo = 0.0f; // fits: the centre always does
+            if (!fits(kick)) {
+                const float l2 = glm::dot(lean, lean);
+                const float size = glm::length(kick);
+                glm::vec2 side = l2 > 1e-8f ? kick - lean * (glm::dot(kick, lean) / l2) : kick;
+                const float s = glm::length(side);
+                side = s > 1e-4f * size ? side * (size / s) : glm::vec2(-lean.y, lean.x) * (size / std::max(std::sqrt(l2), 1e-9f));
+                float lo = 0.0f; // fits: no kick always does
                 float hi = 1.0f;
                 for (int step = 0; step < 16; ++step) {
-                    const float midK = 0.5f * (lo + hi);
-                    (fits(midK) ? lo : hi) = midK;
+                    const float mid = 0.5f * (lo + hi);
+                    (fits(side * mid) ? lo : hi) = mid;
                 }
-                scale = lo;
+                kick = side * lo;
             }
-            lateral[static_cast<std::size_t>(i)] = centre + w * scale;
+            at[static_cast<std::size_t>(i)] =
+                glm::vec3(glm::vec2(a) + (lean + kick * (2.0f * (1.0f - split))) * (split * dz), a.z + split * dz);
         }
     }
     const int stride = kGrid >> depth;
     for (int i = stride; i < kGrid; i += stride) {
-        const glm::vec2 l = lateral[static_cast<std::size_t>(i)];
-        grid[static_cast<std::size_t>(i)] =
-            p0 + dir * (length * static_cast<float>(i) / static_cast<float>(kGrid)) + e1 * l.x + e2 * l.y;
+        const glm::vec3 q = at[static_cast<std::size_t>(i)];
+        grid[static_cast<std::size_t>(i)] = p0 + (dir * q.z + e1 * q.x + e2 * q.y) * length;
     }
 }
 
-// Appends the path `grid` holds at `depth` to `out` as vertices, with arc length from `s0`,
-// intensity falling from `intensity0` by `fade` along it and width from `width0` by `taper`.
-void emitPath(const std::array<glm::vec3, kGrid + 1>& grid, int depth, float s0, float intensity0, float fade,
-              float width0, float taper, BoltPath& out) {
+// Appends the path `grid` holds at `depth` to `out` as vertices, with arc length from `s0`. The main
+// channel keeps its strength but not evenly: it swells and thins along its length. A branch falls from
+// `intensity0` and `width0` to nothing at its tip.
+void emitPath(const std::vector<glm::vec3>& grid, int depth, float s0, float intensity0, float width0, bool branch,
+              std::uint64_t seed, std::uint32_t index, std::uint32_t pathId, BoltPath& out) {
     const int stride = kGrid >> depth;
     const int n = (1 << depth) + 1;
     float s = s0;
@@ -123,11 +150,14 @@ void emitPath(const std::array<glm::vec3, kGrid + 1>& grid, int depth, float s0,
         s += glm::length(p - prev);
         prev = p;
         const float u = static_cast<float>(k) / static_cast<float>(n - 1);
+        const float cells = branch ? 7.0f : 29.0f;
+        const float swell = along(seed, index, pathId, 20u, u, cells);
+        const float heat = along(seed, index, pathId, 21u, u, cells);
         BoltVertex v;
         v.position = p;
         v.s = s;
-        v.intensity = intensity0 * (1.0f - fade * u);
-        v.width = width0 * (1.0f - taper * u);
+        v.intensity = intensity0 * (0.7f + 0.6f * heat) * (branch ? 1.0f - 0.9f * u : 1.0f);
+        v.width = width0 * (0.75f + 0.5f * swell) * (branch ? 1.0f - 0.85f * u : 1.0f);
         out.vertices.push_back(v);
         out.maxS = std::max(out.maxS, s);
     }
@@ -174,21 +204,21 @@ void generateBolt(const BoltParams& raw, std::uint64_t seed, std::uint32_t index
         out.paths.reserve(kBoltMaxBranches + 1);
     }
 
-    std::array<glm::vec3, kGrid + 1> grid{};
+    static thread_local std::vector<glm::vec3> grid(static_cast<std::size_t>(kGrid) + 1u);
     // Per path: its depth and its id (for hashing its own midpoints and its own branches).
     std::array<int, kBoltMaxBranches + 1> depthOf{};
     std::array<std::uint32_t, kBoltMaxBranches + 1> idOf{};
 
     // ---- the main channel ----
     constexpr std::uint32_t kMainId = 0x5eed0001u;
-    refine(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), p.depth, p.jaggedness, seed, index, kMainId, grid);
+    refine(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), p.depth, p.jaggedness, glm::vec2(0.0f), seed, index, kMainId, grid);
     BoltBranch main;
     main.first = 0;
     main.count = static_cast<std::uint32_t>((1 << p.depth) + 1);
     main.generation = 0;
     main.parent = 0;
     main.root = 0;
-    emitPath(grid, p.depth, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, out);
+    emitPath(grid, p.depth, 0.0f, 1.0f, 1.0f, false, seed, index, kMainId, out);
     out.paths.push_back(main);
     depthOf[0] = p.depth;
     idOf[0] = kMainId;
@@ -200,73 +230,102 @@ void generateBolt(const BoltParams& raw, std::uint64_t seed, std::uint32_t index
             continue;
         }
         const int n = static_cast<int>(parent.count);
-        // Candidates at fixed fractions of the parent: sixteenths of the channel, eighths of a branch
-        // (or every vertex of a path too coarse for that). Keyed by the FRACTION, so a coarser depth
-        // offers the same candidates at the same places.
-        const int wanted = parent.generation == 0 ? 16 : 8;
-        const int slots = std::min(wanted, n - 1);
-        if (slots < 2) {
-            continue;
-        }
-        const int step = (n - 1) / slots;
-        const glm::vec3 chord = out.vertices[parent.first + parent.count - 1].position - out.vertices[parent.first].position;
-        const float chordLength = glm::length(chord);
-        for (int j = 1; j < slots; ++j) {
-            if (out.paths.size() >= kBoltMaxBranches + 1) {
+        const float chordLength = glm::length(out.vertices[parent.first + parent.count - 1].position -
+                                              out.vertices[parent.first].position);
+        // Three ranks of place a path may fork at, the longest branches first: its sixteenths (a
+        // branch's eighths) throw the real branches, and the finer places between them throw twigs, a
+        // rank shorter each time. Keyed by the FRACTION, so a coarser depth offers the same places and
+        // the same branches there, and only lacks the twigs of the ranks it is too coarse for.
+        const int coarse = parent.generation == 0 ? 16 : 8;
+        for (int rank = 0; rank < 3; ++rank) {
+            const int slots = coarse << rank;
+            if (slots > n - 1) {
                 break;
             }
-            const auto key = static_cast<std::uint32_t>(j * (64 / slots));
-            const float q = static_cast<float>(j) / static_cast<float>(slots);
-            const float probability = p.branchProbability * (1.0f - 0.6f * q) *
-                                      (parent.generation == 0 ? 1.0f : p.branchDecay);
-            if (boltHash(seed, index, idOf[at], key, 10u) >= probability) {
-                continue;
+            const int step = (n - 1) / slots;
+            for (int j = 1; j < slots; j += rank == 0 ? 1 : 2) {
+                if (out.paths.size() >= kBoltMaxBranches + 1) {
+                    return;
+                }
+                const auto key = static_cast<std::uint32_t>(j * (64 / slots));
+                const float q = static_cast<float>(j) / static_cast<float>(slots);
+                const float probability = p.branchProbability * (1.3f - 0.4f * q) * (rank == 0 ? 1.0f : 0.5f) *
+                                          (parent.generation == 0 ? 1.0f : 0.25f + p.branchDecay);
+                if (boltHash(seed, index, idOf[at], key, 10u) >= probability) {
+                    continue;
+                }
+                const std::uint32_t rootVertex = parent.first + static_cast<std::uint32_t>(j * step);
+                const BoltVertex root = out.vertices[rootVertex];
+                // Where the parent is going here, over the neighbouring places of this rank: the same
+                // at every depth that has them.
+                const glm::vec3 ahead = out.vertices[parent.first + static_cast<std::uint32_t>((j + 1) * step)].position;
+                const glm::vec3 behind = out.vertices[parent.first + static_cast<std::uint32_t>((j - 1) * step)].position;
+                const glm::vec3 down(0.0f, 0.0f, 1.0f); // where the whole bolt is going
+                glm::vec3 t = ahead - behind;
+                t = glm::length(t) > 1e-9f ? glm::normalize(t) : down;
+                glm::vec3 e1;
+                glm::vec3 e2;
+                across(t, e1, e2);
+                // Which way it leaves: the outside of the parent's elbow as often as not, otherwise
+                // any way round. How wide: 25 to 60 degrees.
+                glm::vec2 turn(boltHash(seed, index, idOf[at], key, 11u) * 2.0f - 1.0f,
+                               boltHash(seed, index, idOf[at], key, 12u) * 2.0f - 1.0f);
+                const float turnLength = glm::length(turn);
+                turn = turnLength > 0.05f ? turn / turnLength : glm::vec2(1.0f, 0.0f);
+                const glm::vec3 elbow = root.position - (ahead + behind) * 0.5f;
+                const float elbowSize = glm::length(elbow);
+                glm::vec3 out1 = e1 * turn.x + e2 * turn.y;
+                if (elbowSize > 1e-6f) {
+                    out1 += elbow * (1.1f / elbowSize);
+                    out1 -= t * glm::dot(out1, t);
+                    const float l = glm::length(out1);
+                    out1 = l > 0.05f ? out1 / l : e1;
+                }
+                const float spread = boltHash(seed, index, idOf[at], key, 13u);
+                const glm::vec3 leaves = glm::normalize(t + out1 * (0.5f + 1.7f * spread));
+                // Its chord is that, turned part of the way back to where the bolt is going: it leaves
+                // wide and then follows, which the first push of its refinement (`bend`) draws.
+                const glm::vec3 dir = glm::normalize(leaves + down * 0.55f);
+                const float h = boltHash(seed, index, idOf[at], key, 14u);
+                float length = chordLength * p.branchDecay * (1.0f - 0.4f * q);
+                length *= rank == 0 ? 0.2f + 0.8f * h * h : (0.05f + 0.17f * h * h) * (rank == 1 ? 1.0f : 0.6f);
+                if (dir.z > 1e-3f) {
+                    length = std::min(length, (0.97f - root.position.z) / dir.z); // never past the far end
+                }
+                if (!(length > 1e-4f)) {
+                    continue;
+                }
+                // Segments about as long as the channel's own (up to twice).
+                int depth = p.depth;
+                for (float l = length; l <= 1.0f && depth > 1; l *= 2.0f) {
+                    --depth;
+                }
+                const std::uint32_t need = (1u << depth) + 1u;
+                if (out.vertices.size() + need > p.maxVertices) {
+                    continue; // no room for this one; a smaller one later may still fit
+                }
+                glm::vec3 b1;
+                glm::vec3 b2;
+                across(dir, b1, b2);
+                const float forward = std::max(glm::dot(leaves, dir), 0.3f);
+                const glm::vec2 bend = glm::vec2(glm::dot(leaves, b1), glm::dot(leaves, b2)) * (0.9f / forward);
+                const std::uint32_t id = mix32(idOf[at], key + 0x100u * (parent.generation + 1u));
+                refine(root.position, root.position + dir * length, depth, std::min(p.jaggedness * 1.25f, 1.0f), bend, seed,
+                       index, id, grid);
+                BoltBranch branch;
+                branch.first = static_cast<std::uint32_t>(out.vertices.size());
+                branch.count = need;
+                branch.generation = parent.generation + 1;
+                branch.parent = static_cast<std::uint32_t>(at);
+                branch.root = rootVertex;
+                // A long branch carries more than a twig, and none as much as what it leaves.
+                const float share = std::sqrt(std::min(length / std::max(chordLength * p.branchDecay, 1e-6f), 1.0f));
+                emitPath(grid, depth, root.s, std::min(root.intensity, 1.0f) * p.branchDecay * (0.45f + 0.55f * share),
+                         std::min(root.width, 1.0f) * (0.16f + 0.3f * share), true, seed, index, id, out);
+                depthOf[out.paths.size()] = depth;
+                idOf[out.paths.size()] = id;
+                out.paths.push_back(branch);
             }
-            const int depth = std::clamp(depthOf[at] - 2, 2, kBoltMaxDepth);
-            const std::uint32_t need = (1u << depth) + 1u;
-            if (out.vertices.size() + need > p.maxVertices) {
-                continue; // no room for this one; a smaller one later may still fit
-            }
-            const std::uint32_t rootVertex = parent.first + static_cast<std::uint32_t>(j * step);
-            const BoltVertex root = out.vertices[rootVertex];
-            // The heading: half-way between where the parent is going here (over the neighbouring
-            // candidates, so it is the same at every depth) and where the whole bolt is going (the
-            // channel's +Z: the target, downward for a sky strike). A branch then leaves that heading
-            // at a shallow 15-45 degrees about a random axis across it -- forking forward, never back.
-            const glm::vec3 ahead = out.vertices[parent.first + static_cast<std::uint32_t>(std::min(n - 1, (j + 1) * step))].position;
-            const glm::vec3 behind = out.vertices[parent.first + static_cast<std::uint32_t>((j - 1) * step)].position;
-            glm::vec3 t = ahead - behind;
-            if (!(glm::length(t) > 1e-9f)) {
-                t = chordLength > 1e-9f ? chord : glm::vec3(0.0f, 0.0f, 1.0f);
-            }
-            t = glm::normalize(t) + glm::vec3(0.0f, 0.0f, 1.0f);
-            t = glm::length(t) > 1e-6f ? glm::normalize(t) : glm::vec3(0.0f, 0.0f, 1.0f);
-            glm::vec3 e1;
-            glm::vec3 e2;
-            across(t, e1, e2);
-            glm::vec2 turn(boltHash(seed, index, idOf[at], key, 11u) * 2.0f - 1.0f,
-                           boltHash(seed, index, idOf[at], key, 12u) * 2.0f - 1.0f);
-            const float turnLength = glm::length(turn);
-            turn = turnLength > 0.05f ? turn / turnLength : glm::vec2(1.0f, 0.0f);
-            const float tanAngle = kTanMin + (kTanMax - kTanMin) * boltHash(seed, index, idOf[at], key, 13u);
-            const glm::vec3 dir = glm::normalize(t + (e1 * turn.x + e2 * turn.y) * tanAngle);
-            const float length = chordLength * p.branchDecay * (0.45f + 0.55f * boltHash(seed, index, idOf[at], key, 14u)) *
-                                 (1.0f - 0.5f * q);
-            if (!(length > 1e-6f)) {
-                continue;
-            }
-            const std::uint32_t id = mix32(idOf[at], key + 0x100u * (parent.generation + 1u));
-            refine(root.position, root.position + dir * length, depth, p.jaggedness, seed, index, id, grid);
-            BoltBranch branch;
-            branch.first = static_cast<std::uint32_t>(out.vertices.size());
-            branch.count = need;
-            branch.generation = parent.generation + 1;
-            branch.parent = static_cast<std::uint32_t>(at);
-            branch.root = rootVertex;
-            emitPath(grid, depth, root.s, root.intensity * p.branchDecay, 0.6f, root.width * 0.6f, 0.75f, out);
-            depthOf[out.paths.size()] = depth;
-            idOf[out.paths.size()] = id;
-            out.paths.push_back(branch);
         }
     }
 }
@@ -286,30 +345,31 @@ void blendBolts(const BoltPath& a, const BoltPath& b, float f, BoltPath& out) {
     const std::uint32_t n = a.paths[0].count;
     // Displacements from the chord, blended so their size holds: independent displacements lerped
     // shrink by sqrt((1-f)^2 + f^2), which is 0.71 half-way -- a visibly straighter arc mid-writhe.
-    // Both sources lean at most 35 degrees per segment, so their plain blend does too; the size-holding
-    // scale is then capped so the result still does (it is a uniform scale of the lateral offsets,
+    // Both sources lean at most 37 degrees per segment, so their plain blend does too; the size-holding
+    // scale is then capped so the result leans at most 42 (it is a uniform scale of the lateral offsets,
     // which keeps the endpoints and the strictly increasing progress along the chord).
     float norm = 1.0f / std::sqrt((1.0f - f) * (1.0f - f) + f * f);
     float steepest = 0.0f;
-    const float h = 1.0f / static_cast<float>(n - 1);
     for (std::uint32_t k = 0; k + 1 < n; ++k) {
         const glm::vec3 l0 = a.vertices[k].position * (1.0f - f) + b.vertices[k].position * f;
         const glm::vec3 l1 = a.vertices[k + 1].position * (1.0f - f) + b.vertices[k + 1].position * f;
-        steepest = std::max(steepest, glm::length(glm::vec2(l1.x - l0.x, l1.y - l0.y)) / h);
+        steepest = std::max(steepest, glm::length(glm::vec2(l1.x - l0.x, l1.y - l0.y)) / std::max(l1.z - l0.z, 1e-9f));
     }
-    if (steepest * norm > kMaxLean) {
-        norm = std::max(kMaxLean / std::max(steepest, 1e-9f), 0.0f);
+    constexpr float kMaxBlendLean = 0.9f;
+    if (steepest * norm > kMaxBlendLean) {
+        norm = std::max(kMaxBlendLean / std::max(steepest, 1e-9f), 0.0f);
     }
     float s = 0.0f;
     glm::vec3 prev(0.0f);
     for (std::uint32_t k = 0; k < n; ++k) {
-        const float u = static_cast<float>(k) / static_cast<float>(n - 1);
-        const glm::vec3 chord(0.0f, 0.0f, u);
-        const glm::vec3 da = a.vertices[k].position - chord;
-        const glm::vec3 db = b.vertices[k].position - chord;
-        BoltVertex v = a.vertices[k];
-        v.position = chord + (da * (1.0f - f) + db * f) * norm;
-        v.position.z = u; // on the chord's grid exactly, as both sources are
+        const BoltVertex& va = a.vertices[k];
+        const BoltVertex& vb = b.vertices[k];
+        BoltVertex v;
+        v.position = va.position * (1.0f - f) + vb.position * f; // along the chord: strictly increasing, as both are
+        v.position.x *= norm;
+        v.position.y *= norm;
+        v.intensity = va.intensity * (1.0f - f) + vb.intensity * f;
+        v.width = va.width * (1.0f - f) + vb.width * f;
         s += glm::length(v.position - prev);
         prev = v.position;
         v.s = s;
@@ -466,15 +526,17 @@ glm::vec3 BoltPlacement::place(const glm::vec3& canonical, const glm::mat3& r) c
 }
 
 int boltLodDepth(int authored, float length, float distance) {
-    int depth = std::clamp(authored, 1, kBoltMaxDepth);
+    const int asked = std::clamp(authored, 1, kBoltMaxDepth);
     // About 1,100 pixels per radian: a 1080-line frame at the engine's usual ~55 degree lens.
     constexpr float kPixelsPerRadian = 1100.0f;
-    constexpr float kFinestPixels = 3.0f;
+    constexpr float kFinestPixels = 3.5f;
     if (!(length > 0.0f) || !std::isfinite(distance)) {
-        return depth;
+        return asked;
     }
+    // From as fine as the strike can use up close, down until its segments are a few pixels long.
+    int depth = std::min(asked + kBoltCloseLevels, kBoltMaxDepth);
     const float pixels = length / std::max(distance, 1e-3f) * kPixelsPerRadian;
-    while (depth > 2 && pixels / static_cast<float>(1 << depth) < kFinestPixels) {
+    while (depth > std::min(asked, 2) && pixels / static_cast<float>(1 << depth) < kFinestPixels) {
         --depth;
     }
     return depth;
@@ -496,166 +558,161 @@ RibbonPoint bridgePoint(const glm::vec3& p, const glm::vec3& dir) {
     return r;
 }
 
-// The points of one layer of the whole bolt: every path, revealed up to `look.reveal`, every
-// `stride`-th vertex (and always the last), joined by bridges. `core` picks the layer.
-void layerPoints(const BoltPath& path, const BoltPlacement& placement, const glm::mat3& r, const BoltLook& look,
-                 bool core, int stride, std::vector<RibbonPoint>& out) {
-    out.clear();
-    stride = std::max(stride, 1);
-    const glm::vec3 radiance = core ? look.core : look.glow;
-    const float width = core ? look.coreWidth : look.glowWidth;
+// How bright a cooling channel is at arc length `s`: 1 when it is not beading.
+float beadAt(const BoltLook& look, std::uint32_t path, float s) {
+    if (look.beads <= 0.0f) {
+        return 1.0f;
+    }
+    const float h = along(look.beadSeed, path, 0xbeadu, 30u, s * 0.5f, 90.0f);
+    const float x = std::clamp((h - 0.35f) / 0.4f, 0.0f, 1.0f);
+    return 1.0f + std::min(look.beads, 1.0f) * (1.6f * x * x * (3.0f - 2.0f * x) - 0.95f);
+}
+
+// One lobe of light round every path of the bolt: `radius` metres at full width, `gain` its strength,
+// revealed up to `look.reveal`. Each path is walked at the coarsest stride whose steps are still
+// shorter than the lobe is wide, because light that wide cannot show the kinks between them.
+struct Lobe {
+    glm::vec3 color{0.0f};
+    float radius = 1.0f;
+    float viewLimit = 1.0f;       // no wider than this fraction of the distance to the eye
+    std::uint32_t generations = 99; // paths deeper than this have none
+};
+
+void lobe(const BoltPath& path, const BoltPlacement& placement, const glm::mat3& r, const BoltLook& look,
+          const Lobe& l, std::vector<RibbonLight>& out) {
+    if (!(l.radius > 0.0f) || !(std::max({l.color.r, l.color.g, l.color.b}) > 0.0f)) {
+        return;
+    }
     const float opacity = std::clamp(look.opacity, 0.0f, 1.0f);
-    const auto point = [&](const BoltVertex& v, float gain) {
-        RibbonPoint pt;
-        pt.position = placement.place(v.position, r);
-        pt.width = width * v.width;
-        pt.color = radiance * (v.intensity * gain);
-        pt.opacity = opacity;
-        return pt;
+    struct Point {
+        glm::vec3 position;
+        glm::vec3 color;
+        float radius;
     };
     for (std::size_t i = 0; i < path.paths.size(); ++i) {
         const BoltBranch& br = path.paths[i];
-        if (br.count < 2) {
-            continue;
-        }
         const float gain = br.generation == 0 ? 1.0f : std::max(look.branchGain, 0.0f);
-        if (gain <= 0.0f) {
-            continue;
-        }
         const std::span<const BoltVertex> vs = path.path(i);
-        if (vs.front().s > look.reveal) {
-            continue; // the leader has not reached this branch yet
+        if (br.count < 2 || gain <= 1e-3f || br.generation > l.generations || vs.front().s > look.reveal) {
+            continue; // nothing to light, or the leader has not reached this branch yet
         }
-        const std::size_t start = out.size();
-        // Revealed vertices at the stride, then the reveal's cut (or the last vertex).
-        std::size_t last = 0;
-        for (std::size_t k = 0; k < vs.size(); ++k) {
-            if (vs[k].s > look.reveal) {
+        const auto point = [&](const BoltVertex& v) {
+            Point p;
+            p.position = placement.place(v.position, r);
+            p.radius = l.radius * v.width;
+            if (look.hasEye) {
+                p.radius = std::min(p.radius, l.viewLimit * glm::length(look.eye - p.position));
+            }
+            float g = v.intensity * gain * beadAt(look, static_cast<std::uint32_t>(i), v.s);
+            if (look.fadeIn > 0.0f) {
+                const float x = std::clamp(v.position.z / look.fadeIn, 0.0f, 1.0f);
+                g *= x * x * (3.0f - 2.0f * x);
+                p.radius *= 0.35f + 0.65f * x;
+            }
+            if (look.fadeOut > 0.0f) {
+                const float x = std::clamp((1.0f - v.position.z) / look.fadeOut, 0.0f, 1.0f);
+                g *= 0.1f + 0.9f * x;
+                p.radius *= 0.12f + 0.88f * x;
+            }
+            if (look.tip > 0.0f) {
+                const float x = std::clamp(1.0f - (look.reveal - v.s) / 0.05f, 0.0f, 1.0f);
+                g *= 1.0f + look.tip * x * x;
+            }
+            p.color = l.color * g;
+            return p;
+        };
+        const float step = (vs.back().s - vs.front().s) * placement.length() / static_cast<float>(br.count - 1u);
+        const float wide = l.radius * 0.5f * (vs.front().width + vs.back().width);
+        std::size_t stride = 1;
+        while (stride * 2 < vs.size() && step * static_cast<float>(stride) < 0.55f * wide) {
+            stride *= 2;
+        }
+        Point from = point(vs.front());
+        for (std::size_t k = 0; k + 1 < vs.size();) {
+            const std::size_t next = std::min(k + stride, vs.size() - 1);
+            BoltVertex to = vs[next];
+            bool cut = false;
+            if (to.s > look.reveal) {
+                // The leader's tip: interpolated to exactly the reveal, so it grows smoothly.
+                const BoltVertex& a = vs[k];
+                const float u = std::clamp((look.reveal - a.s) / std::max(to.s - a.s, 1e-9f), 0.0f, 1.0f);
+                to.position = glm::mix(a.position, to.position, u);
+                to.intensity = a.intensity + (to.intensity - a.intensity) * u;
+                to.width = a.width + (to.width - a.width) * u;
+                to.s = look.reveal;
+                cut = true;
+            }
+            const Point end = point(to);
+            RibbonLight piece;
+            piece.a = from.position;
+            piece.b = end.position;
+            piece.radius = 0.5f * (from.radius + end.radius);
+            piece.colorA = from.color;
+            piece.colorB = end.color;
+            piece.opacity = opacity;
+            if (glm::length(piece.b - piece.a) > 1e-6f) {
+                out.push_back(piece);
+            }
+            if (cut) {
                 break;
             }
-            last = k;
-        }
-        for (std::size_t k = 0; k <= last; k += static_cast<std::size_t>(stride)) {
-            out.push_back(point(vs[k], gain));
-        }
-        if (last % static_cast<std::size_t>(stride) != 0) {
-            out.push_back(point(vs[last], gain));
-        }
-        if (last + 1 < vs.size() && vs[last + 1].s > look.reveal) {
-            // The leader's tip: interpolated to exactly the reveal, so it grows smoothly.
-            const BoltVertex& a = vs[last];
-            const BoltVertex& b = vs[last + 1];
-            const float u = std::clamp((look.reveal - a.s) / std::max(b.s - a.s, 1e-9f), 0.0f, 1.0f);
-            if (u > 1e-3f) {
-                BoltVertex tip = a;
-                tip.position = glm::mix(a.position, b.position, u);
-                tip.intensity = a.intensity + (b.intensity - a.intensity) * u;
-                tip.width = a.width + (b.width - a.width) * u;
-                out.push_back(point(tip, gain));
-            }
-        }
-        if (out.size() - start < 2) {
-            out.resize(start);
-            continue;
-        }
-        if (!core && look.hasEye) {
-            // Fade the glow where it runs towards the camera: |t x v| is 1 side-on, 0 end-on.
-            const std::size_t m = out.size() - start;
-            for (std::size_t k = 0; k < m; ++k) {
-                RibbonPoint& p = out[start + k];
-                const glm::vec3 t = out[start + std::min(k + 1, m - 1)].position - out[start + (k == 0 ? 0 : k - 1)].position;
-                const glm::vec3 v = look.eye - p.position;
-                const float tl = glm::length(t);
-                const float vl = glm::length(v);
-                if (tl > 1e-6f && vl > 1e-6f) {
-                    const float side = glm::length(glm::cross(t / tl, v / vl));
-                    const float x = std::clamp((side - 0.2f) / 0.45f, 0.0f, 1.0f);
-                    p.opacity *= x * x * (3.0f - 2.0f * x);
-                    // And no wider on screen than about 55 px at the ~1,100 px per radian the level of
-                    // detail assumes: a glow is a halo round a line, not a plank in front of the lens.
-                    p.width = std::min(p.width, 0.05f * vl);
-                }
-            }
-        }
-        if (start > 0) {
-            // Bridge from the previous path's end to this one's start, invisible both ways.
-            const RibbonPoint firstReal = out[start];
-            const RibbonPoint secondReal = out[start + 1];
-            const RibbonPoint prevEnd = out[start - 1];
-            const RibbonPoint prevBefore = out[start - 2];
-            const RibbonPoint leave = bridgePoint(prevEnd.position, prevEnd.position - prevBefore.position);
-            const RibbonPoint arrive = bridgePoint(firstReal.position, firstReal.position - secondReal.position);
-            out.insert(out.begin() + static_cast<std::ptrdiff_t>(start), {leave, arrive});
+            from = end;
+            k = next;
         }
     }
 }
 
 } // namespace
 
-std::uint32_t boltStripVertices(const BoltPath& path, int glowStride) {
-    std::uint32_t core = 0;
-    std::uint32_t glow = 0;
-    glowStride = std::max(glowStride, 1); // 0 (automatic) is counted at its densest
-    for (const BoltBranch& br : path.paths) {
-        if (br.count < 2) {
-            continue;
-        }
-        core += br.count + 2u;
-        glow += (br.count - 1u) / static_cast<std::uint32_t>(glowStride) + 2u + 2u;
-    }
-    return (core + glow) * 2u;
-}
-
 BoltFit appendBoltStrips(RibbonSink& sink, const BoltPath& path, const BoltPlacement& placement,
-                         const BoltLook& lookIn, std::vector<RibbonPoint>& scratch) {
-    if (path.paths.empty() || !(placement.length() > 1e-4f) || !(lookIn.opacity > 1e-4f) || lookIn.reveal <= 0.0f) {
+                         const BoltLook& look, std::vector<RibbonLight>& scratch, std::uint32_t room) {
+    if (path.paths.empty() || !(placement.length() > 1e-4f) || !(look.opacity > 1e-4f) || look.reveal <= 0.0f) {
         return BoltFit::Nothing;
     }
     const glm::mat3 r = placement.rotation();
-    BoltLook look = lookIn;
-    if (look.glowStride <= 0) {
-        const float segment = placement.length() / static_cast<float>(std::max(path.paths[0].count, 2u) - 1u);
-        look.glowStride = std::clamp(static_cast<int>(look.glowWidth / std::max(segment, 1e-6f) + 0.5f), 1, 32);
-    }
-    // Both layers are measured before either is written, so a bolt is never half drawn for want of
-    // vertices. The core is built second into the same scratch, so measure the glow first.
-    layerPoints(path, placement, r, look, false, look.glowStride, scratch);
-    const std::size_t glowPoints = scratch.size();
-    layerPoints(path, placement, r, look, true, 1, scratch);
-    const std::size_t corePoints = scratch.size();
-    if (corePoints < 2) {
+    scratch.clear();
+    // The core: the white-hot channel, falling to nothing just past its width.
+    lobe(path, placement, r, look, Lobe{look.core, look.coreWidth * 0.62f, 0.0042f, 99u}, scratch);
+    const std::size_t corePieces = scratch.size();
+    if (corePieces == 0) {
         return BoltFit::Nothing;
     }
-    const std::uint32_t need = RibbonSink::verticesFor(corePoints, 0) + RibbonSink::verticesFor(glowPoints, 0);
-    if (need > sink.remaining()) {
+    // The glow, as light scattered off air is shaped: a strong part close in and a faint part far out,
+    // both following the channel's own swelling, so no stretch of it is an even tube.
+    lobe(path, placement, r, look, Lobe{look.glow * 1.2f, look.glowWidth * 0.11f, 0.01f, 99u}, scratch);
+    lobe(path, placement, r, look, Lobe{look.glow * 0.17f, look.glowWidth * 0.36f, 0.035f, 2u}, scratch);
+    lobe(path, placement, r, look, Lobe{look.glow * 0.022f, look.glowWidth * 1.3f, 0.1f, 1u}, scratch);
+    for (const BoltLamp& lamp : look.lamps) {
+        // Brought towards the eye by its own size, so the surface it sits on does not cut it in half.
+        glm::vec3 near(0.0f);
+        if (look.hasEye) {
+            const glm::vec3 v = look.eye - lamp.at;
+            const float d = glm::length(v);
+            near = d > 1e-4f ? v * (std::min(lamp.radius, 0.5f * d) / d) : near;
+        }
+        // Two pieces, bright where they meet and gone at the far ends: a lens, not a bar.
+        for (const glm::vec3& end : {lamp.a, lamp.b}) {
+            RibbonLight piece;
+            piece.a = lamp.at + near;
+            piece.b = end + near;
+            piece.radius = lamp.radius;
+            piece.colorA = lamp.color;
+            piece.opacity = std::clamp(look.opacity, 0.0f, 1.0f);
+            scratch.push_back(piece);
+        }
+    }
+    // Both strips are measured before either is written, so a bolt is never half drawn for want of
+    // vertices.
+    const std::span<const RibbonLight> all(scratch);
+    const std::span<const RibbonLight> core = all.first(corePieces);
+    const std::span<const RibbonLight> glow = all.subspan(corePieces);
+    if (RibbonSink::lightVerticesFor(core.size()) + RibbonSink::lightVerticesFor(glow.size()) > std::min(room, sink.remaining())) {
         return BoltFit::NoRoom;
     }
-    RibbonStyle coreStyle;
-    coreStyle.blend = RibbonBlend::Additive;
-    coreStyle.coreFraction = 0.55f;
-    coreStyle.glow = 0.0f;
-    coreStyle.coreBoost = 1.0f;
-    coreStyle.softEdge = true;
-    const RibbonFit coreFit = sink.appendStrip(scratch, 0, coreStyle);
-    if (coreFit == RibbonFit::NoFit) {
+    if (sink.appendLight(core) != RibbonFit::Written) {
         return BoltFit::NoRoom;
     }
-    if (coreFit == RibbonFit::Nothing) {
-        return BoltFit::Nothing;
-    }
-    if (glowPoints < 2) {
-        return BoltFit::Written;
-    }
-    layerPoints(path, placement, r, look, false, look.glowStride, scratch);
-    RibbonStyle glowStyle;
-    glowStyle.blend = RibbonBlend::Additive;
-    // A glow-only profile: no core (a hair-thin hard one with no boost), the Gaussian across it all.
-    glowStyle.coreFraction = 0.0f;
-    glowStyle.glow = 1.0f;
-    glowStyle.coreBoost = 0.0f;
-    glowStyle.softEdge = false;
-    const RibbonFit glowFit = sink.appendStrip(scratch, 0, glowStyle);
-    return glowFit == RibbonFit::NoFit ? BoltFit::CoreOnly : BoltFit::Written;
+    return sink.appendLight(glow) == RibbonFit::NoFit ? BoltFit::CoreOnly : BoltFit::Written;
 }
 
 BoltFit appendStreaks(RibbonSink& sink, std::span<const BoltStreak> streaks, std::vector<RibbonPoint>& scratch) {

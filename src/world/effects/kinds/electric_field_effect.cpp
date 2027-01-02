@@ -142,7 +142,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
     }
     const bool crackle = kRows.f(e, "crackle") > 0.0f && (view.entityCount + view.proceduralCount) > 0;
     const int slots = std::clamp(static_cast<int>(kRows.f(e, "arcCount") + 0.5f), 0, 8);
-    static thread_local std::vector<RibbonPoint> scratch;
+    static thread_local std::vector<RibbonLight> scratch;
     const std::uint64_t seed = instanceSeed(e, kRows.f(e, "seed"));
     const double rate = std::max(static_cast<double>(kRows.f(e, "arcRate")), 0.2);
     const float hop = std::clamp(kRows.f(e, "hopDistance"), 0.05f, 2.0f);
@@ -196,7 +196,7 @@ EffectStatus emit(const E& e, const EffectContext& ctx, const HistoryBank&, Ribb
         look.opacity = envelope;
         look.eye = ctx.cameraPosition;
         look.hasEye = true;
-        drawBolt(sink, p, seed ^ (0xE1Eull << 32), (k << 3) | slot, placement, look, scratch, drawn, reduced, refused);
+        drawBolt(sink, p, params.depth, seed ^ (0xE1Eull << 32), (k << 3) | slot, placement, look, scratch, drawn, reduced, refused);
     }
     const EffectStatus arcs = ribbonStatus(drawn, reduced, refused, reason);
     if (arcs == EffectStatus::Dormant && crackle) {

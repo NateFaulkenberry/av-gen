@@ -14,8 +14,9 @@
 // (`scene/composition.cpp`). A Glow's spill is then lit whatever the valley is growing, and the
 // ecology gives up exactly this many of its nearest-camera glows -- a trade stated in one constant.
 //
-// **Unshadowed.** Pool lights cast no shadow. A shadowed pool light would take one of the eight
-// shadow views (`shadow_math.hpp`) and is a later quality-flagged addition, not this package.
+// **Shadows (ADR-3461).** A pool light casts none unless its request says so (`castsShadow`: a lightning
+// flash). The renderer gives the strongest `kFlashShadowViews` of those one view each, aimed down, in atlas
+// layers of their own, so they take nothing from the scene's own shadow views.
 //
 // **Honest drops.** Requests are ranked by the requesting type's priority, then by the light's
 // projected intensity at the camera, then by stack order (so the ranking is a pure function of the
@@ -40,13 +41,16 @@ enum class EffectStatus : std::uint8_t;
 // The pool's size. Subtracted from the ecology light cap in `scene/composition.cpp`.
 inline constexpr std::size_t kEffectLightBudget = 16;
 
-// One pool light, already resolved: a point light in world space. Unshadowed by construction.
+// One pool light, already resolved: a point light in world space.
 struct EffectLight {
     glm::vec3 position{0.0f};
     float intensity = 0.0f;       // candela, like an authored point light
     glm::vec3 color{1.0f};        // linear RGB
     float range = 1.0f;           // metres; the light's influence ends here (clustered culling)
     float volumetric = 0.0f;      // 0..1: how much it lights the fog (`PunctualLight::volumetricStrength`)
+    bool castsShadow = false;     // ADR-3461
+    std::uint8_t unused[3] = {};  // no padding: played and scrubbed lights are compared byte for byte
+    float skyFlash = 0.0f;        // ADR-3461: how much this light flashes the sky, now (0 = not at all)
 };
 
 // What the renderer reads.
@@ -54,6 +58,11 @@ struct EffectLightFrame {
     std::array<EffectLight, kEffectLightBudget> lights{};
     std::uint32_t count = 0;
     std::uint32_t dropped = 0;    // requests that lost their light this frame
+    // ADR-3461. An effect in the scene may cast flash shadows, lit or not this frame: the renderer makes the atlas
+    // layers for it before the first strike.
+    bool flashShadows = false;
+    glm::vec3 skyFlash{0.0f};     // the brightest sky flash: colour x amount, 0 when there is none
+    glm::vec3 skyFlashFrom{0.0f}; // where that flash is, world space
 };
 
 // One request, gathered by a builder while it walks its instances.

@@ -293,11 +293,11 @@ machinery.
 
 **Design**
 
-- A CPU generator: midpoint displacement with branches [R13]. DBM [R14] is an optional quality mode.
+- A CPU generator: recursive refinement with branches [R13], equally crooked at every scale (ADR-3462). DBM [R14] is an optional quality mode.
 - Keyed by `(seed, index)` and cached in an LRU cache. Generation is deterministic across platforms,
   because it uses the engine's own RNG and never `std::` distributions, whose output is
   implementation-defined.
-- Output is at most 512 vertices, with LOD by projected size.
+- Output is at most 3072 vertices, with LOD by projected size, finer up close.
 
 **Serves:** Lightning, Arc, Electric Field, Discharge, and Reality Tear (outline).
 

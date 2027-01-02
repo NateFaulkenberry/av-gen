@@ -6,6 +6,7 @@
 #include "gpu/shader_library.hpp"
 #include "rendering/scene_targets.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string>
@@ -48,6 +49,23 @@ Result<void> RibbonRenderer::init(gpu::Context& context, gpu::ShaderLibrary& sha
     desc.bindGroupLayoutCount = 1;
     desc.bindGroupLayouts = &frameLayout;
     layout_ = context.device().CreatePipelineLayout(&desc);
+    std::array<wgpu::BindGroupLayoutEntry, 2> entries{};
+    for (std::uint32_t i = 0; i < entries.size(); ++i) {
+        entries[i].binding = i;
+        entries[i].visibility = wgpu::ShaderStage::Fragment;
+        entries[i].texture.sampleType = wgpu::TextureSampleType::UnfilterableFloat;
+        entries[i].texture.viewDimension = wgpu::TextureViewDimension::e2D;
+    }
+    wgpu::BindGroupLayoutDescriptor cloud{};
+    cloud.label = "ribbon-cloud-layout";
+    cloud.entryCount = entries.size();
+    cloud.entries = entries.data();
+    cloudLayout_ = context.device().CreateBindGroupLayout(&cloud);
+    const std::array<wgpu::BindGroupLayout, 2> groups = {frameLayout, cloudLayout_};
+    desc.label = "ribbon-over-clouds-pipeline-layout";
+    desc.bindGroupLayoutCount = groups.size();
+    desc.bindGroupLayouts = groups.data();
+    overLayout_ = context.device().CreatePipelineLayout(&desc);
     return createPipelines(shaders);
 }
 
@@ -66,7 +84,7 @@ Result<void> RibbonRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
     const RibbonVertexLayout vertex;
     const wgpu::Device& device = context_->device();
 
-    const auto make = [&](bool additive) -> Result<wgpu::RenderPipeline> {
+    const auto make = [&](bool additive, bool overClouds = false) -> Result<wgpu::RenderPipeline> {
         // Colour: added light, or a covering layer.
         wgpu::BlendState color{};
         color.color.operation = wgpu::BlendOperation::Add;
@@ -107,7 +125,7 @@ Result<void> RibbonRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
 
         wgpu::FragmentState fragment{};
         fragment.module = *module;
-        fragment.entryPoint = additive ? "fs_ribbon_additive" : "fs_ribbon_alpha";
+        fragment.entryPoint = overClouds ? "fs_ribbon_over_clouds" : additive ? "fs_ribbon_additive" : "fs_ribbon_alpha";
         fragment.targetCount = kSceneTargetCount;
         fragment.targets = targets.data();
 
@@ -117,8 +135,8 @@ Result<void> RibbonRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
         depth.depthCompare = wgpu::CompareFunction::Less;
 
         wgpu::RenderPipelineDescriptor desc{};
-        desc.label = additive ? "ribbon-additive" : "ribbon-alpha";
-        desc.layout = layout_;
+        desc.label = overClouds ? "ribbon-over-clouds" : additive ? "ribbon-additive" : "ribbon-alpha";
+        desc.layout = overClouds ? overLayout_ : layout_;
         desc.vertex.module = *module;
         desc.vertex.entryPoint = "vs_ribbon";
         desc.vertex.bufferCount = 1;
@@ -155,13 +173,18 @@ Result<void> RibbonRenderer::createPipelines(gpu::ShaderLibrary& shaders) {
     if (!alpha) {
         return std::unexpected(alpha.error());
     }
+    auto over = make(true, true);
+    if (!over) {
+        return std::unexpected(over.error());
+    }
+    over_ = *over;
     additive_ = *additive;
     alpha_ = *alpha;
     return {};
 }
 
 void RibbonRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& frameGroup,
-                          const world::RibbonFrame& frame) {
+                          const world::RibbonFrame& frame, bool lightLater) {
     stats_ = RibbonStats{};
     // The gate: no strip, nothing -- not a bind, not an upload.
     if (frame.strips.empty() || frame.vertices.empty() || !ready()) {
@@ -186,6 +209,9 @@ void RibbonRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& 
         if (strip.vertexCount < 4 || strip.firstVertex + strip.vertexCount > count) {
             continue;
         }
+        if (lightLater && strip.light != 0) {
+            continue;
+        }
         const wgpu::RenderPipeline* want = strip.blend == world::RibbonBlend::Alpha ? &alpha_ : &additive_;
         if (want != bound) {
             pass.SetPipeline(*want);
@@ -196,6 +222,44 @@ void RibbonRenderer::draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& 
         ++stats_.strips;
     }
     stats_.vertices = count;
+}
+
+bool RibbonRenderer::hasLight(const world::RibbonFrame& frame) {
+    return std::any_of(frame.strips.begin(), frame.strips.end(),
+                       [](const world::RibbonStrip& s) { return s.light != 0; });
+}
+
+void RibbonRenderer::drawLightOverClouds(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& frameGroup,
+                                         const world::RibbonFrame& frame, const wgpu::TextureView& cloudColour,
+                                         const wgpu::TextureView& cloudDistance) {
+    if (!ready() || !over_ || !arena_ || stats_.vertices == 0) {
+        return;
+    }
+    const bool clouds = static_cast<bool>(cloudColour) && static_cast<bool>(cloudDistance);
+    pass.SetPipeline(clouds ? over_ : additive_);
+    pass.SetBindGroup(0, frameGroup);
+    if (clouds) {
+        std::array<wgpu::BindGroupEntry, 2> entries{};
+        entries[0].binding = 0;
+        entries[0].textureView = cloudColour;
+        entries[1].binding = 1;
+        entries[1].textureView = cloudDistance;
+        wgpu::BindGroupDescriptor desc{};
+        desc.label = "ribbon-cloud";
+        desc.layout = cloudLayout_;
+        desc.entryCount = entries.size();
+        desc.entries = entries.data();
+        pass.SetBindGroup(1, context_->device().CreateBindGroup(&desc));
+    }
+    pass.SetVertexBuffer(0, arena_, 0, static_cast<std::uint64_t>(stats_.vertices) * sizeof(world::RibbonVertex));
+    for (const world::RibbonStrip& strip : frame.strips) {
+        if (strip.light == 0 || strip.vertexCount < 4 || strip.firstVertex + strip.vertexCount > stats_.vertices) {
+            continue;
+        }
+        pass.Draw(strip.vertexCount, 1, strip.firstVertex, 0);
+        ++stats_.draws;
+        ++stats_.strips;
+    }
 }
 
 } // namespace avgen::rendering

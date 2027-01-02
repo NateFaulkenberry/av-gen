@@ -455,6 +455,10 @@ struct FrameUniforms {
     glm::vec4 contactGlowBounds{0.0f}; // ADR-3238: ContactAnswersRenderer::bounds()
     glm::vec4 contactMarks{0.0f}; // ADR-3247: ContactMarksRenderer::lane()
     glm::vec4 contactMarkBounds{0.0f}; // ADR-3247: ContactMarksRenderer::bounds()
+    // ADR-3461: a lightning flash in the sky. flashSky.rgb = colour x amount (0 = none), w unused; flashFrom.xyz = the
+    // direction from the camera to the flash, w unused.
+    glm::vec4 flashSky{0.0f};
+    glm::vec4 flashFrom{0.0f};
     glm::vec4 portalClip{0.0f};  // Gate C 2: scene::Scene::portalClip (last: the shadow views zero it)
 };
 // 192 matrices + 368 of vec4 blocks + 64 wind + 512 lights + 16 + 16x144 surface waves (ADR-981). The middle
@@ -486,6 +490,7 @@ static_assert(sizeof(FrameUniforms) == 192 + 384 + 64 + 512 + 16 + 224 * world::
                                        32 + // ADR-3235: where the contact map lies, and where anything is pressed in it
                                        32 + // ADR-3238: where the glow map lies, and where anything glows in it
                                        32 + // ADR-3247: where the mark maps lie, and where anything is marked in them
+                                       32 + // ADR-3461: a lightning flash in the sky (colour, direction)
                                        16); // Gate C 2: the portal clip plane, last
 static_assert(offsetof(FrameUniforms, portalClip) == sizeof(FrameUniforms) - 16); // ShadowRenderer zeroes it
 static_assert(offsetof(FrameUniforms, viewProj) == 0);

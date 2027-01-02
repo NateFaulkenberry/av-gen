@@ -1581,6 +1581,7 @@ fn fs_water(in: WaterOut, @builtin(front_facing) frontFacing: bool) -> SceneOut 
             reflected = mix(reflected, cs.yzw * frame.skyCirrus4.w * water.reflectTint.rgb, k * sharp);
         }
     }
+    reflected += flashSkyRadiance(reflect(-v, n)) * water.reflectTint.rgb; // ADR-3461: it mirrors a flashing sky
     reflected = reflected * water.reflectTint.w;
     // ---- cinematic (ADR-1286) begin ----
     // (ADR-1650: inside the cinematic markers too, because it reads the cinematic frame copy and its uniforms.)

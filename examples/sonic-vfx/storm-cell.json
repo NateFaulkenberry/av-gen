@@ -1398,8 +1398,8 @@
     "flashRange": 900.0,
     "flashFog": 0.9,
     "leader": 0.05,
-    "restrikes": 2.0,
-    "strokeDuration": 0.3,
+    "restrikes": 1.0,
+    "strokeDuration": 0.16,
     "afterglow": 0.3,
     "seed": 7.0,
     "source": {

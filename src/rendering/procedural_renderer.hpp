@@ -335,9 +335,9 @@ inline constexpr std::uint32_t kMaxCullDepthLayers = 6; // shaders/cull.wgsl Cul
 inline constexpr std::uint32_t kMaxCullFanout = 7;
 
 // How many shadow views the cull pass may test a caster against (shaders/cull.wgsl
-// kMaxShadowCullViews). The same eight `rendering::kMaxShadowViews` allows, asserted against it in
-// the .cpp so the two cannot drift; a frame never has more, because the atlas has eight layers.
-inline constexpr std::uint32_t kMaxShadowCullViews = 8;
+// kMaxShadowCullViews). The same number as `rendering::kMaxShadowViews`, asserted against it in
+// the .cpp so the two cannot drift; a frame never has more, because the atlas has no more layers.
+inline constexpr std::uint32_t kMaxShadowCullViews = 10;
 
 // One material part served by another object's cull (shaders/cull.wgsl `CullFanout`).
 struct CullFanout {

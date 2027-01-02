@@ -158,6 +158,24 @@ as a path, check it against the scene, then mend what it touches.
 A path that is `clear` has not been looked at: the check knows surfaces and the ground, not what is in frame. Capture a frame
 or two before calling the move done.
 
+## Lightning
+
+A strike you add with `document.patch {document: project}`, dry run first. It lights the world while it lasts, throws shadows
+(`castsShadows`, on) and brightens the sky, clouds and haze (`skyFlash`, 1; 0 keeps the sky dark). A sky painted by a shader
+layer does not brighten.
+
+```json
+{"op": "add", "path": "/effects/-", "value": {"id": "storm", "name": "Storm", "type": "lightning", "owner": {"kind": "world"},
+  "enabled": true, "activation": "trigger", "trigger": {"source": "repeat", "period": 2.7, "phase": 0.4},
+  "parameters": {"source": {"kind": "world", "position": [0, 0, -40]}, "height": 90, "flashIntensity": 25000}}}
+```
+
+`source.position` is what is struck; `height` is how far above it the bolt starts. To strike a thing, make the `owner`
+`{"kind": "entity", "name": "<node>"}` and the `source` `{"kind": "owner"}`. Other triggers: `beat` (`everyN`), `onset`,
+`musicEvent` (`name`, such as "drop"), `marker` (`name`), `signal` (`name`, `threshold`). Its settings are then parameters,
+`fx/<id>/castsShadows`, `fx/<id>/skyFlash` and the rest; `director.inspect_capabilities` with part `/effects/types` lists every
+kind of effect and its fields. Do not have it strike more than three times in any second: flashing that fast can harm people.
+
 ## Keep the timeline organised
 
 The Sequence panel lists the tracks (sequence actors) in named, nestable groups. Use the `timeline.*` tools for them, not

@@ -50,8 +50,16 @@ public:
 
     // Uploads `frame`'s vertices and draws each strip into the open scene pass, rebinding group 0
     // to `frameGroup` (the particles bind their own layout there). Nothing at all when the frame is
-    // empty.
-    void draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& frameGroup, const world::RibbonFrame& frame);
+    // empty. `lightLater`: leave the lines of light for `drawLightOverClouds`.
+    void draw(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& frameGroup, const world::RibbonFrame& frame,
+              bool lightLater = false);
+    // ADR-3462: the lines of light `draw` left out, after the cloud composite, each fragment dimmed by the
+    // cloud in front of it (the composited colour's alpha and the march's distance, CloudRenderer's "air"
+    // views; both null when no cloud was drawn after all). Draws from what `draw` uploaded this frame.
+    void drawLightOverClouds(wgpu::RenderPassEncoder& pass, const wgpu::BindGroup& frameGroup,
+                             const world::RibbonFrame& frame, const wgpu::TextureView& cloudColour,
+                             const wgpu::TextureView& cloudDistance);
+    [[nodiscard]] static bool hasLight(const world::RibbonFrame& frame);
 
     [[nodiscard]] bool ready() const { return static_cast<bool>(additive_) && static_cast<bool>(alpha_); }
     [[nodiscard]] const RibbonStats& stats() const { return stats_; }
@@ -65,6 +73,9 @@ private:
     wgpu::PipelineLayout layout_;
     wgpu::RenderPipeline additive_;
     wgpu::RenderPipeline alpha_;
+    wgpu::BindGroupLayout cloudLayout_; // group 1 of the over-clouds pipeline: the cloud's colour and distance
+    wgpu::PipelineLayout overLayout_;
+    wgpu::RenderPipeline over_;
     wgpu::Buffer arena_;
     RibbonStats stats_;
 };

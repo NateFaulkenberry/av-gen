@@ -30,6 +30,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -475,4 +476,114 @@ TEST_CASE("VISUAL Trail on the Glowmere visitor", "[.visual][trail-review][glowm
             }
         }
     }
+}
+
+namespace {
+
+// A line of light `radius` metres round through `points`, one piece between each two.
+void lightThrough(scene::Scene& scene, const std::vector<glm::vec3>& points, float radius, const glm::vec3& color) {
+    std::vector<world::RibbonLight> pieces;
+    for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+        world::RibbonLight l;
+        l.a = points[i];
+        l.b = points[i + 1];
+        l.radius = radius;
+        l.colorA = l.colorB = color;
+        pieces.push_back(l);
+    }
+    std::vector<world::RibbonPoint> filtered;
+    std::vector<world::RibbonPoint> dense;
+    world::RibbonSink sink(scene.ribbons, filtered, dense);
+    REQUIRE(sink.appendLight(pieces) == world::RibbonFit::Written);
+}
+
+int blueAt(const gpu::Image8& image, std::uint32_t x, std::uint32_t y) { return image.pixel(x, y)[2]; }
+
+} // namespace
+
+// ADR-3462. The pieces of a line of light are integrals, so cutting a line into more of them changes nothing,
+// and where two meet there is neither a gap nor a bright bead. A strip wider than its segments has both.
+TEST_CASE("a line of light is the same line however many pieces it is cut into", "[gpu][ribbon][effects][adr3462]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    const glm::vec3 dim(0.05f, 0.1f, 0.2f); // well under white, so a bead would show
+    std::vector<glm::vec3> many;
+    for (int i = 0; i <= 37; ++i) {
+        many.emplace_back(-12.0f + 24.0f * static_cast<float>(i) / 37.0f, 0.0f, -20.0f);
+    }
+    scene::Scene whole = darkStage();
+    lightThrough(whole, {many.front(), many.back()}, 2.5f, dim);
+    scene::Scene cut = darkStage();
+    lightThrough(cut, many, 2.5f, dim);
+    const gpu::Image8 a = render(renderer, whole, 1.0);
+    const gpu::Image8 b = render(renderer, cut, 1.0);
+    const gpu::Image8 none = render(renderer, darkStage(), 1.0);
+    dump(a, "light-whole");
+    dump(b, "light-cut");
+    // The body, and the two round ends. Each piece faces the eye at its own middle, so the end of a short piece
+    // thirty degrees off the axis is rounded a little differently from that of one piece across the whole view:
+    // ten levels at most, at the rim. The body, where the joints are, has no such allowance.
+    int worst = 0;
+    int ends = 0;
+    for (std::uint32_t y = 0; y < kHeight; ++y) {
+        for (std::uint32_t x = 0; x < kWidth; ++x) {
+            const bool body = x >= kWidth / 4 && x < 3 * kWidth / 4;
+            int& most = body ? worst : ends;
+            most = std::max(most, std::abs(blueAt(a, x, y) - blueAt(b, x, y)));
+        }
+    }
+    const int centre = blueAt(a, kWidth / 2, kHeight / 2) - blueAt(none, kWidth / 2, kHeight / 2);
+    INFO("the line adds " << centre << " levels; cutting it changes the body by at most " << worst << " and the ends by " << ends);
+    CHECK(centre > 40);
+    CHECK(worst <= 2);
+    CHECK(ends <= 12);
+}
+
+// ADR-3462. The cloud composite lays cloud over the finished frame, and light writes no depth: a strike was
+// covered by cloud far behind it. It is hidden by the cloud in front of it and by no other.
+TEST_CASE("light is hidden by the cloud in front of it and not by the cloud behind it",
+          "[gpu][ribbon][clouds][effects][adr3462]") {
+    auto ctx = makeContext();
+    gpu::ShaderLibrary shaders(*ctx, {fs::path(AVGEN_SHADER_SOURCE_DIR)});
+    rendering::SceneRenderer renderer(*ctx, shaders);
+    REQUIRE(renderer.init().has_value());
+    scene::Scene clouded = darkStage();
+    clouded.camera.farPlane = 20000.0f;
+    scene::CloudLobe lobe;
+    lobe.centre = glm::vec3(0.0f, 0.0f, -2000.0f);
+    lobe.radius = 500.0f;
+    clouded.clouds.lobes = {lobe};
+    clouded.clouds.extinction = 0.03f;
+    clouded.clouds.noiseAmount = 0.0f;
+    clouded.clouds.lightIntensity = 0.0f;
+    clouded.clouds.ambientTop = clouded.clouds.ambientBottom = glm::vec3(0.1f);
+    REQUIRE(clouded.clouds.active());
+    const auto across = [&](float z) {
+        scene::Scene s = clouded;
+        const float half = -z * 0.9f;
+        lightThrough(s, {glm::vec3(-half, 0.0f, z), glm::vec3(half, 0.0f, z)}, -z * 0.04f, glm::vec3(0.0f, 0.0f, 6.0f));
+        return s;
+    };
+    const gpu::Image8 none = render(renderer, clouded, 1.0);
+    const gpu::Image8 front = render(renderer, across(-800.0f), 1.0);
+    CHECK(renderer.ribbons().stats().draws == 1);
+    const gpu::Image8 behind = render(renderer, across(-6000.0f), 1.0);
+    dump(none, "light-cloud-none");
+    dump(front, "light-cloud-behind-it");
+    dump(behind, "light-cloud-in-front");
+    const auto added = [&](const gpu::Image8& image, std::uint32_t x) {
+        return blueAt(image, x, kHeight / 2) - blueAt(none, x, kHeight / 2);
+    };
+    const std::uint32_t middle = kWidth / 2;
+    const std::uint32_t side = kWidth / 8; // clear of the lobe
+    INFO("in front of the cloud: middle +" << added(front, middle) << ", side +" << added(front, side)
+                                           << "; behind it: middle +" << added(behind, middle) << ", side +"
+                                           << added(behind, side));
+    CHECK(added(front, middle) > 60);
+    CHECK(added(front, side) > 60);
+    CHECK(added(behind, side) > 60);
+    CHECK(added(behind, middle) <= 4);
+    CHECK(ctx->errorCount() == 0);
 }

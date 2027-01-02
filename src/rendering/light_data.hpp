@@ -38,6 +38,7 @@ enum LightFlagBits : std::uint32_t {
     kLightFlagCascaded = 1u << 1, // the shadow view index names the first of `cascadeCount` views
     kLightFlagArea = 1u << 2,     // Rect/Disk/Tube/Sphere: the shader takes the area path
     kLightFlagCube = 1u << 3,     // the shadow view index names the first of six faces around it
+    kLightFlagAimedFlash = 1u << 4, // ADR-3461: one view aimed down from a flash; lit outside it
 };
 
 // The distance past which the light's radiance at a surface facing it falls below `cutoff`, in the
