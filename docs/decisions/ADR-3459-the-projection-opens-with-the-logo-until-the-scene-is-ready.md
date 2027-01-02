@@ -59,9 +59,9 @@ come, and its playback does not show the fade.
 that thread is held up, the logo there stands still until it goes on. Sending them from the logo's thread would need two
 writers to one sender and a hand-over in the middle of the fade; not done.
 
-**A setting**, per machine and on by default: "Show the AV Gen logo when projection starts". Off, it is black until the
+**A setting**, per machine and on by default: "Show the AV Gen logo" in Settings > Live picture. Off, it is black until the
 scene is ready, then the same fade.
 
-**One logo** (`core/logo.hpp`): the start's splash (ADR-3454) and this draw the same letters, bars and colours.
+**One logo** (`core/logo.hpp`): the start's splash (ADR-3454) and this draw the same letters, bars and colors.
 
 A measured run (`--live-profile`) has no opening. Nothing in render, export or offline output uses any of this.

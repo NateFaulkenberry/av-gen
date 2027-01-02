@@ -3,6 +3,7 @@
 .github/
 .gitignore
 README.md
+resources/logo/
 docs/decisions/
 docs/design/
 docs/development/

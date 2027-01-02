@@ -61,6 +61,9 @@ TEST_CASE("The agents are said to be unable to work for a moved, closed or unwri
     f.readOnly = true;
     CHECK(ws::agentAccessFor(f).blocked == "The agents can't work here: this folder can't be changed.");
     CHECK(ws::agentAccessFor(f).offerSaveCopy);
+    f.tooWide = true;
+    CHECK(ws::agentAccessFor(f).blocked == "The agents can't work here: this project needs a folder of its own.");
+    CHECK(ws::agentAccessFor(f).offerSaveCopy);
     f.closed = true;
     CHECK(ws::agentAccessFor(f).blocked == "The agents can't work here: AV Gen keeps them out of this folder.");
     CHECK(ws::agentAccessFor(f).offerSaveCopy);

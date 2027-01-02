@@ -4,65 +4,16 @@ For testers and developers. **macOS 26 or newer is required**, on a Mac with App
 memory. AV Gen is pre-release software: it can be slow, crash or lose work, and it is not meant for
 production.
 
-## What you can choose
+You may use AV Gen for any creative work, paid or not. You may not give or sell AV Gen itself to others. The
+[license](https://github.com/NateFaulkenberry/av-gen/blob/main/LICENSE) says it in full.
 
-1. **AV Gen only.** The app. An assistant, and BlackHole 2ch, which lets AV Gen hear other apps, are optional extras.
-   It asks for nothing else: no Homebrew, git, Blender, Houdini or developer tools.
-2. **AV Gen and everything else.** Also the free 3D apps the assistant works with (Blender, Houdini Apprentice). Each
-   one is explained first, and you can say no to any of them.
+## Getting AV Gen
 
-You can start with the first and add to it later. For either one you also choose the assistant that builds scenes from
-your words: Claude, Gemini, both, or none. Everything you do by hand works without one.
+**No installer and no ready-built app is published at the moment.** To get AV Gen, build it from its code: see
+[Build](../README.md#build-macos-apple-silicon) in the README, and [build.md](build.md).
 
-## With a double-click
-
-Download [AV-Gen-Installer.pkg](https://github.com/NateFaulkenberry/av-gen/releases/download/preview/AV-Gen-Installer.pkg),
-double-click it and follow it. If that page is not there, no installer has been published yet: use Terminal, below.
-
-- On the page with the choice, pick 1 or 2. Click a name to read more about it. macOS asks for an administrator's password.
-- An assistant is set up in a Terminal window that opens by itself, because you read and accept what it can see first.
-  With choice 2, the rest is guided there too.
-- BlackHole is downloaded from its maker and checked, and then its own installer opens. It asks for a restart at the end.
-- If AV Gen is already here, an older one is updated and a newer one is left alone. It offers to add other apps.
-- It does not replace AV Gen while it is open. Save your work and quit it first.
-
-## In Terminal
-
-Open **Terminal** (press Cmd+Space, type `Terminal`, press Return) and paste:
-
-```sh
-curl -fsSL -o ~/Downloads/avgen-install.sh https://raw.githubusercontent.com/NateFaulkenberry/av-gen/main/install.sh && bash ~/Downloads/avgen-install.sh
-```
-
-It first asks which of the two you want. It explains each tool, asks before it installs anything, and can be stopped and run again: it carries on
-from what is already there. It downloads a ready-built app, which takes a few minutes. Apple's developer tools,
-Homebrew, git and CMake are only installed if you choose everything and then to build AV Gen from its code. To see every screen without changing anything, add ` --rehearse` at the end.
-
-## With Claude Code
-
-Start `claude` in Terminal and say:
-
-> Install AV Gen for me. Download https://raw.githubusercontent.com/NateFaulkenberry/av-gen/main/install.sh
-> to my Downloads folder, read it, then run it with `--agent` and guide me through it one question at a time.
-
-### For Claude: how `--agent` works
-
-The script does as much as it can, then stops with one line that says what it needs. Run it again after
-each stop. It never waits for typing.
-
-| It prints | Exit | Do this |
-|---|---|---|
-| `@@ASK name (choice)` | 10 | Explain it in plain words, ask the person, run the command it gives with their answer |
-| `@@ASK setup`, `@@ASK assistant` | 10 | The two first choices. Say what each answer means, and don't choose for them |
-| `@@ASK name (accept)` | 10 | Show the person **all** the text printed above it. Only their own yes counts. Never answer it for them |
-| `@@ASK name (text)` | 10 | Ask for the value |
-| `@@PERSON name` | 11 | Something only they can do: a password, a browser sign-in, another app's window. Give them the command for their own Terminal and wait until they say it is done |
-| `@@WAIT name` | 12 | A long download or build is running by itself. Run the script again in a few minutes |
-| `@@FAIL reason` | 1 | Explain it and help. Logs are in `~/.avgen-install/log` |
-| `@@DONE` | 0 | Show the person the first-run steps, the first scene prompt and the tips |
-
-Never ask for a password in the chat, never sign in for the person, and never accept a licence or a risk
-for them. Do not get around a failed minimum requirement without their yes.
+The sections below are about AV Gen once it is on your Mac. What they say about updates and downloads applies to a
+downloaded copy that is already installed; no newer one is offered.
 
 ## Afterwards
 
@@ -131,9 +82,9 @@ You read this before anything is installed or signed in, and nothing happens wit
 assistants, you accept each one separately.
 
 **Claude, from Anthropic.** Your messages, notes and attached files, pictures of your scene, and any file Claude reads are
-sent to Anthropic, under the terms of your account. Claude can read the open project and `Documents/AV Gen`, `Downloads` for
-files to bring into the project, and folders you add in Settings > Claude > Readable folders. It can search and read web pages,
-and download pictures, models and textures from them into your project.
+sent to Anthropic, under the terms of your account. Claude can read the open project, `Documents/AV Gen` and folders you add
+in Settings > Folders and files. It can search and read web pages, and download pictures, models and textures from
+them into your project.
 
 **Gemini, from Google.** It works through Antigravity CLI, Google's command-line tool, with your Google account.
 
@@ -145,8 +96,8 @@ and download pictures, models and textures from them into your project.
   antigravity-support@google.com for that). Google asks you not to submit anything confidential.
 - **Turning that off:** run `agy` in Terminal, type `/config` and switch off Enable Telemetry. Google still uses your data to
   run the service, handle feedback and keep it safe. Google doesn't say whether people can still view it.
-- **Folders it can read:** your project and `Documents/AV Gen`, and `Downloads` for files to bring into the project. You can
-  add or remove folders in Settings > Gemini > Readable folders. Passwords, keys and sign-in folders stay closed.
+- **Folders it can read:** your project and `Documents/AV Gen`. You can add or remove folders in Settings > Folders and
+  files. Passwords, keys and sign-in folders stay closed.
 - **Kept on your Mac:** Antigravity CLI keeps its own copy of the chats and pictures in `~/.gemini`.
 - **Set up once:** after you agree and sign in, AV Gen starts Antigravity CLI once in an empty folder so that it can make its own
   files. No message is sent to Gemini.
@@ -167,7 +118,7 @@ and download pictures, models and textures from them into your project.
   NDI output does not work in it.
 - **A copy you build yourself** asks for the microphone in Terminal's name, because Terminal starts it, and a
   rebuild can make macOS ask again for folders such as the Desktop.
-- **AV Gen has its own Claude sign-in** (Settings > Claude > Accounts), apart from the one in Terminal.
+- **AV Gen has its own Claude sign-in** (Settings > Assistant), apart from the one in Terminal.
 - **Adobe Substance 3D is optional and paid.** If Designer, Painter or Sampler is in Applications, the assistant can use
   it for richer materials. You don't need them, and a normal Creative Cloud plan does not include them. The
   installer explains this and can open Adobe's page; it never installs them.

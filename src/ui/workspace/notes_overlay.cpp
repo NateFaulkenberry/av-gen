@@ -1,5 +1,8 @@
 #include "ui/workspace/notes_overlay.hpp"
 
+#include "ui/kit/fonts.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/notes_viewer_logic.hpp"
 
@@ -29,9 +32,10 @@ void numberDisc(ImDrawList* list, ImVec2 c, float radius, int number, ImU32 fill
         list->AddCircleFilled(c, radius, fill);
         list->AddCircle(c, radius, ring, 0, 1.5f);
     }
+    const kit::StrongScope strong;
     const std::string s = std::to_string(number);
     const ImVec2 sz = ImGui::CalcTextSize(s.c_str());
-    list->AddText(ImVec2(c.x - sz.x * 0.5f, c.y - sz.y * 0.5f), hollow ? ring : text, s.c_str());
+    kit::textAt(list, c.x - sz.x * 0.5f, c.y, s, hollow ? ring : text);
 }
 
 void tag(ImDrawList* list, ImVec2 p, const std::string& text, ImU32 text_colour, ImU32 fill) {
@@ -48,6 +52,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
     if (list == nullptr || !image.valid()) {
         return out;
     }
+    const OverPicture dark; // on a picture, in both themes
     const Palette& p = palette();
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const ViewRect whole{image.x, image.y, image.width, image.height};
@@ -68,7 +73,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
         const bool dim = n->status == "resolved" || n->status == "sent";
         const NodeLink link = nodeLink(*n, o.nodeExists);
         const float a = dim ? 0.55f : 1.0f;
-        const ImU32 fill = withAlpha(n->author == "person" ? p.accent : p.agent, a);
+        const ImU32 fill = withAlpha(n->author == "person" ? p.warning : p.agent, a);
         const ImU32 ring = withAlpha(selected ? p.text : p.ground, selected ? 1.0f : 0.9f);
         const ImU32 textColour = p.ground;
         bool hit = false;
@@ -122,7 +127,7 @@ NotesOverlayResult drawNotesOverlay(ImDrawList* list, const CanvasRect& image, c
     }
     if (!out.hovered.empty()) {
         if (const Note* n = model.find(out.hovered)) {
-            ImGui::SetTooltip("%d  %s\n%s  %s  %s", model.numberOf(n->id), n->text.c_str(), kindLabel(n->kind),
+            ui::tooltip("%d  %s\n%s  %s  %s", model.numberOf(n->id), n->text.c_str(), kindLabel(n->kind),
                               nodeLabel(*n, o.nodeExists).c_str(), momentLabel(*n).c_str());
         }
     }
@@ -133,6 +138,7 @@ void drawDraftMark(ImDrawList* list, const CanvasRect& image, const NoteDraft& d
     if (list == nullptr || !image.valid() || (d.kind != "region" && d.kind != "pin")) {
         return;
     }
+    const OverPicture dark; // on a picture, in both themes
     const Palette& p = palette();
     list->PushClipRect(ImVec2(image.x, image.y), ImVec2(image.x + image.width, image.y + image.height), true);
     if (visible.w > 0.0f) {
@@ -141,12 +147,12 @@ void drawDraftMark(ImDrawList* list, const CanvasRect& image, const NoteDraft& d
     if (d.kind == "region") {
         const ImVec2 a0 = at(image, d.x, d.y);
         const ImVec2 b0 = at(image, d.x2, d.y2);
-        list->AddRectFilled(a0, b0, withAlpha(p.accent, 0.12f));
-        list->AddRect(a0, b0, p.accent, 0.0f, 0, 2.0f);
+        list->AddRectFilled(a0, b0, withAlpha(p.warning, 0.12f));
+        list->AddRect(a0, b0, p.warning, 0.0f, 0, 2.0f);
     } else {
         const ImVec2 c = at(image, d.x, d.y);
-        list->AddCircleFilled(c, 3.5f, p.accent);
-        list->AddCircle(c, 8.0f, p.accent, 0, 2.0f);
+        list->AddCircleFilled(c, 3.5f, p.warning);
+        list->AddCircle(c, 8.0f, p.warning, 0, 2.0f);
     }
     if (visible.w > 0.0f) {
         list->PopClipRect();
@@ -175,12 +181,13 @@ std::optional<NoteDraft> NoteTool::update(const CanvasRect& image, bool hovered,
         return std::nullopt;
     }
     const ImVec2 m = ImGui::GetIO().MousePos;
+    const OverPicture dark; // on a picture, in both themes
     const Palette& p = palette();
     ImDrawList* list = ImGui::GetWindowDrawList();
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         if (std::abs(m.x - start_.x) > 5.0f || std::abs(m.y - start_.y) > 5.0f) {
-            list->AddRectFilled(start_, m, withAlpha(p.accent, 0.12f));
-            list->AddRect(start_, m, p.accent, 0.0f, 0, 2.0f);
+            list->AddRectFilled(start_, m, withAlpha(p.warning, 0.12f));
+            list->AddRect(start_, m, p.warning, 0.0f, 0, 2.0f);
         }
         return std::nullopt;
     }

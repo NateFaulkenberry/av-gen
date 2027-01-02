@@ -30,4 +30,7 @@ enum class SidecarUse {
 [[nodiscard]] std::expected<std::vector<GltfSidecar>, ai::ToolError> gltfSidecars(const std::filesystem::path& model,
                                                                                   const PathPolicy& paths, SidecarUse use);
 
+// The model names a buffer or an image that is not in `folder`, links followed (ADR-3449). False when it does not read.
+[[nodiscard]] bool modelLeavesFolder(const std::filesystem::path& model, const std::filesystem::path& folder);
+
 } // namespace avgen::api

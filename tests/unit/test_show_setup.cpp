@@ -4,7 +4,7 @@
 //     performance mode) and is not a switcher segment;
 //   * devices, quality and the set list are tier X: closed while a show runs; outputs and the projection stay open,
 //     because they are how an output-made show ends;
-//   * opening an output or a share starts a show, and the page says so before the button is pressed;
+//   * opening an output or a share starts a show, and the buttons that do it say so;
 //   * Go live reads the set list's state.
 
 #include "ui/shell/command_table.hpp"
@@ -68,56 +68,52 @@ TEST_CASE("Devices, quality and the set list close during a show; outputs and th
     SetupFacts f = facts();
     for (const SetupSection s : {SetupSection::Devices, SetupSection::Quality, SetupSection::SetList,
                                  SetupSection::Outputs, SetupSection::Projection}) {
-        CHECK(sectionState(s, f).editable);
+        CHECK(sectionEditable(s, f));
     }
+    CHECK(pageNote(f).empty());
     f.showActive = true;
     f.showReasons = {"output"};
     for (const SetupSection s : {SetupSection::Devices, SetupSection::Quality, SetupSection::SetList}) {
-        const SectionState st = sectionState(s, f);
-        CHECK_FALSE(st.editable);
-        CHECK(st.note == kShowRunningNote);
+        CHECK_FALSE(sectionEditable(s, f));
     }
+    CHECK(pageNote(f) == kShowRunningNote);
     // The way out of a show the page made stays open.
-    CHECK(sectionState(SetupSection::Outputs, f).editable);
-    CHECK(sectionState(SetupSection::Projection, f).editable);
+    CHECK(sectionEditable(SetupSection::Outputs, f));
+    CHECK(sectionEditable(SetupSection::Projection, f));
 
     SetupFacts none;
-    CHECK_FALSE(sectionState(SetupSection::SetList, none).editable);
-    CHECK(sectionState(SetupSection::SetList, none).note == "Open a project first.");
+    CHECK_FALSE(sectionEditable(SetupSection::SetList, none));
+    CHECK_FALSE(sectionEditable(SetupSection::Projection, none));
+    CHECK(pageNote(none) == "Open a project first.");
 
     SetupFacts offline = facts();
     offline.liveEditor = false;
-    CHECK_FALSE(sectionState(SetupSection::Devices, offline).editable);
-    CHECK_FALSE(sectionState(SetupSection::Quality, offline).editable);
-    CHECK(sectionState(SetupSection::SetList, offline).editable); // the list is the machine's, live editor or not
+    CHECK_FALSE(sectionEditable(SetupSection::Devices, offline));
+    CHECK_FALSE(sectionEditable(SetupSection::Quality, offline));
+    CHECK(sectionEditable(SetupSection::SetList, offline)); // the list is the machine's, live editor or not
+    CHECK_FALSE(pageNote(offline).empty());
 }
 
-TEST_CASE("The page says that opening an output starts a show, before it does", "[ui][setup][adr2426]") {
-    SetupFacts f = facts();
-    const std::string before = showStartsNote(f);
-    CHECK(before.find("starts a show") != std::string::npos);
-    CHECK(before.find("banner reads SHOW") != std::string::npos);
-    CHECK(sectionState(SetupSection::Outputs, f).note == before);
-
-    f.showActive = true;
-    f.showReasons = {"output", "projection"};
-    f.outputsOpen = 1;
-    const std::string during = showStartsNote(f);
-    CHECK(during.find("A show is running (output, projection)") != std::string::npos);
-    CHECK(during.find("Close every output") != std::string::npos);
+TEST_CASE("The buttons that start a show say so", "[ui][setup][adr2426]") {
+    const std::string words = kStartsShow;
+    CHECK(words.find("starts a show") != std::string::npos);
+    CHECK(words.find("Renders") != std::string::npos);
+    CHECK(words.find("assistant") != std::string::npos);
 }
 
 TEST_CASE("Go live reads the set list's state", "[ui][setup][adr2426]") {
     SetupFacts f = facts();
     GoLiveRow row = goLiveRow(f);
     CHECK(row.enabled);
-    CHECK(row.summary.find("empty") != std::string::npos);
+    CHECK(row.summary == "No projects in the set list");
+    f.setListEntries = 1;
+    CHECK(goLiveRow(f).summary == "1 project in the set list");
 
     f.setListEntries = 4;
     f.setListMissing = 1;
     row = goLiveRow(f);
     CHECK(row.enabled); // a missing entry warns; it does not block
-    CHECK(row.summary == "4 in the set list, 1 with the file missing.");
+    CHECK(row.summary == "4 projects in the set list, 1 not found");
 
     f.performanceMode = true;
     CHECK_FALSE(goLiveRow(f).enabled);

@@ -425,7 +425,7 @@ std::optional<std::string> organisedLast(Driver& d) {
                            seq::kOrganisedLabel);
     }
     if (d.newestAuthor() != "Claude") {
-        return "the organising entry is by '" + d.newestAuthor() + "', not Claude";
+        return "the organizing entry is by '" + d.newestAuthor() + "', not Claude";
     }
     return std::nullopt;
 }
@@ -866,7 +866,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
         t.screen("Advanced > Sequence")
             .component("group fold arrow, folded group row");
         t.expect("folding Busy turns its row into an overview: the capture is lit where its actors have clips or keys "
-                 "(8-22 s, 33-44 s) and is the row's own colour where they have none, though two actors outside the "
+                 "(8-22 s, 33-44 s) and is the row's own color where they have none, though two actors outside the "
                  "group play the whole time; a frame that changes nothing builds no overview");
         foldedBusy(t)
             .step("remember the builds", [](Driver& d) {
@@ -907,7 +907,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 }
                 for (const auto& g : gaps) {
                     if (distance(g, gaps.front()) > 24) {
-                        return fmt::format("the row is not one colour where Busy has no activity: ({},{},{}) at 4 s, "
+                        return fmt::format("the row is not one color where Busy has no activity: ({},{},{}) at 4 s, "
                                            "({},{},{}) elsewhere", gaps[0][0], gaps[0][1], gaps[0][2], g[0], g[1], g[2]);
                     }
                 }
@@ -1066,7 +1066,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                     return "the newest history entry is '" + (labels.empty() ? std::string() : labels.back()) + "'";
                 }
                 if (labels.size() >= 2 && labels[labels.size() - 2] == seq::kOrganisedLabel) {
-                    return std::string("a second organising entry under it");
+                    return std::string("a second organizing entry under it");
                 }
                 return d.newestAuthor() == "Claude" ? std::nullopt
                                                     : std::optional<std::string>("the entry is by '" + d.newestAuthor() + "'");
@@ -1106,7 +1106,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
         t.screen("Create, then Advanced > Sequence")
             .component("the assistant's edit history sink, Edit > Undo")
             .expect("Claude's request adds drummer_01..03 with document.patch and nothing else; when it finishes they are "
-                    "in a \"Drummer\" group, the history's newest entry is Claude's \"Organised the timeline\" above the "
+                    "in a \"Drummer\" group, the history's newest entry is Claude's \"Organized the timeline\" above the "
                     "request's own; one Cmd+Z removes the group and keeps the three tracks")
             .tag("real-input")
             .tag("ai")
@@ -1122,13 +1122,13 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 const json want = json::array({member("actor", "drummer_01"), member("actor", "drummer_02"), member("actor", "drummer_03")});
                 return kids == want ? std::nullopt : std::optional<std::string>("Drummer holds " + kids.dump());
             })
-            .check("the organising is its own entry, above the request's", [](Driver& d) -> std::optional<std::string> {
+            .check("the organizing is its own entry, above the request's", [](Driver& d) -> std::optional<std::string> {
                 if (auto bad = organisedLast(d)) {
                     return bad;
                 }
                 const auto labels = d.historyLabels();
                 if (labels.size() < 2 || labels[labels.size() - 2] == seq::kOrganisedLabel) {
-                    return std::string("no request entry under the organising one");
+                    return std::string("no request entry under the organizing one");
                 }
                 return std::nullopt;
             })
@@ -1137,7 +1137,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
             .key("Cmd+Z", "Cmd+Z")
             .waitFor("the group is gone", [](Driver& d) { return groupNamed(groupsNow(d), "Drummer").empty(); },
-                     "one undo to take back the organising", 5.0)
+                     "one undo to take back the organizing", 5.0)
             .check("the drummers stay", [](Driver& d) -> std::optional<std::string> {
                 const auto ids = actorIdsNow(d);
                 return ids.size() == 8 ? std::nullopt
@@ -1150,11 +1150,11 @@ void addTimelineTests(std::vector<TestDef>& out) {
 
     // The owner's group is left exactly as the owner arranged it, even when the agent tries to change it.
     {
-        T t("timeline.agent-leaves-owner-group", "timeline", "Claude organises around the owner's group and never changes it");
+        T t("timeline.agent-leaves-owner-group", "timeline", "Claude organizes around the owner's group and never changes it");
         t.screen("Create")
             .component("timeline.move, timeline.organise, the arrangement guard")
             .expect("with the person's Busy group holding actors 0-2, Claude tries to move actor 0 out (refused), adds two "
-                    "lamps and organises: the lamps get a Lamp group, and Busy keeps its name, place and members and stays "
+                    "lamps and organizes: the lamps get a Lamp group, and Busy keeps its name, place and members and stays "
                     "the person's")
             .tag("real-input")
             .tag("ai")
@@ -1356,12 +1356,12 @@ void addTimelineTests(std::vector<TestDef>& out) {
     }
     {
         T t("timeline.group-colour-and-lock", "timeline",
-            "Colour a group from its menu: its tracks wear it; lock it: its tracks cannot be dragged out or removed");
+            "Color a group from its menu: its tracks wear it; lock it: its tracks cannot be dragged out or removed");
         t.screen("Advanced > Sequence")
-            .component("group header menu > Colour, Lock; track header drag; track header menu")
-            .expect("Colour > Teal colours Busy, and the capture shows teal beside Busy's header and beside its tracks' "
+            .component("group header menu > Color, Lock; track header drag; track header menu")
+            .expect("Color > Teal colors Busy, and the capture shows teal beside Busy's header and beside its tracks' "
                     "names; Lock locks it: dragging actor 0 out leaves the groups as they were and Remove actor is "
-                    "offered disabled; Cmd+Z unlocks, Cmd+Z takes the colour off")
+                    "offered disabled; Cmd+Z unlocks, Cmd+Z takes the color off")
             .tag("real-input")
             .tag("undo")
             .step("project", needProject, 20.0)
@@ -1372,11 +1372,11 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .waitFor("rows", rowsDrawn, "the track rows", 5.0)
             .step("right-click Busy", [](Driver& d) { return clickRow(d, kBusy, 1); })
             .waitFor("the menu", [](Driver& d) { return !d.openPopups().empty(); }, "Busy's menu", 3.0)
-            .click("Colour", in("##Popup_", "Colour"))
+            .click("Color", in("##Popup_", "Color"))
             .click("Teal", in("##Menu_", "Teal"))
             .waitFor("teal", [](Driver& d) {
                 return groupsNow(d)["groups"][kBusy].value("color", "") == seq::groupColorText(seq::kGroupPalette[5]);
-            }, "Busy coloured teal", 5.0)
+            }, "Busy colored teal", 5.0)
             .step("point away from the strip", [](Driver& d) { return d.moveTo(d.windowWidth() * 0.5f, 40.0f); })
             .frames("settle", 4)
             .capture("timeline-group-colour")
@@ -1444,9 +1444,9 @@ void addTimelineTests(std::vector<TestDef>& out) {
             .key("Cmd+Z (the lock)", "Cmd+Z")
             .waitFor("unlocked", [](Driver& d) { return !groupsNow(d)["groups"][kBusy].value("locked", false); },
                      "Undo to unlock Busy", 5.0)
-            .key("Cmd+Z (the colour)", "Cmd+Z")
-            .waitFor("no colour", [](Driver& d) { return !groupsNow(d)["groups"][kBusy].contains("color"); },
-                     "Undo to take the colour off", 5.0)
+            .key("Cmd+Z (the color)", "Cmd+Z")
+            .waitFor("no color", [](Driver& d) { return !groupsNow(d)["groups"][kBusy].contains("color"); },
+                     "Undo to take the color off", 5.0)
             .check("nothing open", nothingOpen)
             .check("no error logged", noErrorsLogged)
             .cleanup("put the cast back", restore)
@@ -1615,16 +1615,16 @@ void addTimelineTests(std::vector<TestDef>& out) {
         out.push_back(t.take());
     }
     {
-        T t("timeline.agent-colours-groups", "timeline", "Claude groups and colours the dancers; the panel draws the colour");
+        T t("timeline.agent-colours-groups", "timeline", "Claude groups and colors the dancers; the panel draws the color");
         t.screen("Create, then Advanced > Sequence")
             .component("timeline.color_group, the track rows")
-            .expect("asked to colour the dancers teal, Claude groups them and timeline.color_group makes the group teal; "
-                    "the Sequence panel's Dancers row carries the colour")
+            .expect("asked to color the dancers teal, Claude groups them and timeline.color_group makes the group teal; "
+                    "the Sequence panel's Dancers row carries the color")
             .tag("real-input")
             .tag("ai")
             .step("project", needProject, 20.0)
             .step("five actors, no groups", [](Driver& d) { return arrangeCast(d, overviewCast(), json()); });
-        sendToClaude(t, "Colour the dancers teal")
+        sendToClaude(t, "Color the dancers teal")
             .waitFor("Dancers is teal", [](Driver& d) {
                 const json g = groupsNow(d);
                 const std::string id = groupNamed(g, "Dancers");
@@ -1645,7 +1645,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 }
                 const auto* a = rowOf(d, actorId(3));
                 if (a == nullptr || a->accent != seq::kGroupPalette[5]) {
-                    return std::string("actor 3 does not wear the group's colour");
+                    return std::string("actor 3 does not wear the group's color");
                 }
                 return std::nullopt;
             })
@@ -1842,7 +1842,7 @@ void addTimelineTests(std::vector<TestDef>& out) {
                 for (const auto& l : d.historyLabels()) {
                     now += "[" + l + "]";
                 }
-                return StepResult::running("one undo to take back the organising; history before " + d.vars["history"] +
+                return StepResult::running("one undo to take back the organizing; history before " + d.vars["history"] +
                                            " after " + now);
             }, 5.0)
             .check("the track and the route stay", [](Driver& d) -> std::optional<std::string> {

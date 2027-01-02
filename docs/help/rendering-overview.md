@@ -26,7 +26,7 @@ act after.
 6. **Depth prepass** and **linear depth**.
 7. **Ambient occlusion** and its temporal filter.
 8. **Shadow mask** — the screen-space shadow term, at reduced resolution.
-9. **Scene** — the lit pass. Writes five targets: HDR colour, normal and roughness, velocity,
+9. **Scene** — the lit pass. Writes five targets: HDR color, normal and roughness, velocity,
    emission, and object ids.
 10. **SDF raymarch**, then the scene pass resumes.
 11. **Volumetrics** — marched at half resolution, then composited.

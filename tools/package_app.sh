@@ -180,8 +180,8 @@ if [ -e "$MODEL" ]; then
     pin="$(sed -n 's/.*kShippedWeightsSha256 = "\([0-9a-f]*\)".*/\1/p' "$ROOT/src/music/providers/beat_this_model.hpp")"
     [ "$(shasum -a 256 "$MODEL/BeatThis.mlmodelc/weights/weight.bin" | cut -d' ' -f1)" = "$pin" ] \
         || die "the Beat This! weights are not the ones the app accepts"
-    grep -q '^## Beat This! (model weights' "$RES/THIRD-PARTY.md" || die "THIRD-PARTY.md has no Beat This! licence"
-    echo "  ok: the Beat This! model, with its licence"
+    grep -q '^## Beat This! (model weights' "$RES/THIRD-PARTY.md" || die "THIRD-PARTY.md has no Beat This! license"
+    echo "  ok: the Beat This! model, with its license"
 elif [ "$REQUIRE_MUSIC" = 1 ]; then
     die "no Beat This! model in the app (tools/models/fetch_beat_this.py writes models/beat_this)"
 else
@@ -209,7 +209,9 @@ STRINGS="$SCRATCH/strings.txt"
 for program in "$APP/Contents/MacOS/"*; do
     # The Dawn prebuilt's CI paths are Google's, and on a hosted runner they begin with our own $HOME.
     # "/Users/" with nothing after it is text the export looks for (src/app/project_export.cpp); a path has a name after it.
-    strings -a "$program" | sed -e 's|/Users/runner/work/dawn/|<dawn>/|g' -e '/^\/Users\/$/d' > "$STRINGS"
+    # "/Users/Shared/Adobe" is Adobe's folder on every Mac (src/ai/art_sandbox.cpp): that exact line, nothing under it.
+    strings -a "$program" | sed -e 's|/Users/runner/work/dawn/|<dawn>/|g' -e '/^\/Users\/$/d' \
+        -e '/^\/Users\/Shared\/Adobe$/d' > "$STRINGS"
     for needle in "$ROOT" "$(dirname "$ROOT")" "$HOME" ${CPM_SOURCE_CACHE:+"$CPM_SOURCE_CACHE"} /Users/; do
         if grep -F -- "$needle" "$STRINGS" | head -5 | grep .; then
             die "$(basename "$program") contains '$needle'"

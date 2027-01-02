@@ -127,26 +127,37 @@ StepResult clickDockTab(Driver& d, const std::string& tab, const std::string& pa
     return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
 }
 
-// A tab inside a panel (Modulation's Routes, Sources and Presets; MIDI's Devices) reports no label to the hooks, as a dock tab
-// does not: its place is its tab bar's, found by the tab's name.
-StepResult clickInnerTab(Driver& d, const char* name) {
-    if (d.phase() == 0) {
-        ImGuiContext* g = ImGui::GetCurrentContext();
-        for (int i = 0; i < g->TabBars.GetMapSize(); ++i) {
-            ImGuiTabBar* bar = g->TabBars.TryGetMapData(i);
-            if (bar == nullptr) {
-                continue;
-            }
-            for (ImGuiTabItem& t : bar->Tabs) {
-                const char* shown = ImGui::TabBarGetTabName(bar, &t);
-                if (shown != nullptr && std::string(shown) == name) {
-                    d.setNum("_tabX", bar->BarRect.Min.x + t.Offset + t.Width * 0.5f);
-                    d.setNum("_tabY", (bar->BarRect.Min.y + bar->BarRect.Max.y) * 0.5f);
-                    return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
-                }
-            }
+// A page of a panel, on the switch at its top (Modulation's Routes, Sources and Presets; MIDI's Devices).
+StepResult scrollDownUntil(Driver& d, const char* window, const std::function<bool(Driver&)>& there, float notches) {
+    if (d.phase() == 0 && there(d)) {
+        return StepResult::done();
+    }
+    const Item* last = nullptr;
+    for (const Item& it : d.items().items()) {
+        if (ui::e2e::windowMatches(it.window, it.rootWindow, window) && it.labelled && it.reachable() &&
+            (last == nullptr || it.rect.y0 > last->rect.y0)) {
+            last = &it;
         }
-        return StepResult::fail(std::string("no tab called ") + name + " in any tab bar");
+    }
+    if (d.phase() == 0 && last == nullptr) {
+        return StepResult::running(std::string("nothing to scroll in ") + window);
+    }
+    const StepResult r = last == nullptr ? d.scroll(0.0f, 0.0f, notches) : d.scroll(last->centre().x, last->centre().y, notches);
+    if (!r.finished()) {
+        return r;
+    }
+    d.setPhase(0);
+    return StepResult::running(std::string("scrolling ") + window);
+}
+
+StepResult clickSwitch(Driver& d, const char* window, const char* name) {
+    if (d.phase() == 0) {
+        const Item* item = d.find(exactly(window, name));
+        if (item == nullptr) {
+            return StepResult::fail(std::string("no ") + name + " in " + window + ": " + d.items().near(window, 30));
+        }
+        d.setNum("_tabX", item->centre().x);
+        d.setNum("_tabY", item->centre().y);
     }
     return d.clickAt(static_cast<float>(d.num("_tabX")), static_cast<float>(d.num("_tabY")));
 }
@@ -169,25 +180,6 @@ StepResult dragDockTopEdge(Driver& d, const std::string& panelWindow, float dy) 
     return d.drag(x, y, x, y + dy, 12);
 }
 
-StepResult dragDockRightEdge(Driver& d, const std::string& panelWindow, float dx) {
-    if (d.phase() == 0) {
-        ImGuiContext* g = ImGui::GetCurrentContext();
-        std::string why;
-        ImGuiDockNode* node = panelDockNode(panelWindow, nullptr, &why);
-        if (node == nullptr) {
-            return StepResult::fail(fmt::format("{} is not a docked panel: {}", panelWindow, why));
-        }
-        // The splitter is the gap between this node and its right-hand neighbour, in the middle of its height.
-        const float gap = std::max(g->Style.DockingSeparatorSize, 1.0f);
-        d.setNum("_dragX", node->Pos.x + node->Size.x + gap * 0.5f);
-        d.setNum("_dragY", node->Pos.y + node->Size.y * 0.5f);
-        d.setNum("_dragW0", node->Size.x);
-    }
-    const float x = static_cast<float>(d.num("_dragX"));
-    const float y = static_cast<float>(d.num("_dragY"));
-    return d.drag(x, y, x + dx, y, 12);
-}
-
 // ---- inventory: every labelled control on each screen, written out (the coverage list's source) ----
 
 namespace {
@@ -206,12 +198,12 @@ StepResult dumpItems(Driver& d, const std::string& screen) {
             << '\t' << it.rect.x1 << '\t' << it.rect.y1 << '\t' << it.reachable() << '\n';
         ++n;
     }
-    return StepResult::done(fmt::format("{} labelled items", n));
+    return StepResult::done(fmt::format("{} labeled items", n));
 }
 } // namespace
 
 void addInventoryTests(std::vector<TestDef>& out) {
-    out.push_back(T("inventory.home", "inventory", "every labelled control on Home")
+    out.push_back(T("inventory.home", "inventory", "every labeled control on Home")
                       .home()
                       .screen("Home")
                       .tag("inventory")
@@ -225,7 +217,7 @@ void addInventoryTests(std::vector<TestDef>& out) {
     for (const WorkspaceName& w : switcherWorkspaces()) {
         const std::string label = w.label;
         const std::string key = w.key;
-        out.push_back(T("inventory." + key, "inventory", "every labelled control in " + label)
+        out.push_back(T("inventory." + key, "inventory", "every labeled control in " + label)
                           .screen(label)
                           .tag("inventory")
                           .step("project", needProject, 20.0)
@@ -259,7 +251,6 @@ std::vector<TestDef> allTests() {
     addRegressTests(out);
     addPlayingTests(out);
     addProjectTests(out);
-    addDirectionTests(out); // ADR-3203
     addApprovedTests(out); // ADR-3371
     addLayoutTests(out);
     addOverlayTests(out);

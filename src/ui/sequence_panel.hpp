@@ -101,7 +101,8 @@ public:
     // own uses. Null: Normal.
     const std::string* studioDensity = nullptr;
 
-    void draw(app::Engine& engine);
+    // `afterTransport`: the transport was just drawn, and the first line goes on after it.
+    void draw(app::Engine& engine, bool afterTransport = false);
 
     // What the strip has selected, so the host can show it elsewhere.
     enum class Selection : std::uint8_t { None, Shot, Actor, Overlay, Section, Clip };
@@ -239,12 +240,14 @@ public:
     [[nodiscard]] double visibleSpanSeconds() const { return lastSpan_; }
 
 private:
-    void drawToolbar(app::Engine& engine);
+    void drawToolbar(app::Engine& engine, bool afterTransport);
+    void drawName(app::Engine& engine, bool afterTransport);
     void drawImportPopup(app::Engine& engine);
     void drawStrip(app::Engine& engine);
-    // Snap, the two zooms, Fit and Rebuild: the toolbar's second column. See the note at the
-    // definition for the two moves this block has made and why it ended up here.
-    void drawStripControls(app::Engine& engine);
+    // The lines over the strip: what makes something and the grids, then what is shown of the tracks and the zooms.
+    void drawAdds(app::Engine& engine);
+    void drawView(app::Engine& engine);
+    void drawPopups(app::Engine& engine);
     // Unresolved bake targets, analysis progress, the last error: under the strip, because they
     // come and go and a toolbar that changes height moves the strip out from under the pointer.
     void drawStripStatus(app::Engine& engine);
@@ -254,7 +257,12 @@ private:
     // The time scrollbar under the lanes. `span` is the visible duration.
     void drawTimeScrollbar(double duration, double span);
     void drawInspector(app::Engine& engine);
+    void drawDelete(app::Engine& engine, bool locked);
+    [[nodiscard]] bool shownOverlayIsGraphic(const seq::Sequence& piece) const;
     void drawShotInspector(app::Engine& engine, seq::Shot& shot);
+    void drawShotFields(app::Engine& engine, seq::Shot& shot);
+    void drawShotCamera(app::Engine& engine, seq::Shot& shot);
+    void drawShotEnds(app::Engine& engine, seq::Shot& shot);
     // The chase/orbit/POV controls, showing only what the chosen behaviour reads.
     void drawBehaviorInspector(app::Engine& engine, seq::Shot& shot);
 
@@ -268,10 +276,12 @@ private:
     [[nodiscard]] std::vector<SelectedItem> itemsIn(const app::Engine& engine, const StripLanes& lanes,
                                                     float axisX, float width, double view, double span,
                                                     float x0, float y0, float x1, float y1) const;
-    void drawActorInspector(app::Engine& engine, seq::Actor& actor);
+    void drawActorInspector(app::Engine& engine, seq::Actor& actor, bool locked);
     void drawOverlayInspector(app::Engine& engine, seq::OverlayCue& cue);
     void drawSectionInspector(app::Engine& engine, std::size_t index);
-    // ADR-937: the chosen treatment's dials, under the "shot" picker -- editable for one of the
+    void drawSectionFields(app::Engine& engine, std::size_t index);
+    void drawNewType(app::Engine& engine, std::size_t index);
+    // ADR-937: the chosen treatment's dials, under the section -- editable for one of the
     // project's own, shown with "Edit a copy" for a built-in (`ui/treatment_editor_logic.hpp`).
     void drawTreatmentSettings(app::Engine& engine, std::size_t index);
     void drawSceneSlots(app::Engine& engine);
@@ -283,7 +293,6 @@ private:
     void drawStripContextMenu(app::Engine& engine);
     // ADR-2900: the track groups.
     void refreshRows(const app::Engine& engine);
-    void drawTrackFilter(app::Engine& engine); // ADR-3000
     [[nodiscard]] std::vector<std::string> actorIds(const app::Engine& engine) const;
     // The members the row selection stands for (the picked headers, else the selected actors), top to bottom.
     [[nodiscard]] std::vector<seq::GroupMember> pickedMembers(const app::Engine& engine) const;
@@ -298,7 +307,6 @@ private:
     void newGroup(app::Engine& engine, seq::GroupSlot slot, const std::vector<seq::GroupMember>& take);
     void moveOutOfGroup(app::Engine& engine, const seq::GroupMember& member);
     void drawRenameField(app::Engine& engine);
-    void drawLayoutControls(app::Engine& engine); // ADR-3010/3012: track height, flat, expand and collapse all
     // ADR-3011: the group items of the strip's menus.
     void drawGroupMenuExtras(app::Engine& engine, const seq::GroupRow& row);
     void drawMoveToGroupMenu(app::Engine& engine, const std::vector<seq::GroupMember>& members);

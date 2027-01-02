@@ -346,7 +346,7 @@ std::string agoText(std::chrono::seconds age) {
 }
 
 std::string stillChipText(std::chrono::seconds age) {
-    return fmt::format("FULL \xC2\xB7 offline path \xC2\xB7 {}", agoText(age));
+    return fmt::format("Final picture, {}", agoText(age));
 }
 
 std::string ViewCapture::takeNote() {
@@ -375,7 +375,7 @@ std::string ViewCapture::progressText() const {
         text += fmt::format(" {:.0f}%", progress_ * 100.0);
     }
     if (cancelAsked_) {
-        text += " \xC2\xB7 cancelling";
+        text += " \xC2\xB7 canceling";
     }
     return text;
 }

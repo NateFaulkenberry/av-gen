@@ -873,6 +873,8 @@ int main(int argc, char** argv) {
                     }
                 }
             }
+            // Claude Code runs a message that begins with "/" as a command of its own unless the line has this mark.
+            logLine(json{{"event", "line"}, {"text", m.text}, {"clientComposed", message.value("client_composed", false)}});
             const std::lock_guard lock(mailMutex);
             sayState(true);
             lifecycle(m.uuid, "queued");
@@ -1197,10 +1199,17 @@ int main(int argc, char** argv) {
                 break;
             }
             if (const auto limit = turn.find("limit"); limit != turn.end() && !(limit->is_boolean() && !limit->get<bool>())) {
-                json info{{"status", "rejected"}, {"rateLimitType", "seven_day"}, {"resetsAt", 1795000000}, {"utilization", 1.0}};
+                // As Claude Code sends it: the shares are per window, not at the top level.
+                json info{{"status", "rejected"}, {"rateLimitType", "seven_day"}, {"resetsAt", 1795000000}};
                 if (limit->is_object()) {
                     info.update(*limit);
                 }
+                const auto window = [&](const char* status, double share) {
+                    return json{{"status", status}, {"utilization", share}, {"resetsAt", info["resetsAt"]}};
+                };
+                const bool five = info["rateLimitType"] == "five_hour";
+                info["unifiedWindows"] = json{{"five_hour", five ? window("rejected", 1.0) : window("allowed", 0.2)},
+                                              {"seven_day", five ? window("allowed", 0.4) : window("rejected", 1.0)}};
                 emit(json{{"type", "rate_limit_event"}, {"rate_limit_info", info}, {"session_id", sessionId}});
                 result(json{{"subtype", "success"},
                             {"is_error", true},

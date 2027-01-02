@@ -38,6 +38,8 @@ public:
     // still lands where it was left when it is opened from Finder.
     static constexpr std::size_t kMaxWorkspaces = 100;
 
+    // How many projects Home shows.
+    static constexpr std::size_t kOnHome = 50;
     explicit RecentFiles(std::filesystem::path storeFile, std::size_t maxEntries = 10);
 
     // A missing store file yields an empty list (not an error). A malformed file is an error and
@@ -59,7 +61,9 @@ public:
     [[nodiscard]] static RecentPresence presence(const RecentEntry& entry);
     [[nodiscard]] const std::vector<RecentEntry>& entries() const { return entries_; }
     // The entries whose file is present now, in order (the legacy File > Open Recent menu, which has no Locate).
-    [[nodiscard]] std::vector<std::filesystem::path> presentPaths() const;
+    // `most`: no more than this many, and no more are looked for.
+    static constexpr std::size_t kInMenu = 10;
+    [[nodiscard]] std::vector<std::filesystem::path> presentPaths(std::size_t most = kInMenu) const;
 
     // The workspace a project was last left in (a workspace id, e.g. "create"), by project path.
     void setLastWorkspace(const std::filesystem::path& project, const std::string& workspace);

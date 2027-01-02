@@ -1663,7 +1663,7 @@ private:
                         "clouds_2), one of them");
         }
         if (cat_ == nullptr) {
-            return fail("Designer's node catalogue is not available");
+            return fail("Designer's node catalog is not available");
         }
         SbsXml& cn = *graph_.child("compNodes");
         const SbsNodeDef* def = nullptr;

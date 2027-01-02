@@ -14,7 +14,7 @@ bool isRender(const session::JobEntry& e) {
 }
 
 std::string quoted(const std::string& s) {
-    return s.empty() ? std::string() : fmt::format(": \"{}\"", s);
+    return s.empty() ? std::string() : fmt::format("\"{}\"", s);
 }
 } // namespace
 
@@ -27,6 +27,8 @@ const char* goLiveActionName(GoLiveAction action) {
     case GoLiveAction::StopUndo: return "Stop and undo";
     case GoLiveAction::Confirm: return "Go live";
     case GoLiveAction::Cancel: return "Cancel";
+    case GoLiveAction::ReactSong: return "The song";
+    case GoLiveAction::ReactInput: return "My live input";
     }
     return "";
 }
@@ -90,13 +92,13 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
     std::vector<GoLiveRow> out;
 
     {
-        GoLiveRow r{GoLiveRowId::Saved, GoLiveRowState::Ok, "Saved", {}};
+        GoLiveRow r{GoLiveRowId::Saved, GoLiveRowState::Ok, "Everything is saved", {}, {}};
         const bool unsaved = f.dirty || !f.hasFile;
         if (unsaved && !unsavedOk_) {
             r.state = GoLiveRowState::Blocker;
-            r.text = f.hasFile ? "This project has unsaved changes" : "This project has not been saved";
+            r.text = f.hasFile ? "Unsaved changes" : "Not saved yet";
             if (!saveError_.empty()) {
-                r.text += fmt::format(" (the save failed: {})", saveError_);
+                r.under = "Not saved: " + saveError_;
             }
             if (!(f.hasFile && !f.writable)) {
                 r.actions.push_back(GoLiveAction::SaveAndGoLive);
@@ -104,59 +106,75 @@ std::vector<GoLiveRow> GoLiveGate::rows() const {
             r.actions.push_back(GoLiveAction::GoLiveUnsaved);
         } else if (unsaved && !savedHere_) {
             r.state = GoLiveRowState::Warning;
-            r.text = "Going live unsaved";
+            r.text = "Going live without saving";
         }
         out.push_back(std::move(r));
     }
     {
-        GoLiveRow r{GoLiveRowId::Agent, GoLiveRowState::Ok, "No agent task is working", {}};
+        GoLiveRow r{GoLiveRowId::Agent, GoLiveRowState::Ok, "No agent is working", {}, {}};
         if (state_ == GoLiveState::StoppingTask || (stopping_ && f.agentHoldsWriter)) {
             r.state = GoLiveRowState::Blocker;
             r.text = "Stopping " + f.agentName;
         } else if (f.agentHoldsWriter) {
             r.state = GoLiveRowState::Blocker;
-            r.text = (waiting_ ? "Waiting for " + f.agentName + " to finish" : f.agentName + " is working") + quoted(f.agentLabel);
+            r.text = waiting_ ? "Waiting for " + f.agentName + " to finish" : f.agentName + " is working";
+            r.under = quoted(f.agentLabel);
             if (!stopError_.empty()) {
-                r.text += fmt::format(" (stop failed: {})", stopError_);
+                r.under = "Not stopped: " + stopError_;
             }
             if (!waiting_) {
                 r.actions = {GoLiveAction::Wait, GoLiveAction::StopKeep, GoLiveAction::StopUndo};
             }
         } else if (f.agentDeciding) {
             r.state = GoLiveRowState::Info;
-            r.text = "A plan from " + f.agentName + " is waiting; it stays unanswered during the show" + quoted(f.agentLabel);
+            r.text = "A plan from " + f.agentName + " is waiting";
+            r.under = "It stays unanswered during the show";
         }
         out.push_back(std::move(r));
     }
     {
-        GoLiveRow r{GoLiveRowId::Gesture, GoLiveRowState::Ok, "No edit in progress", {}};
+        GoLiveRow r{GoLiveRowId::Gesture, GoLiveRowState::Ok, "No edit in progress", {}, {}};
         if (f.gestureOpen) {
             r.state = GoLiveRowState::Blocker;
-            r.text = "An edit is in progress" + quoted(f.gestureLabel) + ": finish it, then go live";
+            r.text = "An edit is in progress";
+            r.under = f.gestureLabel.empty() ? std::string("Finish it first") : quoted(f.gestureLabel) + ". Finish it first";
         }
         out.push_back(std::move(r));
     }
+    if (f.songAnswer) {
+        out.push_back({GoLiveRowId::React, GoLiveRowState::Ok, "This project has a song. React to",
+                       {GoLiveAction::ReactSong, GoLiveAction::ReactInput}, {}});
+    }
     if (f.rendersRunning > 0) {
         out.push_back({GoLiveRowId::Renders, GoLiveRowState::Info,
-                       fmt::format("{} render{} will pause and resume after the show", f.rendersRunning,
-                                   f.rendersRunning == 1 ? "" : "s"),
-                       {}});
+                       fmt::format("{} render{} will pause", f.rendersRunning, f.rendersRunning == 1 ? "" : "s"), {},
+                       f.rendersRunning == 1 ? "It carries on after the show" : "They carry on after the show"});
     }
     if (!f.viewFull) {
-        out.push_back({GoLiveRowId::View, GoLiveRowState::Info, "The view switches to Full", {}});
+        out.push_back({GoLiveRowId::View, GoLiveRowState::Info, "The view changes to Full", {}, {}});
     }
     if (f.showActive) {
-        std::string reasons;
+        std::string why;
         for (const std::string& s : f.showReasons) {
-            reasons += (reasons.empty() ? "" : ", ") + s;
+            why += (why.empty() ? "" : ", ") + std::string(s == "output"      ? "An output is open"
+                                                          : s == "share"     ? "The picture is shared"
+                                                          : s == "liveInput" ? "Live input is on"
+                                                          : s == "transport" ? "The song is playing"
+                                                                             : s);
         }
-        std::string text = "A show is already active" + (reasons.empty() ? std::string() : fmt::format(" ({})", reasons));
-        if (undoMayStallAudience()) {
-            text += ": Stop and undo may stall what the audience sees";
+        if (undoMayStallAudience() && f.agentHoldsWriter) {
+            why = "Stop and undo may stall what the audience sees";
         }
-        out.push_back({GoLiveRowId::Show, GoLiveRowState::Warning, std::move(text), {}});
+        out.push_back({GoLiveRowId::Show, GoLiveRowState::Warning, "A show is already running", {}, why});
     }
     return out;
+}
+
+std::optional<bool> GoLiveGate::reactsToInput() const {
+    if (!facts_.songAnswer) {
+        return std::nullopt;
+    }
+    return pickedInput_.value_or(*facts_.songAnswer);
 }
 
 bool GoLiveGate::hasBlocker() const {
@@ -290,6 +308,12 @@ GoLiveStep GoLiveGate::choose(GoLiveAction action) {
         s.keepChanges = action == GoLiveAction::StopKeep;
         return s;
     }
+    case GoLiveAction::ReactSong:
+    case GoLiveAction::ReactInput:
+        if (offered(action)) {
+            pickedInput_ = action == GoLiveAction::ReactInput;
+        }
+        return {};
     case GoLiveAction::Confirm:
         if (!canConfirm()) {
             return {};

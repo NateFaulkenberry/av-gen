@@ -27,6 +27,7 @@
 
 #include "app/live_mode.hpp"
 #include "ui/kit/kit_logic.hpp"
+#include "ui/kit/meter_logic.hpp"
 #include "ui/session/session_client.hpp"
 #include "ui/shell/workspaces.hpp"
 #include "ui/studio/go_live_gate.hpp"
@@ -52,7 +53,7 @@ struct RecordFacts {
     bool noSound = false;  // no audio input: the take will have none
     std::string refusal;   // why Record cannot be pressed ("" when it can)
     double countIn = 0.0;  // seconds of count-in left
-    std::string status;    // "REC 0:12  3.1 MB  40.2 GB free"
+    std::string status;    // "0:12, 3 MB, 40.2 GB free"
     float level = 0.0f;    // the input, 0..1
     std::string notice;    // what the last take came to
 };
@@ -77,6 +78,10 @@ struct PerformHost {
     std::function<bool(bool keepChanges)> stopTask;
     // The frame's numbers, from what the editor already measures.
     std::function<studio::MonitorInputs()> monitorInputs;
+    // ADR-3444: for a project with a song, what its show reacts to unless the person says otherwise (true: their live
+    // input), no value without a song; and the answer the show goes live with.
+    std::function<std::optional<bool>()> songAnswer;
+    std::function<void(bool liveInput)> answerSong;
     // The rung choice (0 Auto, 1.. a level): the machine's live quality pin.
     std::function<void(std::size_t choice)> setRung;
     // The person chose to keep the values the show ended on: the project is changed, so it is unsaved now.
@@ -130,31 +135,35 @@ public:
     void keepRides();
     void putRidesBack();
 
+    [[nodiscard]] const kit::Meter& recordMeter() const { return recordMeter_; } // ADR-3445, as last drawn
+
 private:
     std::string playingShown_;
     void perform(const studio::GoLiveStep& step);
     void begin();      // performance mode came on
     void ended();      // it went off
     void drawHeader();
-    void drawRecord();
+    void drawRecord(ImVec2 at, float end);
     void drawTakes(bool recording);
     void closeTakes();
-    void drawMonitor(float columnHeight);
-    void drawOpening();
-    void askLiveRoom(float columnHeight);
+    void drawMonitor(float height);
+    void drawGraph(float height);
+    void askLiveRoom(ImVec2 window);
     void drawProjectionButton(float width);
     void drawControls();
+    void drawLiveInput();
     void drawProjectControls(); // ADR-3421
     void drawSetList();
     void drawGoLiveSheet();
     void drawQuestion();
 
-    float belowGraph_ = 0.0f; // the monitor's height less its graph, as last drawn
+    float takesEnd_ = 0.0f; // where the Takes button ends on the screen
     session::SessionClient* client_;
     studio::StudioStore* store_;
     app::PerformController* controller_;
     studio::EnginePerformerPort* port_;
     studio::PerformerControls controls_;
+    [[nodiscard]] studio::GoLiveFacts goLiveFacts() const; // the store's, and the song's answer
     studio::GoLiveGate gate_;
     studio::PerformMonitor monitor_;
     studio::ShowRides rides_;
@@ -169,7 +178,7 @@ private:
     bool strayHandled_ = false;
     double now_ = 0.0;
     double dt_ = 0.0;
-    std::size_t rungChoice_ = 0;
+    kit::Meter recordMeter_; // ADR-3445
 };
 
 } // namespace avgen::ui::workspace

@@ -8,8 +8,8 @@
 //
 // Its controls are tier X (plan section "Live-safety tiers"): not during a show. Two things stay reachable while a show
 // runs, because they are the way out of one the page itself started: closing an output or a share, and stopping the
-// projection. Opening either STARTS a show (`session.info.show` reads "SHOW · output"), and the page says so before the
-// button is pressed, not after.
+// projection. Opening either STARTS a show (`session.info.show` reads "SHOW · output"); the buttons that do it say so in
+// their tooltips.
 
 #include <cstddef>
 #include <string>
@@ -32,27 +32,24 @@ struct SetupFacts {
     std::size_t setListMissing = 0;
 };
 
-struct SectionState {
-    bool editable = true; // its controls take input
-    std::string note;     // one line under the heading; "" when there is nothing to say
-};
-
-// Which sections are editable, and the note each carries.
+// Whether a section's controls take input.
 //   Devices, Quality, SetList: not during a show (tier X).
-//   Outputs, Projection: always, because they are how an output-made show ends; the note says what opening one does.
-[[nodiscard]] SectionState sectionState(SetupSection section, const SetupFacts& facts);
+//   Outputs, Projection: always, because they are how an output-made show ends.
+[[nodiscard]] bool sectionEditable(SetupSection section, const SetupFacts& facts);
 
-// The Outputs section's banner line: what opening an output or a share does, or what is keeping the show up.
-[[nodiscard]] std::string showStartsNote(const SetupFacts& facts);
+// The line under the page's bar: why cards are locked. "" when none is.
+[[nodiscard]] std::string pageNote(const SetupFacts& facts);
 
+// What starting the projection, opening an output or sharing the picture does.
+inline constexpr const char* kStartsShow = "This starts a show. Renders and the assistant's work wait until it ends.";
 inline constexpr const char* kShowRunningNote =
-    "A show is running. Devices, quality and the set list can be changed once it stops.";
+    "A show is running. Sound, MIDI, live quality and the set list can be changed once it stops.";
 
-// The Go-live row at the foot of the page.
+// Go live, in the page's bar.
 struct GoLiveRow {
     bool enabled = false;
     std::string reason;   // why not, when disabled
-    std::string summary;  // what the show will have: set list size and missing entries
+    std::string summary;  // what the show will have: the set list's size
 };
 [[nodiscard]] GoLiveRow goLiveRow(const SetupFacts& facts);
 

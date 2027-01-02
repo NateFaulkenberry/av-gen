@@ -1,6 +1,7 @@
 // A text field left with the cursor in it, drawn by Dear ImGui with no window and no device, must not hold autosave
 // back (ADR-3351).
 
+#include "rendering/imgui_errors.hpp"
 #include "app/autosave.hpp"
 #include "ui/studio/hands.hpp"
 
@@ -13,6 +14,7 @@ using app::autosave::Action;
 
 TEST_CASE("A focused text field nobody is typing in does not hold autosave back", "[autosave][hands]") {
     ImGuiContext* ctx = ImGui::CreateContext();
+    testui::failOnImGuiErrors();
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(640.0f, 360.0f);
     io.IniFilename = nullptr;

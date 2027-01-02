@@ -163,6 +163,9 @@ struct AppSettings {
         // ADR-3062: the live quality rung each project last settled at on this machine (absolute project path -> rung),
         // where its next open starts. This machine's GPU, so not in the project.
         std::map<std::string, std::size_t> lastRung;
+        // ADR-3444: what a show on a project with a song reacts to, as the person last answered (absolute project path ->
+        // true: their live input, false: the song).
+        std::map<std::string, bool> reactsToInput;
     } live;
 
     // ---- projection (ADR-1026) ----

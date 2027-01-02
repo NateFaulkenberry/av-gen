@@ -277,7 +277,16 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
     for (std::size_t walk = 0; walk < walkOrder.size(); ++walk) {
         const std::size_t cap = walk < ownWalks ? std::max(limit, kProjectLimit) : limit;
         const auto canonicalRoot = fs::weakly_canonical(walkOrder[walk], ec);
-        if (ec || !fs::is_directory(canonicalRoot, ec)) continue;
+        if (ec) continue;
+        if (fs::is_regular_file(canonicalRoot, ec)) { // one named file (ADR-3457)
+            if (!typeFor(lower(canonicalRoot.extension().string())).empty() && seen.insert(canonicalRoot.string()).second) {
+                const auto m = manifestByFile.find(canonicalRoot.string());
+                records.push_back(makeRecord(canonicalRoot, canonicalProject, projectAssets,
+                                             m != manifestByFile.end() ? m->second : nullptr));
+            }
+            continue;
+        }
+        if (!fs::is_directory(canonicalRoot, ec)) continue;
         for (fs::recursive_directory_iterator it(canonicalRoot, fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
             const auto& entry = *it;
@@ -289,8 +298,9 @@ Result<std::vector<AssetRecord>> catalogAssets(const std::vector<fs::path>& cont
             }
             if (!entry.is_regular_file(ec)) continue;
             const std::string filename = entry.path().filename().string();
-            if (filename == "manifest.json" || filename.starts_with(".") || filename.ends_with(".recovery.json"))
-                continue; // the lock file; staging copies; autosave's recovery copies
+            if (filename == "manifest.json" || filename.starts_with(".") || filename.ends_with(".recovery.json") ||
+                filename.ends_with("avgen-render.json"))
+                continue; // the lock file; staging copies; autosave's recovery copies; the record beside a render
             if (typeFor(lower(entry.path().extension().string())).empty()) continue;
             const auto path = fs::weakly_canonical(entry.path(), ec);
             if (ec || seen.contains(path.string())) continue;

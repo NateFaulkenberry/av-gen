@@ -87,7 +87,58 @@ bool touches(const fs::path& folder, const std::string& denied, bool& inside) {
     return false;
 }
 
+// Never a readable folder: the disk's own places, the home folder and the one it is in.
+std::vector<fs::path> broadFolders(const FileAccessEnv& env) {
+    std::vector<fs::path> broad{"/",        "/Users",   "/System", "/Library", "/Applications", "/private", "/private/var",
+                                "/private/tmp", "/private/etc", "/var",   "/tmp",     "/etc",          "/usr",     "/bin",
+                                "/sbin",    "/opt",     "/Volumes", "/cores",  "/dev",          "/Network", "/home"};
+    for (const fs::path& h : homes(env)) {
+        for (const fs::path& form : {h, resolved(h)}) {
+            broad.push_back(form);
+            broad.push_back(normal(form.parent_path()));
+        }
+    }
+    return broad;
+}
+
 } // namespace
+
+std::vector<fs::path> sharedFolders(const FileAccessEnv& env) {
+    std::vector<fs::path> out = broadFolders(env);
+    for (const fs::path& h : homes(env)) {
+        for (const char* name : {"Desktop", "Downloads", "Documents", "Movies", "Music", "Pictures", "Public", "Library",
+                                 "Library/Mobile Documents", "Library/Mobile Documents/com~apple~CloudDocs", "Library/CloudStorage"}) {
+            for (const fs::path& form : {normal(h / name), resolved(h / name)}) {
+                if (std::ranges::find(out, form) == out.end()) {
+                    out.push_back(form);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+bool tooWideForAgents(const fs::path& folder, const std::vector<fs::path>& shared) {
+    if (folder.empty()) {
+        return false;
+    }
+    struct stat own {};
+    const bool there = ::stat(folder.c_str(), &own) == 0;
+    for (const fs::path& form : {normal(folder), resolved(folder)}) {
+        if (form.parent_path() == "/Volumes") {
+            return true;
+        }
+        for (const fs::path& s : shared) {
+            if (pathWithin(s, form)) {
+                return true;
+            }
+        }
+    }
+    return there && std::ranges::any_of(shared, [&](const fs::path& s) {
+        struct stat st {};
+        return ::stat(s.c_str(), &st) == 0 && st.st_dev == own.st_dev && st.st_ino == own.st_ino;
+    });
+}
 
 bool pathWithin(const fs::path& inner, const fs::path& outer) {
     const fs::path a = normal(inner);
@@ -211,15 +262,7 @@ Result<fs::path> checkReadableFolder(std::string_view entry, const FileAccessEnv
     if (!rulePathSafe(real.string())) {
         return fail("{} resolves to {}, a path the assistant's permission rules cannot carry.", shown, real.string());
     }
-    std::vector<fs::path> broad{"/",        "/Users",   "/System", "/Library", "/Applications", "/private", "/private/var",
-                                "/private/tmp", "/private/etc", "/var",   "/tmp",     "/etc",          "/usr",     "/bin",
-                                "/sbin",    "/opt",     "/Volumes", "/cores",  "/dev",          "/Network", "/home"};
-    for (const fs::path& h : homes(env)) {
-        for (const fs::path& form : {h, resolved(h)}) {
-            broad.push_back(form);
-            broad.push_back(normal(form.parent_path()));
-        }
-    }
+    const std::vector<fs::path> broad = broadFolders(env);
     for (const fs::path& b : broad) {
         if (normal(b) == literal || normal(b) == real) {
             return fail("{} is too broad: choose a folder inside it.", shown);
@@ -253,6 +296,7 @@ bool absentDefaultReadableFolder(std::string_view entry, const FileAccessEnv& en
 ReadAccess resolveReadAccess(const std::vector<std::string>& entries, const FileAccessEnv& env) {
     ReadAccess out;
     out.denied = deniedReadPaths(env);
+    out.shared = sharedFolders(env);
     for (const std::string& d : out.denied) {
         const std::string_view check = isArtScratchPattern(d) ? std::string_view(d).substr(0, d.size() - 1) : std::string_view(d);
         if (!rulePathSafe(check)) {

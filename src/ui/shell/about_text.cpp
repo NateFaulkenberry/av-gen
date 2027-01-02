@@ -1,15 +1,14 @@
 #include "ui/shell/about.hpp"
 
+#include "core/date_text.hpp"
+
 #include <fmt/format.h>
 
-#include <array>
 #include <cstdlib>
 
 namespace avgen::ui::shell {
 
 std::string dayInWords(const std::string& iso) {
-    static constexpr std::array<const char*, 12> kMonths{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     if (iso.size() != 10 || iso[4] != '-' || iso[7] != '-') {
         return iso;
     }
@@ -17,8 +16,11 @@ std::string dayInWords(const std::string& iso) {
     if (month < 1 || month > 12) {
         return iso;
     }
-    return fmt::format("{} {} {}", std::atoi(iso.substr(8, 2).c_str()), kMonths[static_cast<std::size_t>(month - 1)],
-                       iso.substr(0, 4));
+    std::tm day{};
+    day.tm_year = std::atoi(iso.substr(0, 4).c_str()) - 1900;
+    day.tm_mon = month - 1;
+    day.tm_mday = std::atoi(iso.substr(8, 2).c_str());
+    return dateText(day, true);
 }
 
 std::string aboutBuiltFrom(const AboutFacts& facts) {

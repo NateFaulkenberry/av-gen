@@ -1,6 +1,8 @@
 // ADR-3419: the chosen MIDI device is switched off. The decision as a pure function, and the hub over a stand-in rack
 // of devices: no port on this Mac is opened.
 
+#include "audio/audio_file.hpp"
+#include "support/temp_dir.hpp"
 #include "app/control_hub.hpp"
 #include "app/engine.hpp"
 #include "control/midi_backend.hpp"
@@ -169,6 +171,9 @@ TEST_CASE("The hub says what it hears from the chosen device with live input off
     hub.map().midiEnabled = true;
     hub.map().midiFilter = "*";
     hub.setLiveMidi(true);
+    const auto wav = testsupport::processTempDir() / "midi-source-choice-song.wav";
+    REQUIRE(audio::AudioFile::fromInterleaved(std::vector<float>(4800, 0.0f), 1, 48000).writeWav(wav).has_value());
+    REQUIRE(engine.loadAudio(wav).has_value()); // ADR-3444: live signals are off only while a song drives the scene
     engine.update(engine.tick(clock));
     REQUIRE_FALSE(engine.liveSonic());
     CHECK_FALSE(hub.heard(kKeys).receiving);

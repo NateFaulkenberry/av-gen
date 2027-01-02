@@ -5,7 +5,7 @@ category: Audio
 summary: How AV Gen works out a song's beats, bars, sections and key, where each answer comes from, and how far to trust it.
 order: 24
 tags: song, sections, key, tempo, bars, analysis, agent, stems
-keywords: how does it know the sections; what key is my song; why are the bars wrong; analyse my song again; what is stored in the project; does my music leave my computer; which model finds the beat
+keywords: how does it know the sections; what key is my song; why are the bars wrong; analyze my song again; what is stored in the project; does my music leave my computer; which model finds the beat
 related: audio/beats, audio/analysis, start/projects, troubleshooting/audio-and-control
 features: subsystem.analysis
 ---
@@ -22,7 +22,7 @@ its numbers and your stems' names, not the sound.
 
 - **New project with music.** AV Gen analyses the song before the first save and stores the answers in the project. If
   that fails, the project is still made, with a notice that says why.
-- **An existing project.** Nothing happens by itself. Ask in **Create**, for example *"analyse the song and store the
+- **An existing project.** Nothing happens by itself. Ask in **Create**, for example *"analyze the song and store the
   result"*. It is one undo step.
 
 It never runs because you opened or played a project, and it will not start during a live show.
@@ -55,7 +55,7 @@ See [Beats and tempo](help://audio/beats).
 |---|---|
 | Beats and bars | Good on steady music in 4/4. Can lock to half or double speed |
 | Bars in 3/4 | Right when the model clearly counted three; otherwise four is assumed |
-| Bars in 5/4, 7/8 and other metres | **Not detected, and wrong.** AV Gen counts four beats to a bar and warns that it assumed them |
+| Bars in 5/4, 7/8 and other meters | **Not detected, and wrong.** AV Gen counts four beats to a bar and warns that it assumed them |
 | Sections | Often right to within a few seconds; the names (*verse*, *drop*) are guesses |
 | Key | A good guess. The relative key is the usual mistake. Check it by ear |
 | Music with no beat | May still get a tempo. The analysis warns when the beat does not look steady |

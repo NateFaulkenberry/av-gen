@@ -137,23 +137,6 @@ std::expected<fs::path, ToolError> folderOf(const json& args, ToolContext& ctx) 
         e.recovery = "name a folder; read_file opens a file";
         return std::unexpected(std::move(e));
     }
-    // The session also reads Downloads, so that a file there can be brought into the project. These tools send names and
-    // lines of text to the model, so they look only in the open project and the folders the person listed.
-    if (const api::PathPolicy& policy = ctx.paths(); policy.hasReadableFolders()) {
-        const fs::path project = policy.projectFolder();
-        bool open = !project.empty() && api::pathInside(real, project);
-        for (const fs::path& listed : policy.readableFolders()) {
-            open = open || api::pathInside(real, listed);
-        }
-        if (!open) {
-            ToolError e;
-            e.code = ToolErrorCode::PermissionDenied;
-            e.message = fmt::format("'{}' is not a folder you may list or search", given);
-            e.recovery = "the person can add it under Settings > Gemini > Readable folders; asset.list_importable and "
-                         "asset.import still reach Downloads for files to bring into the project";
-            return std::unexpected(std::move(e));
-        }
-    }
     return real;
 }
 
@@ -281,7 +264,7 @@ std::vector<Tool> fileTools() {
     std::vector<Tool> out;
     out.push_back(make(
         kFilesListTool, "List a folder",
-        "The names in a folder of the project, or in a folder the person listed under Readable folders: files with their size, "
+        "The names in a folder of the project, or in a folder the person listed in Settings: files with their size, "
         "and folders. Links, and places that stay closed, are left out. A long answer has `next`: call again with it as `after`.",
         schema::object(commonInput({{"contains", schema::string("Only names that hold these letters")},
                                     {"recursive", schema::boolean("Look in the folders inside it too (default false)")},
@@ -293,8 +276,8 @@ std::vector<Tool> fileTools() {
         list));
     out.push_back(make(
         kFilesSearchTool, "Search text files",
-        "The lines that hold some words, in every text file below a folder of the project or a folder the person listed under "
-        "Readable folders. Plain words, not a pattern; capitals do not matter. Files over 4 MB and files that are not text are "
+        "The lines that hold some words, in every text file below a folder of the project or a folder the person listed in "
+        "Settings. Plain words, not a pattern; capitals do not matter. Files over 4 MB and files that are not text are "
         "passed over. A long search has `next`, even with nothing found yet: call again with it as `after`.",
         schema::object(commonInput({{"text", schema::string("The words to look for")},
                                     {"limit", schema::integer("Stop after about this many lines (default 100)", 1, 500)}}),

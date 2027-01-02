@@ -271,10 +271,10 @@ void registerDirectorTools(ToolRegistry& registry) {
         });
 
     add(registry, "director.propose_reactivity", "The default audio-reactivity plan",
-        "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalogue "
+        "The Director's default audio-reactivity plan for this scene (ADR-927), from the reactive catalog "
         "(director.inspect_capabilities, \"reactive\"): routes at three levels -- the mix's attacks on small "
         "things, the beat and the bar on the heroes (each hero its own layer, timing and amplitude), the "
-        "section on the world's light, fog, wind and colour -- with staggered delays and depth that follows "
+        "section on the world's light, fog, wind and color -- with staggered delays and depth that follows "
         "the section. Returns the plan (its \"routes\" and \"sources\"), the music's layers, a summary and "
         "what was left alone and why. Changes nothing: edit the plan if the request asks for something else, "
         "then director.propose_plan it for the person's approval.",

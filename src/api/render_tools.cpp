@@ -26,7 +26,9 @@
 #include "api/jobs.hpp"
 #include "api/light_steps.hpp"
 #include "api/picture_change.hpp"
+#include "api/project_places.hpp"
 #include "api/renderers.hpp"
+#include "api/render_verdict.hpp"
 #include "api/session.hpp"
 #include "api/schema_types.hpp"
 #include "api/trace_coverage.hpp"
@@ -136,7 +138,7 @@ json jobRecordSchema(bool withTimedOut) {
                                     0.0, 1.0)},
         {"framesDone", schema::integer("Frames of the range rendered")},
         {"framesTotal", schema::integer("Frames in the range")},
-        {"request", anything("The normalised request: time range, size, fps, format, history, output path")},
+        {"request", anything("The normalized request: time range, size, fps, format, history, output path")},
         {"provenance", provenanceSchema()},
         {"waitingForLock", schema::boolean("It waits for another process's machine GPU lock (phase \"waiting for the "
                                            "GPU lock\"); job.wait does not count that time against its timeout")},
@@ -146,7 +148,7 @@ json jobRecordSchema(bool withTimedOut) {
                            "`stage` building scene | building acceleration | rendering | denoising; `frame` the range "
                            "frame being traced (0-based). Null for a raster job")},
         {"outputs", schema::array(anything("{path, frame?, bytes, sha256}"),
-                                  "The files written, partial ones too when it failed or was cancelled")},
+                                  "The files written, partial ones too when it failed or was canceled")},
         {"result", anything("When it ended: frameHashes, sequenceHash, frameHash, lightSteps (how much the brightness of "
                             "the whole frame jumps between frames, of 255: {median, p99, max, over4, largest: [{time, "
                             "step}]}, times in the song; a cut is a large step too, so check the times against your own "
@@ -161,7 +163,9 @@ json jobRecordSchema(bool withTimedOut) {
                             "movement counts. They are ranked within this render only: to compare moments, render one "
                             "range that holds them all. Null for one frame or EXR), outputs, size, drawnSize and supersample "
                             "(the size it was drawn at inside: the project's render supersample multiplies both sides), "
-                            "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, renderer, trace "
+                            "timing, lock, warnings, gpuErrors, view {mode, features[]}, camera {source, name?, pose?, move?}, final, previewReasons, "
+                            "missing (what a skipped preRoll left out of the picture), fullRender (for a Preview: the call that renders it in "
+                            "full, {tool, arguments}; else null), renderer, trace "
                             "(hybrid: {renderer, samples, bounces, seed, threads, denoise, framesTraced, traceSeconds, "
                             "denoiseSeconds, interruptions, drawnPlain: the models whose surface shader the trace "
                             "could not run, by name (their own material was drawn), coverage: render.coverage's {rows, caveats, findings} for "
@@ -196,12 +200,13 @@ json provenanceSchema() {
                                "session)")},
          {"render", anything("{tier (the effective one), tierSource: project | request, history, view: full | draft, "
                              "camera: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?}, "
-                             "final (false for a Draft render), renderer}")}},
+                             "renderer, projectTier, projectSize: {width, height}, projectSamples (hybrid)}: what the project asked for "
+                             "at submit")}},
         {"engine", "session"}, true); // a CPU job (ADR-2440) has no project snapshot, documents or render block
 }
 
 json rendererArgSchema() {
-    return schema::string("raster (default): the GPU rasteriser. hybrid: traced-opaque mode -- the CPU path tracer "
+    return schema::string("raster (default): the GPU rasterizer. hybrid: traced-opaque mode -- the CPU path tracer "
                           "draws the opaque surfaces and the raster draws everything else around them (sky, fog, "
                           "blended surfaces, water, particles, post); render.coverage says what the trace drops. A "
                           "hybrid frame takes minutes at production samples; job.status reports its trace stages and "
@@ -220,6 +225,7 @@ json pathtraceArgSchema() {
 json submittedSchema() {
     return schema::object(
         {{"job", schema::string("The job's id: pass it to job.wait, job.status or job.cancel")},
+         {"previewReasons", schema::array(json{{"type", "string"}}, "Why it will be a Preview; empty for a Final")},
          {"state", schema::string("queued", {"queued"})},
          {"kind", schema::string("capture or sequence", {"capture", "sequence"})},
          {"frames", schema::integer("Frames it will render (the range is [start, end))")},
@@ -237,8 +243,9 @@ json submittedSchema() {
          {"preRoll", schema::boolean("history: seek -- whether the range is pre-rolled (false: skipped on request)")},
          {"path", schema::string("Where the output goes (absolute)")},
          {"view", schema::string("ADR-2206: the view it draws", {"full", "draft"})},
-         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalised}")},
-         {"final", schema::boolean("ADR-2206: false for a Draft render -- never a deliverable")},
+         {"camera", anything("ADR-2206: {source: shot | viewport | named | pose | move, name?, pose?: {eye, aim, fovDegrees}, move?: the camera.move that was given, normalized}")},
+         {"final", anything("true: it will show the scene as it is (Final). false: a Preview, for your own look. null: known when "
+                            "it is done (preRoll false: it depends on what the scene has)")},
          {"provenance", provenanceSchema()}},
         {"job", "state", "kind", "frames", "path", "provenance"}, true);
 }
@@ -370,10 +377,10 @@ json vec3Number(const char* what) { return typing::vec3(what); }
 json cameraMoveSchema() {
     json orbit = schema::object(
         {{"type", schema::string("orbit", {"orbit"})},
-         {"pivot", vec3Number("The point the camera circles and looks at, in world metres (e.g. the tree's trunk "
+         {"pivot", vec3Number("The point the camera circles and looks at, in world meters (e.g. the tree's trunk "
                               "base plus its height to the crown)")},
-         {"distance", schema::number("Horizontal radius of the circle, metres", 0.001)},
-         {"height", schema::number("How far the eye is above (negative: below) the pivot, metres; default 0")},
+         {"distance", schema::number("Horizontal radius of the circle, meters", 0.001)},
+         {"height", schema::number("How far the eye is above (negative: below) the pivot, meters; default 0")},
          {"startAngleDegrees", schema::number("Where the orbit starts: 0 is on the pivot's +Z side (the default "
                                               "camera's side), 90 on its +X side; default 0")},
          {"degrees", schema::number("How far it turns over the whole render; default 360 (one lap). A render of "
@@ -429,8 +436,8 @@ json cameraInputSchema() {
 }
 
 json viewInputSchema() {
-    return schema::string("full (default): the final picture; draft: the Draft view (ADR-2200), fast look-see "
-                          "frames whose result says final: false",
+    return schema::string("full (default): the final picture; draft: the Draft view (ADR-2200), a fast look, "
+                          "always a Preview",
                           {"full", "draft"});
 }
 
@@ -546,6 +553,97 @@ namespace {
 
 constexpr std::uint64_t kMostAgentFrames = 120;
 
+// What render.capture and render.start say of a result (ADR-3448).
+#define AVGEN_FINAL_RENDER_TEXT                                                                                            \
+    "The result is Final (`final` true) when it shows the scene as it is: the Full view, the project's quality, the "      \
+    "frames before it played, and at least half the project's size each way. Anything less is a Preview, with "            \
+    "`previewReasons`: good for your own checks, not for showing the person or for judging a fault. "
+
+// ADR-3448, `sameAs`: fills the arguments the caller left out from the record beside an earlier render.
+std::optional<ToolResult> likeRender(json& args, ai::ToolContext& ctx, bool capture) {
+    if (!args.contains("sameAs")) {
+        return std::nullopt;
+    }
+    const std::string given = args.at("sameAs").get<std::string>();
+    const auto refuse = [&](ToolErrorCode code, std::string message, std::string recovery) {
+        return ToolResult::failure(code, std::move(message), std::move(recovery), json{{"field", "sameAs"}});
+    };
+    const auto file = ctx.paths().forRead(given);
+    if (!file) {
+        return ToolResult::failure(file.error());
+    }
+    const json record = renderRecordOf(*file);
+    const std::string by = record.is_object() ? record.value("tool", std::string{}) : std::string{};
+    if ((by != "render.capture" && by != "render.start") || !record.contains("request") || !record["request"].is_object()) {
+        return refuse(ToolErrorCode::NotFound, fmt::format("'{}' has no record of how it was rendered", given),
+                      "output.list names the renders that have one; or give the time and the camera yourself");
+    }
+    const json provenance = record.value("provenance", json::object());
+    if (provenance.contains("take")) {
+        return refuse(ToolErrorCode::InvalidArguments, fmt::format("'{}' is a recorded take, which plays its own notes", given),
+                      "render it with render.start and `take`");
+    }
+    const json& was = record["request"];
+    const double start = was.value("start", 0.0);
+    const double end = was.value("end", start);
+    double time = start;
+    if (const double fps = was.value("fps", 0.0); capture && fps > 0.0 && record.contains("outputs")) {
+        for (const json& o : record["outputs"]) { // one frame of a sequence is its own moment
+            if (o.value("path", std::string{}) == file->filename().string() && o.contains("frame") && o["frame"].is_number()) {
+                time = start + o["frame"].get<double>() / fps;
+            }
+        }
+    }
+    const bool ranged = args.contains("range");
+    if (capture && !args.contains("frame") && !args.contains("time")) {
+        args["time"] = time;
+    } else if (capture) {
+        time = args.contains("frame") ? args["frame"].get<double>() / args.value("fps", ctx.engine().renderSettings().fps)
+                                      : args["time"].get<double>();
+    } else if (!ranged) {
+        args["range"] = fmt::format("{}:{}", start, end);
+    }
+    if (const json camera = was.value("camera", json::object()); !args.contains("camera") && camera.is_object()) {
+        if (camera.contains("name")) {
+            args["camera"] = json{{"name", camera["name"]}};
+        } else if (camera.contains("pose")) {
+            args["camera"] = camera["pose"];
+        } else if (camera.contains("move") && !capture) {
+            if (ranged) {
+                return refuse(ToolErrorCode::InvalidArguments, "that clip's camera has a move of its own, which belongs to its whole range",
+                              "leave out range");
+            }
+            args["camera"] = json{{"move", camera["move"]}};
+        } else if (camera.contains("move")) {
+            const auto move = scene::cameraMoveFromJson(camera["move"]);
+            if (!move) {
+                return refuse(ToolErrorCode::InvalidArguments, move.error().message, "give the camera yourself");
+            }
+            const scene::CameraPose pose = scene::evaluateCameraMove(*move, time - start, end - start);
+            args["camera"] = json{{"eye", {pose.position.x, pose.position.y, pose.position.z}},
+                                  {"aim", {pose.target.x, pose.target.y, pose.target.z}},
+                                  {"fovDegrees", pose.fovDegrees}};
+        }
+    }
+    if (!args.contains("renderer") && was.contains("renderer") && was["renderer"].is_string()) {
+        args["renderer"] = was["renderer"];
+    }
+    if (!args.contains("history")) {
+        args["history"] = "seek"; // with its pre-roll: a Final without every frame from 0
+    }
+    // The project's size; a picture of another shape keeps its shape, and is at least that size.
+    const double w = was.value("width", 0.0);
+    const double h = was.value("height", 0.0);
+    const app::RenderSettings& project = ctx.engine().renderSettings();
+    if (!args.contains("width") && !args.contains("height") && w > 0.0 && h > 0.0 &&
+        std::abs(w / h * project.height / project.width - 1.0) > 0.01) {
+        const double scale = std::max({1.0, project.width / w, project.height / h});
+        args["width"] = static_cast<std::int64_t>(std::llround(w * scale));
+        args["height"] = static_cast<std::int64_t>(std::llround(h * scale));
+    }
+    return std::nullopt;
+}
+
 ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& tool, RenderRequest request,
                   const fs::path& reported, const std::function<Result<void>(const fs::path&)>& amend = {}) {
     Session* session = ctx.session();
@@ -579,7 +677,6 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
     if (auto refused = cameraAndView(args, ctx, request)) {
         return std::move(*refused);
     }
-    const bool final = request.view == rendering::ViewMode::Full;
     if (auto refused = rendererArgs(args, engine, request)) {
         return ToolResult::failure(std::move(*refused));
     }
@@ -659,11 +756,15 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
                           {"bytes", static_cast<std::uint64_t>(fs::file_size(snapshot, ec))}}},
         {"render", json{{"tier", request.tier.empty() ? project.tier : request.tier},
                         {"tierSource", request.tier.empty() ? "project" : "request"},
+                        {"projectTier", project.tier}, // ADR-3448
+                        {"projectSize", json{{"width", project.width}, {"height", project.height}}},
                         {"history", renderHistoryName(request.history)},
                         {"view", rendering::viewModeName(request.view)},
                         {"camera", renderCameraJson(request)},
-                        {"final", final},
                         {"renderer", rendererName(request.renderer)}}}};
+    if (request.renderer == Renderer::Hybrid) {
+        provenance["render"]["projectSamples"] = engine.pathTraceSettings().samplesPerPixel;
+    }
     if (!request.takeDir.empty()) { // ADR-3340: which performance, as it was, and how its sound was moved
         const auto events = sha256File(request.takeDir / take::kEventsFile);
         const auto header = sha256File(request.takeDir / take::kHeaderFile);
@@ -693,6 +794,12 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
         fs::remove(snapshot, ignored);
         return ToolResult::failure(std::move(*refused));
     }
+    // ADR-3448: what is known already. A skipped pre-roll is judged when the job has seen the scene at that instant.
+    json facts{{"tool", tool}, {"request", normalised}, {"provenance", provenance}};
+    if (request.preRoll || request.history == RenderHistory::Play || request.startSeconds <= 0.0) {
+        facts["preRoll"] = json::object();
+    }
+    const RenderVerdict verdict = renderVerdict(facts);
     json out{{"job", id},
              {"state", "queued"},
              {"kind", request.capture ? "capture" : "sequence"},
@@ -711,15 +818,36 @@ ToolResult submit(const json& args, ai::ToolContext& ctx, const std::string& too
              {"path", reported.string()},
              {"view", rendering::viewModeName(request.view)},
              {"camera", renderCameraJson(request)},
-             {"final", final},
              {"provenance", std::move(provenance)}};
-    return ToolResult::ok(std::move(out), fmt::format("{} queued: {} frame(s) at {}x{} -> {}", id, frames,
-                                                      request.width, request.height, reported.string()));
+    putVerdict(out, verdict);
+    std::string summary = fmt::format("{} queued: {} frame(s) at {}x{} -> {}", id, frames, request.width, request.height,
+                                      reported.string());
+    if (const std::string label = verdictLabel(verdict); !label.empty()) {
+        summary += "; " + label;
+    }
+    return ToolResult::ok(std::move(out), std::move(summary));
+}
+
+// ADR-3448: what a finished render is, and how to render a Preview in full; empty while it runs and for other jobs.
+std::string finishedVerdict(const JobRecord& r) {
+    if (r.state != JobState::Succeeded || !r.result.is_object() || !r.result.contains("previewReasons")) {
+        return {};
+    }
+    RenderVerdict v;
+    if (r.result["final"].is_boolean()) {
+        v.final = r.result["final"].get<bool>();
+    }
+    v.reasons = r.result["previewReasons"].get<std::vector<std::string>>();
+    return verdictLine(v, r.result.value("fullRender", json(nullptr)));
 }
 
 ToolResult recordResult(const JobRecord& r) {
-    return ToolResult::ok(r.toJson(), fmt::format("{} {}{}", r.id, jobStateName(r.state),
-                                                  r.phase != jobStateName(r.state) ? ": " + r.phase : std::string{}));
+    std::string summary = fmt::format("{} {}{}", r.id, jobStateName(r.state),
+                                      r.phase != jobStateName(r.state) ? ": " + r.phase : std::string{});
+    if (const std::string line = finishedVerdict(r); !line.empty()) {
+        summary += "; " + line;
+    }
+    return ToolResult::ok(r.toJson(), std::move(summary));
 }
 
 ToolResult unknownJob(const std::string& id) {
@@ -941,6 +1069,13 @@ ToolResult outputsUnder(const fs::path& under, const fs::path& project, const st
     std::error_code ec;
     if (fs::is_regular_file(under, ec) && isManifestName(under.filename().string())) {
         manifests.push_back(under);
+    } else if (sharedPlace(under)) { // ADR-3457: what lies beside the project file, and the project's own folders
+        findManifests(under, 0, manifests);
+        for (const fs::path& place : projectPlaces(under)) {
+            if (place.filename() != "assets") {
+                findManifests(place, 5, manifests);
+            }
+        }
     } else {
         findManifests(under, 6, manifests);
     }
@@ -1004,6 +1139,7 @@ ToolResult outputsUnder(const fs::path& under, const fs::path& project, const st
                              {"provenance", provenance},
                              {"current", std::move(current)},
                              {"files", std::move(files)}});
+        putVerdict(found.back(), renderVerdict(doc)); // ADR-3448
         if (const auto steps = doc.find("lightSteps"); steps != doc.end() && steps->is_object()) {
             found.back()["lightSteps"] = *steps; // ADR-3206
         }
@@ -1052,6 +1188,9 @@ CallResult jobWaitResult(const JobRecord& record, bool timedOut) {
     out.summary = timedOut ? fmt::format("{} still {} after the wait: {}", record.id, jobStateName(record.state),
                                          record.phase)
                            : fmt::format("{} {}", record.id, jobStateName(record.state));
+    if (const std::string line = finishedVerdict(record); !line.empty()) {
+        out.summary += "; " + line;
+    }
     // ADR-3206: a long film's frame hashes make the answer too large to send; the summary still arrives.
     if (record.result.is_object()) {
         if (const std::string line = lightStepsLine(record.result.value("lightSteps", json(nullptr))); !line.empty()) {
@@ -1080,12 +1219,19 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "particles are not the exact ones; render.start is exact at any time. Returns a job id at once: job.wait for the "
         "result (frame hash, file sha256, timing). The size, rate and tier default to the project's render settings. "
         "`renderer: \"hybrid\"` traces the opaque surfaces on the CPU (render.renderers, render.coverage). `camera` "
-        "looks through a fixed pose or an authored camera for this frame only; the project is not changed.",
+        "looks through a fixed pose or an authored camera for this frame only; the project is not changed. "
+        AVGEN_FINAL_RENDER_TEXT "To render a picture or a moment of a clip again in full, as the scene is now, pass `sameAs`. Finished "
+        "stills of one shot need not each play the frames before them: render the shot once with render.start "
+        "(`history: seek`) and take the moments from that clip.",
         schema::object({{"frame", schema::integer("The frame index at `fps` (frame / fps seconds)", 0.0)},
                         {"time", schema::number("Seconds; used when `frame` is not given", 0.0)},
                         {"fps", schema::number("Frames per second (default: the project's render fps)", 0.001)},
                         {"width", schema::integer("Pixels (default: the project's render width; give a width alone and the height follows the project's aspect)", 1.0, 16384.0)},
                         {"height", schema::integer("Pixels (default: the project's render height; a height alone sets the width the same way)", 1.0, 16384.0)},
+                        {"sameAs", schema::string("A render of this project (its picture, clip or folder of frames): the same moment, "
+                                                  "camera and renderer, at the project's own size and quality with the frames "
+                                                  "before it played. Give `time` too for a moment of a clip, in the song's seconds; "
+                                                  "`path` is where the new picture goes")},
                         {"path", schema::string("The image to write, .png or .exr; relative to the project folder; "
                                                 "inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
@@ -1097,17 +1243,21 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"view", viewInputSchema()},
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()},
-                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its clouds and "
-                                                    "particles need (default true); false is a quick preview, "
-                                                    "recorded in the result as preRoll skipped")}},
+                        {"preRoll", schema::boolean("history: seek -- play the frames before it that its particles and "
+                                                    "frame history need (default true). false is quicker, for your own look: "
+                                                    "where the scene has any, the result is a Preview and names them")}},
                        {"path"}),
         renderAnnotations(), submittedSchema(),
-        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+        [](const json& given, ai::ToolContext& ctx) -> ToolResult {
             if (ctx.session() == nullptr) {
                 return noSession("render.capture");
             }
-            const std::string given = args.at("path").get<std::string>();
-            auto path = ctx.paths().forWrite(given);
+            json args = given;
+            if (auto refused = likeRender(args, ctx, true)) {
+                return std::move(*refused);
+            }
+            const std::string target = args.at("path").get<std::string>();
+            auto path = ctx.paths().forWrite(target);
             if (!path) {
                 return ToolResult::failure(path.error());
             }
@@ -1117,7 +1267,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
             const std::string ext = lowerExtension(*path);
             if (ext != ".png" && ext != ".exr") {
                 return ToolResult::failure(ToolErrorCode::InvalidArguments,
-                                           fmt::format("'{}' is not a .png or .exr path", given),
+                                           fmt::format("'{}' is not a .png or .exr path", target),
                                            "name the image file, e.g. renders/a.png", json{{"field", "path"}});
             }
             const auto history = historyArg(args);
@@ -1151,9 +1301,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "Play made-up notes into a private copy of the project as it is now and say what each one did, through the same "
         "code live playing uses (velocity, mappings, route smoothing). Run it on a live scene before calling it done: a "
         "scene whose knobs look right at full strength can show nothing when played. `sweep: true` presses every mapped "
-        "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbours that move the "
+        "key once (velocity 64, 150 ms) and names dead keys, weak keys (under 40% of full), neighbors that move the "
         "same targets, and second keys that nothing answers while another is held. Or give `notes` (and `knobs`) to "
-        "play a phrase; where the project's colours follow the chord, `harmony` lists each chord it heard and the colours it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
+        "play a phrase; where the project's colors follow the chord, `harmony` lists each chord it heard and the colors it gave. The answer also lists targets nothing moved, and draws the strongest moment with the notes and "
         "without them, saying what share of the picture differs. The keys play over sound (made up, or a file of the "
         "project's), and are judged by what they add to it; routes from sound and the beat are not judged themselves, "
         "and it cannot say how real playing feels. `phrase: \"ordinary\"` plays the whole project as a person would "
@@ -1282,7 +1432,8 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "the passages of this render, and only of this render, by how much moves in them. `renderer: \"hybrid\"` traces the opaque surfaces of every frame on the CPU "
         "(render.renderers, render.coverage). For a video of the camera moving -- circling something, a fly-by -- pass "
         "`camera: {move: {...}}`: the move belongs to this render alone and the project is left exactly as it is "
-        "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip.",
+        "(nothing changes, nothing becomes unsaved), so do not set camera parameters for a one-off clip. "
+        AVGEN_FINAL_RENDER_TEXT "To render a clip again in full, as the scene is now, pass `sameAs`.",
         schema::object({{"range", schema::string("\"start:end\" in seconds, end exclusive, e.g. \"0:4\"; with `take` it may "
                                                  "be left out, for the whole performance")},
                         {"take", schema::string("The name of a recorded take of this project, to render the "
@@ -1297,6 +1448,9 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"deliverFrames", schema::boolean("The person asked for the frames themselves: Studio's agents may then "
                                                           "render more than 120, and the clean-up leaves them alone. For a "
                                                           "check of motion render a video and use footage.look")},
+                        {"sameAs", schema::string("A render of this project: the same range, camera and renderer, at the project's own "
+                                                  "size and quality with the frames before it played. `output` and `path` say what to "
+                                                  "write")},
                         {"path", schema::string("The folder (png, exr) or movie file (video, .mp4 or .mov); relative "
                                                 "to the project folder; inside a write root")},
                         {"tier", schema::string("Quality tier (default: the project's, normally offline)",
@@ -1308,13 +1462,17 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                         {"renderer", rendererArgSchema()},
                         {"pathtrace", pathtraceArgSchema()},
                         {"preRoll", schema::boolean("history: seek -- play the frames before the range that its "
-                                                    "clouds and particles need (default true); false is a quick "
-                                                    "preview, recorded in the result as preRoll skipped")}},
+                                                    "particles and frame history need (default true). false is quicker, for your own "
+                                                    "look: where the scene has any, the result is a Preview and names them")}},
                        {"output", "path"}),
         renderAnnotations(), submittedSchema(),
-        [](const json& args, ai::ToolContext& ctx) -> ToolResult {
+        [](const json& asked, ai::ToolContext& ctx) -> ToolResult {
             if (ctx.session() == nullptr) {
                 return noSession("render.start");
+            }
+            json args = asked;
+            if (auto refused = likeRender(args, ctx, false)) {
+                return std::move(*refused);
             }
             const std::string given = args.at("path").get<std::string>();
             auto path = ctx.paths().forWrite(given);
@@ -1340,10 +1498,10 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                 range = std::pair{0.0, seconds};
             }
             if (args.contains("range")) {
-                const auto asked = parseRange(args.at("range").get<std::string>());
-                range = asked && (!range || asked->first < range->second)
-                            ? std::optional(std::pair{asked->first,
-                                                      range ? std::min(asked->second, range->second) : asked->second})
+                const auto wanted = parseRange(args.at("range").get<std::string>());
+                range = wanted && (!range || wanted->first < range->second)
+                            ? std::optional(std::pair{wanted->first,
+                                                      range ? std::min(wanted->second, range->second) : wanted->second})
                             : std::nullopt;
             }
             if (!range || range->first < 0.0 || range->second <= range->first) {
@@ -1411,7 +1569,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
         "true when it is still running. Time the job spends waiting for another process's machine GPU lock (phase "
         "\"waiting for the GPU lock\", `waitingForLock` true) does not count against `timeoutMs`: that wait has its own "
         "limit, AVGEN_GPU_LOCK_TIMEOUT, after which the job fails BUSY. It blocks only this caller: the session keeps "
-        "answering other clients' calls and the job keeps rendering. A failed or cancelled job is a successful wait "
+        "answering other clients' calls and the job keeps rendering. A failed or canceled job is a successful wait "
         "whose record says so.",
         schema::object({{"id", schema::string("The job id a render tool returned")},
                         {"timeoutMs", schema::integer("How long to wait, milliseconds (default 30000)", 0.0)}},
@@ -1456,7 +1614,7 @@ void registerRenderTools(ai::ToolRegistry& registry) {
     add(registry, "job.cancel", "Cancel a job",
         "Stop a job: a queued one never starts; a running one stops after the frame it is on, keeping (and listing) "
         "the frames already written -- a hybrid job's trace stops between sample batches and its frame is not "
-        "written. Cancelling a job that has ended changes nothing and says so.",
+        "written. Canceling a job that has ended changes nothing and says so.",
         schema::object({{"id", schema::string("The job id a render tool returned")}}, {"id"}), jobAnnotations(false),
         jobRecordSchema(false),
         [](const json& args, ai::ToolContext& ctx) -> ToolResult {
@@ -1498,6 +1656,10 @@ void registerRenderTools(ai::ToolRegistry& registry) {
                                                        {"provenance", anything("As the job record's")},
                                                        {"current", anything("true or false: made from the scene as it is now. null: not known "
                                                                              "(no scene is open, or it was edited during the show that is running)")},
+                                                       {"final", anything("true: Final, it shows its scene as a full render does. false: "
+                                                                           "a Preview. null: an older record does not say")},
+                                                       {"previewReasons", schema::array(json{{"type", "string"}},
+                                                                                        "Why it is a Preview; empty otherwise")},
                                                        {"files", schema::array(anything("{path, frame?, bytes, sha256, "
                                                                                         "present, matches?, smallCopies?}"),
                                                                                "Its files")},

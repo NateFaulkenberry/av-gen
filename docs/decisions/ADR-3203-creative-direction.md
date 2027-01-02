@@ -1,6 +1,19 @@
 # ADR-3203: The project's creative direction
 
-Status: accepted
+Status: accepted, amended 2027-01-01
+
+## Amendment, 2027-01-01: the agents keep it, and it is not in the interface
+
+The person never filled the boxes in; the agents did. So Overview has no such card any more, and
+`project.write_creative_direction` (the person's typing and Keep), which only the card used, is gone. The data, its place in
+the project file, `project.get_state` and the agents' context are as they were. What is different from the text below:
+
+- The assistant keeps the five texts up to date from what the person says, "avoid" too, says in one plain sentence when a
+  change to them alters where the work is going, and answers plainly when asked what the direction is.
+- No one can type a Yours text now, but older projects hold them. An agent still may not change one on its own initiative.
+  When the person asks for something that goes against it, `project.set_creative_direction` takes their words in
+  `personAsked`: the text is replaced, becomes a Draft, the answer names it in `replacedYours`, and the change record says it was done
+  at the person's request. Without `personAsked` it is refused as before.
 
 ## Context
 

@@ -1569,6 +1569,7 @@ Result<std::string> houdiniProfile(const HoudiniConfig& c, const fs::path& scrat
     box.art = project / "art";
     box.scratch = scratch;
     box.readRoots = {root, control};
+    box.names = {c.hython};
     box.runMark = mark;
     // Only these run: hython (and the interpreter it is), husk for Karma previews, and the shell the Karma ROP starts husk
     // with (macOS's /bin/sh runs /bin/bash). Not the GUI applications, the licence tools or hserver.
@@ -1619,7 +1620,7 @@ void HoudiniLane::probe(HoudiniConfig config, fs::path scratch, fs::path control
     const std::string mark = newRunMark();
     auto text = houdiniProfile(config, scratch, control, project, mark);
     if (!text) {
-        log::warn("ai: Houdini: no sandbox for the licence check: {}", text.error().message);
+        log::warn("ai: Houdini: no sandbox for the license check: {}", text.error().message);
         return;
     }
     const fs::path profile = control / "probe.sb";
@@ -1647,13 +1648,13 @@ void HoudiniLane::probe(HoudiniConfig config, fs::path scratch, fs::path control
     const std::lock_guard lock(mutex_);
     if (doc.is_object() && doc.value("ok", false)) {
         learnFromResult(doc);
-        log::info("ai: Houdini {} found; licence {}", version_, capabilities_.value("licence", "?"));
+        log::info("ai: Houdini {} found; license {}", version_, capabilities_.value("licence", "?"));
     } else if (output.find(kNoLicence) != std::string::npos) {
         licence_ = Licence::None;
         licenceProblem_ = "Houdini is not licensed on this machine: sign in with the Houdini Launcher";
         log::info("ai: Houdini is installed but not licensed; the art agent will not use it");
     } else if (end.how == ProcessEnd::How::Exited) {
-        log::warn("ai: Houdini's licence check ended without an answer (exit {}): {}", end.exitCode, tidyLog(output));
+        log::warn("ai: Houdini's license check ended without an answer (exit {}): {}", end.exitCode, tidyLog(output));
     }
 }
 

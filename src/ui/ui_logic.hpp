@@ -94,11 +94,11 @@ inline constexpr std::string_view kIntermediatePrefixes[] = {
 // The one name each layer goes by, wherever a person picks it (the World panel's selector and Edit's).
 [[nodiscard]] inline const char* layerLabel(AuthoringLayer layer) {
     switch (layer) {
-    case AuthoringLayer::Beginner: return "Beginner";
-    case AuthoringLayer::Intermediate: return "Intermediate";
-    case AuthoringLayer::Advanced: return "Advanced";
+    case AuthoringLayer::Beginner: return "Basics";
+    case AuthoringLayer::Intermediate: return "More";
+    case AuthoringLayer::Advanced: return "Everything";
     }
-    return "Advanced";
+    return "Everything";
 }
 
 // A layer from the integer a combo hands back, clamped to the three that exist.
@@ -1581,36 +1581,36 @@ struct DeformerRow {
     // Shared by everything that has a direction and an origin.
     static constexpr DeformerRow kAxisCenter[] = {
         {"axis", "axis", "%.2f", "The direction the deformation is measured along."},
-        {"center", "centre", "%.2f m", "The point it is measured from, in the deformer's space."},
+        {"center", "center", "%.2f m", "The point it is measured from, in the deformer's space."},
     };
     static constexpr DeformerRow kBend[] = {
-        {"amount", "curvature", "%.3f rad/m", "Radians of bend per metre along the axis."},
+        {"amount", "curvature", "%.3f rad/m", "Radians of bend per meter along the axis."},
         {"axis", "axis", "%.2f", "The direction the shape is bent along."},
-        {"center", "centre", "%.2f m", "The point the bend is measured from."},
-        {"falloff", "falloff", "%.2f m", "Metres over which the bend ramps in from the centre. 0 is no ramp."},
+        {"center", "center", "%.2f m", "The point the bend is measured from."},
+        {"falloff", "falloff", "%.2f m", "Meters over which the bend ramps in from the center. 0 is no ramp."},
     };
     static constexpr DeformerRow kTwist[] = {
-        {"amount", "twist", "%.3f rad/m", "Radians of rotation about the axis per metre along it."},
+        {"amount", "twist", "%.3f rad/m", "Radians of rotation about the axis per meter along it."},
         {"axis", "axis", "%.2f", "The axis rotated about."},
-        {"center", "centre", "%.2f m", "The point the twist is measured from."},
+        {"center", "center", "%.2f m", "The point the twist is measured from."},
         {"speed", "spin", "%.2f rad/s", "Radians per second the whole twist rotates. 0 holds still."},
     };
     static constexpr DeformerRow kSine[] = {
-        {"amount", "amplitude", "%.3f m", "Metres of displacement at the wave's peak."},
+        {"amount", "amplitude", "%.3f m", "Meters of displacement at the wave's peak."},
         {"axis", "along", "%.2f", "The direction the wave travels."},
-        {"center", "centre", "%.2f m", "Where the wave's phase is measured from."},
-        {"frequency", "frequency", "%.3f /m", "Cycles per metre along the axis."},
+        {"center", "center", "%.2f m", "Where the wave's phase is measured from."},
+        {"frequency", "frequency", "%.3f /m", "Cycles per meter along the axis."},
         {"phase", "phase", "%.2f rad", "Where in the cycle it starts."},
         {"speed", "speed", "%.2f rad/s", "Radians per second the wave travels. 0 is a standing wave."},
     };
     static constexpr DeformerRow kNoise[] = {
-        {"amount", "amount", "%.3f m", "Metres of displacement at full noise."},
-        {"scale", "scale", "%.3f /m", "Cycles per metre. Larger is finer."},
+        {"amount", "amount", "%.3f m", "Meters of displacement at full noise."},
+        {"scale", "scale", "%.3f /m", "Cycles per meter. Larger is finer."},
         {"speed", "speed", "%.2f /s", "How fast the pattern churns. 0 freezes it."},
     };
     static constexpr DeformerRow kDisplacement[] = {
-        {"amount", "amount", "%.3f m", "Metres of displacement along the vertex normal."},
-        {"scale", "scale", "%.3f /m", "Cycles per metre of the pattern."},
+        {"amount", "amount", "%.3f m", "Meters of displacement along the vertex normal."},
+        {"scale", "scale", "%.3f /m", "Cycles per meter of the pattern."},
         {"speed", "speed", "%.2f /s", "How fast the pattern churns."},
     };
     static constexpr DeformerRow kField[] = {
@@ -1618,7 +1618,7 @@ struct DeformerRow {
         {"axis", "along", "%.2f", "The direction a SCALAR field pushes, when it is not along the normal."},
     };
     static constexpr DeformerRow kStreamline[] = {
-        {"amount", "steer", "%.2f /m", "How hard the field turns the fiber, per metre per unit of field. 0 is straight;\n"
+        {"amount", "steer", "%.2f /m", "How hard the field turns the fiber, per meter per unit of field. 0 is straight;\n"
                                        "large values follow the field's streamline exactly."},
         {"falloff", "stiffness", "%.2f m", "Arc length over which the steering ramps in from the root. 0 = none."},
         {"tension", "tension", "%.2f /m", "A pull weaker than this does not bend the fiber at all: straight runs and\n"
@@ -1631,26 +1631,26 @@ struct DeformerRow {
         {"phase", "slit", "%.3f m", "The slit's height above the pivot: only points below it turn (the lips)."},
         {"falloff", "radius", "%.3f m", "The mask's radius along up and forward; it eases out over its outer half."},
         {"frequency", "half-width", "%.3f m", "The mask's half-width along the hinge axis."},
-        {"speed", "forward", "%.3f m", "The mask centre's offset forward of the pivot."},
-        {"scale", "up", "%.3f m", "The mask centre's offset up from the pivot (negative is down)."},
+        {"speed", "forward", "%.3f m", "The mask center's offset forward of the pivot."},
+        {"scale", "up", "%.3f m", "The mask center's offset up from the pivot (negative is down)."},
         {"tension", "purse", "%.2f", "How far the lips round into an \"oh\" as it opens: drawn in, the upper lip arched, both pushed forward."},
     };
     static constexpr DeformerRow kBlocks[] = { // ADR-1674
         {"amount", "shift", "%.3f m", "How far a corrupted block moves (each block its own share of it, either way)."},
-        {"frequency", "rows", "%.1f /m", "Blocks per metre, top to bottom: the block height is its inverse."},
+        {"frequency", "rows", "%.1f /m", "Blocks per meter, top to bottom: the block height is its inverse."},
         {"scale", "width", "%.2f", "A block's width over its height."},
         {"falloff", "share", "%.2f", "The share of blocks that are displaced, 0..1."},
         {"phase", "epoch", "%.1f", "Which blocks: every whole step reshuffles them (a reconstruction failure)."},
-        {"speed", "still band", "%.3f m", "0: everywhere. Otherwise the displacement ramps from 0 at the centre to full this far along the axis."},
-        {"center", "band centre", "%.3f m", "The still band's centre."},
+        {"speed", "still band", "%.3f m", "0: everywhere. Otherwise the displacement ramps from 0 at the center to full this far along the axis."},
+        {"center", "band center", "%.3f m", "The still band's center."},
         {"axis", "band axis", "%.2f", "The still band's direction (the ramp runs along it)."},
     };
     static constexpr DeformerRow kPath[] = {
         {"amount", "blend", "%.2f", "0 leaves the shape alone, 1 places it fully on the curve."},
         {"axis", "along", "%.2f", "The object axis that maps to arc length."},
-        {"center", "centre", "%.2f m", "The object point that maps to the offset below."},
-        {"pathOffset", "offset", "%.2f m", "Arc length along the spline that the centre lands at."},
-        {"pathScale", "scale", "%.2f", "Metres of arc per object metre. 0 fits the object to the whole curve."},
+        {"center", "center", "%.2f m", "The object point that maps to the offset below."},
+        {"pathOffset", "offset", "%.2f m", "Arc length along the spline that the center lands at."},
+        {"pathScale", "scale", "%.2f", "Meters of arc per object meter. 0 fits the object to the whole curve."},
         {"pathRoll", "roll", "%.2f rad", "Extra rotation about the curve's tangent."},
     };
     // Exhaustive, no `default`: a new kind is a -Wswitch diagnostic, and `test_deformer_panel.cpp`

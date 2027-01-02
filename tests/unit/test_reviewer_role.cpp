@@ -250,6 +250,26 @@ TEST_CASE("an approval never locks a thing: every role is told the person's newe
     CHECK(r->prompt.find("not in that list is judged normally") != std::string::npos);
 }
 
+TEST_CASE("what the person is shown is a Final, and a fault is checked in one first", "[ai][reviewer][verdict][text]") {
+    const auto roles = ai::agentRoles(ai::ArtApps{});
+    const ai::AgentRole* engine = roleNamed(roles, "engine");
+    const ai::AgentRole* reviewer = roleNamed(roles, "reviewer");
+    REQUIRE(engine != nullptr);
+    REQUIRE(reviewer != nullptr);
+    const std::string orchestrator = ai::claudeRoleText();
+    for (const std::string& text : {orchestrator, engine->prompt}) {
+        CHECK(text.find("`fullRender`") != std::string::npos);
+        CHECK(text.find("`sameAs`") != std::string::npos);
+        CHECK(text.find("fault in AV Gen") != std::string::npos);
+    }
+    CHECK(orchestrator.find("What you show the person is Final") != std::string::npos);
+    for (const char* says : {"`sameAs`", "Seen only in a preview", "may be a fault in AV Gen"}) {
+        INFO(says);
+        CHECK(reviewer->prompt.find(says) != std::string::npos);
+    }
+    CHECK(ai::delegationRoleText(roles, 2).find("(paths, Finals)") != std::string::npos);
+}
+
 TEST_CASE("the reviewer's name in Studio is Reviewer", "[ui][reviewer][adr3371]") {
     CHECK(ui::workspace::agentLabel("reviewer") == "Reviewer");
     CHECK(ui::workspace::agentAuthor("reviewer") == "Reviewer");

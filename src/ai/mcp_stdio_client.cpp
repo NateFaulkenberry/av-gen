@@ -249,7 +249,7 @@ McpCallOutcome McpStdioClient::call(const std::string& name, const json& argumen
             (void)send(json{{"jsonrpc", "2.0"},
                             {"method", "notifications/cancelled"},
                             {"params", json{{"requestId", id},
-                                            {"reason", why == McpCallOutcome::Status::Cancelled ? "cancelled by AV Gen Studio"
+                                            {"reason", why == McpCallOutcome::Status::Cancelled ? "canceled by AV Gen Studio"
                                                                                                 : "timed out"}}}});
             kill();
         } else if (why == McpCallOutcome::Status::ServerEnded && stillWanted()) {

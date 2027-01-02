@@ -174,7 +174,7 @@ Result<std::string> geminiSandboxProfile(const GeminiSandbox& sandbox) {
     out += ";; What Studio wrote for this run stays as it wrote it, and stays where it is.\n";
     out += "(deny file-write*" + literal(p.run / "work") + subpath(p.run / "work" / ".agents") + literal(p.run / "tmp") +
            literal(p.run / "log") + ")\n";
-    out += ";; The person's own agy customisations are not for this run.\n";
+    out += ";; The person's own agy customizations are not for this run.\n";
     out += "(deny file-read-data file-write*" + subpath(p.home / ".agents");
     out += fmt::format(" (regex #\"^{}/(rules|plugins|skills|agents|workflows)(/|$)\")", escaped(cli.string()));
     out += fmt::format(" (regex #\"^{}/(mcp_config|hooks|rules|plugins|skills|agents|workflows)[.]json$\")", escaped(cli.string()));

@@ -103,19 +103,19 @@ std::string weeklyShareText(const WeeklyReading& weekly) {
     return fmt::format("about {:.1f}% of the weekly limit", *s);
 }
 
-UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double seconds, std::string_view account,
+UsageSummary usageSummary(const nlohmann::json& byAgent, double seconds, std::string_view account,
                           const WeeklyReading& weekly, std::string_view orchestratorModel,
                           const std::map<std::string, std::string>& agentModels, std::string_view reporter) {
     UsageSummary s;
-    s.heading = fmt::format("Usage  #{}", iteration);
     if (seconds >= 0.0) {
-        s.heading += "  " + (seconds < 60.0 ? durationText(seconds)
-                                            : fmt::format("{} min", static_cast<int>(std::lround(seconds / 60.0))));
+        s.heading = seconds < 60.0 ? durationText(seconds) : fmt::format("{} min", static_cast<int>(std::lround(seconds / 60.0)));
     }
     if (!account.empty()) {
-        s.heading += fmt::format("  Account: {}", account);
+        s.heading += (s.heading.empty() ? "" : ", ") + std::string(account);
     }
+    std::uint64_t total = 0;
     for (const AgentUsage& u : agentUsage(byAgent, orchestratorModel, agentModels)) {
+        total += u.in + u.out;
         UsageRowText r;
         r.agent = u.label;
         r.model = u.model;
@@ -124,6 +124,9 @@ UsageSummary usageSummary(int iteration, const nlohmann::json& byAgent, double s
             r.cache = fmt::format("(cache {})", compactCount(u.cached));
         }
         s.rows.push_back(std::move(r));
+    }
+    if (total > 0) {
+        s.total = tokensText(total);
     }
     if (s.rows.empty()) {
         s.note = "No usage was reported for this iteration.";

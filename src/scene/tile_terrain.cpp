@@ -654,7 +654,7 @@ Result<void> TileTerrainSpec::validate() const {
         if (!(r.radius >= 0.0f) || !(r.edge > 0.0f) || !std::isfinite(r.height) || !std::isfinite(r.centre.x) ||
             !std::isfinite(r.centre.y) || !std::isfinite(r.radius) || !std::isfinite(r.edge) ||
             !(r.noise >= 0.0f && r.noise <= 1.0f)) {
-            return fail("tiles: rise '{}': radius >= 0, a positive edge, finite centre and height, noise 0..1", r.name);
+            return fail("tiles: rise '{}': radius >= 0, a positive edge, finite center and height, noise 0..1", r.name);
         }
     }
     if (rivers.size() > kMaxTileRivers || ponds.size() > kMaxTilePonds || valleys.size() > kMaxTileValleys) {
@@ -670,7 +670,7 @@ Result<void> TileTerrainSpec::validate() const {
             return fail("tiles: river '{}': width must be positive, valleyWidth above it, the levels finite", r.name);
         }
         if (!std::isfinite(r.lip) || !std::isfinite(r.step) || r.lip < 0.0f || r.step < 0.0f) {
-            return fail("tiles: river '{}': lip and step are metres >= 0", r.name); // ADR-1999
+            return fail("tiles: river '{}': lip and step are meters >= 0", r.name); // ADR-1999
         }
         riverPool += r.points.size();
     }
@@ -683,7 +683,7 @@ Result<void> TileTerrainSpec::validate() const {
             return fail("tiles: pond '{}': radius and basinWidth positive, shoreNoise 0..1, level finite", p.name);
         }
         if (!std::isfinite(p.lip) || !std::isfinite(p.step) || p.lip < 0.0f || p.step < 0.0f) {
-            return fail("tiles: pond '{}': lip and step are metres >= 0", p.name); // ADR-1999
+            return fail("tiles: pond '{}': lip and step are meters >= 0", p.name); // ADR-1999
         }
     }
     std::size_t valleyPool = 0;
@@ -701,7 +701,7 @@ Result<void> TileTerrainSpec::validate() const {
         return fail("tiles: pathWidth must be positive");
     }
     if (!std::isfinite(bankWidth) || bankWidth < 0.0f) {
-        return fail("tiles: bankWidth is metres >= 0"); // ADR-1999
+        return fail("tiles: bankWidth is meters >= 0"); // ADR-1999
     }
     for (const float v : {landThreshold, shoreBand, inlandBand, seaLevel, seaDepth, shoreRise, hillHeight, hillWarp,
                           hillLow, hillHigh, crownThreshold, crownFlatten, pathLift}) {
@@ -907,7 +907,7 @@ Result<std::optional<float>> readLevel(const nlohmann::json& value, const std::s
         return std::optional<float>{};
     }
     if (!value.is_number()) {
-        return fail("'{}' must be a number of metres or \"auto\"", where);
+        return fail("'{}' must be a number of meters or \"auto\"", where);
     }
     return std::optional<float>(value.get<float>());
 }

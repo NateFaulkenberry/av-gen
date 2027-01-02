@@ -748,11 +748,12 @@ void addTool(ai::ToolRegistry& registry, const char* name, const char* title, st
 void registerLiveTools(ai::ToolRegistry& registry) {
     addTool(
         registry, "project.set_live_mode", "Make the project live",
-        "Make the open project a live project (`live: true`) or an ordinary one again. A live project follows live "
-        "audio and MIDI: response.* and notes.* move from what is played. Studio switches live input on at once and "
-        "every time the project is opened. This never opens a microphone or an audio input, never changes which device "
-        "is used and never starts playback or a show: the person chooses the audio input in Show setup (Live sonic "
-        "input). One undo step; saved with the project.",
+        "Make the open project a live project (`live: true`) or an ordinary one again. A project with no song already "
+        "follows live audio and MIDI (response.* and notes.* move from what is played), and the person chooses the audio "
+        "input in Show setup. Making a project live also keeps its transport running without end, opens the person's "
+        "saved inputs each time the project is opened, and, for a project with a song, preselects \"My live input\" "
+        "when the person goes live. This never opens a microphone or an audio input, never changes which device is used "
+        "and never starts playback or a show. One undo step; saved with the project.",
         schema::object({{"live", schema::boolean("Whether the project is made to be played live")}}, {"live"}),
         schema::object({{"live", schema::boolean("What the project is now")},
                         {"changed", schema::boolean("This call changed it")},
@@ -783,10 +784,10 @@ void registerLiveTools(ai::ToolRegistry& registry) {
             if (live && engine.mode() != app::EngineMode::Live) {
                 next = "This session has no live input. The project runs live when the person opens it in Studio.";
             } else if (live && !engine.liveSonic()) {
-                next = "Live input is switched off: the person can switch it on in Show setup (Live sonic input).";
+                next = "Live input is not running in this session.";
             } else if (live && !engine.hasLiveInput()) {
-                next = "No audio input is open: the person chooses one in Show setup (Live sonic input, Audio input). "
-                       "Until then response.* follows the project's own audio, if it has any.";
+                next = "No audio input is open: the person chooses one in Show setup (Audio input). Until then response.* "
+                       "follows the project's own audio, if it has any.";
             }
             json out{{"live", engine.projectIsLive()},
                      {"changed", changed},

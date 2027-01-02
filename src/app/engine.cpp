@@ -113,7 +113,7 @@ void declareFrameSignals(signals::SignalBus& bus, signals::AudioSignals& audio, 
     sonic.declare(bus);
     // ADR-1724: after everything older, for the same reason.
     time.clockSource = bus.declare("beat.source", 0.0f, 4.0f);
-    bus.setLabel(time.clockSource, "which clock the beat is (0 none, 1 MIDI clock, 2 analysed file grid: no lock state, "
+    bus.setLabel(time.clockSource, "which clock the beat is (0 none, 1 MIDI clock, 2 analyzed file grid: no lock state, "
                                    "3 live with no MIDI clock: the transport tempo, 4 manual: the tempo override and a marked beat)");
     sonic::ChordListener::declare(bus); // ADR-3421
 }
@@ -2639,7 +2639,7 @@ void Engine::setStems(std::vector<audio::StemSource> wanted) {
         if (!todo.empty()) {
             const auto cached = static_cast<std::size_t>(
                 std::count_if(todo.begin(), todo.end(), [&](std::size_t i) { return next[i].fromCache; }));
-            log::info("stems: analysed {} of {} in {:.0f} ms ({} from the analysis cache)", todo.size(), next.size(),
+            log::info("stems: analyzed {} of {} in {:.0f} ms ({} from the analysis cache)", todo.size(), next.size(),
                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
                       cached);
         }
@@ -2714,6 +2714,10 @@ void Engine::refreshStemMixDiagnostics() {
     for (const StemState& stem : stems_) {
         for (const audio::StemDiagnostic& d : stem.mix) {
             if (d.severity != audio::StemSeverity::Info) {
+                if (std::ranges::find(projectWarnings_, d.message) == projectWarnings_.end() &&
+                    std::ranges::find(stemSet_.set, d.message, &audio::StemDiagnostic::message) == stemSet_.set.end()) {
+                    log::warn("{}", d.message); // Overview says it in plain words; the numbers are here
+                }
                 noteBindingProblem(d.message);
             } else {
                 log::info("{}", d.message);
@@ -4025,7 +4029,8 @@ void Engine::refreshCrowdMotion() {
 
 // ADR-3421: whether nothing but the song moves the piece, so that an instant of it can be counted to from the start.
 bool Engine::songAlone() const {
-    return input_ == nullptr && !liveSonic_.running() && takeRun_ == nullptr && !midiClockActive_ &&
+    // ADR-3444: a project with no song has live signals on; they move nothing until something is played.
+    return input_ == nullptr && (!liveSonic_.running() || (liveSonicFromEdit_ && !hasSong())) && takeRun_ == nullptr && !midiClockActive_ &&
            !(mode_ == EngineMode::Live && liveTempo());
 }
 
@@ -4608,7 +4613,7 @@ void Engine::clearBeatAnchor() {
         return;
     }
     beatAnchor_.reset();
-    log::info("beat mark cleared; the beat clock returns to the analysed grid");
+    log::info("beat mark cleared; the beat clock returns to the analyzed grid");
     rebuildFeeds();
     refreshTransport();
 }
@@ -6572,6 +6577,9 @@ void Engine::updateImpl(const FrameTime& time, bool driversOnly) {
     }
     const auto start = std::chrono::steady_clock::now();
     bool newFrame = false;
+    if (!driversOnly) {
+        applyLiveRule(); // ADR-3444
+    }
     if (rereadUnderPlayhead_) {
         replayRereadScene();
     }
@@ -7205,12 +7213,13 @@ Result<void> Engine::setSonic(const nlohmann::json& block, const std::filesystem
 
 void Engine::syncResponseControls() {
     // ADR-1062: `sonic/response/*`, registered while the project has a `sonic` block or live input runs. Their
-    // defaults are the block's `response` values; the Live panel's Response sliders edit them.
-    if (!sonic_ && !liveSonic_.running()) {
+    // defaults are the block's `response` values; the Live panel's Response sliders edit them. ADR-3444: the live editor
+    // always has them, so a saved value has somewhere to go when the project opens (a default is never written).
+    if (!sonic_ && !liveSonic_.running() && !(mode_ == EngineMode::Live && controlHub_.liveIo())) {
         responseControls_ = sonic::ResponseControls{};
         return;
     }
-    const sonic::ResponseControls& d = activeSonicSetup()->response.controls;
+    const sonic::ResponseControls& d = (sonic_ ? *sonic_ : liveDefaults_).response.controls;
     const auto param = [&](const char* path, float fallback, float lo, float hi, float softLo, float softHi) {
         auto* p = params_.findAs<float>(path);
         if (p == nullptr) {
@@ -7296,6 +7305,27 @@ Result<void> Engine::setLiveSonic(bool enabled) {
     return {};
 }
 
+void Engine::setShowReaction(ShowReaction reaction) {
+    showReaction_ = reaction;
+    applyLiveRule();
+}
+
+void Engine::applyLiveRule() {
+    if (mode_ != EngineMode::Live || !controlHub_.liveIo() || takeRun_ != nullptr) {
+        return;
+    }
+    const bool full = liveForced_ || projectIsLive();
+    const bool wanted = showReaction_ != ShowReaction::None ? showReaction_ == ShowReaction::LiveInput
+                                                            : full || !hasSong() || input_ != nullptr;
+    if (wanted && !liveSonic_.running()) {
+        if (setLiveSonic(true)) {
+            liveSonicFromEdit_ = !full; // signals only: no device is opened and nothing starts
+        }
+    } else if (!wanted && liveSonic_.running()) {
+        static_cast<void>(setLiveSonic(false));
+    }
+}
+
 Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::filesystem::path& dir) {
     if (value == sonicBlockJson(dir)) {
         return {}; // unchanged: a rollback never switches what a person switched by hand
@@ -7316,6 +7346,7 @@ Result<void> Engine::applySonicBlock(const nlohmann::json& value, const std::fil
             liveSonicFromEdit_ = true; // ADR-3320: the input is the person's to open
         }
     }
+    applyLiveRule();
     if (!sonic_ && !liveSonic_.running()) {
         // The response controls exist only while the project is live, so that going back leaves nothing behind.
         for (const char* leaf : {"sensitivity", "transient", "sustain", "attack", "release"}) {

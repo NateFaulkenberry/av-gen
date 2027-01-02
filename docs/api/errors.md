@@ -12,7 +12,7 @@ API level 4. A failed call returns `{success: false, error: {code, message, reco
 | `UNSUPPORTED` | A valid request this build cannot serve. Retrying will not help; the recovery text says what the build lacks. |
 | `UNAVAILABLE` | The subsystem exists but is not present in this session (no renderer, no audio, no host hook). It may be available in another kind of session. |
 | `CONFLICT` | The change would be overwritten by automation or a route, or a name collides. Resolve the conflict the message names. |
-| `CANCELLED` | The call was cancelled, or the host did not service it in time. Nothing further was applied. |
+| `CANCELLED` | The call was canceled, or the host did not service it in time. Nothing further was applied. |
 | `INTERNAL` | An engine fault. Report it with the message; the project was not necessarily modified. |
 | `PERMISSION_DENIED` | This session's permissions forbid the call: a path outside its read or write roots, a write into a project it may only read, or a child process it may not start. Retrying unchanged will not help; the recovery text names what to change, and details.path names the path when there is one. |
 | `FAILED_PRECONDITION` | The session is not in the state the call needs: no project is open, there is no composition, or a transaction is already open (or not open). Put the session in that state first; the recovery text says how. |
@@ -34,7 +34,7 @@ API level 4. A failed call returns `{success: false, error: {code, message, reco
 | `scene.parse` | error | The engine refused the scene document when it built a composition from it, on a private engine; the message is the parser's. |
 | `scene.missing` | error | The project names a scene that did not load, so the orb stands in for its world (requireProjectScene). |
 | `project.parse` | error | The engine refused the project document (Engine::loadProject failed); the message is the loader's. |
-| `project.unknownKey` | info | A top-level project key this build does not read. It is kept verbatim on save (ADR-2132), so this is not a fault, but it is where a misspelt key shows up. |
+| `project.unknownKey` | info | A top-level project key this build does not read. It is kept verbatim on save (ADR-2132), so this is not a fault, but it is where a misspelled key shows up. |
 | `project.warning` | warning | A load warning with no more specific code (Engine::projectWarnings); the message is the engine's. |
 | `asset.missing` | error | A file the document names does not resolve: it does not exist where it resolves, or (for a project's scene, audio, environment, audio clip, stem or shader layer) it exists and its loader refused it. A node whose asset is missing is skipped at load and kept on save (ADR-2151); a project reference that did not resolve is kept as written by every save (ADR-2164, Engine::unresolvedReferences). |
 | `asset.relinked` | warning | A file the project names was missing and was found elsewhere under the project folder by name, size and content hash; the load used that one. Saving the project writes the new path. |

@@ -165,3 +165,80 @@ fn fs_cloud_composite(in: VsOut) -> @location(0) vec4<f32> {
     }
     return c;
 }
+
+// ADR-3446: the composite over a frame that holds see-through surfaces. They write no depth, so the march is not cut
+// at them and the plain composite paints cloud that is far behind a waterfall over it. `seeColour` is the see-through
+// surfaces alone (premultiplied W, coverage a) and `seeDepth` the nearest one's view distance. With f = 0 where the
+// cloud (premultiplied C, alpha) is in front of the surface and 1 where it is behind, the frame F becomes
+//   C (1 - f a) + f alpha W + (1 - alpha) F
+// which for f = 1 is exactly the surface over (cloud over what is behind it), for f = 0 the plain composite, and a
+// blend of the two while the cloud's distance is about the surface's.
+@group(0) @binding(6) var seeColour: texture_2d<f32>;
+@group(0) @binding(7) var seeDepth: texture_2d<f32>;
+
+@fragment
+fn fs_cloud_composite_see(in: VsOut) -> @location(0) vec4<f32> {
+    let msize = vec2<i32>(textureDimensions(cloudColour, 0));
+    let fsize = vec2<f32>(textureDimensions(cloudAux, 0));
+    let ipf = vec2<i32>(in.clip.xy);
+    let z = textureLoad(cloudAux, ipf, 0).r;
+    let mp = in.clip.xy / fsize * vec2<f32>(msize) - 0.5;
+    let m0 = vec2<i32>(floor(mp));
+    let fr = mp - floor(mp);
+    var acc = vec4<f32>(0.0);
+    var wsum = 0.0;
+    var best = vec4<f32>(0.0);
+    var bestErr = 1e30;
+    var dist = 0.0; // the cloud's distance, weighted as its colour is and by each texel's cover
+    var dweight = 0.0;
+    for (var k = 0; k < 4; k = k + 1) {
+        let o = vec2<i32>(k & 1, k >> 1);
+        let q = clamp(m0 + o, vec2<i32>(0), msize - vec2<i32>(1));
+        let c = textureLoad(cloudColour, q, 0);
+        let md = textureLoad(cloudMarchDepth, q, 0).rg;
+        let err = abs(md.g - z) / max(z, 1.0);
+        let bx = select(1.0 - fr.x, fr.x, o.x == 1);
+        let by = select(1.0 - fr.y, fr.y, o.y == 1);
+        let w = bx * by * (1.0 - smoothstep(0.0, 0.08, err)) + 1e-5 * bx * by;
+        acc = acc + c * w;
+        wsum = wsum + w;
+        if (md.r > 0.0) {
+            let dw = max(w * c.a, 1e-9);
+            dist = dist + md.r * dw;
+            dweight = dweight + dw;
+        }
+        if (err < bestErr) {
+            bestErr = err;
+            best = c;
+        }
+    }
+    var c = best;
+    if (wsum > 1e-3) {
+        c = acc / wsum;
+    }
+    let s = textureLoad(seeColour, ipf, 0); // premultiplied, over nothing: it is not in the frame yet
+    let a = clamp(s.a, 0.0, 1.0);
+    if (a <= 0.0) {
+        if (c.a < 1.0 / 1024.0 && max(c.r, max(c.g, c.b)) < 1e-6) {
+            discard;
+        }
+        return c;
+    }
+    let axial = textureLoad(seeDepth, ipf, 0).r;
+    var f = 0.0; // how far the surface is in front of the cloud
+    if (axial < 1.0e6 && dweight > 0.0) {
+        let ndc = vec2<f32>(in.clip.x / fsize.x * 2.0 - 1.0, 1.0 - in.clip.y / fsize.y * 2.0);
+        let fwd = max(dot(cameraViewRay(ndc), frame.cameraForward.xyz), 1e-3);
+        let surface = axial / fwd;
+        f = smoothstep(0.9 * surface, 1.1 * surface, dist / dweight);
+    }
+    // the cloud over the frame, and the surface over that (cloud behind) or under it (cloud in front), as one "over"
+    return vec4<f32>(c.rgb * (1.0 - f * a) + s.rgb * (1.0 - c.a + f * c.a), c.a + a * (1.0 - c.a));
+}
+
+// the same layer over the frame with no cloud, for a frame whose clouds were left undrawn
+@fragment
+fn fs_cloud_see_over(in: VsOut) -> @location(0) vec4<f32> {
+    let s = textureLoad(seeColour, vec2<i32>(in.clip.xy), 0);
+    return vec4<f32>(s.rgb, clamp(s.a, 0.0, 1.0));
+}

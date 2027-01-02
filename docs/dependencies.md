@@ -1,6 +1,6 @@
 # Dependencies
 
-Policy: ADR-008. Every entry is pinned in `cmake/Dependencies.cmake`. "Why" summarises the
+AV Gen's own license is in `LICENSE`; this file is about parts by others. Policy: ADR-008. Every entry is pinned in `cmake/Dependencies.cmake`. "Why" summarizes the
 research conclusion; details and alternatives are in `docs/research/`.
 
 | Library | Version (pinned) | Licence | Purpose | Why this one |

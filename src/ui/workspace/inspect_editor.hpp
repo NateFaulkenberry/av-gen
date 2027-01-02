@@ -1,11 +1,11 @@
 #pragma once
 
 // The editing half of the Inspect workspace (ADR-2410 and the sections after it, folded into Inspect by ADR-2940): the
-// editable inspector (sections, search, Browse every value, Add key, MIDI Learn, the route badge), the Problems and
+// editable inspector (sections, the tree of every value and its search, Add key, MIDI Learn, the badges), the Problems and
 // History tabs, the Timeline tab and the Stems tab's audio controls. Inspect draws the frame (its outline, viewport and
 // docked windows) and calls these into its own windows; this class owns what they read and write.
 //
-//   Inspector  name · kind · ▸ About (Inspect's facts) · ▾ Values · Light / Camera / Environment / Effects sections
+//   Inspector  search · name · kind · About · the selection's sections · All values, one tree in place (ADR-3443)
 //   Stems      main track · meters · per-stem gain, offset, role · feeds · tempo
 //   Problems   Validate and the findings, each with a Go to       History   every change, click to go back
 //   Timeline   shots, markers and keys
@@ -21,7 +21,7 @@
 #include "ui/edit/handoff_logic.hpp"
 #include "ui/edit/history_model.hpp"
 #include "ui/edit/inspector_sections.hpp"
-#include "ui/edit/param_search.hpp"
+#include "ui/edit/param_index.hpp"
 #include "ui/edit/problems_model.hpp"
 #include "ui/edit/transport_logic.hpp"
 #include "ui/editor_layout.hpp"
@@ -57,6 +57,9 @@ struct EditHost {
     std::function<void(const std::string& text)> copy;
     std::function<void(const std::string& parameterPath)> midiLearn;
     std::function<bool()> midiAvailable;
+    // What MIDI moves, by parameter path ("Launchkey, CC 21"): a row's MIDI badge. And where a click on it goes.
+    std::function<std::map<std::string, std::string>()> midiTargets;
+    std::function<void(const std::string& parameterPath)> openMidi;
     std::function<std::size_t(std::size_t depth)> jumpTo; // EditSystem::jumpTo
     // The native file dialog for an audio file; the answer (empty: cancelled) comes on a later frame (E-7).
     std::function<void(std::function<void(std::string)>)> pickAudioFile;
@@ -88,7 +91,7 @@ public:
     // inspect::EditorSurface: what Inspect's windows call into.
     void beginFrame() override;
     void endFrame() override;
-    void drawInspector(const std::function<void()>& about) override;
+    void drawInspector(const std::function<void()>& about, const std::function<void()>& after) override;
     void drawStems() override;
     void drawProblems() override;
     void drawHistory() override;
@@ -122,11 +125,23 @@ public:
 
 private:
     // The inspector (inspect_editor_inspector.cpp; ADR-2422, E-3).
+    void drawSubject(const edit::Owner& subject, const std::function<void()>& about, const std::function<void()>& after,
+                     kit::PropertyRowEnv& env);
     void drawInspectorHeader(const edit::Owner& subject);
     void drawSearchBox();
-    void drawGroupBrowser();
-    void drawSearchResults(kit::PropertyRowEnv& env);
-    void drawSection(const edit::InspectorSection& section, kit::PropertyRowEnv& env, bool defaultOpen = true);
+    // The tree of values (inspect_editor_tree.cpp; ADR-3443).
+    void drawAllValues(kit::PropertyRowEnv& env, int depth);
+    [[nodiscard]] static float rowX(int depth); // where a row's label starts, from the panel's left edge
+    void drawLines(std::vector<edit::TreeLine>& lines, kit::PropertyRowEnv& env);
+    void drawHeadingLine(const edit::TreeLine& line, kit::PropertyRowEnv& env);
+    void drawSection(const edit::InspectorSection& section, const std::string& key, kit::PropertyRowEnv& env, bool openByDefault = true);
+    bool drawHeading(const std::string& title, const std::string& key, std::size_t count, kit::PropertyRowEnv& env, bool openByDefault);
+    [[nodiscard]] bool openNow(const std::string& key, bool byDefault) const;
+    [[nodiscard]] std::pair<int, bool> cameraUse() const;
+    [[nodiscard]] std::string lightNamed(const std::string& id) const;
+    void selectOwner(const edit::Owner& owner);
+    void dropUnregistered(edit::InspectorSection& section) const;
+    void readMidi();
     void drawRowSpec(const edit::RowSpec& spec, kit::PropertyRowEnv& env);
     void drawNodeSections(const std::string& node, kit::PropertyRowEnv& env);
     void drawLightSections(const std::string& name, kit::PropertyRowEnv& env);
@@ -137,6 +152,7 @@ private:
     void drawEnvironmentSection(kit::PropertyRowEnv& env);
     // The selected owner's effect stack (edit_effects.cpp; ADR-2462, E-14).
     void drawEffectsSection(const edit::Owner& subject, kit::PropertyRowEnv& env);
+    void drawEffect(const edit::EffectEntry& entry, kit::PropertyRowEnv& env, const session::Gate& gate);
     void drawEffectTextRows(const world::EffectInstance& effect, kit::PropertyRowEnv& env, const session::Gate& gate);
     void applyEffectPatch(const edit::EffectPatch& patch);
     void drawLightActions(const edit::Owner& subject);
@@ -161,10 +177,28 @@ private:
 
     kit::RowReader reader_;
     kit::RowGesture gesture_;
-    edit::ParamSearch search_;     // the selection's own parameters (a node's, a light's, the camera's)
-    edit::ParamSearch typed_;      // the inspector's search box
+    edit::ParamIndex index_;      // every value's name, as a tree
     char searchBuf_[128] = {};
-    std::string browseGroup_;     // 'Browse by group': the legacy Parameters list, one group at a time
+    bool searching_ = false;
+    std::string lookingAt_; // the subject or the search the panel last showed
+    std::map<std::string, bool> searchOpen_; // headings opened or closed during this search
+    std::uint64_t searchOpenRevision_ = 0;
+    // "All values" as last arranged, and what for: arranged again only when one of these moves.
+    struct AllValues {
+        std::uint64_t serial = 0;
+        std::uint64_t opened = 0;
+        std::string search;
+        int mode = 0;
+        bool explicitFov = false;
+        int depth = 0;
+        float width = 0.0f;
+        friend bool operator==(const AllValues&, const AllValues&) = default;
+    } allFor_;
+    edit::TreeLines all_;
+    std::map<std::string, float> heights_; // the lines taller than a row (a warning under one), by path or key
+    float heightsWidth_ = 0.0f;
+    std::map<std::string, std::string> midiTargets_;
+    std::chrono::steady_clock::time_point midiReadAt_{};
     std::vector<std::string> extraPolls_; // read but not drawn (the camera's mode)
     // A light's add, remove, rename or duplicate (document.patch, one undo entry each)
     struct LightOp {
@@ -185,7 +219,6 @@ private:
     edit::ProblemsModel problems_;
     std::vector<std::string> drawnRows_;
     std::string focusPath_;      // a parameter Go to or a search opened: shown first
-    std::string searchedFor_;    // what the inspector's parameter feed is aimed at
     std::uint64_t generation_ = 0;
 
     // routes (modulation.list)
@@ -209,7 +242,7 @@ private:
     std::string goToNote_;
 
     session::CallHandle keyCall_;
-    std::string rowNote_;
+    LineNote rowNote_; // a key that could not be added
 
     // the Audio and Timeline tabs (ADR-2427), made on first use
     std::unique_ptr<AudioTab> audio_;

@@ -88,7 +88,7 @@ std::string liveProfileUsage() {
            "                        --no-prewarm           SDF variants compiled at first use on the main thread, and\n"
            "                                               the compiled-materials variant not waited for (the\n"
            "                                               period after a scene switch: the\n"
-           "                                               earlier behaviour), for before/after measurements\n"
+           "                                               earlier behavior), for before/after measurements\n"
            "                      Optimizer, headless only:\n"
            "                        --compare <levers|project> ORIGINAL vs OPTIMIZED: the levers (comma separated A/B\n"
            "                                               names) applied as ceilings, or 'project' (the project's\n"
@@ -576,7 +576,7 @@ std::vector<CpuCategory> cpuCategories(const std::vector<LiveProfileFrame>& fram
         "modulators, routes and timeline automation together (engine.update: modulation)");
     add("scene update (animation, entities, procedural, physics)", m([](const auto& f) { return f.updControllerMs; }),
         "coarse",
-        "the scene controller's update: animation, entity behaviour, procedural regeneration and any flatten are one "
+        "the scene controller's update: animation, entity behavior, procedural regeneration and any flatten are one "
         "phase; they are not separately measurable");
     add("engine other", m([](const auto& f) { return f.updOtherMs; }), "measured", "engine.update: the remainder");
     add("resource uploads", m([](const auto& f) { return f.meshUploadMs + f.textureUploadMs + f.environmentMs; }),

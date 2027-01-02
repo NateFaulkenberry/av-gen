@@ -80,6 +80,9 @@ inline constexpr double kCloudMarchBandTargetMs = 25.0;
 inline constexpr std::uint32_t kCloudNoiseSize = 64;
 [[nodiscard]] const std::vector<std::uint8_t>& cloudNoiseVolume();
 
+// ADR-3441: the rounds of march and resolve a cloud with no history is converged over, in one frame. Measured: see the ADR.
+inline constexpr int kCloudConvergeRounds = 12;
+
 class CloudRenderer final : public EnvironmentRenderer {
 public:
     [[nodiscard]] std::string_view name() const override { return "clouds"; }
@@ -101,6 +104,8 @@ public:
     [[nodiscard]] bool ready() const { return static_cast<bool>(march_) && static_cast<bool>(composite_); }
     // ADR-2131: the bands the last frame's march was split into (1 = one pass, as before), and a test's budget
     [[nodiscard]] std::uint32_t lastMarchBands() const { return lastMarchBands_; }
+    // ADR-3441: the rounds the last march ran (1 = one, as any frame with a history)
+    [[nodiscard]] int lastRounds() const { return lastRounds_; }
     // ADR-2380: the last frame composited the cached march instead of marching
     [[nodiscard]] bool lastMarchSkipped() const { return lastMarchSkipped_; }
     [[nodiscard]] std::uint64_t marchUnitsPerSubmit() const { return unitsPerSubmit_; }
@@ -134,6 +139,10 @@ private:
     wgpu::BindGroupLayout marchLayout_;
     wgpu::BindGroupLayout resolveLayout_;
     wgpu::BindGroupLayout compositeLayout_;
+    wgpu::BindGroupLayout compositeSeeLayout_; // ADR-3446
+    wgpu::RenderPipeline compositeSee_;        // ADR-3446: the composite over see-through surfaces
+    wgpu::BindGroupLayout seeOverLayout_;      // ADR-3446: that layer over the frame by itself, for a frame
+    wgpu::RenderPipeline seeOver_;             // whose clouds were left undrawn
     wgpu::RenderPipeline march_;
     wgpu::RenderPipeline standIn_; // ADR-2202: the flat layer (fs_clouds_standin), built with the march
     DraftTreatment lastTreatment_ = DraftTreatment::Full;
@@ -184,6 +193,11 @@ private:
     int amortizeSkipped_ = 0;
     bool amortizeCached_ = false;
     bool lastMarchSkipped_ = false;
+    int lastRounds_ = 1;                 // ADR-3441
+    int parkedSteps_ = 0;                // ADR-3441: live frames drawn at one instant, so their jitter still moves
+    std::uint64_t seenScene_ = ~0ull;    // ADR-3441: the last scene drawn, so a window converges only a new one
+    void encodeClouds(const EnvironmentFrame& frame);
+    void layOverSeeThrough(const EnvironmentFrame& frame);
     bool drawn_ = false;                 // ADR-2581
     wgpu::TextureView airColourView_;    // the colour the last composite read
 };

@@ -99,6 +99,9 @@ std::string prettyKeyName(std::string_view symbol) {
     if (symbol.empty()) {
         return {};
     }
+    if (symbol == "PAGEUP" || symbol == "PAGEDOWN") { // two words, as the key has them
+        return symbol == "PAGEUP" ? "PageUp" : "PageDown";
+    }
     if (symbol.size() == 1) {
         return std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(symbol[0]))));
     }
@@ -198,7 +201,7 @@ std::string actionAfter(const std::vector<std::string>& lines, std::size_t from)
 
 void scanPanels(const SourceFile& file, AppSurface& surface) {
     // The registry rows look like:
-    //   {"World Builder", "World Builder", DockRegion::Left, true, "recipe, Generate World, ..."},
+    //   {"World Builder", "World Builder", DockRegion::Left, true, "recipe, Generate world, ..."},
     bool inArray = false;
     for (std::size_t i = 0; i < file.lines.size(); ++i) {
         const std::string& line = file.lines[i];

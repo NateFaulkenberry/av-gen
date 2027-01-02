@@ -13,6 +13,7 @@
 // In this binary because it needs the interface fonts (avgen_platform). A headless ImGui context, no window, no GPU:
 // the image cache writes to a sink that only hands back a texture id.
 
+#include "rendering/imgui_errors.hpp"
 #include "ai/agent_task.hpp"
 #include "ai/control_plane.hpp"
 #include "app/edit_system.hpp"
@@ -22,6 +23,9 @@
 #include "integration/fake_claude_rig.hpp"
 #include "assets/image.hpp"
 #include "support/clip_fixture.hpp"
+#include "ui_picture.hpp"
+#include "ui/kit/image_cache_gpu.hpp"
+#include "ui/e2e/item_registry.hpp"
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/image_cache.hpp"
 #include "ui/studio/store.hpp"
@@ -36,6 +40,7 @@
 #include "ui/workspace/result_viewer.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -88,6 +93,7 @@ class Harness {
 public:
     Harness() {
         ctx_ = ImGui::CreateContext();
+        testui::failOnImGuiErrors();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(1280.0f, 800.0f);
         io.IniFilename = nullptr;
@@ -101,10 +107,14 @@ public:
     bool fontsOk = false;
     bool bare = false; // no host window: the body docks its own (the whole Create workspace)
     std::function<void()> body;
+    testui::Picture* picture = nullptr; // open: the frames are drawn into it, not dropped
 
     void frame() {
         ImGuiIO& io = ImGui::GetIO();
         io.DeltaTime = 1.0f / 60.0f;
+        if (picture != nullptr) {
+            picture->newFrame();
+        }
         ImGui::NewFrame();
         if (!bare) {
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
@@ -119,6 +129,10 @@ public:
             ImGui::End();
         }
         ImGui::Render();
+        if (picture != nullptr && picture->isOpen()) {
+            picture->draw();
+            return;
+        }
         // No renderer: every texture the atlas asks for is "made".
         for (ImTextureData* t : ImGui::GetPlatformIO().Textures) {
             if (t->Status == ImTextureStatus_WantCreate || t->Status == ImTextureStatus_WantUpdates) {
@@ -488,15 +502,15 @@ TEST_CASE("Viewport notes: Cmd held while a text field has the keyboard makes no
 
 namespace {
 
-// Whether this frame's draw data holds an accent-coloured vertex within `tol` points of `p`: the box's outline corner.
-bool accentVertexNear(ImVec2 p, float tol = 3.0f) {
+// Whether this frame's draw data holds a vertex in the colour of a person's mark within `tol` points of `p`: the box's outline corner.
+bool personVertexNear(ImVec2 p, float tol = 3.0f) {
     const ImDrawData* data = ImGui::GetDrawData();
     if (data == nullptr) {
         return false;
     }
     for (int i = 0; i < data->CmdListsCount; ++i) {
         for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-            if (v.col == palette().accent && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
+            if (v.col == palette().warning && std::abs(v.pos.x - p.x) <= tol && std::abs(v.pos.y - p.y) <= tol) {
                 return true;
             }
         }
@@ -566,14 +580,14 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     // The box is on the picture on every frame the field is open, not only while the pointer is down.
     for (int i = 0; i < 5; ++i) {
         h.frame();
-        CHECK(accentVertexNear(corner0));
-        CHECK(accentVertexNear(corner1));
+        CHECK(personVertexNear(corner0));
+        CHECK(personVertexNear(corner1));
     }
     h.type("move the tree left");
     h.key(ImGuiKey_Enter);
     REQUIRE(model.notes().live().size() == 1);
     h.frames(2);
-    CHECK(accentVertexNear(corner0)); // the saved note's own box takes over
+    CHECK(personVertexNear(corner0)); // the saved note's own box takes over
 
     // A second box, cancelled with Escape: gone.
     h.move(at(picture, 0.70f, 0.70f));
@@ -587,12 +601,12 @@ TEST_CASE("Review panel: a dragged box stays on the picture while its note is be
     h.cmdUp();
     REQUIRE(notes.composing());
     h.frame();
-    CHECK(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    CHECK(personVertexNear(at(picture, 0.70f, 0.70f)));
     h.frames(2);
     h.key(ImGuiKey_Escape);
     CHECK_FALSE(notes.composing());
     h.frames(2);
-    CHECK_FALSE(accentVertexNear(at(picture, 0.70f, 0.70f)));
+    CHECK_FALSE(personVertexNear(at(picture, 0.70f, 0.70f)));
     std::filesystem::remove_all(dir);
 }
 
@@ -758,6 +772,32 @@ struct ClipRig {
 
 } // namespace
 
+TEST_CASE("A clip's row is whole in the narrowest Results panel, its Time note too", "[ui][review-panel][clip]") {
+    const float width = GENERATE(700.0f, 464.0f, 400.0f);
+    INFO("panel width " << width);
+    ClipRig rig;
+    rig.viewer.timeNote = [] {};
+    ImGui::GetIO().DisplaySize.x = width;
+    ui::e2e::ItemRegistry::get().enable(true);
+    rig.h.click(rig.centreOf(1));
+    REQUIRE(rig.settle());
+    rig.h.frames(3);
+    const auto item = [](const char* label) {
+        return ui::e2e::ItemRegistry::get().find({.window = "", .label = label, .exact = true, .fullLabel = true, .reachableOnly = false});
+    };
+    const ui::e2e::Item* note = item("Time note");
+    const ui::e2e::Item* scrub = item("##clip-scrub");
+    REQUIRE(scrub != nullptr);
+    CHECK((note != nullptr) == (width > 420.0f)); // narrower than the button's mark has room for, the panel's menu has it
+    if (note != nullptr) {
+        CHECK(note->rect.x1 <= note->clip.x1 + 0.5f);
+        CHECK(note->rect.x0 >= scrub->rect.x1);
+    }
+    CHECK(scrub->rect.x1 <= scrub->clip.x1 + 0.5f);
+    CHECK(scrub->rect.x1 - scrub->rect.x0 >= 40.0f);
+    ui::e2e::ItemRegistry::get().enable(false);
+}
+
 TEST_CASE("Clip viewer: a real click on the card opens the clip; play, pause, step, drag and keys show the right frame",
           "[ui][review-panel][clip-player][real-input]") {
     ClipRig r;
@@ -866,19 +906,19 @@ TEST_CASE("Clip viewer: a note belongs to its frame, lists with its time, seeks 
     CHECK(std::abs(*n->outputClipTime - 3.0 / 30.0) < 1e-6);
     const std::string id = n->id;
     r.h.frames(2);
-    CHECK(accentVertexNear(pin, 4.0f)); // on its frame
+    CHECK(personVertexNear(pin, 4.0f)); // on its frame
 
     // Away: the note is not drawn. Back: it is.
     r.h.move(r.onStage(0.9f, 0.1f));
     r.h.key(ImGuiKey_RightArrow);
     REQUIRE(r.settle());
     CHECK(r.player().frame() == 4);
-    CHECK_FALSE(accentVertexNear(pin, 4.0f));
+    CHECK_FALSE(personVertexNear(pin, 4.0f));
     r.h.key(ImGuiKey_LeftArrow);
     REQUIRE(r.settle());
     CHECK(r.player().frame() == 3);
     r.h.frames(2);
-    CHECK(accentVertexNear(pin, 4.0f));
+    CHECK(personVertexNear(pin, 4.0f));
 
     // It lists with its frame and time.
     CHECK(momentLabel(*n).find("frame 3") != std::string::npos);
@@ -940,8 +980,8 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     REQUIRE(r.notes.composing());
     for (int i = 0; i < 5; ++i) {
         r.h.frame();
-        CHECK(accentVertexNear(c0));
-        CHECK(accentVertexNear(c1));
+        CHECK(personVertexNear(c0));
+        CHECK(personVertexNear(c1));
     }
     r.h.type("brighter");
     r.h.key(ImGuiKey_Enter);
@@ -949,7 +989,7 @@ TEST_CASE("Clip viewer: a box dragged on a clip frame stays on the picture while
     CHECK(r.model.notes().live().front()->kind == "region");
     CHECK(r.model.notes().live().front()->outputFrame == std::optional<std::int64_t>(1));
     r.h.frames(2);
-    CHECK(accentVertexNear(c0)); // handed over to the saved note
+    CHECK(personVertexNear(c0)); // handed over to the saved note
 }
 
 // ---- the pencil (ADR-3271) ---------------------------------------------------------------------------------------------
@@ -1239,7 +1279,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
     CHECK(r.model.notes().openDrawings().size() == 1); // panning drew nothing
 
     // The line's width on screen is the same at any zoom: one stroke, the same outline thickness in points.
-    // (Measured as the extent of dark-outline vertices across the stroke at its middle.)
+    // (Measured as the height of the dark round cap at its start.)
     const auto thickness = [&](const ViewRect& img) {
         const ImDrawData* data = ImGui::GetDrawData();
         const float cx = img.x + img.w * 0.3f; // the stroke's round start cap
@@ -1247,7 +1287,7 @@ TEST_CASE("Pencil: a stroke is anchored to the picture through zoom, pan and A/B
         const ImU32 dark = IM_COL32(kOutlineLevel, kOutlineLevel, kOutlineLevel, 255);
         for (int i = 0; i < data->CmdListsCount; ++i) {
             for (const ImDrawVert& v : data->CmdLists[i]->VtxBuffer) {
-                if (v.col == dark && std::abs(v.pos.x - cx) < 1.5f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 12.0f) {
+                if (v.col == dark && std::abs(v.pos.x - cx) < 20.0f && std::abs(v.pos.y - (img.y + img.h * 0.4f)) < 20.0f) {
                     lo = std::min(lo, v.pos.y);
                     hi = std::max(hi, v.pos.y);
                 }
@@ -1549,6 +1589,142 @@ struct ArrivalRig {
 };
 
 } // namespace
+
+TEST_CASE("The viewer always shows Final or Preview, in one place", "[ui][verdict][real-input]") {
+    ArrivalRig r;
+    const auto say = [&](std::optional<bool> final, std::vector<std::string> why) {
+        for (ResultGroup& g : r.groups) {
+            for (ResultCard& c : g.cards) {
+                c.isFinal = final;
+                c.previewReasons = why;
+            }
+        }
+        r.h.frames(2);
+        return r.viewer.panes().front();
+    };
+    CHECK(say(std::nullopt, {}).label.empty()); // an older record
+    const ViewerPane full = say(true, {});
+    CHECK(full.label == "Final");
+    CHECK(full.labelRect.w > 0.0f);
+    const ViewerPane quick = say(false, {"mist not fully formed", "small picture"});
+    CHECK(quick.label == "Preview: mist not fully formed, small picture");
+    CHECK(quick.labelRect.x == full.labelRect.x);
+    CHECK(quick.labelRect.y == full.labelRect.y);
+    CHECK(quick.labelRect.x + quick.labelRect.w <= quick.pane.x + quick.pane.w);
+    // The pointer over it, a zoom: it does not move with the picture.
+    r.h.move(ImVec2(quick.labelRect.x + 4.0f, quick.labelRect.y + 4.0f));
+    r.viewer.state().view.zoom = 3.0f;
+    r.h.frames(2);
+    CHECK(r.viewer.panes().front().labelRect.x == quick.labelRect.x);
+    CHECK(r.viewer.panes().front().labelRect.y == quick.labelRect.y);
+}
+
+namespace {
+
+struct Mark {
+    ViewRect ink;      // the box of what it draws: a glyph's quad may have empty strips
+    ImVec2 middle{};   // the ink's centre of mass; two arrows that are each other turned round have it in their middle
+};
+
+// The glyph drawn in the swap button this frame: the one textured quad whose middle is on it.
+Mark swapMark(const ViewRect& button) {
+    Mark found;
+    const ImTextureData& atlas = *ImGui::GetIO().Fonts->TexData;
+    int count = 0;
+    for (const ImDrawList* dl : ImGui::GetDrawData()->CmdLists) {
+        const ImVector<ImDrawVert>& v = dl->VtxBuffer;
+        for (int i = 0; i + 3 < v.Size; ++i) { // a glyph is four corners, clockwise, each with its own place in the atlas
+            const ImVec2 lo = v[i].pos;
+            const ImVec2 hi = v[i + 2].pos;
+            const bool glyph = v[i + 1].pos.y == lo.y && v[i + 1].pos.x == hi.x && v[i + 3].pos.x == lo.x &&
+                               v[i + 3].pos.y == hi.y && v[i].uv.x < v[i + 2].uv.x && v[i].uv.y < v[i + 2].uv.y &&
+                               v[i + 1].uv.x == v[i + 2].uv.x && v[i + 3].uv.x == v[i].uv.x;
+            const float x = (lo.x + hi.x) * 0.5f;
+            const float y = (lo.y + hi.y) * 0.5f;
+            if (glyph && x > button.x && x < button.x + button.w && y > button.y && y < button.y + button.h) {
+                ++count;
+                const int x0 = static_cast<int>(std::lround(v[i].uv.x * static_cast<float>(atlas.Width)));
+                const int y0 = static_cast<int>(std::lround(v[i].uv.y * static_cast<float>(atlas.Height)));
+                const int w = static_cast<int>(std::lround(v[i + 2].uv.x * static_cast<float>(atlas.Width))) - x0;
+                const int h = static_cast<int>(std::lround(v[i + 2].uv.y * static_cast<float>(atlas.Height))) - y0;
+                const float px = (hi.x - lo.x) / static_cast<float>(w);
+                const float py = (hi.y - lo.y) / static_cast<float>(h);
+                int l = w, t = h, r = 0, b = 0;
+                double mass = 0.0, mx = 0.0, my = 0.0;
+                for (int row = 0; row < h; ++row) {
+                    for (int col = 0; col < w; ++col) {
+                        const unsigned char* p = const_cast<ImTextureData&>(atlas).Pixels + ((y0 + row) * atlas.Width + x0 + col) * atlas.BytesPerPixel;
+                        const double a = p[atlas.BytesPerPixel - 1] / 255.0;
+                        mass += a;
+                        mx += a * (col + 0.5);
+                        my += a * (row + 0.5);
+                        if (a > 0.1) {
+                            l = std::min(l, col);
+                            r = std::max(r, col + 1);
+                            t = std::min(t, row);
+                            b = std::max(b, row + 1);
+                        }
+                    }
+                }
+                REQUIRE(mass > 1.0);
+                found.ink = {lo.x + px * static_cast<float>(l), lo.y + py * static_cast<float>(t), px * static_cast<float>(r - l), py * static_cast<float>(b - t)};
+                found.middle = ImVec2(lo.x + px * static_cast<float>(mx / mass), lo.y + py * static_cast<float>(my / mass));
+            }
+        }
+    }
+    CHECK(count == 1);
+    return found;
+}
+
+} // namespace
+
+TEST_CASE("The swap button's arrows sit in its middle, as far from A as from B, and a click swaps them",
+          "[ui][result-viewer][real-input]") {
+    ArrivalRig r;
+    applyTheme(app::AppearanceTheme::Dark);
+    r.viewer.state().a = "job-first";
+    r.viewer.state().b = "job-second";
+    r.viewer.state().picked = true;
+    r.viewer.state().mode = ViewMode::SideBySide;
+    const auto right = [](const ViewRect& q) { return q.x + q.w; };
+
+    for (const float scale : {1.0f, 2.0f}) {
+        for (const float width : {1280.0f, 700.0f, 420.0f, 300.0f, 230.0f}) { // one line, then the pair on its own, then narrow
+            INFO("scale " << scale << ", width " << width);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            ImGui::GetIO().DisplaySize = ImVec2(width, 800.0f);
+            r.h.frames(3);
+            const CompareRects c = r.viewer.compareRects();
+            REQUIRE(c.swap.w > 0.0f);
+            const auto [mark, middle] = swapMark(c.swap);
+            REQUIRE(mark.w > 0.0f);
+            CHECK(mark.x >= c.swap.x);
+            CHECK(mark.y >= c.swap.y);
+            CHECK(right(mark) <= right(c.swap));
+            CHECK(mark.y + mark.h <= c.swap.y + c.swap.h);
+            CHECK(std::abs(middle.x - (c.swap.x + c.swap.w * 0.5f)) <= 0.51f); // it sits on whole pixels
+            CHECK(std::abs(middle.y - (c.swap.y + c.swap.h * 0.5f)) <= 0.51f);
+            const float before = c.swap.x - right(c.a);
+            const float after = c.b.x - right(c.swap);
+            CHECK(std::abs(before - after) < 0.01f);
+            CHECK(before >= 6.0f);
+            CHECK(c.a.y == c.b.y);
+            CHECK(right(c.b) <= width);
+            CHECK((c.zoom.x >= right(c.b) || c.zoom.y >= c.b.y + c.b.h || c.zoom.y + c.zoom.h <= c.a.y)); // never over the pair
+        }
+    }
+
+    const ViewRect swap = r.viewer.compareRects().swap;
+    const ImVec2 middle(swap.x + swap.w * 0.5f, swap.y + swap.h * 0.5f);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b == "job-first");
+    r.viewer.state().b.clear(); // nothing to swap with
+    r.h.frames(2);
+    r.h.click(middle);
+    CHECK(r.viewer.state().a == "job-second");
+    CHECK(r.viewer.state().b.empty());
+}
 
 TEST_CASE("Results arriving: a note being written stays on its picture", "[ui][notes][arrival][real-input]") {
     ArrivalRig r;
@@ -2142,5 +2318,277 @@ TEST_CASE("Create: a time note's Enter hands over too; Escape does not", "[ui][n
         r.h.frames(4);
         r.enter();
         CHECK(r.sent(40).empty());
+    }
+}
+
+// ---- small pictures are not blown up (ADR-3447) -------------------------------------------------------------------------
+
+namespace {
+
+// Stills of the given sizes in a viewer, as Create draws it. A is the first, B the second.
+struct FitRig {
+    Harness h;
+    std::filesystem::path dir = scratch("fit");
+    kit::ImageCache cache;
+    std::vector<ResultGroup> groups;
+    studio::StudioStore store;
+    CreateModel model{"s-fit"};
+    NotesController notes;
+    ResultViewer viewer;
+
+    static kit::ImageCache::Options viewerOptions() {
+        kit::ImageCache::Options o; // as the application sizes the viewer's cache
+        o.atlas = 4096;
+        o.slotWidth = 1920;
+        o.slotHeight = 1080;
+        return o;
+    }
+
+    FitRig(const std::vector<std::pair<int, int>>& sizes, float scale, ImVec2 display = ImVec2(1280.0f, 800.0f))
+        : cache(viewerOptions(), std::make_unique<NullSink>()) {
+        REQUIRE(h.fontsOk);
+        ImGui::GetIO().DisplaySize = display;
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+        ResultGroup g;
+        g.title = "Iteration 1";
+        for (std::size_t i = 0; i < sizes.size(); ++i) {
+            const auto [w, hh] = sizes[i];
+            ResultCard card;
+            card.job = "job-" + std::to_string(i + 1);
+            card.title = card.job;
+            card.image = (dir / (card.job + ".png")).string();
+            card.present = true;
+            card.kind = ResultKind::Still;
+            std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * static_cast<std::size_t>(hh) * 4, 128);
+            REQUIRE(assets::writePng(card.image, static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(hh), rgba)
+                        .has_value());
+            g.cards.push_back(card);
+        }
+        groups = {g};
+        model.store = &store;
+        store.applyInfo(openProject(dir));
+        model.update(std::chrono::system_clock::now());
+        notes.model = &model;
+        viewer.images = &cache;
+        viewer.overlay = [this](ImDrawList& dl, const ViewerPane& pane) { notes.drawViewerPane(dl, pane); };
+        const float height = display.y - 280.0f;
+        h.body = [this, height] {
+            cache.pump();
+            notes.update();
+            viewer.drawControls(groups);
+            viewer.draw(groups, ImVec2(0.0f, height));
+            notes.drawViewerField(viewer);
+        };
+        for (const ResultCard& c : groups.front().cards) {
+            (void)cache.get(c.image, c.imageHash);
+        }
+        REQUIRE(cache.waitIdle(std::chrono::milliseconds(20000)));
+        h.frames(4);
+        pickA(viewer.state(), "job-1");
+        if (sizes.size() > 1) {
+            pickB(viewer.state(), "job-2");
+            setMode(viewer.state(), ViewMode::Single);
+        }
+        h.frames(2);
+        REQUIRE(viewer.panes().front().ready);
+    }
+    ~FitRig() { std::filesystem::remove_all(dir); }
+
+    [[nodiscard]] ViewerPane pane(std::size_t i = 0) const { return viewer.panes().at(i); }
+};
+
+// The rect a picture of w x h points must have in `box`: never enlarged, shrunk to fit, centred.
+ViewRect unenlarged(const ViewRect& box, float w, float h) {
+    const float s = std::min({1.0f, box.w / w, box.h / h});
+    return {box.x + (box.w - w * s) * 0.5f, box.y + (box.h - h * s) * 0.5f, w * s, h * s};
+}
+
+void checkRect(const ViewRect& got, const ViewRect& want) {
+    CHECK(std::abs(got.x - want.x) < 1.0f);
+    CHECK(std::abs(got.y - want.y) < 1.0f);
+    CHECK(std::abs(got.w - want.w) < 1.0f);
+    CHECK(std::abs(got.h - want.h) < 1.0f);
+}
+
+} // namespace
+
+TEST_CASE("Viewer: a picture is never enlarged beyond its own size; a bigger one is shrunk to fit",
+          "[ui][create][viewer][fit]") {
+    const float scale = GENERATE(1.0f, 2.0f);
+    const auto size = GENERATE(std::pair{160, 90}, std::pair{960, 540}, std::pair{1920, 1080}, std::pair{3840, 2160});
+    const float wide = GENERATE(1280.0f, 2600.0f);
+    CAPTURE(scale, size.first, size.second, wide);
+    FitRig r({size}, scale, ImVec2(wide, wide * 0.6f));
+    const ViewerPane p = r.pane();
+    checkRect(p.image, unenlarged(p.pane, static_cast<float>(size.first), static_cast<float>(size.second)));
+}
+
+TEST_CASE("Viewer: key 1 is one source pixel to one screen pixel, and the wheel zooms from the fitted size",
+          "[ui][create][viewer][fit]") {
+    const float scale = GENERATE(1.0f, 2.0f);
+    const auto size = GENERATE(std::pair{160, 90}, std::pair{960, 540}, std::pair{3840, 2160});
+    CAPTURE(scale, size.first);
+    FitRig r({size}, scale);
+    const ViewRect fitted = r.pane().image;
+    r.h.move(at(fitted, 0.5f, 0.5f));
+    r.h.key(ImGuiKey_1);
+    r.h.frames(2);
+    CHECK(std::abs(r.pane().image.w - static_cast<float>(size.first) / scale) < 1.0f);
+    CHECK(std::abs(r.pane().image.h - static_cast<float>(size.second) / scale) < 1.0f);
+    r.h.key(ImGuiKey_F);
+    r.h.frames(2);
+    checkRect(r.pane().image, fitted);
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+    r.h.frames(2);
+    CHECK(std::abs(r.pane().image.w - fitted.w * 1.15f) < 1.0f);
+}
+
+TEST_CASE("Viewer: a note on a small picture lands on the spot that was clicked, fitted and at 1:1",
+          "[ui][create][viewer][fit][notes]") {
+    const float scale = GENERATE(1.0f, 2.0f);
+    const bool actual = GENERATE(false, true);
+    CAPTURE(scale, actual);
+    FitRig r({{160, 90}}, scale);
+    if (actual) {
+        r.h.move(at(r.pane().image, 0.5f, 0.5f));
+        r.h.key(ImGuiKey_1);
+        r.h.frames(2);
+    }
+    const ViewRect picture = r.pane().image;
+    REQUIRE(picture.w < 200.0f);
+    r.h.noteClick(at(picture, 0.30f, 0.60f));
+    REQUIRE(r.notes.composing());
+    r.h.frames(2);
+    r.h.type("here");
+    r.h.key(ImGuiKey_Enter);
+    REQUIRE(r.model.notes().live().size() == 1);
+    const Note* n = r.model.notes().live().front();
+    CHECK(std::abs(n->x - 0.30) < 0.02);
+    CHECK(std::abs(n->y - 0.60) < 0.02);
+}
+
+TEST_CASE("Viewer: two results of one shape line up at the larger one's size in wipe, side by side and flip",
+          "[ui][create][viewer][fit]") {
+    const float scale = GENERATE(1.0f, 2.0f);
+    const bool smallIsA = GENERATE(true, false);
+    CAPTURE(scale, smallIsA);
+    const std::pair small{160, 90};
+    const std::pair large{480, 270};
+    FitRig r({smallIsA ? small : large, smallIsA ? large : small}, scale);
+
+    setMode(r.viewer.state(), ViewMode::Wipe);
+    r.h.frames(2);
+    REQUIRE(r.viewer.panes().size() == 2);
+    REQUIRE(r.pane(1).ready);
+    checkRect(r.pane(0).image, r.pane(1).image);
+    CHECK(std::abs(r.pane(0).image.w - 480.0f) < 1.0f);
+
+    setMode(r.viewer.state(), ViewMode::SideBySide);
+    r.h.frames(2);
+    checkRect(r.pane(0).image, unenlarged(r.pane(0).pane, 480.0f, 270.0f));
+    checkRect(r.pane(1).image, unenlarged(r.pane(1).pane, 480.0f, 270.0f));
+
+    setMode(r.viewer.state(), ViewMode::Flip);
+    r.h.frames(2);
+    const ViewRect first = r.pane().image;
+    toggleFlip(r.viewer.state());
+    r.h.frames(2);
+    checkRect(r.pane().image, first);
+    CHECK(std::abs(first.w - 480.0f) < 1.0f);
+}
+
+TEST_CASE("Viewer: two results of different shapes are each shown no larger than their own size",
+          "[ui][create][viewer][fit]") {
+    FitRig r({{160, 90}, {90, 160}}, 2.0f);
+    setMode(r.viewer.state(), ViewMode::SideBySide);
+    r.h.frames(2);
+    REQUIRE(r.viewer.panes().size() == 2);
+    checkRect(r.pane(0).image, unenlarged(r.pane(0).pane, 160.0f, 90.0f));
+    checkRect(r.pane(1).image, unenlarged(r.pane(1).pane, 90.0f, 160.0f));
+}
+
+TEST_CASE("Viewer: a small clip is shown at its own size from the first frame", "[ui][create][viewer][fit]") {
+    ClipRig r; // a 96 x 54 clip
+    r.h.frames(2);
+    pickA(r.viewer.state(), "job-clip");
+    int seen = 0;
+    for (int i = 0; i < 1000 && seen < 5; ++i) {
+        r.h.frame();
+        const auto& panes = r.viewer.panes();
+        if (!panes.empty() && panes.front().ready) {
+            CHECK(std::abs(panes.front().image.w - 96.0f) < 1.0f);
+            CHECK(std::abs(panes.front().image.h - 54.0f) < 1.0f);
+            ++seen;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    CHECK(seen == 5);
+}
+
+// `[.small-picture-look]` (hidden) draws a 160 x 90 result and a large one of fine lines in the viewer, at 2x, into PNGs:
+// AVGEN_LOOK_DIR=<folder> avgen_render_tests '[small-picture-look]'.
+TEST_CASE("Viewer: pictures of a small and a large result", "[.small-picture-look]") {
+    const char* into = std::getenv("AVGEN_LOOK_DIR");
+    if (into == nullptr) {
+        SKIP("set AVGEN_LOOK_DIR");
+    }
+    struct Shot {
+        const char* name;
+        int w, h;
+        ImVec2 display;
+    };
+    for (const Shot shot : {Shot{"small-160x90", 160, 90, ImVec2(900.0f, 640.0f)},
+                            Shot{"lines-1920x1080", 1920, 1080, ImVec2(400.0f, 420.0f)}}) {
+        Harness h;
+        REQUIRE(h.fontsOk);
+        ImGui::GetIO().DisplaySize = shot.display;
+        const auto dir = scratch("look");
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(shot.w) * static_cast<std::size_t>(shot.h) * 4, 255);
+        for (int y = 0; y < shot.h; ++y) {
+            for (int x = 0; x < shot.w; ++x) {
+                const float dx = static_cast<float>(x) - shot.w * 0.5f;
+                const float dy = static_cast<float>(y) - shot.h * 0.5f;
+                const float r = std::sqrt(dx * dx + dy * dy);
+                // Rings and a disc: round edges and thin lines show blocks and jaggies.
+                const bool ring = shot.w > 200 ? (static_cast<int>(r) % 6) < 2 : (static_cast<int>(r / 3.0f) % 3) == 0;
+                std::uint8_t* p = rgba.data() + (static_cast<std::size_t>(y) * shot.w + x) * 4;
+                p[0] = ring ? 235 : 24;
+                p[1] = ring ? 210 : static_cast<std::uint8_t>(40 + 120 * y / shot.h);
+                p[2] = ring ? 90 : static_cast<std::uint8_t>(60 + 160 * x / shot.w);
+            }
+        }
+        ResultCard card;
+        card.job = "job-1";
+        card.title = shot.name;
+        card.image = (dir / "p.png").string();
+        card.present = true;
+        card.kind = ResultKind::Still;
+        REQUIRE(assets::writePng(card.image, static_cast<std::uint32_t>(shot.w), static_cast<std::uint32_t>(shot.h), rgba)
+                    .has_value());
+        ResultGroup g;
+        g.title = "Iteration 1";
+        g.cards = {card};
+        const std::vector<ResultGroup> groups{g};
+        testui::Picture picture;
+        picture.open(false);
+        h.picture = &picture;
+        {
+            kit::ImageCache cache(FitRig::viewerOptions(), kit::makeGpuTextureSink(picture.context()));
+            ResultViewer viewer;
+            viewer.images = &cache;
+            h.body = [&] {
+                cache.pump();
+                viewer.drawControls(groups);
+                viewer.draw(groups, ImVec2(0.0f, shot.display.y - 60.0f));
+            };
+            (void)cache.get(card.image);
+            REQUIRE(cache.waitIdle(std::chrono::milliseconds(20000)));
+            h.frames(5);
+            picture.save(std::filesystem::path(into) / (std::string(shot.name) + ".png"));
+            h.picture = nullptr;
+        }
+        picture.close();
+        std::filesystem::remove_all(dir);
     }
 }

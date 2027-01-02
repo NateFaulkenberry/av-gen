@@ -26,7 +26,7 @@ void WhatsNewDialog::open(std::vector<WhatsNewEntry> entries, std::string before
 }
 
 void WhatsNewDialog::draw(kit::ModalPolicy& modals) {
-    if (!kit::beginDialog(&modals, kModal, kSheet, wanted_, kWidth)) {
+    if (!kit::beginDialog(&modals, kModal, kSheet, wanted_, kWidth, "What's new")) {
         return;
     }
     // The list knows its height a few frames after it opens; the dialog is centred with the height it then has.
@@ -37,7 +37,8 @@ void WhatsNewDialog::draw(kit::ModalPolicy& modals) {
         ImGui::SetWindowPos(ImVec2(std::floor(middle.x - size.x * 0.5f), std::floor(middle.y - size.y * 0.5f)));
     }
     // Said, not left to the dialog: it fits itself to its content, and lines that wrap would make it ever narrower.
-    const float wide = kWidth - 2.0f * kit::metrics().dialogPadX;
+    const float wide = kWidth - 2.0f * (kit::metrics().dialogPadX + kit::metrics().cardPad);
+    kit::beginDialogCard();
     if (entries_.empty()) {
         ImGui::Dummy(ImVec2(wide, 0.0f));
         kit::muted("This copy has no list of changes. A downloaded AV Gen has one.", true);
@@ -69,6 +70,7 @@ void WhatsNewDialog::draw(kit::ModalPolicy& modals) {
         }
         ImGui::EndChild();
     }
+    kit::endDialogCard();
     const kit::DialogButton buttons[] = {{"Close", kit::ButtonRole::Cancel, session::Gate::ok()}};
     const bool close = kit::dialogFooter(buttons) == 0;
     if (close) {

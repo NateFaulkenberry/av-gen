@@ -5,10 +5,14 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/page_parts.hpp"
+#include "ui/kit/sized_columns.hpp"
 #include "ui/kit/tokens.hpp"
 #include "ui/edit/render_edit_logic.hpp"
 #include "ui/kit/widgets.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
 #include "ui/workspace/result_viewer_logic.hpp"
 
@@ -16,6 +20,10 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <span>
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -24,59 +32,7 @@ namespace avgen::ui::workspace {
 
 namespace {
 
-constexpr const char* kSettingsWindow = "Settings###render.settings";
-constexpr const char* kJobsWindow = "Jobs###render.jobs";
-constexpr const char* kOutputsWindow = "Outputs###render.outputs";
-
-void muted(std::string_view text, bool wrap = true) {
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    if (wrap) {
-        ImGui::PushTextWrapPos(0.0f);
-    }
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-    if (wrap) {
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::PopStyleColor();
-}
-
-bool beginRegion(const char* name) {
-    ImGuiWindowClass cls;
-    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton;
-    ImGui::SetNextWindowClass(&cls);
-    return ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoCollapse);
-}
-
-ImU32 toneColour(JobTone t) {
-    const Palette& p = palette();
-    switch (t) {
-    case JobTone::Running: return p.processing;
-    case JobTone::Waiting: return p.waiting;
-    case JobTone::Held: return p.held;
-    case JobTone::Done: return p.success;
-    case JobTone::Failed: return p.error;
-    case JobTone::Cancelled: return p.textMuted;
-    }
-    return p.textMuted;
-}
-
-const char* toneGlyph(JobTone t) {
-    switch (t) {
-    case JobTone::Running: return kit::icon::kRender;
-    case JobTone::Waiting:
-    case JobTone::Held: return kit::icon::kHeld;
-    case JobTone::Done: return kit::icon::kCheck;
-    case JobTone::Failed: return kit::icon::kError;
-    case JobTone::Cancelled: return kit::icon::kClose;
-    }
-    return kit::icon::kInfo;
-}
-
-std::string whenLabel(const std::string& iso) {
-    std::string s = iso.substr(0, 16);
-    std::replace(s.begin(), s.end(), 'T', ' ');
-    return s;
-}
+constexpr const char* kBodyWindow = "Render###render.body";
 
 } // namespace
 
@@ -108,6 +64,8 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
         problem_.clear();
         callError_.clear();
         callRecovery_.clear();
+        badPlace_ = false;
+        started_.clear();
         pendingJob_.clear();
         cards_.clear();
         outputsJson_ = nlohmann::json();
@@ -132,14 +90,21 @@ void RenderWorkspace::update(studio::Clock::time_point now) {
                 if (!why.empty()) {
                     callError_ = "A queued render was not started (" + next->label + "): " + why;
                     callRecovery_ = "Change the settings and add it again.";
+                    badPlace_ = false; // the queued one's place, not the one on the page
                 }
             }
         }
     }
     if (store_->workspace.current == shell::WorkspaceId::Render) {
-        refreshOutputs(now);
         refreshRenderers();
     }
+    // Overview shows the newest ones too. Elsewhere they are read when the project opens and when a job is over: Home's
+    // picture of it is made of the newest.
+    const bool shown = store_->workspace.current == shell::WorkspaceId::Render || store_->workspace.current == shell::WorkspaceId::Overview;
+    if (shown || (store_->session.projectOpen() && (!outputsKnown_ || outputsDirty_ || store_->jobs.unfinished < outputsUnfinished_))) {
+        refreshOutputs(now);
+    }
+    outputsUnfinished_ = std::max(outputsUnfinished_, store_->jobs.unfinished);
 }
 
 void RenderWorkspace::readOutputs() {
@@ -148,6 +113,25 @@ void RenderWorkspace::readOutputs() {
         c.older = standingOf(c) == OutputStanding::Older;
     }
 }
+
+void RenderWorkspace::showOutputs(nlohmann::json outputs) {
+    outputsJson_ = std::move(outputs);
+    readOutputs();
+    outputsKnown_ = outputsFed_ = true;
+    outputsError_.clear();
+}
+
+studio::OverviewResults RenderWorkspace::overviewResults() const {
+    if (store_->session.generation != generation_) { // another project: these are not its own
+        return {};
+    }
+    studio::OverviewResults r = latestResults(cards_, std::chrono::system_clock::now());
+    r.known = outputsKnown_;
+    r.error = outputsError_;
+    return r;
+}
+
+void RenderWorkspace::nameJob(const std::string& job, const std::string& label, const std::string& doing) { started_[job] = {label, doing}; }
 
 void RenderWorkspace::projectMoved(const FolderMove& move) {
     moveForm(form_, move);
@@ -185,7 +169,7 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
         return;
     }
     outputsUnfinished_ = unfinished;
-    if (!due || outputsPending_) {
+    if (!due || outputsPending_ || outputsFed_) {
         return;
     }
     outputsAt_ = now;
@@ -224,7 +208,6 @@ void RenderWorkspace::refreshOutputs(studio::Clock::time_point now) {
 // ---- actions -------------------------------------------------------------------------------------------------------
 
 std::string RenderWorkspace::submit(const RenderForm& form, const std::string& label) {
-    (void)label;
     const std::string at = stamp();
     RenderForm sent = inVideosFolder(form, videosFolder(), app::package::shownName(store_->session.project.file), at);
     const char* home = std::getenv("HOME");
@@ -234,7 +217,8 @@ std::string RenderWorkspace::submit(const RenderForm& form, const std::string& l
     if (!built.args) {
         return built.problem;
     }
-    if (!place.problem.empty()) {
+    badPlace_ = !place.problem.empty();
+    if (badPlace_) {
         return place.problem;
     }
     if (place.folder && host.allowFolder) {
@@ -244,6 +228,7 @@ std::string RenderWorkspace::submit(const RenderForm& form, const std::string& l
         std::filesystem::create_directory(*place.folder, ec);
         if (const std::string why = host.allowFolder(*place.folder); !why.empty()) {
             log::warn("render: {}", why);
+            badPlace_ = true;
             return cannotSaveTo(place.path);
         }
     }
@@ -252,7 +237,8 @@ std::string RenderWorkspace::submit(const RenderForm& form, const std::string& l
     callRecovery_.clear();
     const std::uint64_t generation = store_->session.generation;
     session::CallSpec spec;
-    spec.onDone = [this, generation, path = built.args->at("path").get<std::string>()](const api::CallResult& r) {
+    spec.onDone = [this, generation, path = built.args->at("path").get<std::string>(),
+                   started = Started{label.empty() ? built.label : label, built.doing}](const api::CallResult& r) {
         callInFlight_ = false;
         if (store_->session.generation != generation) {
             return;
@@ -260,12 +246,14 @@ std::string RenderWorkspace::submit(const RenderForm& form, const std::string& l
         if (r.success) {
             if (r.job) {
                 pendingJob_ = *r.job;
+                started_[*r.job] = started;
                 pendingSince_ = studio::Clock::now();
             }
             outputsDirty_ = true;
         } else if (r.error && r.error->code == ai::ToolErrorCode::PermissionDenied) {
             log::warn("render: {}", r.error->message); // written for a program; the person is told what to do
             callError_ = cannotSaveTo(path);
+            badPlace_ = true;
         } else if (r.error) {
             callError_ = r.error->message;
             callRecovery_ = r.error->recovery;
@@ -283,8 +271,8 @@ void RenderWorkspace::useTake(const std::string& name) {
     form_.takeOffsetMs = 0.0;
     form_.output = RenderOutputKind::Video;
     form_.camera = RenderCameraChoice::Shot;
-    form_.path = "renders/" + name + ".mp4";
-    std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
+    setPath("renders/" + name + ".mp4", false);
+    toTop_ = true;
 }
 
 std::filesystem::path RenderWorkspace::videosFolder() const { return host.videosFolder ? host.videosFolder() : std::filesystem::path(); }
@@ -297,7 +285,9 @@ void RenderWorkspace::addToQueue() {
     const BuiltRequest built = buildStartRequest(form_, facts().songSeconds, "queued");
     const char* home = std::getenv("HOME");
     const RenderForm placed = inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "queued");
-    problem_ = built.args ? outputPlace(placed, store_->session.project.folder, home != nullptr ? home : "").problem : built.problem;
+    const std::string place = built.args ? outputPlace(placed, store_->session.project.folder, home != nullptr ? home : "").problem : std::string();
+    badPlace_ = !place.empty();
+    problem_ = built.args ? place : built.problem;
     if (problem_.empty()) {
         queue_.add(form_, built.label);
     }
@@ -311,57 +301,16 @@ void RenderWorkspace::cancel(const std::string& job) {
     (void)client_->call(session::tool::job_cancel, nlohmann::json{{"id", job}});
 }
 
-// ---- layout --------------------------------------------------------------------------------------------------------
-
-void RenderWorkspace::buildLayout(ImGuiID dockspace) {
-    ImGui::DockBuilderRemoveNode(dockspace);
-    ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockspace, ImGui::GetMainViewport()->WorkSize);
-    ImGuiID centre = dockspace;
-    ImGuiID left = 0;
-    ImGuiID right = 0;
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.34f, &left, &centre);
-    ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.5f, &right, &centre);
-    ImGui::DockBuilderDockWindow(kSettingsWindow, left);
-    ImGui::DockBuilderDockWindow(kJobsWindow, centre);
-    ImGui::DockBuilderDockWindow(kOutputsWindow, right);
-    ImGui::DockBuilderFinish(dockspace);
-}
-
-void RenderWorkspace::draw(ImGuiID dockspace, bool rebuildLayout) {
-    const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace);
-    if (rebuildLayout || node == nullptr || (node->IsLeafNode() && node->Windows.Size == 0)) {
-        buildLayout(dockspace);
-    }
-    if (beginRegion(kSettingsWindow)) {
-        drawSettings();
-    }
-    ImGui::End();
-    if (beginRegion(kJobsWindow)) {
-        drawJobs();
-    }
-    ImGui::End();
-    if (beginRegion(kOutputsWindow)) {
-        drawOutputs();
-    }
-    ImGui::End();
-}
-
-// ---- Settings ------------------------------------------------------------------------------------------------------
-//
-// ADR-2672: the form reads top down as what a person decides: the action row first (Render is the primary), then the
-// output (range, size, format, path), then the look (renderer, camera, tier). The project's encoding and what the
-// editor does while a render runs are folded sections. Every row goes through the kit's responsive rows, so a panel
-// dragged narrow puts labels above their fields instead of clipping them; what used to be a paragraph is a tooltip.
+// ---- the page (ADR-3453) -------------------------------------------------------------------------------------------
 
 namespace {
 
-// A combo whose items are `choices` (shown by `name`), `current` selected; true and `picked` set when another is chosen.
+// A list of `choices` (shown by `name`), `current` selected; true and `picked` set when another is chosen.
 template <typename Name>
 bool choiceCombo(const char* id, const std::vector<std::string>& choices, const std::string& current, Name name,
                  std::string& picked) {
     bool changed = false;
-    if (ImGui::BeginCombo(id, name(current).c_str())) {
+    if (kit::beginCombo(id, name(current))) {
         for (const std::string& c : choices) {
             if (ImGui::Selectable(name(c).c_str(), c == current) && c != current) {
                 picked = c;
@@ -373,612 +322,766 @@ bool choiceCombo(const char* id, const std::vector<std::string>& choices, const 
     return changed;
 }
 
-float checkboxWidth(const char* label) {
-    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+float textWidth(std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }
+
+session::Gate off(const char* why) { return {session::GateState::Disabled, why, {}}; }
+
+// Why the control just drawn is off.
+bool offTip(const session::Gate& gate) {
+    if (gate.enabled() || !ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        return false;
+    }
+    kit::gateTooltip(gate);
+    return true;
 }
 
-float textWidth(std::string_view t) { return ImGui::CalcTextSize(t.data(), t.data() + t.size()).x; }
+// A number the project has too: it shows the project's until another is typed. `mine` 0: the project's.
+bool numberOf(const char* id, int& mine, int project) {
+    int shown = mine > 0 ? mine : project;
+    const kit::MonoScope mono;
+    if (!kit::typed(id, &shown)) {
+        return false;
+    }
+    mine = shown <= 0 || shown == project ? 0 : shown;
+    return true;
+}
+
+// After numbers of the project: that they are its own, or a mark that takes them back to it. True when it was pressed.
+bool projects(const char* id, bool mine) {
+    if (!mine) {
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x >= textWidth("Project's")) {
+            kit::words("Project's");
+        } else {
+            ImGui::NewLine();
+        }
+        return false;
+    }
+    ImGui::SameLine();
+    return kit::iconButton(id, kit::icon::kReset, "Use the project's", session::Gate::ok(), palette().textMuted,
+                           ImVec2(kit::metrics().fieldHeight, kit::metrics().fieldHeight));
+}
+
+constexpr float kNumberField = 72.0f;
+
+const char* jobIcon(const JobRow& r) {
+    switch (r.tone) {
+    case JobTone::Running: return kit::icon::kRender;
+    case JobTone::Waiting: return kit::icon::kClock;
+    case JobTone::Held: return kit::icon::kPause;
+    case JobTone::Done: return kit::icon::kCheck;
+    case JobTone::Failed: return kit::icon::kError;
+    case JobTone::Cancelled: return kit::icon::kClose;
+    }
+    return kit::icon::kInfo;
+}
+
+const char* passName(const std::string& aov) {
+    return aov == "normal"     ? "Normal"
+           : aov == "emission" ? "Emission"
+           : aov == "depth"    ? "Depth"
+           : aov == "velocity" ? "Motion"
+           : aov == "id"       ? "Object"
+           : aov == "shadow"   ? "Shadow"
+                               : aov.c_str();
+}
 
 } // namespace
 
-// The project's own rendering: the values the project holds under `render` that every render of it uses.
-void RenderWorkspace::drawProjectRows(const ProjectRenderFacts& f) {
+void RenderWorkspace::setPath(const std::string& path, bool personal) {
+    form_.path = path;
+    if (personal) {
+        form_.personPath = path;
+    }
+    std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", path.c_str());
+    clearProblem();
+}
+
+void RenderWorkspace::clearProblem() {
+    problem_.clear();
+    if (badPlace_) {
+        callError_.clear();
+        callRecovery_.clear();
+    }
+    badPlace_ = false;
+}
+
+void RenderWorkspace::draw(ImGuiID dockspace) {
+    if (const ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspace); node != nullptr && !node->IsLeafNode()) {
+        ImGui::DockBuilderRemoveNodeChildNodes(dockspace); // the three panels this page was until ADR-3453
+    }
+    ImGuiWindowClass cls;
+    cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoDockingSplit;
+    ImGui::SetNextWindowClass(&cls);
+    ImGui::SetNextWindowDockID(dockspace, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    const bool open = ImGui::Begin(kBodyWindow, nullptr,
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
+                                       ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (open) {
+        const ProjectRenderFacts f = facts();
+        if (f.songSeconds <= 0.0 && form_.wholeSong) {
+            form_.wholeSong = false; // no audio: there is no song to take the length of
+        }
+        std::map<std::string, std::string> names;
+        for (const auto& [job, render] : started_) {
+            names[job] = render.label;
+        }
+        const std::vector<JobRow> jobs = jobRows(store_->jobs.jobs, 40, names);
+        drawBar(jobs);
+        if (const std::string& say = problem_.empty() ? callError_ : problem_; !say.empty()) {
+            const std::string all = problem_.empty() && !callRecovery_.empty() ? say + " " + callRecovery_ : say;
+            (void)kit::pageNotice("##problem", kit::Tone::Bad, all);
+        }
+        kit::beginPageBody("##render.cards");
+        if (std::exchange(toTop_, false)) {
+            ImGui::SetScrollY(0.0f); // what was chosen is said in the first card
+        }
+        // The least each part takes: its longest row, as it is drawn.
+        constexpr float kSettings = 400.0f;
+        constexpr float kJobs = 320.0f;
+        constexpr float kFinished = 430.0f; // a date and "older version" on one line
+        static constexpr std::array<kit::SizedColumn, 2> kTwo{{{1.0f, kSettings}, {1.0f, kFinished}}};
+        static constexpr std::array<kit::SizedColumn, 3> kThree{{{1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kFinished}}};
+        static constexpr std::array<kit::SizedColumn, 4> kFour{{{1.0f, kSettings}, {1.0f, kSettings}, {1.0f, kJobs}, {1.0f, kFinished}}};
+        static constexpr std::array<kit::SizedColumn, 1> kOne{};
+        const int columns = kit::columnsFor(ImGui::GetContentRegionAvail().x + 2.0f * kit::metrics().pageMargin);
+        if (kit::beginSizedColumns("##render.cards", columns == 4   ? std::span<const kit::SizedColumn>(kFour)
+                                                     : columns == 3 ? std::span<const kit::SizedColumn>(kThree)
+                                                     : columns == 2 ? std::span<const kit::SizedColumn>(kTwo)
+                                                                    : std::span<const kit::SizedColumn>(kOne))) {
+            const bool four = columns == 4;
+            const auto setup = [&] {
+                drawProject(f, four);
+                drawWhile(four);
+            };
+            drawWhat(f);
+            drawWhere();
+            if (four) {
+                kit::nextColumn();
+            }
+            drawLook(f);
+            if (columns != 3) {
+                setup();
+            }
+            if (columns > 1) {
+                kit::nextColumn();
+            }
+            drawQueue(jobs);
+            drawEnded(jobs);
+            if (columns > 2) {
+                kit::nextColumn();
+            }
+            drawFiles();
+            if (columns == 3) {
+                setup();
+            }
+            kit::endSizedColumns();
+        }
+        kit::endPageBody();
+    }
+    ImGui::End();
+}
+
+// Render, and what runs now, stay put while the sections scroll.
+void RenderWorkspace::drawBar(const std::vector<JobRow>& jobs) {
+    const session::Gate gate = store_->availability.gate(session::tool::render_start);
+    const std::array<kit::PageAction, 2> actions{{
+        {.label = "Add to queue", .icon = kit::icon::kQueueAdd, .gate = gate, .wordless = true},
+        {.label = "Render", .kind = kit::ButtonKind::Primary, .icon = kit::icon::kRender, .gate = gate},
+    }};
+    const auto live = std::find_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return !r.ended && r.showProgress; });
+    const std::size_t unfinished = static_cast<std::size_t>(std::count_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return !r.ended; }));
+    const std::size_t waiting = unfinished - (live != jobs.end() ? 1 : 0) + queue_.entries().size();
+    int pressed = -1;
+    if (live == jobs.end()) {
+        // What holds it up, when something does.
+        const auto held = std::find_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return !r.ended && r.status != "Waiting"; });
+        const std::string summary = waiting == 0          ? std::string("Nothing is rendering")
+                                    : held != jobs.end() ? held->status + ", " + queueLabel(0, waiting)
+                                                         : queueLabel(0, waiting);
+        pressed = kit::pageBar("##bar", "Render", summary, actions);
+    } else {
+        const auto known = started_.find(live->id);
+        const std::string text = known != started_.end() ? known->second.doing
+                                 : live->canCancel || live->cancelHint.empty() ? std::string("Rendering")
+                                                                               : live->title;
+        const std::string rest = waiting == 0 ? std::string() : queueLabel(0, waiting);
+        const session::Gate can = live->canCancel ? store_->availability.gate(session::tool::job_cancel)
+                                                  : off(live->cancelHint.empty() ? "It is stopping" : live->cancelHint.c_str());
+        const kit::RowMark stop{.id = "##stop", .glyph = kit::icon::kClose, .tooltip = "Stop this render", .gate = can};
+        pressed = kit::pageBar("##bar", "Render",
+                               {.icon = kit::icon::kRender, .text = text, .fraction = static_cast<float>(live->progress), .rest = rest, .stop = &stop},
+                               actions);
+        if (pressed == kit::kRunStopped) {
+            cancel(live->id);
+        }
+    }
+    if (pressed == 0) {
+        addToQueue();
+    } else if (pressed == 1) {
+        renderNow();
+    }
+}
+
+void RenderWorkspace::drawWhat(const ProjectRenderFacts& f) {
+    const bool take = !form_.take.empty();
+    const TakesView takes = host.takes ? host.takes() : TakesView{};
+    const auto row = std::find_if(takes.rows.begin(), takes.rows.end(), [&](const TakeRow& r) { return r.name == form_.take; });
+    const std::string length = take ? (row != takes.rows.end() ? row->length : std::string())
+                                    : clockLabel(form_.wholeSong ? f.songSeconds : std::max(0.0, form_.end - form_.start));
+    if (kit::beginCard({.id = "What to render", .title = "What to render", .state = {.text = length}})) {
+        kit::fieldRow("Render");
+        if (kit::beginCombo("##what", take ? form_.take : std::string("The project"))) {
+            if (ImGui::Selectable("The project", !take) && take) {
+                form_.take.clear();
+                form_.takeOffsetMs = 0.0;
+                setPath({}, false);
+            }
+            for (const TakeRow& t : takes.rows) {
+                const bool can = t.canPlay && !t.busy;
+                ImGui::BeginDisabled(!can);
+                if (ImGui::Selectable((t.name + "##take." + t.name).c_str(), t.name == form_.take)) {
+                    useTake(t.name);
+                }
+                ImGui::EndDisabled();
+                if (!can) {
+                    (void)offTip(off(t.busy ? "It is being recorded" : "It can't be played"));
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (take) {
+            kit::fieldRow("Sound offset", 90.0f);
+            {
+                const kit::MonoScope mono;
+                kit::typed("##takeoffset", &form_.takeOffsetMs, "%.0f ms");
+            }
+            kit::rowTip("Moves the take's sound earlier");
+        } else {
+            const bool hasSong = f.songSeconds > 0.0;
+            kit::fieldRow("Range");
+            const kit::Segment seg[] = {{"Whole song", hasSong, true, "The project has no song", nullptr}, {"Part"}};
+            if (const int c = kit::segmented("range", seg, 2, form_.wholeSong ? 0 : 1); c >= 0) {
+                form_.wholeSong = c == 0;
+                clearProblem();
+            }
+            if (form_.wholeSong) {
+                const std::string len = "0:00 to " + clockLabel(f.songSeconds);
+                kit::flow(textWidth(len));
+                kit::words(len);
+            } else {
+                kit::formNext(-1.0f);
+                const float fieldW = 84.0f;
+                ImGui::BeginGroup();
+                {
+                    const kit::MonoScope mono;
+                    ImGui::SetNextItemWidth(fieldW);
+                    kit::typed("##start", &form_.start, "%.2f s");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ui::tooltip("From, in seconds");
+                }
+                ImGui::SameLine();
+                kit::words("to");
+                ImGui::SameLine();
+                {
+                    const kit::MonoScope mono;
+                    ImGui::SetNextItemWidth(fieldW);
+                    kit::typed("##end", &form_.end, "%.2f s");
+                }
+                if (ImGui::IsItemHovered()) {
+                    ui::tooltip("To, in seconds. That moment itself is not in it.");
+                }
+                ImGui::EndGroup();
+            }
+        }
+
+        kit::fieldRow("Size", kNumberField);
+        bool sized = numberOf("##width", form_.width, f.width);
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Width in pixels. The project's is %d.", f.width);
+        }
+        ImGui::SameLine();
+        kit::words("x");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(kNumberField);
+        sized = numberOf("##height", form_.height, f.height) || sized;
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Height in pixels. The project's is %d.", f.height);
+        }
+        if (projects("##size.project", form_.width > 0 || form_.height > 0)) {
+            form_.width = form_.height = 0;
+        }
+
+        double fps = form_.fps > 0.0 ? form_.fps : f.fps;
+        float fpsW = kNumberField; // wider for one like 23.976
+        {
+            const kit::MonoScope mono;
+            fpsW = std::max(fpsW, textWidth(fmt::format("{:g} fps", fps)) + 2.0f * ImGui::GetStyle().FramePadding.x + 2.0f);
+        }
+        kit::fieldRow("Frame rate", fpsW);
+        {
+            const kit::MonoScope mono;
+            if (kit::typed("##fps", &fps, "%g fps")) {
+                form_.fps = fps <= 0.0 || std::abs(fps - f.fps) < 1e-6 ? 0.0 : fps;
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ui::tooltip("Frames per second. The project's is %g.", f.fps);
+        }
+        if (projects("##fps.project", form_.fps > 0.0)) {
+            form_.fps = 0.0;
+        }
+
+        kit::fieldRow("Camera");
+        {
+            static constexpr const char* kFilm = "The film's own camera";
+            static constexpr const char* kView = "As the view is now";
+            const std::string current = take || form_.camera == RenderCameraChoice::Shot ? kFilm
+                                        : form_.camera == RenderCameraChoice::Viewport   ? kView
+                                                                                         : form_.cameraName;
+            ImGui::BeginDisabled(take);
+            if (kit::beginCombo("##camera", current)) {
+                if (ImGui::Selectable(kFilm, form_.camera == RenderCameraChoice::Shot)) {
+                    form_.camera = RenderCameraChoice::Shot;
+                }
+                if (ImGui::Selectable(kView, form_.camera == RenderCameraChoice::Viewport)) {
+                    form_.camera = RenderCameraChoice::Viewport;
+                }
+                for (const std::string& name : host.cameraNames ? host.cameraNames() : std::vector<std::string>{}) {
+                    if (ImGui::Selectable((name + "##camera." + name).c_str(), form_.camera == RenderCameraChoice::Named && form_.cameraName == name)) {
+                        form_.camera = RenderCameraChoice::Named;
+                        form_.cameraName = name;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+            if (take) {
+                (void)offTip(off("A take is seen through the film's own camera"));
+            }
+        }
+    }
+    kit::endCard();
+}
+
+void RenderWorkspace::drawWhere() {
+    kit::Heading state{.text = outputKindLabel(form_.output)};
+    if (badPlace_) {
+        state = {.text = "Cannot save here", .tone = kit::Tone::Bad};
+    }
+    if (kit::beginCard({.id = "Where it goes", .title = "Where it goes", .state = state})) {
+        kit::fieldRow("Format");
+        const kit::Segment seg[] = {{"Video", true, true, nullptr, "One video file, with the song"},
+                                    {"PNG frames", true, true, nullptr, "A folder with a PNG picture of each frame"},
+                                    {"EXR frames", true, true, nullptr, "A folder with an EXR picture of each frame, with the extra passes"}};
+        static constexpr std::array<RenderOutputKind, 3> kKinds{RenderOutputKind::Video, RenderOutputKind::Png, RenderOutputKind::Exr};
+        const int now = static_cast<int>(std::find(kKinds.begin(), kKinds.end(), form_.output) - kKinds.begin());
+        if (const int c = kit::segmented("output", seg, 3, now); c >= 0) {
+            form_.output = kKinds[static_cast<std::size_t>(c)];
+            clearProblem();
+        }
+
+        const char* choose = "Choose...";
+        const float chooseW = kit::buttonSize(choose).x;
+        kit::fieldRow("Save to", -(chooseW + ImGui::GetStyle().ItemSpacing.x));
+        const std::string inVideos = inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "<time>").path;
+        const char* hint = !inVideos.empty() && form_.path.empty()       ? inVideos.c_str()
+                           : form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4"
+                                                                     : "renders/render-<time>/";
+        if (badPlace_) {
+            ImGui::PushStyleColor(ImGuiCol_Border, palette().error);
+        }
+        const bool typed = ImGui::InputTextWithHint("##path", hint, pathBuffer_, sizeof(pathBuffer_));
+        if (badPlace_) {
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::IsItemHovered() && pathBuffer_[0] != 0) {
+            ui::tooltip("%s", pathBuffer_);
+        }
+        if (typed) {
+            form_.path = form_.personPath = pathBuffer_;
+            clearProblem();
+        }
+        ImGui::SameLine();
+        if (kit::button(choose, {.tooltip = "Choose where the render goes. In the project's folder it goes with the project."},
+                        host.chooseOutput ? session::Gate::ok() : off("Not available here"))) {
+            // A video is a file and a sequence is a folder full of them: two different questions.
+            host.chooseOutput(form_.output == RenderOutputKind::Video, [this](std::string chosen) {
+                if (!chosen.empty()) {
+                    setPath(pathForForm(chosen, store_->session.project.folder), true);
+                }
+            });
+        }
+    }
+    kit::endCard();
+}
+
+void RenderWorkspace::drawLook(const ProjectRenderFacts& f) {
+    const bool hybrid = form_.renderer == RendererChoice::Hybrid;
+    if (kit::beginCard({.id = "Look", .title = "Look", .state = {.text = hybrid ? "Hybrid" : "Raster"}})) {
+        kit::fieldRow("Renderer");
+        const kit::Segment seg[] = {
+            {"Raster", true, true, nullptr, "As in the viewport, with every effect the scene has"},
+            {"Hybrid", true, true, nullptr, "Solid things are drawn by following light, everything else as in Raster. Slower."}};
+        if (const int c = kit::segmented("renderer", seg, 2, static_cast<int>(form_.renderer)); c >= 0) {
+            form_.renderer = static_cast<RendererChoice>(c);
+        }
+        if (hybrid) {
+            kit::fieldRow("Samples", kNumberField);
+            numberOf("##samples", form_.samples, hybrid_.samples);
+            kit::rowTip("How many rays each pixel gets. More is cleaner and slower.");
+            if (projects("##samples.project", form_.samples > 0)) {
+                form_.samples = 0;
+            }
+            kit::fieldRow("Bounces", kNumberField);
+            numberOf("##bounces", form_.bounces, hybrid_.bounces);
+            kit::rowTip("How often light goes on from one thing to the next");
+            if (projects("##bounces.project", form_.bounces > 0)) {
+                form_.bounces = 0;
+            }
+            form_.samples = form_.samples <= 0 ? 0 : std::clamp(form_.samples, hybrid_.samplesMin, hybrid_.samplesMax);
+            form_.bounces = form_.bounces <= 0 ? 0 : std::clamp(form_.bounces, hybrid_.bouncesMin, hybrid_.bouncesMax);
+            kit::fieldRow("Denoise");
+            bool denoise = hybrid_.denoiseAvailable && (form_.denoiseOverride ? form_.denoise : hybrid_.denoise);
+            ImGui::BeginDisabled(!hybrid_.denoiseAvailable);
+            if (kit::check("##denoise", &denoise)) {
+                form_.denoiseOverride = true;
+                form_.denoise = denoise;
+            }
+            ImGui::EndDisabled();
+            if (!hybrid_.denoiseAvailable) {
+                (void)offTip(off("This AV Gen can't remove noise"));
+            }
+        }
+        kit::fieldRow("Detail");
+        {
+            static const char* const names[] = {"Project's", "Preview", "Realtime", "High", "Offline"};
+            const std::string shown = form_.tier == RenderTierChoice::Project
+                                          ? fmt::format("Project's ({})", f.tier.empty() ? std::string("offline") : f.tier)
+                                          : names[static_cast<int>(form_.tier)];
+            if (kit::beginCombo("##tier", shown)) {
+                for (int i = 0; i < 5; ++i) {
+                    if (ImGui::Selectable(names[i], static_cast<int>(form_.tier) == i)) {
+                        form_.tier = static_cast<RenderTierChoice>(i);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        kit::fieldRow("Lead-in");
+        {
+            const bool can = form_.take.empty() && !form_.wholeSong && form_.start > 0.0;
+            ImGui::BeginDisabled(!can);
+            kit::check("Play the frames before the range first##preroll", &form_.preRoll);
+            ImGui::EndDisabled();
+            if (can) {
+                kit::rowTip("Particles, clouds and motion blur are then as they would be in the whole film. Without it a part is ready sooner.");
+            } else {
+                (void)offTip(off("The render starts at the beginning"));
+            }
+        }
+    }
+    kit::endCard();
+}
+
+// The values the project holds under `render`, which every render of it uses: each edit is one entry in the history.
+void RenderWorkspace::drawProject(const ProjectRenderFacts& f, bool open) {
     const studio::Clock::time_point now = studio::Clock::now();
     const session::Gate gate = fields_.gate();
-    const auto gateTip = [&] {
-        if (!gate.enabled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            kit::gateTooltip(gate);
-            return true;
-        }
-        return false;
-    };
-
-    {
-        const std::vector<std::string> codecs = host.codecs ? host.codecs() : std::vector<std::string>{};
-        const std::string current = f.codec.empty() ? std::string("h264") : f.codec;
-        const bool unavailable = std::find(codecs.begin(), codecs.end(), current) == codecs.end();
-        kit::formRow("Codec");
-        ImGui::SetNextItemWidth(kit::fit(160.0f));
-        ImGui::BeginDisabled(!gate.enabled());
+    const std::string codec = f.codec.empty() ? std::string("h264") : f.codec;
+    const std::vector<std::string> codecs = host.codecs ? host.codecs() : std::vector<std::string>{};
+    const bool missing = std::find(codecs.begin(), codecs.end(), codec) == codecs.end();
+    kit::Heading state{.text = fmt::format("{}, quality {}", codecLabel(codec), f.quality)};
+    if (missing) {
+        state = {.text = codecs.empty() ? "No video encoder here" : codecLabel(codec) + " can't be made here", .tone = kit::Tone::Warning};
+    }
+    if (kit::beginCard({.id = "Saved with the project", .title = "Saved with the project", .state = state, .startsOpen = open})) {
+        const auto choice = [&](const char* id, const std::vector<std::string>& choices, const std::string& current, auto name, std::string& picked) {
+            ImGui::BeginDisabled(!gate.enabled());
+            const bool changed = choiceCombo(id, choices, current, name, picked);
+            ImGui::EndDisabled();
+            return changed;
+        };
         std::string picked;
-        if (choiceCombo("##codec", codecs, current, [](const std::string& c) { return c; }, picked)) {
-            fields_.patch(edit::renderCodecLabel(picked), edit::renderFieldPatch("codec", current, picked), now);
-        }
-        ImGui::EndDisabled();
-        if (!gateTip() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The video codec. The list is what this machine's encoder can make.");
-        }
-        if (codecs.empty() || unavailable) {
-            const char* why = codecs.empty() ? "no encoder here" : "not available here";
-            kit::flow(textWidth(why));
-            kit::fitText(why, palette().warning);
-        }
-    }
+        double due = 0.0;
 
-    double due = 0.0;
-    kit::formRow("Quality");
-    if (fields_.number("render.quality", "%.0f", f.quality, 0.5, edit::kMinQuality, edit::kMaxQuality, kit::fit(160.0f), gate,
-                       now, due)) {
-        const int quality = edit::clampQuality(due);
-        fields_.patch(edit::renderQualityLabel(quality), edit::renderFieldPatch("quality", f.quality, quality), now);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("How many bits the video encoder spends. Not the render tier, which is how much work the renderer does per frame.");
-    }
+        kit::fieldRow("Codec");
+        if (choice("##codec", codecs, codec, codecLabel, picked)) {
+            fields_.patch(edit::renderCodecLabel(picked), edit::renderFieldPatch("codec", codec, picked), now);
+        }
+        (void)offTip(gate);
+        if (missing) {
+            kit::cardNote(kit::Tone::Warning, codecs.empty() ? "This machine has no video encoder." : "Choose another codec: this machine can't make this one.");
+        }
 
-    // The pair the engine refuses (supersampling and AOVs): the control that would make it is drawn disabled, with why.
-    const std::string conflict = edit::aovSupersampleConflict(f.aovs, 2.0);
-    const std::string aovConflict = edit::aovSupersampleConflict("normal", f.supersample);
-    kit::formRow("Supersample");
-    {
-        const session::Gate supersampleGate = !gate.enabled() ? gate
-                                              : !conflict.empty() ? session::Gate{session::GateState::Disabled, "Turn the auxiliary passes off to supersample. " + conflict, {}}
-                                                                  : gate;
-        if (fields_.number("render.supersample", "%.2fx", f.supersample, 0.01, edit::kMinSupersample, edit::kMaxSupersample,
-                           kit::fit(160.0f), supersampleGate, now, due)) {
+        kit::fieldRow("Quality");
+        if (fields_.slider("render.quality", "%.0f", f.quality, edit::kMinQuality, edit::kMaxQuality, gate, now, due)) {
+            const int quality = edit::clampQuality(due);
+            fields_.patch(edit::renderQualityLabel(quality), edit::renderFieldPatch("quality", f.quality, quality), now);
+        }
+        kit::rowTip("How much room the video gets in its file. It does not change how the picture is drawn.");
+
+        // The pair the engine refuses (supersampling and the extra passes): the control that would make it is off, with why.
+        const bool passes = !edit::aovSupersampleConflict(f.aovs, 2.0).empty();
+        const bool supersampled = !edit::aovSupersampleConflict("normal", f.supersample).empty();
+        kit::fieldRow("Supersample");
+        const session::Gate superGate = gate.enabled() && passes ? off("Untick the extra passes first") : gate;
+        if (fields_.slider("render.supersample", "%.2fx", f.supersample, edit::kMinSupersample, edit::kMaxSupersample, superGate, now, due)) {
             const double supersample = edit::clampSupersample(due);
             fields_.patch(edit::renderSupersampleLabel(supersample), edit::renderFieldPatch("supersample", f.supersample, supersample), now);
         }
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Render at this multiple of the output size and resolve back down. 1.00x is off; it costs the square of what it says.");
-    }
+        kit::rowTip("Draws the picture this much larger and makes it smaller again, for cleaner edges. 1.00x is off. Twice the size takes four times as long.");
 
-    kit::formRow("AOVs");
-    {
-        const std::vector<std::string> on = edit::aovsSelected(f.aovs);
-        bool first = true;
-        for (const std::string& name : edit::aovChoices()) {
-            bool value = std::find(on.begin(), on.end(), name) != on.end();
-            if (!first) {
-                kit::flow(checkboxWidth(name.c_str()));
+        kit::fieldRow("Extra passes");
+        {
+            const float left = ImGui::GetCursorPosX();
+            const float room = ImGui::GetContentRegionAvail().x;
+            const float cell = std::max(86.0f, std::floor(room / 3.0f));
+            const int across = std::max(1, static_cast<int>(room / cell));
+            const std::vector<std::string> on = edit::aovsSelected(f.aovs);
+            int i = 0;
+            for (const std::string& name : edit::aovChoices()) {
+                if (i % across != 0) {
+                    ImGui::SameLine(0.0f, 0.0f);
+                }
+                ImGui::SetCursorPosX(left + cell * static_cast<float>(i % across));
+                ++i;
+                bool value = std::find(on.begin(), on.end(), name) != on.end();
+                // Switching one on is refused while supersampling is above 1 (switching one off never is).
+                const session::Gate passGate = gate.enabled() && !value && supersampled ? off("Set Supersample to 1.00x first") : gate;
+                if (fields_.checkbox("aov." + name, passName(name), value, passGate)) {
+                    fields_.patch(edit::renderAovLabel(passName(name), value), edit::renderFieldPatch("aovs", f.aovs, edit::aovsWith(f.aovs, name, value)), now);
+                }
             }
-            first = false;
-            // Switching one on is refused while supersampling is above 1 (switching one off never is).
-            const session::Gate aovGate = !gate.enabled() ? gate
-                                          : (!value && !aovConflict.empty())
-                                              ? session::Gate{session::GateState::Disabled, "Set supersampling to 1.00x first. " + aovConflict, {}}
-                                              : gate;
-            if (fields_.checkbox("aov." + name, name.c_str(), value, aovGate)) {
-                fields_.patch(edit::renderAovLabel(name, value), edit::renderFieldPatch("aovs", f.aovs, edit::aovsWith(f.aovs, name, value)), now);
-            }
         }
-    }
-    // ADR-186: the distance reductions the live path applies. Next to the tier in the engine's own list, a project value
-    // here because the render reads it from the project.
-    kit::formRow("Draw distance");
-    {
-        const std::string current = f.limits.empty() ? std::string("tier") : f.limits;
-        ImGui::SetNextItemWidth(kit::fit(160.0f));
-        ImGui::BeginDisabled(!gate.enabled());
-        std::string picked;
-        if (choiceCombo("##limits", edit::drawDistanceChoices(), current,
-                        [](const std::string& c) { return edit::drawDistanceName(c); }, picked)) {
-            fields_.patch(edit::renderDrawDistanceLabel(picked), edit::renderFieldPatch("limits", current, picked), now);
-        }
-        ImGui::EndDisabled();
-        if (!gateTip() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Distance limits the live path applies so a frame fits in a frame.\n\n"
-                              "tier's own  the render tier decides: offline lifts them, anything else keeps them.\n"
-                              "live        keep them: a fast proof that matches the viewport.\n"
-                              "unlimited   lift them at any tier: scatter draws its real mesh however distant, and "
-                              "every character is posed every frame. Slower, sometimes much slower.");
-        }
-    }
 
-    // The rest are a video's: the encoder, the audio and the machine's cores.
-    if (form_.output == RenderOutputKind::Video) {
-        kit::formRow("Encoder");
+        kit::fieldRow("Draw distance");
+        {
+            const std::string current = f.limits.empty() ? std::string("tier") : f.limits;
+            if (choice("##limits", edit::drawDistanceChoices(), current, edit::drawDistanceName, picked)) {
+                fields_.patch(edit::renderDrawDistanceLabel(picked), edit::renderFieldPatch("limits", current, picked), now);
+            }
+            if (!offTip(gate)) {
+                kit::rowTip("How much of what is far away is drawn in full.\n\n"
+                            "As the detail level: everything at Offline, less at the others.\n"
+                            "As in the viewport: simpler far away, and quicker.\n"
+                            "No limit: everything in full at any detail. It can be much slower.");
+            }
+        }
+
+        // The rest are a video's.
+        const session::Gate video = gate.enabled() && form_.output != RenderOutputKind::Video ? off("Only for a video") : gate;
+        kit::fieldRow("Encoder");
         {
             const std::string current = f.backend.empty() ? std::string("auto") : f.backend;
-            ImGui::SetNextItemWidth(kit::fit(160.0f));
-            ImGui::BeginDisabled(!gate.enabled());
-            std::string picked;
-            if (choiceCombo("##backend", edit::videoBackendChoices(), current, [](const std::string& c) { return c; },
-                            picked)) {
+            ImGui::BeginDisabled(!video.enabled());
+            const bool changed = choiceCombo("##backend", edit::videoBackendChoices(), current, edit::videoBackendName, picked);
+            ImGui::EndDisabled();
+            if (changed) {
                 fields_.patch(edit::renderBackendLabel(picked), edit::renderFieldPatch("backend", current, picked), now);
             }
-            ImGui::EndDisabled();
-            if (!gateTip() && ImGui::IsItemHovered()) {
+            if (!offTip(video)) {
                 const std::string have = host.videoBackends ? host.videoBackends() : std::string{};
-                ImGui::SetTooltip("Which encoder writes the video: this build's own (native), ffmpeg, or whichever\n"
-                                  "can make the codec (auto). The codec list follows it.%s%s",
-                                  have.empty() ? "" : "\n\nThis build: ", have.c_str());
+                kit::rowTip(("What writes the video. Automatic takes the one that can make the codec." + (have.empty() ? std::string() : "\n\nHere: " + have)).c_str());
             }
         }
-        kit::formRow("Audio");
+        kit::fieldRow("Sound");
         {
             bool mux = f.muxAudio;
-            if (fields_.checkbox("render.muxAudio", "Mux the song", mux, gate)) {
+            if (fields_.checkbox("render.muxAudio", "Put the song in the video", mux, video)) {
                 fields_.patch(edit::renderMuxAudioLabel(mux), edit::renderFieldPatch("muxAudio", f.muxAudio, mux), now);
             }
         }
-        kit::formRow("Threads");
-        if (fields_.number("render.encoderThreads", "%.0f", f.encoderThreads, 0.1, 0.0, edit::kMaxEncoderThreads,
-                           kit::fit(160.0f), gate, now, due)) {
+        kit::fieldRow("Threads");
+        if (fields_.number("render.encoderThreads", f.encoderThreads == 0 ? "Automatic" : "%.0f", f.encoderThreads, 0.1, 0.0, edit::kMaxEncoderThreads,
+                           std::min(96.0f, ImGui::GetContentRegionAvail().x), video, now, due)) {
             const int threads = edit::clampEncoderThreads(due);
             fields_.patch(edit::renderEncoderThreadsLabel(threads), edit::renderFieldPatch("encoderThreads", f.encoderThreads, threads), now);
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Threads compressing frames. 0 lets the job choose: one per core less one, capped at "
-                              "sixteen, and always 1 for a video. Lower it to keep the machine responsive during a "
-                              "render.");
-        }
+        kit::rowTip("How much of the machine writes the video. A low number leaves more for other work. 0 is automatic.");
+        fields_.drawNote(now, 0.0f);
     }
-    fields_.drawNote(now, 0.0f);
+    kit::endCard();
 }
 
-// How this window looks at a render: the editor's, not the project's (no document patch, no history entry).
-void RenderWorkspace::drawPreviewRows() {
-    if (host.viewportMatchesRender && host.setViewportMatchesRender) {
-        bool match = host.viewportMatchesRender();
-        if (ImGui::Checkbox("Viewport matches render", &match)) {
-            host.setViewportMatchesRender(match);
+// What the editor does while a render runs: not the project's, and not in its history.
+void RenderWorkspace::drawWhile(bool open) {
+    const ViewportSuspension susp = host.viewportSuspension ? host.viewportSuspension() : ViewportSuspension{};
+    if (kit::beginCard({.id = "While it renders", .title = "While it renders",
+                        .state = {.text = susp.suspended ? "The view is paused" : "Editor only"}, .startsOpen = open})) {
+        if (host.viewportMatchesRender && host.setViewportMatchesRender) {
+            bool match = host.viewportMatchesRender();
+            kit::fieldRow("Viewport");
+            if (kit::check("Same as the render##viewport", &match)) {
+                host.setViewportMatchesRender(match);
+            }
+            kit::rowTip("The view shows what is far away as the render does. It can be much slower, so a wide shot may not play smoothly.");
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Lift the distance limits in the viewport so it shows what a render will.\n\n"
-                              "A render keeps distant characters simulating and posed. Live playback does not, so past "
-                              "the scene's thresholds a far body is simulated in steps and posed at a lower rate, "
-                              "which reads as gliding. That is the editor, not the render.\n\n"
-                              "Costs real time on a wide shot, so live playback does not do it by default. This is an "
-                              "editor setting and is not saved in the project.");
+        if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr) {
+            kit::fieldRow("Frames");
+            kit::check("Show each finished frame##frames", &view->enabled);
+            kit::rowTip("The frames as they go into the file, over the queue");
+        }
+        if (susp.suspended) {
+            kit::cardNote(kit::Tone::Muted, fmt::format("The view is paused while the render runs: {} frames not drawn.", countLabel(susp.framesNotDrawn)));
+            if (ImGui::IsItemHovered()) {
+                ui::tooltip("The render gets the whole machine, and the view keeps its last picture. Settings can turn this off.");
+            }
         }
     }
-    if (const ViewportSuspension susp = host.viewportSuspension ? host.viewportSuspension() : ViewportSuspension{}; susp.suspended) {
-        kit::fitText(fmt::format("Viewport paused: {} frames not drawn", susp.framesNotDrawn), palette().processing);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The world is not drawn into the canvas while a render runs, so the render gets the "
-                              "machine. You are looking at the last frame before it started, not a live view.\n\n"
-                              "The count shows the suspension is working. Turn it off in Settings to keep working "
-                              "while a render goes.");
-        }
-    }
-    if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr) {
-        ImGui::Checkbox("Show output frames", &view->enabled);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", kRenderFramePreviewHelp);
-        }
-        if (view->enabled) {
-            ImGui::BeginGroup();
+    kit::endCard();
+}
+
+void RenderWorkspace::drawQueue(const std::vector<JobRow>& jobs) {
+    const auto rendering = static_cast<std::size_t>(std::count_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return !r.ended && r.showProgress; }));
+    const auto unfinished = static_cast<std::size_t>(std::count_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return !r.ended; }));
+    const std::size_t waiting = unfinished - rendering + queue_.entries().size();
+    if (kit::beginCard({.id = "Queue", .title = "Queue", .state = {.text = queueLabel(rendering, waiting), .dot = rendering > 0 ? 1 : -1}})) {
+        bool first = true;
+        if (RenderFramePreview* view = host.framePreview ? host.framePreview() : nullptr; view != nullptr && view->enabled) {
             drawRenderFramePreview(*view);
-            ImGui::EndGroup();
+            first = !view->live; // a line under what it says of the frame
         }
-    }
-}
-
-void RenderWorkspace::drawSettings() {
-    const ProjectRenderFacts f = facts();
-    const bool hasSong = f.songSeconds > 0.0;
-    if (!hasSong && form_.wholeSong) {
-        form_.wholeSong = false; // no audio: there is no song to take the length of
-    }
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-
-    // ---- the action row: Render is the primary; the queue's button shows once something is queued ----
-    {
-        const session::Gate gate = store_->availability.gate(session::tool::render_start);
-        if (kit::dialogButton("Render", true, gate)) {
-            renderNow();
-        }
-        kit::flow(std::max(kit::metrics().dialogButtonMinWidth, textWidth("Add to Queue") + kit::metrics().dialogButtonPadX * 2.0f));
-        if (kit::dialogButton("Add to Queue", false, gate)) {
-            addToQueue();
-        }
-        if (!queue_.empty()) {
-            const std::string run = queue_.running() ? std::string("Pause Queue")
-                                                     : fmt::format("Run Queue ({})", queue_.entries().size());
-            kit::flow(std::max(kit::metrics().dialogButtonMinWidth, textWidth(run) + kit::metrics().dialogButtonPadX * 2.0f));
-            if (kit::dialogButton(run.c_str())) {
-                if (queue_.running()) {
-                    queue_.pause();
-                } else {
-                    runQueue();
-                }
+        for (const JobRow& r : jobs) {
+            if (r.ended) {
+                continue;
             }
-        }
-        if (!problem_.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, palette().error);
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextUnformatted(problem_.c_str());
-            ImGui::PopTextWrapPos();
-            ImGui::PopStyleColor();
-        }
-        if (!callError_.empty()) {
-            kit::errorBlock({}, callError_, callRecovery_);
-        }
-    }
-
-    // ---- output: what is made, and where ----
-    kit::gap(kit::Gap::Group);
-    kit::strong("Output");
-    if (!form_.take.empty()) {
-        kit::formRow("Take");
-        kit::monoText(form_.take, palette().textMuted);
-        kit::flow(textWidth("Render the project instead"));
-        if (ImGui::Button("Render the project instead###render.take.clear")) {
-            form_.take.clear();
-            form_.takeOffsetMs = 0.0;
-            form_.path.clear();
-            pathBuffer_[0] = '\0';
-        }
-        kit::formRow("Sound offset");
-        ImGui::SetNextItemWidth(90.0f);
-        ImGui::InputDouble("##takeoffset", &form_.takeOffsetMs, 0.0, 0.0, "%.0f ms");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Moves the take's sound earlier");
-        }
-    }
-    if (form_.take.empty()) {
-    kit::formRow("Range");
-    {
-        const kit::Segment seg[] = {{"Song", hasSong, true, "The project has no audio, so it has no song length", nullptr},
-                                    {"Custom"}};
-        const int c = kit::segmented("range", seg, 2, form_.wholeSong ? 0 : 1);
-        if (c >= 0) {
-            form_.wholeSong = c == 0;
-        }
-    }
-    if (form_.wholeSong) {
-        const std::string len = fmt::format("0:00 - {}", clockLabel(f.songSeconds));
-        kit::flow(textWidth(len));
-        kit::monoText(len, palette().textMuted);
-    } else {
-        kit::formNext(std::min(90.0f, ImGui::GetContentRegionAvail().x));
-        ImGui::SetNextItemWidth(90.0f);
-        ImGui::InputDouble("##start", &form_.start, 0.0, 0.0, "%.2f s");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Start, in seconds");
-        }
-        kit::flow(90.0f);
-        ImGui::SetNextItemWidth(90.0f);
-        ImGui::InputDouble("##end", &form_.end, 0.0, 0.0, "%.2f s");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("End, in seconds. The end is not included.");
-        }
-    }
-    }
-
-    kit::formRow("Size");
-    {
-        const std::string project = fmt::format("0 keeps the project's: {} x {}, {:g} fps", f.width, f.height, f.fps);
-        const float x = textWidth("x");
-        const float fieldW = 64.0f;
-        ImGui::SetNextItemWidth(fieldW);
-        ImGui::InputInt("##w", &form_.width, 0, 0);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Width in pixels. %s", project.c_str());
-        }
-        kit::flow(x + spacing + fieldW);
-        muted("x", false);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(fieldW);
-        ImGui::InputInt("##h", &form_.height, 0, 0);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Height in pixels. %s", project.c_str());
-        }
-        kit::flow(52.0f + spacing + textWidth("fps"));
-        ImGui::SetNextItemWidth(52.0f);
-        ImGui::InputDouble("##fps", &form_.fps, 0.0, 0.0, "%g");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Frames per second. %s", project.c_str());
-        }
-        ImGui::SameLine();
-        muted("fps", false);
-    }
-
-    kit::formRow("Format");
-    {
-        const kit::Segment seg[] = {{"PNG", true, true, nullptr, "A folder of PNG frames"},
-                                    {"EXR", true, true, nullptr, "A folder of EXR frames (linear, with any AOVs)"},
-                                    {"Video", true, true, nullptr, "One video file, with the song"}};
-        const int c = kit::segmented("output", seg, 3, static_cast<int>(form_.output));
-        if (c >= 0) {
-            form_.output = static_cast<RenderOutputKind>(c);
-        }
-    }
-    {
-        const char* choose = "Choose...";
-        const float chooseW = kit::buttonWidth(choose);
-        kit::formRow("Path");
-        ImGui::SetNextItemWidth(std::max(60.0f, ImGui::GetContentRegionAvail().x - chooseW - spacing));
-        const std::string inVideos =
-            inVideosFolder(form_, videosFolder(), app::package::shownName(store_->session.project.file), "<time>").path;
-        const char* hint = !inVideos.empty() && form_.path.empty() ? inVideos.c_str()
-                           : form_.output == RenderOutputKind::Video ? "renders/render-<time>.mp4"
-                                                                     : "renders/render-<time>/";
-        if (ImGui::InputTextWithHint("##path", hint, pathBuffer_, sizeof(pathBuffer_))) {
-            form_.path = form_.personPath = pathBuffer_;
-        }
-        if (ImGui::IsItemHovered() && pathBuffer_[0] != 0) {
-            ImGui::SetTooltip("%s", pathBuffer_);
-        }
-        kit::flow(chooseW);
-        ImGui::BeginDisabled(!host.chooseOutput);
-        if (ImGui::Button(choose) && host.chooseOutput) {
-            // A video is a file and a sequence is a folder full of them: two different questions.
-            host.chooseOutput(form_.output == RenderOutputKind::Video, [this](std::string chosen) {
-                if (chosen.empty()) {
-                    return;
-                }
-                form_.path = form_.personPath = pathForForm(chosen, store_->session.project.folder);
-                std::snprintf(pathBuffer_, sizeof(pathBuffer_), "%s", form_.path.c_str());
-            });
-        }
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Pick where the render goes. A folder for PNG or EXR frames, a file for a video. Inside the\n"
-                              "project folder it is kept relative to it.");
-        }
-    }
-
-    // ---- look: how it is drawn ----
-    kit::gap(kit::Gap::Group);
-    kit::strong("Look");
-    kit::formRow("Renderer");
-    {
-        const kit::Segment seg[] = {
-            {"Raster", true, true, nullptr, "The real-time renderer, offline: every effect the scene has."},
-            {"Hybrid", true, true, nullptr,
-             "The path tracer draws the opaque surfaces and the raster everything else. Slower."}};
-        const int c = kit::segmented("renderer", seg, 2, static_cast<int>(form_.renderer));
-        if (c >= 0) {
-            form_.renderer = static_cast<RendererChoice>(c);
-        }
-    }
-    if (form_.renderer == RendererChoice::Hybrid) {
-        const std::string keeps = fmt::format("0 keeps the project's: {} samples, {} bounces", hybrid_.samples, hybrid_.bounces);
-        kit::formNext(-1.0f);
-        ImGui::SetNextItemWidth(64.0f);
-        ImGui::InputInt("samples", &form_.samples, 0, 0);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", keeps.c_str());
-        }
-        kit::flow(52.0f + ImGui::GetStyle().ItemInnerSpacing.x + textWidth("bounces"));
-        ImGui::SetNextItemWidth(52.0f);
-        ImGui::InputInt("bounces", &form_.bounces, 0, 0);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", keeps.c_str());
-        }
-        form_.samples = form_.samples <= 0 ? 0 : std::clamp(form_.samples, hybrid_.samplesMin, hybrid_.samplesMax);
-        form_.bounces = form_.bounces <= 0 ? 0 : std::clamp(form_.bounces, hybrid_.bouncesMin, hybrid_.bouncesMax);
-        kit::flow(checkboxWidth("denoise"));
-        ImGui::BeginDisabled(!hybrid_.denoiseAvailable);
-        bool denoise = form_.denoiseOverride ? form_.denoise : hybrid_.denoise;
-        if (ImGui::Checkbox("denoise", &denoise)) {
-            form_.denoiseOverride = true;
-            form_.denoise = denoise;
-        }
-        ImGui::EndDisabled();
-        if (!hybrid_.denoiseAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("This build has no denoiser.");
-        }
-    }
-
-    kit::formRow("Camera");
-    {
-        const std::string current = form_.camera == RenderCameraChoice::Shot       ? "Shot (the film's director)"
-                                    : form_.camera == RenderCameraChoice::Viewport ? "Viewport (as drawn now)"
-                                                                                   : form_.cameraName;
-        ImGui::BeginDisabled(!form_.take.empty()); // a take is seen through the film's camera
-        if (ImGui::BeginCombo("##camera", current.c_str())) {
-            if (ImGui::Selectable("Shot (the film's director)", form_.camera == RenderCameraChoice::Shot)) {
-                form_.camera = RenderCameraChoice::Shot;
-            }
-            if (ImGui::Selectable("Viewport (as drawn now)", form_.camera == RenderCameraChoice::Viewport)) {
-                form_.camera = RenderCameraChoice::Viewport;
-            }
-            for (const std::string& name : host.cameraNames ? host.cameraNames() : std::vector<std::string>{}) {
-                if (ImGui::Selectable(name.c_str(),
-                                      form_.camera == RenderCameraChoice::Named && form_.cameraName == name)) {
-                    form_.camera = RenderCameraChoice::Named;
-                    form_.cameraName = name;
-                }
-            }
-            ImGui::EndCombo();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", current.c_str());
-        }
-        ImGui::EndDisabled();
-    }
-    kit::formRow("Tier", -1.0f);
-    {
-        static const char* const names[] = {"Project's", "Preview", "Realtime", "High", "Offline"};
-        const std::string shown = form_.tier == RenderTierChoice::Project
-                                      ? fmt::format("Project's ({})", f.tier.empty() ? std::string("offline") : f.tier)
-                                      : names[static_cast<int>(form_.tier)];
-        ImGui::SetNextItemWidth(kit::fit(160.0f));
-        if (ImGui::BeginCombo("##tier", shown.c_str())) {
-            for (int i = 0; i < 5; ++i) {
-                if (ImGui::Selectable(names[i], static_cast<int>(form_.tier) == i)) {
-                    form_.tier = static_cast<RenderTierChoice>(i);
-                }
-            }
-            ImGui::EndCombo();
-        }
-        kit::flow(checkboxWidth("pre-roll"));
-        ImGui::Checkbox("pre-roll", &form_.preRoll);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("A range that starts after 0 plays the frames before it first, so clouds and particles "
-                              "match a render from 0. Off is a quick preview.");
-        }
-    }
-
-    // ---- folded: set once, rarely looked at ----
-    kit::gap(kit::Gap::Group);
-    if (ImGui::CollapsingHeader("Project encoding")) {
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Saved in the project: every render of it uses these.");
-        }
-        drawProjectRows(f);
-    } else if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Codec, quality, supersampling, AOVs and draw distance: saved in the project, used by every "
-                          "render of it.");
-    }
-    if (ImGui::CollapsingHeader("While rendering")) {
-        drawPreviewRows();
-    } else if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("What the editor shows while a render runs (not saved in the project).");
-    }
-}
-
-// ---- Jobs ----------------------------------------------------------------------------------------------------------
-
-void RenderWorkspace::drawJobs() {
-    const Palette& p = palette();
-    const std::vector<JobRow> rows = jobRows(store_->jobs.jobs);
-    if (rows.empty() && queue_.empty()) {
-        muted("No renders yet.");
-        return;
-    }
-    for (const QueuedRender& q : queue_.entries()) {
-        ImGui::PushID(static_cast<int>(q.id));
-        const char* remove = "Remove";
-        kit::row(); // the row's text on its Remove button's baseline
-        ImGui::PushStyleColor(ImGuiCol_Text, p.waiting);
-        ImGui::TextUnformatted(kit::icon::kHeld);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        {
-            // The title takes what the Remove button leaves.
-            const float room = std::max(40.0f, ImGui::GetContentRegionAvail().x - kit::buttonWidth(remove) -
-                                                    ImGui::GetStyle().ItemSpacing.x);
-            const std::string t = kit::ellipsize("You: " + q.label, room, [](std::string_view s) { return textWidth(s); });
-            ImGui::TextUnformatted(t.c_str());
-        }
-        kit::flow(kit::buttonWidth(remove));
-        const bool removed = ImGui::Button(remove);
-        kit::caption(queue_.running() ? "queued: waits for the previous" : "queued: Run Queue starts it", true);
-        ImGui::PopID();
-        if (removed) {
-            queue_.remove(q.id);
-            break;
-        }
-    }
-    for (const JobRow& r : rows) {
-        ImGui::PushID(r.id.c_str());
-        const char* cancelLabel = "Cancel";
-        const float side = r.canCancel ? kit::buttonWidth(cancelLabel) + ImGui::GetStyle().ItemSpacing.x : 0.0f;
-        kit::row();
-        ImGui::PushStyleColor(ImGuiCol_Text, toneColour(r.tone));
-        ImGui::TextUnformatted(toneGlyph(r.tone));
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        {
-            const float room = std::max(40.0f, ImGui::GetContentRegionAvail().x - side);
-            const std::string t = kit::ellipsize(r.title, room, [](std::string_view s) { return textWidth(s); });
-            ImGui::TextUnformatted(t.c_str());
-            if (t.size() != r.title.size() && ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", r.title.c_str());
-            }
-        }
-        if (r.canCancel) {
-            kit::flow(kit::buttonWidth(cancelLabel));
-            const session::Gate gate = store_->availability.gate(session::tool::job_cancel);
-            if (kit::gatedButton(cancelLabel, gate)) {
+            // Another's render is stopped where it was started; this one may be stopping already.
+            const session::Gate can = r.canCancel ? store_->availability.gate(session::tool::job_cancel)
+                                                  : off(r.cancelHint.empty() ? "It is stopping" : r.cancelHint.c_str());
+            const kit::RowMark stop{.id = "##stop", .glyph = kit::icon::kClose, .tooltip = "Stop this render", .gate = can};
+            const std::string under = r.status.empty() ? r.detail : r.detail.empty() ? r.status : r.status + ", " + r.detail;
+            if (kit::tallRow(("job." + r.id).c_str(),
+                             {.name = r.title, .under = under, .icon = r.cancelHint.empty() ? jobIcon(r) : kit::icon::kCreate,
+                              .progress = r.showProgress ? static_cast<float>(r.progress) : -1.0f, .first = first},
+                             std::span(&stop, 1)) == 0) {
                 cancel(r.id);
             }
+            first = false;
         }
-        // The status under the title, in its tone; a cancel hint beside it when it fits.
-        std::string status = r.status;
-        if (!r.canCancel && !r.cancelHint.empty()) {
-            status += " (" + r.cancelHint + ")";
+        std::uint64_t removed = 0;
+        for (const QueuedRender& q : queue_.entries()) {
+            const kit::RowMark remove{.id = "##remove", .glyph = kit::icon::kClose, .tooltip = "Take it out of the queue"};
+            if (kit::tallRow(("queued." + std::to_string(q.id)).c_str(),
+                             {.name = q.label, .under = queue_.running() ? "Waiting" : "Waiting for Run queue", .icon = kit::icon::kClock, .first = first},
+                             std::span(&remove, 1)) == 0) {
+                removed = q.id;
+            }
+            first = false;
         }
-        kit::fitText(status, r.tone == JobTone::Failed ? p.error : p.textMuted);
-        if (r.showProgress) {
-            ImGui::ProgressBar(static_cast<float>(r.progress), ImVec2(-FLT_MIN, 6.0f), "");
+        if (removed != 0) {
+            queue_.remove(removed);
         }
-        if (!r.detail.empty()) {
-            muted(r.detail);
+        const bool running = queue_.running();
+        const session::Gate can = queue_.empty() ? off("No render waits for its turn") : session::Gate::ok();
+        if (kit::button(running ? "Pause queue###run-queue" : "Run queue###run-queue",
+                        {.icon = running ? kit::icon::kPause : kit::icon::kPlay}, can)) {
+            if (running) {
+                queue_.pause();
+            } else {
+                runQueue();
+            }
         }
-        kit::gap(kit::Gap::Group);
-        ImGui::PopID();
     }
+    kit::endCard();
 }
 
-// ---- Outputs -------------------------------------------------------------------------------------------------------
-
-void RenderWorkspace::drawOutputs() {
-    if (!outputsError_.empty()) {
-        kit::errorBlock("output.list", outputsError_, "Outputs are listed again when a render finishes.");
-        return;
-    }
-    if (cards_.empty()) {
-        muted(outputsKnown_ ? "Nothing rendered into this project yet." : "Listing the project's outputs...");
-        return;
-    }
-    for (const ResultCard& card : cards_) {
-        drawCard(card);
-    }
-}
-
-void RenderWorkspace::drawCard(const ResultCard& card) {
-    const Palette& p = palette();
-    ImGui::PushID(card.job.c_str());
-    const std::string standing = standingLabel(card);
-    const float chipW = standing.empty() ? 0.0f : textWidth(standing) + 16.0f + ImGui::GetStyle().ItemSpacing.x;
-    kit::row(); // the title on its chip's line
-    {
-        const float room = std::max(40.0f, ImGui::GetContentRegionAvail().x - chipW);
-        const std::string t = kit::ellipsize(card.title, room, [](std::string_view s) { return textWidth(s); });
-        kit::strong(t);
-        if (t.size() != card.title.size() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", card.title.c_str());
+void RenderWorkspace::drawEnded(const std::vector<JobRow>& jobs) {
+    const auto ended = std::count_if(jobs.begin(), jobs.end(), [](const JobRow& r) { return r.ended; });
+    if (kit::beginCard({.id = "Ended", .title = "Ended", .state = {.text = ended == 0 ? std::string("None") : std::to_string(ended)}})) {
+        bool first = true;
+        for (const JobRow& r : jobs) {
+            if (!r.ended) {
+                continue;
+            }
+            const bool failed = r.tone == JobTone::Failed;
+            (void)kit::tallRow(("job." + r.id).c_str(),
+                               {.name = r.title, .under = r.status, .underTone = failed ? kit::Tone::Bad : kit::Tone::Muted,
+                                .icon = jobIcon(r), .iconTone = failed ? kit::Tone::Bad : kit::Tone::Muted, .first = first});
+            first = false;
         }
     }
-    if (!standing.empty()) {
-        kit::flow(chipW);
-        const OutputStanding s = standingOf(card);
-        kit::chip("standing", standing, card.present ? (s == OutputStanding::Current ? p.success : p.accentMuted) : p.error,
-                  p.text);
+    kit::endCard();
+}
+
+// ---- Finished files ------------------------------------------------------------------------------------------------
+
+void RenderWorkspace::drawFiles() {
+    kit::Heading state{.text = !outputsError_.empty() ? std::string("Not available")
+                               : !cards_.empty()      ? std::to_string(cards_.size())
+                               : outputsKnown_        ? std::string("None yet")
+                                                      : std::string("Looking...")};
+    if (kit::beginCard({.id = "Finished files", .title = "Finished files", .state = state})) {
+        if (!outputsError_.empty()) {
+            kit::cardNote(kit::Tone::Bad, outputsError_);
+        } else {
+            bool first = true;
+            for (const ResultCard& card : cards_) {
+                drawFile(card, first);
+                first = false;
+            }
+        }
     }
-    kit::fitText(fmt::format("{}{} - {}{}{}", card.kind == ResultKind::Clip ? "clip" : "still",
-                             card.frames > 1 ? fmt::format(", {} frames", card.frames) : std::string(), whenLabel(card.at),
-                             card.tier.empty() ? std::string() : ", " + card.tier,
-                             card.author.empty() ? std::string() : ", " + card.author),
-                 p.textMuted);
+    kit::endCard();
+}
+
+void RenderWorkspace::drawFile(const ResultCard& card, bool first) {
     const std::string file = revealFile(card);
-    ImGui::BeginDisabled(file.empty() || !card.present);
-    if (ImGui::Button("Show in Finder") && host.reveal) {
+    // Only what is in sight asks for its picture: a long list would push out its own.
+    kit::Picture shown{.mark = kit::icon::kNoPicture};
+    if (card.present && ImGui::IsRectVisible(ImVec2(ImGui::GetContentRegionAvail().x, 80.0f))) {
+        if (const std::string& source = card.image.empty() ? card.video : card.image; host.images != nullptr && !source.empty()) {
+            shown = kit::pictureOf(host.images->get(source, card.imageHash.empty() ? card.at : card.imageHash), kit::icon::kImage);
+        } else {
+            shown.mark = kit::icon::kImage;
+        }
+    }
+    std::string kind = fileKindLabel(card);
+    if (kind == "Video") { // its record does not say how long it is; the job that wrote it does, while it is listed
+        const auto job = std::find_if(store_->jobs.jobs.begin(), store_->jobs.jobs.end(), [&](const session::JobEntry& e) { return e.job.id == card.job; });
+        if (job != store_->jobs.jobs.end() && job->job.framesTotal > 1) {
+            kind += fmt::format(", {} frames", countLabel(job->job.framesTotal));
+        }
+    }
+    const std::string made = madeLabel(card);
+    const std::string final = finalLabel(card); // ADR-3448
+    const bool preview = card.isFinal && !*card.isFinal;
+    std::string flag = !card.present ? "File missing" : standingOf(card) == OutputStanding::Older ? "older version" : "";
+    if (preview) {
+        flag += flag.empty() ? final : ", " + final;
+    }
+    std::string tip = file.empty() ? card.title : file;
+    for (const std::string& more : {made, standingOf(card) == OutputStanding::Older ? std::string("Older version") : std::string(),
+                                    standingOf(card) == OutputStanding::Current ? std::string("Shows the scene as it is now") : std::string(),
+                                    final, card.tier.empty() ? std::string() : "Detail: " + card.tier,
+                                    card.author.empty() ? std::string() : "Made by " + card.author}) {
+        tip += more.empty() ? "" : "\n" + more;
+    }
+    const session::Gate here = file.empty() || !card.present ? off("The file is missing") : session::Gate::ok();
+    const session::Gate review = canReview(card) ? session::Gate::ok()
+                                 : !card.present ? here
+                                                 : off("Review compares pictures, not videos");
+    const std::array<kit::RowMark, 3> marks{{
+        {.id = "Show in Finder", .glyph = kit::icon::kFolderOpen, .tooltip = "Show in Finder", .gate = here},
+        {.id = "Review in Create", .glyph = kit::icon::kImage, .tooltip = "Review in Create", .gate = review},
+        {.id = "Copy path", .glyph = kit::icon::kCopy, .tooltip = "Copy path"},
+    }};
+    const std::string name = fileName(card);
+    const int pressed = kit::tallRow(card.job.c_str(),
+                                     {.name = name, .under = kind, .third = card.present ? std::string_view(made) : std::string_view(), .thirdEnd = flag,
+                                      .thirdEndTone = card.present ? kit::Tone::Warning : kit::Tone::Bad, .picture = &shown, .first = first,
+                                      .tooltip = tip.c_str()},
+                                     marks);
+    if (pressed == 0 && host.reveal) {
         host.reveal(file);
-    }
-    ImGui::EndDisabled();
-    const bool review = canReview(card);
-    kit::flow(kit::buttonWidth("Review in Create"));
-    ImGui::BeginDisabled(!review);
-    if (ImGui::Button("Review in Create") && host.review) {
+    } else if (pressed == 1 && host.review) {
         host.review(reviewPairFor(cards_, card));
-    }
-    ImGui::EndDisabled();
-    if (!review && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Review compares stills. A video, or a result whose file is gone, cannot be reviewed.");
-    }
-    kit::flow(kit::buttonWidth("Copy Path"));
-    if (ImGui::Button("Copy Path") && host.copy) {
+    } else if (pressed == 2 && host.copy) {
         host.copy(file);
     }
-    kit::gap(kit::Gap::Group);
-    ImGui::PopID();
 }
 
 } // namespace avgen::ui::workspace

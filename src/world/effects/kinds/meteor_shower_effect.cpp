@@ -100,9 +100,9 @@ constexpr EffectField kFields[] = {
     // An absolute JSON path (leading `/`) puts these in the file's `comet` block rather than in
     // this kind's own, because they ARE the comet block: the same struct, so the same key. A
     // relative path would write a second copy of thirteen numbers that had to agree with the first.
-    colorField("coreColor", "Head colour", GET(e.comet.appearance.coreColor),
+    colorField("coreColor", "Head color", GET(e.comet.appearance.coreColor),
                SETC(e.comet.appearance.coreColor)).json("/comet/appearance/coreColor").main(),
-    colorField("tailColor", "Streak colour", GET(e.comet.appearance.tailColor),
+    colorField("tailColor", "Streak color", GET(e.comet.appearance.tailColor),
                SETC(e.comet.appearance.tailColor)).json("/comet/appearance/tailColor").main(),
     floatField("coreIntensity", "Head brightness", 0.0f, 200.0f, 0.0f, 40.0f,
                GET(e.comet.appearance.coreIntensity), SETF(e.comet.appearance.coreIntensity))
@@ -153,7 +153,7 @@ constexpr EffectField kFields[] = {
     floatField("tailFalloff", "Streak falloff", 0.05f, 8.0f, 0.5f, 4.0f,
                GET(e.comet.appearance.tailFalloff), SETF(e.comet.appearance.tailFalloff))
         .json("/comet/appearance/tailFalloff").floorAt(0.05f),
-    colorField("haloColor", "Halo colour", GET(e.comet.appearance.haloColor),
+    colorField("haloColor", "Halo color", GET(e.comet.appearance.haloColor),
                SETC(e.comet.appearance.haloColor)).json("/comet/appearance/haloColor"),
     floatField("haloIntensity", "Halo brightness", 0.0f, 60.0f, 0.0f, 10.0f,
                GET(e.comet.appearance.haloIntensity), SETF(e.comet.appearance.haloIntensity))

@@ -145,7 +145,7 @@ std::optional<std::string> rightPictures(Driver& d) {
         }
         const int shown = picture->data[(std::size_t{picture->height} / 2 * picture->width + picture->width / 2) * 4];
         if (const int wanted = fixture::grey(fixture::kMarks[i]); std::abs(shown - wanted) > 6) {
-            return fmt::format("{} shows another frame (grey {}, the marked frame is {})", cards[i].title, shown, wanted);
+            return fmt::format("{} shows another frame (gray {}, the marked frame is {})", cards[i].title, shown, wanted);
         }
         for (const int f : fixture::kMarks) {
             const std::string text = fmt::format("frame {}", f);
@@ -380,6 +380,7 @@ void addCleanupTests(std::vector<TestDef>& out) {
         t.waitFor("it is noticed", [](Driver& d) { return !d.cleanupPausedLine().empty(); }, "the first look at the project", 20.0)
             .key("Cmd+,", "Cmd+,")
             .waitFor("Settings is shown", [](Driver& d) { return d.windowOpen(kSettings); }, "Settings", 3.0)
+            .click("Folders and files", exactly(kSettings, "Folders and files"))
             .frames("the page", 10)
             .check("the line",
                    [](Driver& d) {
@@ -388,7 +389,7 @@ void addCleanupTests(std::vector<TestDef>& out) {
                                   : std::optional<std::string>("it says \"" + d.cleanupPausedLine() + "\"");
                    })
             .check("the switch is there", [](Driver& d) {
-                return d.present(byId(kSettings, "Clean up projects automatically")) ? std::nullopt : std::optional<std::string>("no switch in sight");
+                return d.present(byId(kSettings, "##clean-up")) ? std::nullopt : std::optional<std::string>("no switch in sight");
             })
             .capture("cleanup-paused")
             .step("close Settings", closeSettingsWithButton)

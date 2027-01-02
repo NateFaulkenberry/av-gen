@@ -65,6 +65,7 @@ struct InspectHost {
     std::function<void(const CanvasRect&, float x, float y)> noteHere;
     // Whether the transport is playing (the stem meters show what is heard: nothing while it is stopped or paused).
     std::function<bool()> transportPlaying;
+    std::function<bool()> liveInputOpen; // ADR-3445
     // The clean view's switch (no helpers drawn, no selecting in the picture), kept in the user's preferences.
     std::function<bool*()> cleanView;
     // The editor's gizmo mode (Move, Rotate, Scale): the toolbar's three buttons set it. Null: no gizmo.
@@ -82,8 +83,9 @@ public:
     virtual ~EditorSurface() = default;
     virtual void beginFrame() = 0;
     virtual void endFrame() = 0;
-    // The selection's editable inspector. `about` draws the About section's facts (Inspect's own, read-only).
-    virtual void drawInspector(const std::function<void()>& about) = 0;
+    // The selection's editable inspector. `about` draws the About section's facts (Inspect's own, read-only), `after` what
+    // follows the selection's own sections (the hand-offs; null when there are none).
+    virtual void drawInspector(const std::function<void()>& about, const std::function<void()>& after) = 0;
     virtual void drawStems() = 0;    // the main track, meters, per-stem gain / offset / role, feeds and tempo
     virtual void drawProblems() = 0; // Validate and the findings, each with Go to
     virtual void drawHistory() = 0;
@@ -158,6 +160,7 @@ private:
     void drawAbout(const SelectionRef& ref);
     void drawLayers();
     void drawNodeInspector(const SelectionRef& ref);
+    void drawNodeHandoffs(const SelectionRef& ref);
     void drawAssetDetail(const std::string& id);
     void drawStemDetail(const std::string& key);
     void drawHandoffs(const std::string& id, const std::string& file, const std::string& reference);
@@ -179,8 +182,11 @@ private:
     std::string selectedReference_; // the picked row in the References group (its path)
     std::optional<Bottom> bottomWanted_;
     std::string status_;
+    bool lightsOpen_ = false; // the outline's other sections
+    bool camerasOpen_ = false;
+    bool stemsOpen_ = false;
     bool tipShown_ = true; // the movement-keys line over the viewport
-    float toolbarRest_ = 0.0f; // the toolbar's width after the viewpoint button, as last drawn
+    float toolbarRest_ = 0.0f; // the controls' width after the viewpoint, with every word, as last drawn
     ContextClickTracker contextClick_; // a right-click on the picture opens the menu; a right-drag does not
     ImVec2 menuAt_{};                   // where that right-click landed
     std::map<std::string, double, std::less<>> meters_; // what each stem bar shows now (smoothed)

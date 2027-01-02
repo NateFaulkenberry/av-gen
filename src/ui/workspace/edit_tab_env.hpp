@@ -37,6 +37,8 @@ struct TabEnv {
     // The Stems tab: what is heard from a stem now (0..1, smoothed; nothing while stopped or unread), and selecting a
     // stem so the inspector shows its details.
     std::function<std::optional<double>(const std::string& key, double gainDb)> stemMeter;
+    // ADR-3445: something is sounding (the transport plays or a live input is open). Unset: taken as yes.
+    std::function<bool()> soundRunning;
     std::function<void(const std::string& key)> selectStem;
     std::function<ContactSoundFacts()> contactSounds;
     std::function<std::string()> focusedRow;                                     // the inspector's first parameter row

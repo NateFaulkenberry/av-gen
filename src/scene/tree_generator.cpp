@@ -392,7 +392,7 @@ const std::vector<TreeBand>& treeBands() {
          0.06f,
          {0.0f, 0.035f, 0.17f, 0.32f}},
         {"verticalCentroid",
-         "Height of the centre of mass within the silhouette. The upper bound is the top-heavy "
+         "Height of the center of mass within the silhouette. The upper bound is the top-heavy "
          "failure; the lower bound is a canopy that has slumped into the roots. RE-BANDED from the "
          "measured population: the guessed range contained the whole distribution (0.49 to 0.74), "
          "so it scored 0.74 to 1.00 with a standard deviation of 0.07 -- a component contributing a "
@@ -419,7 +419,7 @@ const std::vector<TreeBand>& treeBands() {
          "that is all visible structure has no canopy at all. The band is CALIBRATED TO THE "
          "ACHIEVABLE RANGE, not validated: a real tree's branch surface is a small share of its "
          "leaf surface, and the whole design space lands between 0.05 and 0.35, so the ideal sits "
-         "in the upper-middle of that, favouring visible structure. Whether a person agrees is what "
+         "in the upper-middle of that, favoring visible structure. Whether a person agrees is what "
          "the contact sheet is for.",
          0.11f,
          {0.400f, 0.500f, 0.680f, 0.820f}},
@@ -434,7 +434,7 @@ const std::vector<TreeBand>& treeBands() {
          {0.45f, 0.70f, 1.25f, 1.70f}},
         {"primaryCount",
          "Primary limbs thick enough to read as limbs. The brief asks for 7 to 14; the band is a "
-         "little wider because the threshold for 'reads as a limb' is itself a judgement.",
+         "little wider because the threshold for 'reads as a limb' is itself a judgment.",
          0.08f,
          {4.0f, 7.0f, 15.0f, 22.0f}},
         {"secondaryPerPrimary",
@@ -493,7 +493,7 @@ search::GeneratorSchema treeSchema() {
     schema.generatorName = "tree";
     schema.generatorVersion = 1;
     schema.parameters = search::ParameterSchema({
-        {"height", 28.0f, 35.0f, false, "Total height in metres. The monumental axis."},
+        {"height", 28.0f, 35.0f, false, "Total height in meters. The monumental axis."},
         {"crownRadius", 9.0f, 12.5f, false, "Horizontal semi-axis of the crown envelope."},
         {"boleFraction", 0.40f, 0.56f, false,
          "Clear trunk as a fraction of height, before the first limb. Raised: at 0.30 to 0.46 the "
@@ -508,13 +508,13 @@ search::GeneratorSchema treeSchema() {
          "merely poking out of it."},
         {"foliageClusterScale", 0.85f, 1.55f, false,
          "Clump radius as a fraction of half the spacing. Above 1 the clumps overlap their "
-         "neighbours and merge into irregular masses, which is what the reference shows; below it "
+         "neighbors and merge into irregular masses, which is what the reference shows; below it "
          "they stand apart as discrete balls."},
         {"crownLobeAmount", 0.05f, 0.42f, false,
          "Depth of the crown envelope's angular lobes. The asymmetry axis: without it the envelope "
          "is a surface of revolution and no search inside it can produce a crown that is not round."},
         {"crownOffset", 0.0f, 0.24f, false,
-         "How far the crown's centre sits off the trunk's axis, as a fraction of its radius."},
+         "How far the crown's center sits off the trunk's axis, as a fraction of its radius."},
         {"outwardBias", 0.30f, 0.75f, false, "How hard limbs are pushed away from the trunk axis."},
         {"lambdaYoung", 0.56f, 0.70f, false, "Apical control early: how hard the bole is driven."},
         {"lambdaOld", 0.34f, 0.48f, false, "Apical control late: how far the crown spreads."},

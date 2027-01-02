@@ -359,6 +359,8 @@ TEST_CASE("a range render starting inside a burst's life has the full render's p
     // The opt-out: recorded as skipped, no frames played -- and the picture lacks the sparks, which is the control that
     // the comparison above can see the difference.
     CHECK(skipped.preRollSkipped);
+    CHECK(rolled.missing.empty());
+    CHECK_FALSE(skipped.missing.empty()); // ADR-3448: said by name
     CHECK(skipped.preRollFrames == 0);
     CHECK((frame(f.dir / "skipped", 0) != full));
 }

@@ -1635,7 +1635,7 @@ void Driver::step() {
         app_.window_->scriptedDialog = [this](const char* what) -> std::string {
             ++dialogsAsked_;
             if (dialogAnswers_.empty()) {
-                log::warn("studio-e2e: an OS {} dialog was asked for with no answer ready: cancelled", what);
+                log::warn("studio-e2e: an OS {} dialog was asked for with no answer ready: canceled", what);
                 return {};
             }
             std::string a = dialogAnswers_.front();

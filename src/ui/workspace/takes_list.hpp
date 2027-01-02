@@ -1,6 +1,6 @@
 #pragma once
 
-// The list of the open project's takes, drawn wherever the person looks for them: a section of Show setup, and over
+// The list of the open project's takes, drawn wherever the person looks for them: a card of Show setup, and over
 // Perform from its Takes button. One implementation; what surrounds it is the caller's.
 
 #include "ui/workspace/takes_logic.hpp"
@@ -23,10 +23,14 @@ struct TakesHost {
 class TakesList {
 public:
     void draw(const TakesHost& host);
+    void draw(const TakesHost& host, const TakesView& view); // the same, with the takes already read
     // Forgets a name being typed, a question being asked and the last refusal.
     void reset();
 
 private:
+    void drawName(const TakesHost& host, const TakeRow& row);
+    void drawQuestion(const TakesHost& host);
+
     std::string renaming_;           // the take whose name is being typed
     std::array<char, 80> newName_{}; // as typed
     bool focusName_ = false;

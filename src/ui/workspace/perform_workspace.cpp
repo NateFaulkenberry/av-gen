@@ -6,24 +6,37 @@
 #include "ui/kit/fonts.hpp"
 #include "ui/kit/icons.hpp"
 #include "ui/kit/layout.hpp"
+#include "ui/kit/page.hpp"
+#include "ui/kit/menu.hpp"
+#include "ui/kit/plot_look.hpp"
 #include "ui/kit/widgets.hpp"
-#include "ui/projection_button.hpp"
 #include "ui/session/tool_ids.gen.hpp"
+#include "ui/style.hpp"
 #include "ui/theme.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <fmt/format.h>
 #include <imgui_internal.h>
 #include <implot.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 #include <string>
 #include <utility>
 
 namespace avgen::ui::workspace {
 
 namespace {
-constexpr float kGraphHeight = 190.0f; // the frame graph at its smallest
+constexpr float kHeader = 51.0f; // the bar over Perform
+constexpr float kPad = 14.0f;    // from the window's edge, and between its two sides
+constexpr float kGap = 10.0f;    // between two boxes of a row
+constexpr float kNumbers = 61.0f;
+constexpr float kRung = 28.0f;
+constexpr float kDevices = 39.0f;
+constexpr float kDeviceLine = 24.0f;
+constexpr float kDevicesRoom = 860.0f;
 
 constexpr const char* kBodyWindow = "Perform###perform.body";
 constexpr const char* kGoLiveSheet = "Go live###perform.golive";
@@ -31,23 +44,6 @@ constexpr const char* kQuestionSheet = "The show has ended###perform.rides";
 constexpr const char* kTakesPopup = "###perform.takes.list";
 constexpr const char* kGoLiveModal = "perform.golive";
 constexpr const char* kQuestionModal = "perform.rides";
-
-void muted(std::string_view text, bool wrap = true) {
-    ImGui::PushStyleColor(ImGuiCol_Text, palette().textMuted);
-    if (wrap) {
-        ImGui::PushTextWrapPos(0.0f);
-    }
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-    if (wrap) {
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::PopStyleColor();
-}
-
-void heading(std::string_view text) {
-    kit::StrongScope strong;
-    ImGui::TextUnformatted(text.data(), text.data() + text.size());
-}
 
 ImU32 toneColour(studio::Tone t) {
     const Palette& p = palette();
@@ -60,10 +56,76 @@ ImU32 toneColour(studio::Tone t) {
     return p.text;
 }
 
-void toned(studio::Tone t, const std::string& text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, toneColour(t));
-    ImGui::TextUnformatted(text.c_str());
-    ImGui::PopStyleColor();
+float widthOf(std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; }
+
+// Words from `x`, cut at `room`, their capitals on `midY`. The whole of them in a tooltip when they are cut. Returns where they end.
+float wordsAt(float x, float midY, std::string_view text, ImU32 colour, float room) {
+    if (text.empty() || room < 12.0f) {
+        return x;
+    }
+    const std::string shown = kit::ellipsize(text, room, widthOf);
+    kit::textAt(ImGui::GetWindowDrawList(), x, midY, shown, colour);
+    const float w = widthOf(shown);
+    if (shown != text && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(x, midY - 10.0f), ImVec2(x + w, midY + 10.0f))) {
+        ui::tooltip("%.*s", static_cast<int>(text.size()), text.data());
+    }
+    return x + w;
+}
+
+constexpr float kKeyPad = 6.0f;
+// The name of a key, in its box.
+void keyAt(float x, float midY, const char* name) {
+    const Palette& p = palette();
+    const ImVec2 a(x, midY - 11.0f);
+    const ImVec2 b(x + widthOf(name) + 2.0f * kKeyPad, midY + 11.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(a, b, p.raised, kit::metrics().radiusButton);
+    dl->AddRect(a, b, p.border, kit::metrics().radiusButton);
+    kit::textAt(dl, x + kKeyPad, midY, name, p.textMuted);
+}
+
+void box(ImVec2 a, ImVec2 b) {
+    const Palette& p = palette();
+    ImGui::GetWindowDrawList()->AddRectFilled(a, b, p.card, kit::metrics().radiusCard);
+    ImGui::GetWindowDrawList()->AddRect(a, b, p.line, kit::metrics().radiusCard);
+}
+
+// One of the numbers read from a distance.
+void numberBox(ImVec2 a, float width, const studio::MonitorNumber& n, const std::string& tip) {
+    const ImVec2 b(a.x + width, a.y + kNumbers);
+    box(a, b);
+    const float x = a.x + 13.0f;
+    const float right = b.x - 10.0f;
+    ImGui::PushFont(kit::strongFont(), kit::metrics().fontFigure);
+    (void)wordsAt(x, a.y + 22.0f, n.value, toneColour(n.tone), right - x);
+    ImGui::PopFont();
+    const float midY = a.y + 44.0f;
+    std::string under = n.more.empty() ? n.under : n.under + ", ";
+    if (const std::size_t at = under.find(" a frame"); at != std::string::npos && widthOf(under) + widthOf(n.more) > right - x) {
+        under.erase(at, 8); // the second part says what is wrong: it is never the one that is cut
+    }
+    if (!n.more.empty() && n.moreTone == studio::Tone::Warn && widthOf(under) + widthOf(n.more) > right - x) {
+        under.clear(); // the figure above says the rest
+    }
+    const float after = wordsAt(x, midY, under, palette().textMuted, right - x);
+    if (!n.more.empty()) {
+        (void)wordsAt(after, midY, n.more, n.moreTone == studio::Tone::Warn ? palette().warning : palette().textMuted, right - after);
+    }
+    if (!tip.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, b)) {
+        ui::tooltipUnformatted(tip.c_str());
+    }
+}
+
+// What the show is for, in words.
+std::string showWords(const std::vector<std::string>& reasons) {
+    std::string out;
+    for (const std::string& r : reasons) {
+        const std::string one = r == "output" ? "Output on a display" : r == "share" ? "Shared with another app" : r == "performance" ? "" : r;
+        if (!one.empty()) {
+            out += (out.empty() ? "" : ", ") + one;
+        }
+    }
+    return out.empty() ? "Performance mode" : out;
 }
 
 const char* actionLabel(studio::GoLiveAction a) {
@@ -75,6 +137,8 @@ const char* actionLabel(studio::GoLiveAction a) {
     case studio::GoLiveAction::StopUndo: return "Stop and undo";
     case studio::GoLiveAction::Confirm: return "Go live";
     case studio::GoLiveAction::Cancel: return "Cancel";
+    case studio::GoLiveAction::ReactSong: return "The song";
+    case studio::GoLiveAction::ReactInput: return "My live input";
     }
     return "";
 }
@@ -83,11 +147,19 @@ const char* actionLabel(studio::GoLiveAction a) {
 
 // ---- entering and leaving ----------------------------------------------------------------------------------------------
 
+studio::GoLiveFacts PerformWorkspace::goLiveFacts() const {
+    studio::GoLiveFacts facts = studio::GoLiveFacts::from(*store_);
+    if (host.songAnswer) {
+        facts.songAnswer = host.songAnswer();
+    }
+    return facts;
+}
+
 void PerformWorkspace::requestGoLive() {
     if (store_->workspace.current == shell::WorkspaceId::Perform) {
         return; // a tap of the chord inside Perform means nothing: leaving is a deliberate hold
     }
-    gate_.begin(studio::GoLiveFacts::from(*store_));
+    gate_.begin(goLiveFacts());
     sheetWanted_ = true;
     if (gate_.alreadyLive()) {
         sheetWanted_ = false;
@@ -127,6 +199,9 @@ void PerformWorkspace::perform(const studio::GoLiveStep& step) {
         return;
     }
     case studio::GoLiveStep::Kind::EnterPerformance:
+        if (const std::optional<bool> input = gate_.reactsToInput(); input && host.answerSong) {
+            host.answerSong(*input);
+        }
         (void)controller_->enter();
         begin();
         (void)store_->setWorkspace(shell::WorkspaceId::Perform);
@@ -215,8 +290,8 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
         leave(); // the show is Perform's; with Studio somewhere else it is over
     }
     if (!gate_.finished() && gate_.state() != studio::GoLiveState::Idle) {
-        perform(gate_.update(studio::GoLiveFacts::from(*store_)));
-    } else if (gate_.finished()) {
+        perform(gate_.update(goLiveFacts()));
+    } else if (gate_.finished() && gate_.state() != studio::GoLiveState::Refused) { // why it cannot stays up until it is read
         sheetWanted_ = false;
     }
     // Perform with no show behind it: Studio landed here by itself (the command line's --workspace perform). It goes
@@ -230,7 +305,7 @@ void PerformWorkspace::update(studio::Clock::time_point /*now*/, double dtSecond
                               gate_.state() == studio::GoLiveState::SwitchingView;
         if (!strayHandled_) {
             strayHandled_ = true;
-            gate_.begin(studio::GoLiveFacts::from(*store_));
+            gate_.begin(goLiveFacts());
             sheetWanted_ = true;
             if (gate_.canConfirm()) {
                 perform(gate_.choose(studio::GoLiveAction::Confirm));
@@ -262,58 +337,83 @@ void PerformWorkspace::draw(ImGuiID dockspace) {
     cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoDockingSplit;
     ImGui::SetNextWindowClass(&cls);
     ImGui::SetNextWindowDockID(dockspace, ImGuiCond_Always);
-    if (ImGui::Begin(kBodyWindow, nullptr,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f)); // the bar goes from edge to edge
+    const bool open = ImGui::Begin(kBodyWindow, nullptr,
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
+                                       ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (open) {
         view_ = monitor_.view(FrameSeries::Frame, 10.0);
         drawHeader();
-        ImGui::Separator();
-        const float total = ImGui::GetContentRegionAvail().x;
-        const float controlsWidth = std::clamp(total * 0.34f, 300.0f, 460.0f);
-        if (ImGui::BeginChild("##perform.monitor", ImVec2(total - controlsWidth - 12.0f, 0.0f), ImGuiChildFlags_None)) {
-            const float columnHeight = ImGui::GetContentRegionAvail().y;
-            drawMonitor(columnHeight);
-            askLiveRoom(columnHeight);
+        const ImVec2 window = ImGui::GetWindowSize();
+        const float total = window.x - 2.0f * kPad;
+        const float controls = std::clamp(total * 0.34f, 300.0f, 460.0f);
+        const float left = total - controls - kPad;
+        const float top = kHeader + kPad;
+        ImGui::SetCursorPos(ImVec2(kPad, top));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, 0); // the columns are the page's own colour, with cards on them
+        if (ImGui::BeginChild("##perform.monitor", ImVec2(left, window.y - top), ImGuiChildFlags_None,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            drawMonitor(window.y - top - kPad);
         }
         ImGui::EndChild();
-        ImGui::SameLine();
-        if (ImGui::BeginChild("##perform.controls", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
+        askLiveRoom(window);
+        ImGui::SetCursorPos(ImVec2(kPad + left + kPad, top));
+        ImGui::SetNextWindowContentSize(ImVec2(controls, 0.0f)); // its scroll bar has the margin
+        if (ImGui::BeginChild("##perform.controls", ImVec2(controls + kPad, window.y - top), ImGuiChildFlags_None)) {
             drawControls();
         }
         ImGui::EndChild();
+        ImGui::PopStyleColor();
     }
     ImGui::End();
 }
 
 void PerformWorkspace::drawHeader() {
     const Palette& p = palette();
-    kit::chip("perform", "PERFORM", p.live, IM_COL32_WHITE, "Performance mode is on: an audience may be watching.");
-    ImGui::SameLine();
-    std::string reasons;
-    for (const std::string& r : store_->show.reasons) {
-        reasons += (reasons.empty() ? "" : " · ") + r;
+    const ImVec2 at = ImGui::GetWindowPos();
+    const float width = ImGui::GetWindowWidth();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool projecting = host.projecting && host.projecting();
+    const float line = projecting ? 3.0f : 1.0f;
+    dl->AddRectFilled(at, ImVec2(at.x + width, at.y + kHeader), p.performBar);
+    dl->AddRectFilled(ImVec2(at.x, at.y + kHeader - line), ImVec2(at.x + width, at.y + kHeader), projecting ? p.live : p.divider);
+    const float high = kit::metrics().barButton;
+    const float y = 9.0f;
+    const float midY = at.y + y + high * 0.5f;
+    const float gap = kit::metrics().itemSpacingX + 2.0f;
+
+    // From the right: Leave, its keys, and the projection, which is not next to it.
+    const kit::ButtonLook leaveLook{.size = kit::ButtonSize::Bar, .tooltip = "Turn performance mode off and go back to where you were. Escape does nothing here."};
+    const char* const keys = "Cmd+Shift+L";
+    const float leaveX = width - kPad - kit::buttonSize("Leave Perform", leaveLook).x;
+    const float keysX = leaveX - gap - widthOf(keys) - 2.0f * kKeyPad;
+    const float holdX = keysX - gap - widthOf("Hold");
+    constexpr float kApart = 40.0f;
+    const float projectionWidth = std::max(kit::buttonSize("Start projection", {.kind = kit::ButtonKind::Primary, .size = kit::ButtonSize::Bar}).x,
+                                           kit::buttonSize("Stop projection", {.kind = kit::ButtonKind::Danger, .size = kit::ButtonSize::Bar}).x);
+    const bool canShow = host.projecting && host.startProjection && host.stopProjection;
+    const float projectionX = holdX - kApart - (canShow ? projectionWidth : 0.0f);
+
+    float x = kPad;
+    {
+        const kit::StrongScope strong;
+        const float w = widthOf("PERFORM") + 28.0f;
+        dl->AddRectFilled(ImVec2(at.x + x, at.y + y), ImVec2(at.x + x + w, at.y + y + high), p.live, kit::metrics().radiusButton);
+        kit::textAt(dl, at.x + x + 14.0f, midY, "PERFORM", p.onPrimary);
+        x += w + gap;
     }
-    muted(reasons.empty() ? "SHOW" : "SHOW · " + reasons, false);
-    drawRecord();
-    // Right: the chord's hint and the button.
-    const std::string hint = "or hold Cmd+Shift+L";
-    const float buttonWidth = ImGui::CalcTextSize("Leave Perform").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    const float hintWidth = ImGui::CalcTextSize(hint.c_str()).x;
-    const float projectionWidth =
-        std::max(ImGui::CalcTextSize("Start projection").x, ImGui::CalcTextSize("Stop projection").x) +
-        ImGui::GetStyle().FramePadding.x * 2.0f;
-    constexpr float kApart = 32.0f; // Stop and Leave are not neighbours
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 16.0f,
-                             ImGui::GetWindowWidth() - projectionWidth - kApart - buttonWidth - hintWidth -
-                                 ImGui::GetStyle().ItemSpacing.x * 2.0f - ImGui::GetStyle().WindowPadding.x));
+    // What the show is for gives way first when the window is narrow.
+    const float record = host.recordFacts && host.toggleRecord ? 190.0f + 34.0f : 0.0f;
+    x = wordsAt(at.x + x, midY, showWords(store_->show.reasons), p.textMuted, projectionX - x - record) - at.x;
+    drawRecord(ImVec2(x + 34.0f, y), projectionX - 20.0f);
+    ImGui::SetCursorPos(ImVec2(projectionX, y));
     drawProjectionButton(projectionWidth);
-    ImGui::SameLine(0.0f, kApart);
-    muted(hint, false);
-    ImGui::SameLine();
-    if (ImGui::Button("Leave Perform")) {
+    (void)wordsAt(at.x + holdX, midY, "Hold", p.textMuted, 100.0f);
+    keyAt(at.x + keysX, midY, keys);
+    ImGui::SetCursorPos(ImVec2(leaveX, y));
+    if (kit::button("Leave Perform", leaveLook)) {
         leave();
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Turn performance mode off and go back to where you were. The Escape key does nothing here.");
     }
     // The held chord: Cmd (or Ctrl) + Shift + L, held. A tap is nothing.
     const ImGuiIO& io = ImGui::GetIO();
@@ -323,67 +423,64 @@ void PerformWorkspace::drawHeader() {
         return;
     }
     if (chord_.holding()) {
-        const ImVec2 at = ImGui::GetWindowPos();
-        const float w = ImGui::GetWindowWidth();
-        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y), ImVec2(at.x + w * static_cast<float>(chord_.progress()), at.y + 3.0f),
-                                                  p.live);
+        dl->AddRectFilled(at, ImVec2(at.x + width * static_cast<float>(chord_.progress()), at.y + 3.0f), p.live);
     }
 }
 
 // Record and Stop (ADR-3336): always here, a click or Cmd+Shift+R each way. What it shows is the operator's only.
-void PerformWorkspace::drawRecord() {
+// `at` and `end` are in the window.
+void PerformWorkspace::drawRecord(ImVec2 at, float end) {
     if (!host.recordFacts || !host.toggleRecord) {
         return;
     }
     const RecordFacts f = host.recordFacts();
     const Palette& p = palette();
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::BeginDisabled(!f.recording && !f.refusal.empty());
-    const float width = ImGui::CalcTextSize("Record").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    if (ImGui::Button(f.recording ? "Stop###perform.record" : "Record###perform.record", ImVec2(width, 0.0f))) {
+    const kit::ButtonLook start{.size = kit::ButtonSize::Bar, .icon = kit::icon::kRecord};
+    ImGui::SetCursorPos(at);
+    // As wide either way, so the next press is where the last one was.
+    if (kit::button(f.recording ? "Stop###perform.record" : "Record###perform.record",
+                    {.size = kit::ButtonSize::Bar, .icon = f.recording ? kit::icon::kStop : kit::icon::kRecord, .width = kit::buttonSize("Record", start).x},
+                    f.recording || f.refusal.empty() ? session::Gate::ok() : session::Gate{session::GateState::Disabled, f.refusal, {}})) {
         host.toggleRecord();
     }
-    ImGui::EndDisabled();
+    ImGui::SameLine(0.0f, kit::metrics().itemSpacingX + 2.0f);
     drawTakes(f.recording);
-    ImGui::SameLine();
-    if (f.recording) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.live);
-        ImGui::TextUnformatted(kit::icon::kDot);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        if (f.countIn > 0.0) {
-            ImGui::TextUnformatted(fmt::format("Starting in {}", static_cast<int>(std::ceil(f.countIn))).c_str());
-            ImGui::SameLine();
-        }
-        ImGui::TextUnformatted(f.status.c_str());
-        ImGui::SameLine();
-        if (f.noSound) {
-            muted("No sound", false);
-        } else {
-            ImGui::ProgressBar(std::clamp(f.level, 0.0f, 1.0f), ImVec2(60.0f, ImGui::GetFontSize() * 0.6f), "");
-        }
-    } else if (!f.refusal.empty()) {
-        muted(f.refusal, false);
-    } else if (!f.notice.empty()) {
-        muted(f.notice, false);
-    } else if (f.noSound) {
-        muted("No audio input: no sound", false);
+    const float midY = ImGui::GetWindowPos().y + at.y + kit::metrics().barButton * 0.5f;
+    float x = takesEnd_ + 12.0f;
+    const float right = ImGui::GetWindowPos().x + end;
+    if (!f.recording) {
+        const std::string& said = !f.refusal.empty() ? f.refusal : f.notice;
+        (void)wordsAt(x, midY, !said.empty() ? said : f.noSound ? std::string("No audio input: no sound") : std::string(), p.textMuted, right - x);
+        return;
+    }
+    ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(x + 4.0f, midY), 4.0f, p.live, 20);
+    x += 18.0f;
+    const float meter = 60.0f;
+    std::string said = f.status;
+    if (f.countIn > 0.0) {
+        said = fmt::format("Starting in {}", static_cast<int>(std::ceil(f.countIn)));
+    }
+    const float tail = f.noSound ? widthOf("No sound") : meter;
+    x = wordsAt(x, midY, said, p.text, right - x - tail - 12.0f) + 12.0f;
+    if (f.noSound) {
+        (void)wordsAt(x, midY, "No sound", p.textMuted, right - x);
+    } else {
+        recordMeter_.step(std::clamp(static_cast<double>(f.level), 0.0, 1.0), dt_, kit::kMeterFallPerSecond); // ADR-3445
+        ImGui::SetCursorScreenPos(ImVec2(x, midY - ImGui::GetFrameHeight() * 0.5f));
+        ImGui::SetNextItemWidth(meter);
+        kit::meter(static_cast<float>(recordMeter_.value));
     }
 }
 
 // Show setup's list, over Perform. Looking at it, renaming and deleting touch nothing of the show; Play and Render...
 // leave Perform the way its own button does, and run once the question that asks is answered.
 void PerformWorkspace::drawTakes(bool recording) {
-    ImGui::SameLine();
-    ImGui::BeginDisabled(recording);
-    if (ImGui::Button("Takes###perform.takes")) {
+    if (kit::button("Takes###perform.takes", {.size = kit::ButtonSize::Bar},
+                    recording ? session::Gate{session::GateState::Disabled, "Stop recording to open the takes", {}} : session::Gate::ok())) {
         takes_.reset();
         ImGui::OpenPopup(kTakesPopup);
     }
-    ImGui::EndDisabled();
-    if (recording && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Stop recording to open the takes.");
-    }
+    takesEnd_ = ImGui::GetItemRectMax().x;
     if (recording) {
         closeTakes();
         return;
@@ -391,8 +488,12 @@ void PerformWorkspace::drawTakes(bool recording) {
     const ImVec2 corner(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 4.0f);
     const ImGuiViewport* view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(corner, ImGuiCond_Always);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(view->WorkSize.x, view->WorkSize.y * 0.6f));
-    if (!ImGui::BeginPopup(kTakesPopup)) {
+    const float takesWidth = std::min(440.0f, view->WorkSize.x);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(takesWidth, 0.0f), ImVec2(takesWidth, view->WorkSize.y * 0.6f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+    const bool shown = ImGui::BeginPopup(kTakesPopup);
+    ImGui::PopStyleVar();
+    if (!shown) {
         return;
     }
     takesPopup_ = ImGui::GetCurrentWindow()->PopupId;
@@ -451,171 +552,254 @@ void PerformWorkspace::drawProjectionButton(float width) {
         return;
     }
     const bool active = host.projecting();
-    const bool usable = !host.canProject || host.canProject();
-    ImGui::BeginDisabled(!active && !usable);
-    const bool clicked = projectionButton(active, ImVec2(width, 0.0f));
-    ImGui::EndDisabled();
-    if (clicked) {
+    const bool usable = active || !host.canProject || host.canProject();
+    // Two ids: the click that stops must not also press the Start that takes its place.
+    if (kit::button(active ? "Stop projection##projection" : "Start projection##projection",
+                    {.kind = active ? kit::ButtonKind::Danger : kit::ButtonKind::Primary, .size = kit::ButtonSize::Bar, .width = width},
+                    usable ? session::Gate::ok() : session::Gate{session::GateState::Disabled, "Open a project first", {}})) {
         active ? host.stopProjection() : host.startProjection();
     }
 }
 
-// On the Monitor heading's own line, so nothing moves when it comes and goes.
-void PerformWorkspace::drawOpening() {
-    const OpeningView v = host.openingView ? host.openingView() : OpeningView{};
-    if (v.text.empty()) {
-        return;
-    }
-    ImGui::SameLine(0.0f, 16.0f);
-    if (v.warning) {
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().warning);
-        ImGui::TextUnformatted(v.text.c_str());
-        ImGui::PopStyleColor();
-        return;
-    }
-    muted(v.text, false);
-    if (v.preparing && v.total > 0) {
-        ImGui::SameLine();
-        ImGui::ProgressBar(static_cast<float>(v.done) / static_cast<float>(v.total),
-                           ImVec2(100.0f, ImGui::GetFontSize() * 0.4f), "");
-    }
-}
-
-// The graph takes what the column has over the monitor's own lines.
-void PerformWorkspace::drawMonitor(float columnHeight) {
+// The frame times of the last ten seconds, with what a frame may take. Its numbers stand on its lines.
+void PerformWorkspace::drawGraph(float height) {
     const studio::MonitorView& v = view_;
-    const float top = ImGui::GetCursorPosY();
-    heading("Monitor");
-    // On the heading's own line, so nothing moves when it comes and goes.
-    playingShown_ = host.playingLine ? host.playingLine() : std::string();
-    if (!playingShown_.empty()) {
-        ImGui::SameLine(0.0f, 16.0f);
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().held);
-        ImGui::TextUnformatted(playingShown_.c_str());
-        ImGui::PopStyleColor();
-    }
-    drawOpening();
-    const float graphHeight = std::max(kGraphHeight, columnHeight - belowGraph_);
-    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1, graphHeight), ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect |
-                                                                  ImPlotFlags_NoMouseText)) {
-        ImPlot::SetupAxes("seconds ago", "ms", ImPlotAxisFlags_None, ImPlotAxisFlags_None);
-        ImPlot::SetupAxesLimits(-v.graphSeconds, 0.0, 0.0, std::max(v.graph.peak, v.frameBudgetMs) * 1.15, ImPlotCond_Always);
-        if (!v.graph.xs.empty()) {
-            ImPlot::PlotLine("frame", v.graph.xs.data(), v.graph.ys.data(), static_cast<int>(v.graph.xs.size()));
+    const Palette& p = palette();
+    const kit::PlotLook look;
+    ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(0.0f, 0.0f));
+    if (ImPlot::BeginPlot("##perform.graph", ImVec2(-1.0f, height),
+                          ImPlotFlags_CanvasOnly | ImPlotFlags_NoInputs)) {
+        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
+        const double top = std::max(v.graph.peak, v.frameBudgetMs) * 1.15;
+        ImPlot::SetupAxesLimits(-v.graphSeconds, 0.0, 0.0, top, ImPlotCond_Always);
+        const ImVec2 at = ImPlot::GetPlotPos();
+        const ImVec2 size = ImPlot::GetPlotSize();
+        const auto yOf = [&](double ms) { return at.y + size.y * static_cast<float>(1.0 - ms / top); };
+        ImDrawList* dl = ImPlot::GetPlotDrawList();
+        ImPlot::PushPlotClipRect();
+        const kit::MonoScope mono;
+        ImGui::PushFont(nullptr, kit::metrics().fontCaption);
+        const float budgetY = yOf(v.frameBudgetMs);
+        double step = 5.0;
+        while (top / step > 6.0) {
+            step *= 2.0;
         }
-        const double bx[2] = {-v.graphSeconds, 0.0};
-        const double by[2] = {v.frameBudgetMs, v.frameBudgetMs};
-        ImPlot::PlotLine("budget", bx, by, 2);
+        for (double ms = step; ms < top; ms += step) {
+            const float y = std::round(yOf(ms));
+            if (std::abs(y - budgetY) < 18.0f || y < at.y + 16.0f) {
+                continue; // no room for its number
+            }
+            dl->AddLine(ImVec2(at.x, y), ImVec2(at.x + size.x, y), p.line);
+            kit::textAt(dl, at.x + 8.0f, y - 8.0f, fmt::format("{:.0f} ms", ms), p.textMuted);
+        }
+        dl->AddLine(ImVec2(at.x, budgetY), ImVec2(at.x + size.x, budgetY), p.warning);
+        kit::textAt(dl, at.x + 8.0f, budgetY - 8.0f, fmt::format("{:.1f} ms", v.frameBudgetMs), p.warning);
+        kit::textAt(dl, at.x + 8.0f, at.y + size.y - 12.0f, fmt::format("{:.0f} s ago", v.graphSeconds), p.textMuted);
+        kit::textAt(dl, at.x + size.x - 8.0f - widthOf("now"), at.y + size.y - 12.0f, "now", p.textMuted);
+        ImGui::PopFont();
+        ImPlot::PopPlotClipRect();
+        if (!v.graph.xs.empty()) {
+            ImPlot::PlotLine("frame", v.graph.xs.data(), v.graph.ys.data(), static_cast<int>(v.graph.xs.size()),
+                             ImPlotSpec(ImPlotProp_LineColor, ImGui::ColorConvertU32ToFloat4(p.accent), ImPlotProp_LineWeight, 1.5f));
+        }
         if (!v.graph.missX.empty()) {
-            // The theme's warning colour, as everywhere else over-budget is drawn (ImPlot's own cycle made it green).
-            const ImVec4 warn = ImGui::ColorConvertU32ToFloat4(palette().warning);
+            const ImVec4 warn = ImGui::ColorConvertU32ToFloat4(p.warning);
             const ImPlotSpec spec(ImPlotProp_Marker, ImPlotMarker_Circle, ImPlotProp_MarkerSize, 4.0f,
-                                  ImPlotProp_MarkerFillColor, warn, ImPlotProp_MarkerLineColor, warn,
-                                  ImPlotProp_FillColor, warn, ImPlotProp_LineColor, warn); // the legend swatch too
-            ImPlot::PlotScatter("over budget", v.graph.missX.data(), v.graph.missY.data(),
+                                  ImPlotProp_MarkerFillColor, warn, ImPlotProp_MarkerLineColor, warn);
+            ImPlot::PlotScatter("late", v.graph.missX.data(), v.graph.missY.data(),
                                 static_cast<int>(v.graph.missX.size()), spec);
         }
         ImPlot::EndPlot();
     }
-    ImGui::TextUnformatted(v.frame.empty() ? "no frames yet" : v.frame.c_str());
-    ImGui::SameLine();
-    toned(v.gpuTone, v.gpu);
-    if (!v.headroom.empty()) {
-        ImGui::SameLine();
-        toned(v.headroomTone, v.headroom);
+    ImPlot::PopStyleVar();
+}
+
+// The graph takes what the column has over the lines under it, which never move.
+void PerformWorkspace::drawMonitor(float height) {
+    const studio::MonitorView& v = view_;
+    const Palette& p = palette();
+    const kit::Metrics& m = kit::metrics();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    const float inner = width - 2.0f * m.cardPad;
+    // One line, or two of two where the texts would be cut.
+    const bool twoLines = inner < kDevicesRoom;
+    const float devices = twoLines ? kDevices + kDeviceLine : kDevices;
+    const float under = kNumbers + kPad + kRung + kPad + devices;
+    // On the heading's own line, so nothing moves when it comes and goes.
+    playingShown_ = host.playingLine ? host.playingLine() : std::string();
+    const OpeningView opening = host.openingView ? host.openingView() : OpeningView{};
+    kit::Heading said{.text = fmt::format("Last {:.0f} seconds", v.graphSeconds)};
+    if (!opening.text.empty()) {
+        said = {.text = playingShown_.empty() ? opening.text : playingShown_ + ". " + opening.text,
+                .tone = opening.warning || !playingShown_.empty() ? kit::Tone::Warning : kit::Tone::Plain};
+    } else if (!playingShown_.empty()) {
+        said = {.text = playingShown_, .tone = kit::Tone::Warning};
     }
-    ImGui::Spacing();
-    toned(v.rungTone, v.rung);
-    if (!v.rungReadOnly) {
-        ImGui::SameLine();
-        rungChoice_ = v.rungChoice;
+    if (kit::beginCard({.id = "Monitor", .title = "Monitor", .state = said, .folds = false})) {
+        if (opening.preparing && opening.total > 0) { // ADR-3459: a line under the heading, so nothing moves
+            const float y = ImGui::GetCursorScreenPos().y - 4.0f;
+            const float x = corner.x + m.cardPad;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(x, y), ImVec2(x + inner, y + 2.0f), p.line);
+            dl->AddRectFilled(ImVec2(x, y),
+                              ImVec2(x + inner * std::clamp(static_cast<float>(opening.done) / static_cast<float>(opening.total), 0.0f, 1.0f), y + 2.0f),
+                              p.accent);
+        }
+        drawGraph(std::max(120.0f, height - under - m.cardGap - m.cardHead - 12.0f));
+    }
+    kit::endCard();
+
+    ImVec2 at(corner.x, corner.y + height - under);
+    const float part = (width - 3.0f * kGap) / 4.0f;
+    const std::string uneven = v.unevenText.empty() ? v.evenWhy.empty() ? std::string() : "How even the pictures are: " + v.evenWhy + "." : "The last ten seconds. This show: " + v.unevenText;
+    const std::array<const studio::MonitorNumber*, 4> numbers{&v.frame, &v.gpu, &v.drops, &v.even};
+    for (std::size_t i = 0; i < numbers.size(); ++i) {
+        numberBox(ImVec2(at.x + static_cast<float>(i) * (part + kGap), at.y), part, *numbers[i], i == 3 ? uneven : std::string());
+    }
+
+    at.y += kNumbers + kPad;
+    const float midY = at.y + kRung * 0.5f;
+    (void)wordsAt(at.x, midY, v.rung, toneColour(v.rungTone), 104.0f);
+    float x = at.x + 112.0f;
+    if (v.rungReadOnly) {
+        x = wordsAt(x, midY, "Set on the command line", p.textMuted, 200.0f);
+    } else {
+        ImGui::SetCursorScreenPos(ImVec2(x, at.y));
+        const kit::TallControls tall;
         const kit::Segment seg[] = {{"Auto"}, {"Ultra"}, {"High"}, {"Medium"}, {"Low"}, {"Emergency"}};
         const int c = kit::segmented("rung", seg, 6, static_cast<int>(v.rungChoice));
+        x = ImGui::GetItemRectMax().x;
         if (c >= 0 && host.setRung) {
             host.setRung(static_cast<std::size_t>(c));
         }
-    } else {
-        ImGui::SameLine();
-        muted("set on the command line", false);
     }
-    if (!v.rungNote.empty()) {
-        muted(v.rungNote);
+    const float unevenWidth = widthOf(v.unevenText);
+    const float end = corner.x + width;
+    // How even the pictures are is said by the figure above too, so a note that needs the room has it. What the last drop was
+    // waits for the pointer where it has none.
+    const float noteWidth = v.rungNote.empty() ? 0.0f : widthOf(v.rungNote) + 16.0f;
+    const bool over = v.rungTone == studio::Tone::Warn;
+    const bool both = end - unevenWidth - 24.0f > x + (over ? noteWidth : 0.0f);
+    const float noteEnd = both ? end - unevenWidth - 24.0f : end;
+    if (both) {
+        (void)wordsAt(end - unevenWidth, midY, v.unevenText, p.textMuted, unevenWidth + 1.0f);
     }
-    toned(v.droppedTone, v.droppedText);
-    toned(v.even.tone, v.even.text);
-    if (!v.unevenText.empty()) {
-        muted(v.unevenText, false);
+    if (!v.rungNote.empty() && (over || x + noteWidth <= noteEnd)) {
+        (void)wordsAt(x + 16.0f, midY, v.rungNote, over ? p.warning : p.textMuted, noteEnd - x - 16.0f);
+    } else if (!v.rungNote.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + 104.0f, at.y + kRung))) {
+        ui::tooltipUnformatted(v.rungNote.c_str());
     }
-    ImGui::Separator();
-    toned(v.midi.tone, v.midi.text);
-    toned(v.osc.tone, v.osc.text);
-    toned(v.audio.tone, v.audio.text);
-    muted(v.latency, false);
-    if (!v.analysis.empty()) {
-        muted(v.analysis, false);
+
+    at.y += kRung + kPad;
+    box(at, ImVec2(end, at.y + devices));
+    // Fixed parts, widest for the input with its name and level, so a reading never moves its neighbour.
+    const std::array<float, 4> starts = twoLines ? std::array<float, 4>{0.0f, 0.5f, 0.0f, 0.5f} : std::array<float, 4>{0.0f, 0.27f, 0.51f, 0.84f};
+    const std::array<float, 4> ends = twoLines ? std::array<float, 4>{0.5f, 1.0f, 0.5f, 1.0f} : std::array<float, 4>{0.27f, 0.51f, 0.84f, 1.0f};
+    const auto lineOf = [&](std::size_t i) { return at.y + kDevices * 0.5f + (twoLines && i > 1 ? kDeviceLine : 0.0f); };
+    const auto device = [&](std::size_t i, const studio::MonitorLine& l) {
+        const float from = at.x + m.cardPad + inner * starts[i];
+        const float share = inner * (ends[i] - starts[i]);
+        const float lineY = lineOf(i);
+        const ImU32 dot = l.tone == studio::Tone::Good ? p.success : l.tone == studio::Tone::Warn ? p.warning : p.textDisabled;
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(from + 4.0f, lineY), 4.0f, dot, 20);
+        (void)wordsAt(from + 16.0f, lineY, l.text, l.tone == studio::Tone::Warn ? p.warning : l.tone == studio::Tone::Off ? p.textMuted : p.text, share - 28.0f);
+    };
+    device(0, v.midi);
+    device(1, v.osc);
+    device(2, v.audio);
+    const float last = at.x + m.cardPad + inner * starts[3];
+    (void)wordsAt(last, lineOf(3), v.latency, p.textMuted, inner * (1.0f - starts[3]));
+    if (!v.analysis.empty() && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(last, lineOf(3) - 12.0f), ImVec2(end, lineOf(3) + 12.0f))) {
+        ui::tooltipUnformatted(v.analysis.c_str());
     }
-    belowGraph_ = ImGui::GetCursorPosY() - top - graphHeight;
 }
 
 void PerformWorkspace::drawSetList() {
-    heading("Set list");
+    const Palette& p = palette();
     const studio::SetListView view = host.setList ? host.setList() : studio::SetListView{};
-    if (view.rows.empty()) {
-        muted(view.empty.empty() ? std::string(studio::kSetListEmpty) : view.empty);
-        ImGui::Spacing();
-        return;
+    kit::Heading state{.text = "Empty", .tooltip = view.empty.empty() ? std::string(studio::kSetListEmpty) : view.empty};
+    if (!view.rows.empty()) {
+        const auto now = std::ranges::find(view.rows, true, &studio::SetListRow::current);
+        state = {.text = now == view.rows.end() ? std::to_string(view.rows.size()) : fmt::format("{} of {}", now->index + 1, view.rows.size())};
     }
-    for (const studio::SetListRow& row : view.rows) {
-        ImGui::PushID(row.index);
-        ImGui::AlignTextToFramePadding();
-        ImGui::PushStyleColor(ImGuiCol_Text, row.current ? palette().live : palette().textMuted);
-        ImGui::TextUnformatted(row.current ? kit::icon::kDot : "");
-        ImGui::PopStyleColor();
-        ImGui::SameLine(24.0f);
-        ImGui::TextUnformatted(fmt::format("{}  {}", row.index + 1, row.name).c_str());
-        const float cueWidth = ImGui::CalcTextSize("Cue").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX() + 8.0f,
-                                 ImGui::GetContentRegionMax().x - cueWidth));
-        ImGui::BeginDisabled(!row.canCue);
-        if (ImGui::Button("Cue") && host.cue) {
-            host.cue(row.index);
+    if (kit::beginCard({.id = "Set list", .title = "Set list", .state = state, .folds = false}) && !view.rows.empty()) {
+        const float high = 36.0f;
+        const kit::ButtonLook cue{.size = kit::ButtonSize::Page};
+        const float cueWidth = kit::buttonSize("Cue", cue).x;
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (const studio::SetListRow& row : view.rows) {
+            ImGui::PushID(row.index);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float midY = at.y + high * 0.5f;
+            if (row.index != view.rows.front().index) {
+                dl->AddLine(at, ImVec2(at.x + width, at.y), p.line);
+            }
+            if (row.current) {
+                dl->AddCircleFilled(ImVec2(at.x + 4.0f, midY), 4.0f, p.live, 20);
+            }
+            (void)wordsAt(at.x + 18.0f, midY, std::to_string(row.index + 1), p.textMuted, 26.0f);
+            const float cueX = at.x + width - cueWidth;
+            const std::string said = row.status.empty() && row.current ? std::string("Showing") : row.status;
+            const float saidX = cueX - 10.0f - widthOf(said);
+            (void)wordsAt(saidX, midY, said, row.tone == studio::Tone::Normal ? p.textMuted : toneColour(row.tone), widthOf(said) + 1.0f);
+            (void)wordsAt(at.x + 45.0f, midY, row.name, p.text, saidX - 12.0f - at.x - 45.0f);
+            ImGui::SetCursorScreenPos(ImVec2(cueX, at.y + (high - kit::metrics().pageButton) * 0.5f));
+            if (kit::button("Cue", cue, row.canCue ? session::Gate::ok() : session::Gate{session::GateState::Disabled, row.current ? "It is showing" : row.status, {}}) &&
+                host.cue) {
+                host.cue(row.index);
+            }
+            ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + high));
+            ImGui::PopID();
         }
-        ImGui::EndDisabled();
-        if (!row.status.empty()) {
-            ImGui::Indent(18.0f);
-            toned(row.tone, row.status);
-            ImGui::Unindent(18.0f);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
+        const auto step = [&](const char* label, bool can, int by) {
+            if (kit::button(label, cue, can ? session::Gate::ok() : session::Gate{session::GateState::Disabled, by < 0 ? "It is the first" : "It is the last", {}}) &&
+                host.step) {
+                host.step(by);
+            }
+        };
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        step("Previous", view.canPrev, -1);
+        ImGui::SameLine();
+        step("Next", view.canNext, 1);
+        const float downX = at.x + width - widthOf("Page Down") - 2.0f * kKeyPad;
+        const float upX = downX - 8.0f - widthOf("Page Up") - 2.0f * kKeyPad;
+        if (upX > ImGui::GetItemRectMax().x + 12.0f) {
+            const float midY = at.y + kit::metrics().pageButton * 0.5f;
+            keyAt(upX, midY, "Page Up");
+            keyAt(downX, midY, "Page Down");
+            if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(upX, midY - 11.0f), ImVec2(at.x + width, midY + 11.0f))) {
+                ui::tooltip("Page Up and Page Down go through the set list, and so does a MIDI program change.");
+            }
         }
-        ImGui::PopID();
     }
-    ImGui::Spacing();
-    ImGui::BeginDisabled(!view.canPrev);
-    if (ImGui::Button("Previous") && host.step) {
-        host.step(-1);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!view.canNext);
-    if (ImGui::Button("Next") && host.step) {
-        host.step(1);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    muted("Page Up / Page Down, or a MIDI program change", false);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+    kit::endCard();
 }
 
-// ADR-3343: the room the live target is sized for: the column's width, and its height under a monitor whose graph is
-// at its smallest, so the show is drawn at one size however tall the graph is on screen.
-void PerformWorkspace::askLiveRoom(float columnHeight) {
+// ADR-3343: the room (points) the live target is sized for. It is the room under a monitor of one fixed shape, NOT this page's own
+// layout: the show is drawn at one size however the page looks, and a change to the page must not change the projected picture.
+void PerformWorkspace::askLiveRoom(ImVec2 window) {
     if (!host.liveRoom) {
         return;
     }
-    const float overhead = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f;
-    const float width = ImGui::GetContentRegionAvail().x;
-    const float height = columnHeight - belowGraph_ - kGraphHeight - overhead;
+    const studio::MonitorView& v = view_;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = style.ItemSpacing.y;
+    // That shape's own lines and controls, in points: the size of the page's text is not the show's.
+    constexpr float kShapeText = 13.0f;
+    constexpr float kShapeControl = 24.0f;
+    const float line = kShapeText + gap;
+    const float control = kShapeControl + gap;
+    const float rule = 1.0f + gap;
+    constexpr float kShapeGraph = 190.0f;
+    const float total = window.x - 2.0f * style.WindowPadding.x;
+    const float width = std::floor(total - std::clamp(total * 0.34f, 300.0f, 460.0f) - 12.0f);
+    const float bar = kShapeControl + gap + rule + 2.0f * style.WindowPadding.y;
+    const int lines = 8 + (v.rungNote.empty() ? 0 : 1) + (v.unevenText.empty() ? 0 : 1) + (v.analysis.empty() ? 0 : 1);
+    const float monitor = static_cast<float>(lines) * line + (v.rungReadOnly ? line : control) + 2.0f * gap + rule;
+    const float height = window.y - bar - monitor - kShapeGraph - 2.0f * (line + gap);
     if (width >= 80.0f && height >= 45.0f) {
         host.liveRoom(width, height);
     }
@@ -623,55 +807,55 @@ void PerformWorkspace::askLiveRoom(float columnHeight) {
 
 void PerformWorkspace::drawControls() {
     drawSetList();
-    heading("Live input");
-    muted(studio::kNotUndoneLabel, false);
-    ImGui::Spacing();
-    drawLiveTempo(port_->engine()); // ADR-3359
-    ImGui::Spacing();
-    for (const studio::PerformerState& s : controls_.read()) {
-        const studio::PerformerSpec& spec = studio::performerSpec(s.id);
-        ImGui::PushID(spec.label);
-        ImGui::AlignTextToFramePadding();
-        muted(spec.label, false);
-        ImGui::SameLine(96.0f);
-        ImGui::BeginDisabled(!s.available);
-        float n = static_cast<float>(s.normalized);
-        ImGui::SetNextItemWidth(-64.0f);
-        const std::string text = s.available ? s.text : std::string("not in this project");
-        if (ImGui::SliderFloat("##v", &n, 0.0f, 1.0f, text.c_str(), ImGuiSliderFlags_NoRoundToFormat)) {
-            (void)controls_.setNormalized(s.id, static_cast<double>(n));
-        }
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-            ImGui::SetTooltip("%s", spec.hint);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Reset")) {
-            controls_.reset(s.id);
-        }
-        ImGui::EndDisabled();
-        ImGui::PopID();
-    }
-    if (ImGui::Button("Reset All")) {
-        controls_.resetAll();
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-        ImGui::SetTooltip("Every control above back to its default (gain 0 dB, smoothing 1x, the response at neutral).");
-    }
+    drawLiveInput();
     drawProjectControls();
-    ImGui::Spacing();
     // F-10: one line about the assistant. No button: it resumes from Create, after Perform.
     const std::string line = studio::performAgentLine(store_->agents);
     if (!line.empty()) {
-        ImGui::Separator();
-        ImGui::PushStyleColor(ImGuiCol_Text, palette().waiting);
-        ImGui::TextUnformatted(kit::icon::kHeld);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::TextUnformatted(line.c_str());
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        ImGui::Dummy(ImVec2(width, 24.0f));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", studio::kAgentResumeHint);
+            ui::tooltip("%s", studio::kAgentResumeHint);
+        }
+        kit::markAt(ImGui::GetWindowDrawList(), ImVec2(at.x + 8.0f, at.y + 12.0f), kit::icon::kHeld, palette().waiting, 15.0f);
+        (void)wordsAt(at.x + 24.0f, at.y + 12.0f, line, palette().text, width - 24.0f);
+    }
+}
+
+void PerformWorkspace::drawLiveInput() {
+    app::Engine& engine = port_->engine();
+    const std::string from = !engine.liveTempo()               ? "Not undone"
+                             : engine.clockDrivesLiveTempo() ? "Tempo from MIDI clock, not undone"
+                                                             : "Tempo from transport, not undone";
+    if (kit::beginCard({.id = "Live input", .title = "Live input", .state = {.text = from, .tooltip = "What you change here is never an undo step."}, .folds = false})) {
+        const kit::TallControls tall;
+        drawLiveTempo(engine, nullptr, LiveTempoLook::Wide); // ADR-3359
+        const kit::ButtonLook small{.size = kit::ButtonSize::Page};
+        const float reset = kit::buttonSize("Reset", small).x + ImGui::GetStyle().ItemSpacing.x;
+        for (const studio::PerformerState& s : controls_.read()) {
+            const studio::PerformerSpec& spec = studio::performerSpec(s.id);
+            ImGui::PushID(spec.label);
+            ImGui::BeginDisabled(!s.available);
+            (void)kit::fieldRow(spec.label, -reset);
+            float n = static_cast<float>(s.normalized);
+            const std::string text = s.available ? s.text : std::string("--");
+            if (kit::slider("##v", &n, 0.0f, 1.0f, text.c_str(), ImGuiSliderFlags_NoRoundToFormat | ImGuiSliderFlags_NoInput, {}, 78.0f)) {
+                (void)controls_.setNormalized(s.id, static_cast<double>(n));
+            }
+            kit::rowTip(s.available ? spec.hint : "Not in this project");
+            ImGui::SameLine();
+            if (kit::button("Reset", small)) {
+                controls_.reset(s.id);
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        if (kit::button("Reset all", {.size = kit::ButtonSize::Page, .tooltip = "Every control above back to how it starts: gain 0 dB, smoothing 1x, the response in the middle"})) {
+            controls_.resetAll();
         }
     }
+    kit::endCard();
 }
 
 void PerformWorkspace::drawProjectControls() {
@@ -679,56 +863,55 @@ void PerformWorkspace::drawProjectControls() {
     if (controls.empty()) {
         return;
     }
-    ImGui::Spacing();
-    heading("Project controls");
-    for (const params::PerformControl& c : controls) {
-        const std::optional<double> now = port_->readProject(c.parameter);
-        const auto write = [&](float v) { (void)port_->writeProject(c.parameter, static_cast<double>(v)); };
-        float v = static_cast<float>(now.value_or(0.0));
-        ImGui::PushID(c.parameter.c_str());
-        ImGui::BeginDisabled(!now);
-        if (c.kind == params::PerformControlKind::Button) {
-            (void)ImGui::Button(c.label.c_str());
-            if (ImGui::IsItemActivated()) {
-                write(1.0f);
-            } else if (ImGui::IsItemDeactivated()) {
-                write(0.0f);
-            }
-        } else {
-            ImGui::AlignTextToFramePadding();
-            muted(c.label, false);
-            ImGui::SameLine(std::max(96.0f, ImGui::CalcTextSize(c.label.c_str()).x + 24.0f));
-            ImGui::SetNextItemWidth(-1.0f);
-            if (c.kind == params::PerformControlKind::Switch) {
-                bool on = v >= 0.5f;
-                if (ImGui::Checkbox("##v", &on)) {
-                    write(on ? 1.0f : 0.0f);
-                }
-            } else if (c.kind == params::PerformControlKind::Choices) {
-                const int chosen = c.choiceAt(v);
-                if (ImGui::BeginCombo("##v", now ? c.text(v).c_str() : "not in this project")) {
-                    for (int i = 0; i < static_cast<int>(c.choices.size()); ++i) {
-                        ImGui::PushID(i);
-                        const params::PerformChoice& choice = c.choices[static_cast<std::size_t>(i)];
-                        if (ImGui::Selectable(choice.name.c_str(), i == chosen)) {
-                            write(choice.value);
-                        }
-                        ImGui::PopID();
-                    }
-                    ImGui::EndCombo();
+    if (kit::beginCard({.id = "Project controls", .title = "Project controls", .state = {.text = std::to_string(controls.size())}, .folds = false})) {
+        const kit::TallControls tall;
+        for (const params::PerformControl& c : controls) {
+            const std::optional<double> now = port_->readProject(c.parameter);
+            const auto write = [&](float v) { (void)port_->writeProject(c.parameter, static_cast<double>(v)); };
+            float v = static_cast<float>(now.value_or(0.0));
+            ImGui::PushID(c.parameter.c_str());
+            ImGui::BeginDisabled(!now);
+            if (c.kind == params::PerformControlKind::Button) {
+                (void)kit::button(c.label.c_str(), {.size = kit::ButtonSize::Page});
+                if (ImGui::IsItemActivated()) {
+                    write(1.0f);
+                } else if (ImGui::IsItemDeactivated()) {
+                    write(0.0f);
                 }
             } else {
-                const params::IParameter* p = port_->engine().params().find(c.parameter);
-                const float lo = now ? p->softMin(0) : 0.0f;
-                const float hi = now ? p->softMax(0) : 1.0f;
-                if (ImGui::SliderFloat("##v", &v, lo, hi, now ? "%.2f" : "not in this project", ImGuiSliderFlags_NoRoundToFormat)) {
-                    write(v);
+                (void)kit::fieldRow(c.label);
+                if (c.kind == params::PerformControlKind::Switch) {
+                    bool on = v >= 0.5f;
+                    if (kit::check("##v", &on)) {
+                        write(on ? 1.0f : 0.0f);
+                    }
+                } else if (c.kind == params::PerformControlKind::Choices) {
+                    const int chosen = c.choiceAt(v);
+                    if (kit::beginCombo("##v", now ? c.text(v) : std::string("Not in this project"))) {
+                        for (int i = 0; i < static_cast<int>(c.choices.size()); ++i) {
+                            ImGui::PushID(i);
+                            const params::PerformChoice& choice = c.choices[static_cast<std::size_t>(i)];
+                            if (ImGui::Selectable(choice.name.c_str(), i == chosen)) {
+                                write(choice.value);
+                            }
+                            ImGui::PopID();
+                        }
+                        ImGui::EndCombo();
+                    }
+                } else {
+                    const params::IParameter* p = port_->engine().params().find(c.parameter);
+                    const float lo = now ? p->softMin(0) : 0.0f;
+                    const float hi = now ? p->softMax(0) : 1.0f;
+                    if (kit::slider("##v", &v, lo, hi, now ? "%.2f" : "Not in this project", ImGuiSliderFlags_NoRoundToFormat, {}, now ? 78.0f : 158.0f)) {
+                        write(v);
+                    }
                 }
             }
+            ImGui::EndDisabled();
+            ImGui::PopID();
         }
-        ImGui::EndDisabled();
-        ImGui::PopID();
     }
+    kit::endCard();
 }
 
 // ---- the sheets ----------------------------------------------------------------------------------------------------------
@@ -739,74 +922,72 @@ void PerformWorkspace::drawSheets() {
 }
 
 void PerformWorkspace::drawGoLiveSheet() {
-    const bool up = sheetWanted_ && !gate_.finished() && gate_.state() != studio::GoLiveState::Idle;
-    // ADR-2663: the kit's dialog (padding, the button row in macOS order, Return and Escape).
-    if (!kit::beginDialog(host.modals, kGoLiveModal, kGoLiveSheet, up, 520.0f)) {
+    const bool refused = gate_.state() == studio::GoLiveState::Refused; // stays up to say why
+    const bool up = sheetWanted_ && gate_.state() != studio::GoLiveState::Idle && (refused || !gate_.finished());
+    if (!kit::beginDialog(host.modals, kGoLiveModal, kGoLiveSheet, up, 560.0f)) {
         return;
     }
     studio::GoLiveAction chosen = studio::GoLiveAction::Cancel;
     bool any = false;
-    const Palette& p = palette();
     const bool busy = gate_.busy();
+    const auto button = [&](studio::GoLiveAction a) {
+        kit::ButtonLook look{.size = kit::ButtonSize::Page};
+        if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience()) {
+            look.tooltip = "A show is on an output: undoing changes the world, and the audience may see a stall.";
+        }
+        if (kit::button(actionLabel(a), look)) {
+            chosen = a;
+            any = true;
+        }
+    };
+    kit::beginDialogCard();
+    if (refused) {
+        kit::beginAnswer(kit::Answer::Stops, gate_.refusal());
+        kit::endAnswer();
+    }
     ImGui::BeginDisabled(busy);
     for (const studio::GoLiveRow& row : gate_.rows()) {
         ImGui::PushID(static_cast<int>(row.id));
-        const ImU32 colour = row.state == studio::GoLiveRowState::Blocker   ? p.error
-                             : row.state == studio::GoLiveRowState::Warning ? p.warning
-                             : row.state == studio::GoLiveRowState::Info    ? p.accent
-                                                                           : p.success;
-        ImGui::PushStyleColor(ImGuiCol_Text, colour);
-        ImGui::TextUnformatted(row.state == studio::GoLiveRowState::Ok ? kit::icon::kSuccess : kit::icon::kWarning);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 440.0f);
-        ImGui::TextUnformatted(row.text.c_str());
-        ImGui::PopTextWrapPos();
-        if (!row.actions.empty()) {
-            ImGui::Indent(20.0f);
-            bool first = true;
-            for (const studio::GoLiveAction a : row.actions) {
-                if (!first) {
-                    ImGui::SameLine(); // a row's actions side by side, not stacked
-                }
-                first = false;
-                if (ImGui::Button(actionLabel(a))) {
-                    chosen = a;
-                    any = true;
-                }
-                if (a == studio::GoLiveAction::StopUndo && gate_.undoMayStallAudience() && ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("A show is already on an output: undoing changes the world and the audience may see a stall.");
-                }
+        const bool react = row.id == studio::GoLiveRowId::React;
+        const kit::Answer kind = react || row.state == studio::GoLiveRowState::Info ? kit::Answer::Says
+                                 : row.state == studio::GoLiveRowState::Ok          ? kit::Answer::Good
+                                                                                    : kit::Answer::Asks;
+        kit::beginAnswer(kind, row.text, row.under);
+        if (react) {
+            const std::array<kit::Segment, 2> sides{{{actionLabel(studio::GoLiveAction::ReactSong)},
+                                                    {actionLabel(studio::GoLiveAction::ReactInput)}}};
+            if (const int side = kit::segmented("##react", sides.data(), 2, gate_.reactsToInput().value_or(false) ? 1 : 0); side >= 0) {
+                chosen = side == 1 ? studio::GoLiveAction::ReactInput : studio::GoLiveAction::ReactSong;
+                any = true;
             }
-            ImGui::Unindent(20.0f);
+        } else {
+            for (const studio::GoLiveAction a : row.actions) {
+                if (a != row.actions.front()) {
+                    ImGui::SameLine();
+                }
+                button(a);
+            }
         }
+        kit::endAnswer();
         ImGui::PopID();
     }
     ImGui::EndDisabled();
-    if (gate_.state() == studio::GoLiveState::Refused) {
-        ImGui::PushStyleColor(ImGuiCol_Text, p.error);
-        ImGui::TextWrapped("%s", gate_.refusal().c_str());
-        ImGui::PopStyleColor();
+    kit::endDialogCard();
+    const session::Gate working = busy ? session::Gate{session::GateState::Disabled, "Wait a moment", {}} : session::Gate::ok();
+    const session::Gate ready = busy || gate_.canConfirm()
+                                    ? working
+                                    : session::Gate{session::GateState::Disabled, "Answer what is marked first", {}};
+    const std::array<kit::DialogButton, 2> buttons{{{refused ? "Close" : "Cancel", kit::ButtonRole::Cancel, working},
+                                                   {"Go live", kit::ButtonRole::Primary, ready}}};
+    const int pressed = kit::dialogFooter(std::span(buttons).first(refused ? 1 : 2));
+    if (pressed >= 0) {
+        chosen = pressed == 0 ? studio::GoLiveAction::Cancel : studio::GoLiveAction::Confirm;
+        any = true;
     }
-    const session::Gate busyGate = busy ? session::Gate{session::GateState::Disabled, "Checking...", {}} : session::Gate::ok();
-    const session::Gate confirmGate =
-        busy ? busyGate
-             : (gate_.canConfirm() ? session::Gate::ok()
-                                   : session::Gate{session::GateState::Disabled, "Resolve the blockers above first", {}});
-    const kit::DialogButton buttons[] = {
-        {"Cancel", kit::ButtonRole::Cancel, busyGate},
-        {"Go Live", kit::ButtonRole::Primary, confirmGate},
-    };
-    switch (kit::dialogFooter(buttons)) {
-    case 0: chosen = studio::GoLiveAction::Cancel; any = true; break;
-    case 1: chosen = studio::GoLiveAction::Confirm; any = true; break;
-    default: break;
-    }
-    const bool done = !up;
-    if (any) {
+    if (any && !refused) {
         perform(gate_.choose(chosen));
     }
-    const bool close = done || gate_.finished();
+    const bool close = !up || (refused ? any : gate_.state() == studio::GoLiveState::Done || gate_.state() == studio::GoLiveState::Cancelled);
     if (close) {
         sheetWanted_ = false;
     }
@@ -814,28 +995,26 @@ void PerformWorkspace::drawGoLiveSheet() {
 }
 
 void PerformWorkspace::drawQuestion() {
-    if (!question_) {
+    if (!question_ || !kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 480.0f, question_->title)) {
         return;
     }
-    if (!kit::beginDialog(host.modals, kQuestionModal, kQuestionSheet, true, 460.0f)) {
-        return;
-    }
-    kit::title(question_->title);
-    kit::muted("You moved these while the show ran. They did not mark the project unsaved.", true);
+    ImGui::TextWrapped("You moved these while the show ran. They did not mark the project unsaved.");
+    kit::beginDialogCard();
     for (const std::string& line : question_->lines) {
-        ImGui::BulletText("%s", line.c_str());
+        kit::fitText(line);
     }
-    bool close = false;
+    kit::endDialogCard();
     const kit::DialogButton buttons[] = {
-        {"Put Them Back", kit::ButtonRole::Secondary, session::Gate::ok()},
-        {"Keep These Values", kit::ButtonRole::Primary, session::Gate::ok()},
+        {"Put them back", kit::ButtonRole::Secondary, session::Gate::ok()},
+        {"Keep these values", kit::ButtonRole::Primary, session::Gate::ok()},
     };
-    switch (kit::dialogFooter(buttons)) {
-    case 0: putRidesBack(); close = true; break;
-    case 1: keepRides(); close = true; break;
-    default: break;
+    const int pressed = kit::dialogFooter(buttons);
+    if (pressed == 0) {
+        putRidesBack();
+    } else if (pressed == 1) {
+        keepRides();
     }
-    kit::endDialog(host.modals, kQuestionModal, close);
+    kit::endDialog(host.modals, kQuestionModal, pressed >= 0);
 }
 
 } // namespace avgen::ui::workspace

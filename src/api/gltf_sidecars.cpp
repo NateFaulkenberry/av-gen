@@ -91,4 +91,33 @@ std::expected<std::vector<GltfSidecar>, ai::ToolError> gltfSidecars(const fs::pa
     return out;
 }
 
+bool modelLeavesFolder(const fs::path& model, const fs::path& folder) {
+    const auto doc = assets::readGltfDocument(model);
+    if (!doc) {
+        return false;
+    }
+    for (const char* key : {"buffers", "images"}) {
+        const auto list = doc->find(key);
+        if (list == doc->end() || !list->is_array()) {
+            continue;
+        }
+        for (const json& item : *list) {
+            if (!item.is_object() || !item.contains("uri") || !item.at("uri").is_string()) {
+                continue;
+            }
+            const std::string uri = item.at("uri").get<std::string>();
+            if (uri.starts_with("data:")) {
+                continue;
+            }
+            const std::string decoded = percentDecode(uri.substr(0, uri.find_first_of("#?")));
+            const fs::path rel(decoded);
+            if (rel.is_absolute() || decoded.find_first_of(std::string_view(":\\\0", 3)) != std::string::npos ||
+                !pathInside(model.parent_path() / rel, folder)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace avgen::api

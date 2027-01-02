@@ -35,7 +35,7 @@ memory when it is opened; the file on disk is only rewritten when you save.
 | Composition layers you made by hand | |
 | References to the audio, scene, environment and shader files | The contents of those files |
 
-**A project saves overrides, not a snapshot** (ADR-2132). A project's parameters are applied over its
+**A project saves overrides, not a snapshot**. A project's parameters are applied over its
 scene, so a saved value is one the scene file can no longer change. A save therefore writes a parameter
 only when its value differs from the scene's own (or, for an engine setting, from the default), or when
 the project file already named it. Edit the scene file afterwards and the change shows, unless the
@@ -77,8 +77,8 @@ audio in.
 **File ▸ Export for Sharing...** makes a copy of the project to give to someone: one item, `Name.avgen`. Choose its name and
 place. It holds what is open now, unsaved changes included; the project you have open stays open and is not changed.
 
-**In the copy:** the project, its scene and settings, your MIDI mappings and creative direction, and every model, picture,
-sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
+**In the copy:** the project, its scene and settings, your MIDI mappings, what the agents wrote down about the look you
+want, and every model, picture, sound and shader it uses. `credits.txt` and the `licences` folder say where those files came from.
 
 **Never in it:** chats, pictures and films made on the way, notes and review pictures, earlier versions, reports, and files the
 project does not use. AV Gen also takes the names of your folders out of everything it writes.
@@ -117,26 +117,27 @@ The file dialogs filter as follows. Audio: `wav`, `flac`, `mp3`, `ogg`, `aif`, `
 `glb`, `gltf`. Environments: `hdr`. Shaders: `wgsl`, `isf`. Every dialog also offers **All files**.
 
 > [!WARNING]
-> The environment loader accepts Radiance `.hdr` only. An `.exr` file is recognised by the asset
+> The environment loader accepts Radiance `.hdr` only. An `.exr` file is recognized by the asset
 > browser as an environment but will be refused by the loader with *"is not an HDR (Radiance .hdr)
 > image"*.
 
 ## Live scenes
 
 A live scene is a project made to be played with live audio and MIDI rather than rendered. Opening one turns live
-input on; pick the audio input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
+input on; pick the sound input and MIDI device in Show setup (the Perform workspace's **Set up the show**, or
 **View ▸ Show setup**). Perform's set list lists the scenes you play; its Previous and Next buttons, PageUp and
 PageDown step through the same list, and a MIDI program change n opens scene n. Show setup's **Target** holds the
 live picture to 30, 60, 90 or 120 fps.
 
 A live scene's audio and MIDI reactions run whether or not the transport plays, but its camera (and in some scenes
-the travel through the world) follows the timeline, which moves only while the transport plays. **Start projection**
-starts the transport for a live scene and **Stop projection** stops it; a live scene keeps playing past the end of
-its timeline (its camera paths loop), and switching scenes while playing keeps playing.
+the travel through the world) follows the timeline, which moves only while the transport plays. Every project opens
+stopped at the start. **Go live** and **Start projection** start the transport for a live scene, and **Stop
+projection** stops it; a live scene keeps playing past the end of its timeline (its camera paths loop), and switching
+scenes while playing or projecting keeps playing.
 
 **Start projection** first shows the AV Gen logo on black, for about four seconds or until the scene is ready. Then the
 scene fades in, and the transport and a recording you asked for start with it. Perform shows how far it is. To have
-black instead of the logo, turn off **Show the AV Gen logo when projection starts** in Settings.
+black instead of the logo, turn off **Show the AV Gen logo** in Settings > Live picture.
 
 ## Where the editor keeps its own files
 
@@ -144,7 +145,8 @@ In SDL's preferences directory for AV Gen:
 
 | File | Holds |
 |---|---|
-| `recent.json` | the recent-projects list, up to ten entries |
+| `recent.json` | the recent-projects list, up to fifty entries |
+| `project-pictures/` | the small pictures of your projects on Home |
 | `editor-layout.ini` | the dock tree and window geometry (Dear ImGui's own format) |
 | `editor-layout.json` | which panels are open |
 

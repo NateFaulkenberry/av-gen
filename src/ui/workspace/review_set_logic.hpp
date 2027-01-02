@@ -46,8 +46,10 @@ struct Iteration;
 [[nodiscard]] std::string momentSlug(std::string_view name);
 // The image a review render writes, relative to the project folder: `renders/review/it<N>-<slug>.png`.
 [[nodiscard]] std::string reviewPath(int iterationNumber, const app::JournalMoment& moment);
-// `render.capture`'s arguments for it: the time, 1280 px wide (the height follows the project's aspect), `history: seek` (fast; labelled in the viewer), the path.
-[[nodiscard]] nlohmann::json reviewCaptureArgs(int iterationNumber, const app::JournalMoment& moment);
+// `render.capture`'s arguments for it: the time, `history: seek`, the path, and a width (the height follows the project's
+// aspect): 1280, or half of `projectWidth` when that is more, so that it is a Final (ADR-3448), and never more than all of
+// it. 0: the project's width is not known.
+[[nodiscard]] nlohmann::json reviewCaptureArgs(int iterationNumber, const app::JournalMoment& moment, int projectWidth = 0);
 
 // "12.5 s" / "1:02.5" for a moment's time, for the viewer's header.
 [[nodiscard]] std::string momentTimeText(double seconds);

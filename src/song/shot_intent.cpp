@@ -148,7 +148,7 @@ const std::vector<ShotIntent>& intentLibrary() {
                          Env, 0.30f, F::Wide, F::VeryWide, 0.35f, 0.20f, 0.25f, 0.10f, 0.45f, 1, 2,
                          Arc::Falling));
         v.push_back(make("increasing_movement", "Increasing Movement",
-                         "Start settled and end travelling; the movement is the build.",
+                         "Start settled and end traveling; the movement is the build.",
                          Mix, 0.50f, F::Medium, F::Wide, 0.60f, 0.65f, 0.55f, 0.55f, 0.55f, 1, 3,
                          Arc::Rising));
         v.push_back(make("rising_reveal", "Rising / Reveal",
@@ -210,7 +210,7 @@ const std::vector<ShotIntent>& intentLibrary() {
                          Arc::Steady));
         // --- the ones the type list needs and the table does not name ---------------------------
         v.push_back(make("steady_coverage", "Steady Coverage",
-                         "Legible, unremarkable, wrong for nothing: what an unlabelled passage gets.",
+                         "Legible, unremarkable, wrong for nothing: what an unlabeled passage gets.",
                          Mix, 0.50f, F::Medium, F::Wide, 0.40f, 0.50f, 0.50f, 0.40f, 0.50f, 1, 2,
                          Arc::Steady));
         v.push_back(make("hard_transition", "Hard Transition",

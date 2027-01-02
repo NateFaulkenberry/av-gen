@@ -24,19 +24,17 @@ that is not modulatable, or a component index outside the parameter's width.
 
 ## The controls the panel exposes
 
-Each route row is headed `source -> target`.
+Each route is a card headed `source -> target`. Click it to open the rest of its controls.
 
 | Control | Range | Meaning |
 |---|---|---|
-| `amount` | −8 to 8 | scales the route's output; negative inverts it |
-| `op` | add, multiply, replace, min, max | how it combines with the current value |
-| `bipolar` | | map the source from 0…1 to −1…1 before the chain |
-| `attack ms` | 0 – 2000, logarithmic | time constant for a rising value |
-| `decay ms` | 0 – 5000, logarithmic | time constant for a falling value |
-| `curve` | linear, power, log, exp, scurve | the shape applied to the value |
-| `k` | 0.1 – 5 | how much curve |
-| `envelope` | none, peak hold, linear fall | what to do with an event |
-| `fall/s` | 0.1 – 20 | how fast the envelope falls, shown when envelope is not none |
+| The slider on its row | −8 to 8 | the amount: scales the route's output; negative inverts it |
+| **Does** | add, multiply, replace, min, max | how it combines with the current value |
+| **Both ways** | | map the source from 0…1 to −1…1 before the chain |
+| **Rise** | 0 – 2000 ms | time constant for a rising value |
+| **Fall** | 0 – 5000 ms | time constant for a falling value |
+| **Curve** | linear, power, log, exp, scurve | the shape applied to the value, and beside it how much (0.1 – 5) |
+| **Hold peaks** | none, peak hold, linear fall | what to do with an event, and beside it how fast it falls (0.1 – 20 a second) |
 
 Every curve maps 0 to 0 and 1 to 1, and is made odd-symmetric so that a bipolar signal keeps its
 sign.
@@ -46,22 +44,22 @@ sign.
 - **Routes for one parameter.** Opened from a property row's route badge, Go to, or a Reactivity row in Create, the list shows only the routes aimed at that parameter, under "Routes for ...". **Show all** brings every route back.
 - **Copy** on a route adds a twin right after it, with the same source, target, amount and chain. Change the twin in place.
 - **Remove** asks twice: the first click turns the button into "Remove?", the second removes the route. Moving the pointer off the button, or waiting a few seconds, cancels it.
-- Every change on this tab is one entry in the edit history: a drag of **amount** is one step, not many, and **Edit ▸ Undo** puts the route back as it was.
+- Every change on this page is one entry in the edit history: a drag of the amount is one step, not many, and **Edit ▸ Undo** puts the route back as it was.
 
 ## The envelope stage
 
 This is what turns an event into something you can see. `audio.onset` is a momentary pulse; a
 parameter driven by it directly would flicker for a single frame.
 
-- **peak hold** holds the highest recent value and lets it fall at `fall/s` per second.
+- **peak hold** holds the highest recent value and lets it fall at that rate per second.
 - **linear fall** falls at a constant rate from wherever the event put it.
 
-A `fall/s` of 2 means the value takes half a second to go from 1 to 0.
+A fall of 2 means the value takes half a second to go from 1 to 0.
 
 ## What only the project file can set
 
-The processing chain has more stages than the Routes tab shows. These can be set in a project file
-and will be honoured, but there is no widget for them:
+The processing chain has more stages than the Routes page shows. These can be set in a project file
+and will be honored, but there is no widget for them:
 
 | Field | Does |
 |---|---|

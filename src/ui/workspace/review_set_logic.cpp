@@ -56,8 +56,9 @@ std::string reviewPath(int iterationNumber, const app::JournalMoment& moment) {
     return fmt::format("renders/review/it{}-{}.png", iterationNumber, momentSlug(moment.name));
 }
 
-nlohmann::json reviewCaptureArgs(int iterationNumber, const app::JournalMoment& moment) {
-    return nlohmann::json{{"time", moment.time}, {"width", 1280}, {"history", "seek"}, {"path", reviewPath(iterationNumber, moment)}};
+nlohmann::json reviewCaptureArgs(int iterationNumber, const app::JournalMoment& moment, int projectWidth) {
+    const int width = projectWidth > 0 ? std::min(projectWidth, std::max(1280, (projectWidth + 1) / 2)) : 1280;
+    return nlohmann::json{{"time", moment.time}, {"width", width}, {"history", "seek"}, {"path", reviewPath(iterationNumber, moment)}};
 }
 
 std::string momentTimeText(double seconds) {

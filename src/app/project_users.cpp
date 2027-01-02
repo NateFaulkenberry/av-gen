@@ -1,5 +1,7 @@
 #include "app/project_users.hpp"
 
+#include "api/project_places.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -106,6 +108,9 @@ bool isCopy(int pid) {
 bool leadsInto(const fs::path& folder, const fs::path& project) {
     if (within(folder, project)) {
         return true;
+    }
+    if (api::sharedPlace(folder)) {
+        return true; // ADR-3457: a loose project's folder is not searched, so whether it leads there is not known
     }
     std::error_code ec;
     // Documents beside the project file. A copy for recovery only says where it came from.

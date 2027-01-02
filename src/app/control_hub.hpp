@@ -68,6 +68,11 @@ public:
     // to; when one does again, only it. The exception is the command line's --midi filter, which is taken as it is.
     void setStrictMidiFilter(std::string filter) { strictMidiFilter_ = std::move(filter); }
     [[nodiscard]] bool midiFilterIsStrict(const std::string& filter) const { return strictMidiFilter_ == filter; }
+    // ADR-3444: during a show, this machine's chosen device in place of map()'s. map() is not touched, so nothing the
+    // show does reaches the project. None: map()'s again.
+    void setShowMidi(std::optional<std::string> filter);
+    // The filter the input is listened with: the show's while there is one, otherwise map()'s.
+    [[nodiscard]] const std::string& midiFilter() const { return showMidi_ ? *showMidi_ : map_.midiFilter; }
     void setMidiBackend(const control::MidiInput::BackendFactory& factory); // tests
     // Whether this hub may open live sources: the OSC receiver and feedback sender (`liveOsc`), and MIDI input
     // (`liveMidi`). ADR-2133: both OFF until something turns them on. The interactive editor does
@@ -258,6 +263,7 @@ private:
     control::OscReceiver osc_;
     control::MidiInput midi_;
     std::optional<std::string> strictMidiFilter_; // ADR-3419
+    std::optional<std::string> showMidi_;          // ADR-3444
     std::string midiOpenFilter_;                  // what midi_ was last opened with
     std::uint64_t followedGeneration_ = 0;
     std::vector<std::uint16_t> switchedOff_;      // ADR-3419: devices just switched off, to release on the next update

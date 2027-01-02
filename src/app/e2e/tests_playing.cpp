@@ -118,7 +118,7 @@ void addPlayingTests(std::vector<TestDef>& out) {
                      "no task holding the writer", 60.0)
             .frames("the sheet again", 6)
             .step("confirm", [](Driver& d) {
-                return d.workspace() == "perform" ? StepResult::done("no sheet") : d.click(in(kGoLive, "Go Live"));
+                return d.workspace() == "perform" ? StepResult::done("no sheet") : d.click(exactly(kGoLive, "Go live"));
             })
             .waitFor("in Perform", [](Driver& d) { return d.workspace() == "perform"; }, "Perform")
             .step("a tool call reaches the show", [](Driver& d) {

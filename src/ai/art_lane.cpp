@@ -5,6 +5,7 @@
 #include "ai/art_tree_wind.hpp"
 
 #include "ai/art_sandbox.hpp"
+#include "api/gltf_sidecars.hpp"
 #include "ai/run_files.hpp"
 #include "ai/run_processes.hpp"
 #include "core/hash.hpp"
@@ -49,7 +50,7 @@ constexpr std::size_t kResultCap = 4u << 20; // a run's result file, read at mos
 constexpr std::size_t kLogCap = 64u << 10;   // Blender's output: the last this many bytes are kept
 constexpr const char* kRunDescription =
     "Run a Python script in a fresh headless Blender (no window ever opens) inside AV Gen's sandbox. The script runs with "
-    "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serialisable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
+    "`bpy`, `bmesh` and `mathutils` already imported (with Vector, Matrix, Euler, Quaternion); assign a JSON-serializable value (dict, list, string, number) to `result` to return data. It can write ONLY under the project's art/ "
     "folder: put exported models in AVGEN_OUT (art/out/, GLB, Y-up, one node per part), working files in AVGEN_WORK (art/work/), throwaway files (bakes, test renders, trial maps) in AVGEN_SCRATCH (removed when the run ends; "
     "so is any new art/work folder named trial*, scratch*, tmp* or temp*), and small preview PNGs in "
     "AVGEN_PREVIEW (art/preview/): each one is a card the person can open and note in Create, so call "
@@ -69,18 +70,18 @@ constexpr const char* kRunDescription =
 
 constexpr const char* kHoudiniRunDescription =
     "Run a Python script in a windowless Houdini (hython, the `hou` module) inside AV Gen's sandbox: procedural "
-    "modelling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Your runs share one Houdini: the scene and "
+    "modeling with SOPs (terrain, rocks, scattering, fracture, growth, VEX). Your runs share one Houdini: the scene and "
     "your script's variables last from one run to the next until your work on the request ends, so build a network over "
     "several runs and inspect it as you go. The result's `session.started` is true when a run began in a new, empty "
     "Houdini (the first run, `fresh`, or after a run was stopped). `hipFile` loads a .hip file under the project, "
     "replacing the scene. When a run makes an "
     "asset, Studio keeps its editable source in art/src/houdini: the script as <asset>.py, the source of truth, and the "
-    "scene Houdini saved at the end as <asset>.hipnc (.hiplc or .hip, as the licence writes); name the asset with "
+    "scene Houdini saved at the end as <asset>.hipnc (.hiplc or .hip, as the license writes); name the asset with "
     "`asset`. Never write sources into art/out. Open that file with `hipFile` to revise the asset. Assign a "
-    "JSON-serialisable dict to `result` to return data. It can write ONLY under "
+    "JSON-serializable dict to `result` to return data. It can write ONLY under "
     "the project's art/ folder. Helpers: avgen_export_obj(node, asset) writes art/work/<asset>/<asset>.obj and a "
-    "handoff.json; avgen_export_glb(node, asset) writes art/out/<asset>.glb when the licence allows it; avgen_preview(node, "
-    "asset) renders a small Karma CPU preview into art/preview/. AVGEN_CAPABILITIES says what this licence allows: when "
+    "handoff.json; avgen_export_glb(node, asset) writes art/out/<asset>.glb when the license allows it; avgen_preview(node, "
+    "asset) renders a small Karma CPU preview into art/preview/. AVGEN_CAPABILITIES says what this license allows: when "
     "gltfExport is false (Houdini Apprentice), export OBJ and make the GLB in Blender with blender.run. CPU only, no GPU "
     "and no OpenCL nodes; no network. The result lists the files the run produced and the source it kept. A run is cut "
     "off when a show starts.";
@@ -130,7 +131,7 @@ if "result" in globals():
         return _path + " is a " + type(_v).__name__
     _avgen_why = _avgen_bad(result, "result")
     if _avgen_why:
-        raise TypeError("`result` must be JSON-serialisable (dict, list, str, number, bool or None): " + _avgen_why +
+        raise TypeError("`result` must be JSON-serializable (dict, list, str, number, bool or None): " + _avgen_why +
                         "; turn it into one of those (a name, a number, a list) before returning it")
     if not isinstance(result, dict):
         result = {"_avgen_value": result}
@@ -717,7 +718,7 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
     using A = ArtToolSpec::Args;
     static const std::vector<ArtToolSpec> specs{
         {"blender", "blender.run", "", "Run a script in headless Blender", kRunDescription, A::Run, false, true},
-        {"blender", "blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarise a .blend file",
+        {"blender", "blender.summary", "get_blendfile_summary_datablocks_for_cli", "Summarize a .blend file",
          "Data-block counts, the active workspace and the render engine of a .blend file in the project, read by a "
          "headless Blender.",
          A::BlendFile, true, true},
@@ -731,7 +732,7 @@ const std::vector<ArtToolSpec>& artToolSpecs() {
         {"blender", "blender.path_info", "get_blendfile_summary_path_info_for_cli", "A .blend file's path info",
          "A .blend file's path, save state, age and backups.", A::BlendFile, true, true},
         {"blender", "blender.usage_guess", "get_blendfile_summary_usage_guess_for_cli", "Guess what a .blend file is for",
-         "The likely uses of a .blend file in the project (modelling, animation, rendering ...), scored.", A::BlendFile,
+         "The likely uses of a .blend file in the project (modeling, animation, rendering ...), scored.", A::BlendFile,
          true, true},
         {"blender", "blender.search_api_docs", "search_api_docs", "Search Blender's Python API docs",
          "Full-text search over the bundled Blender Python API reference.", A::Search, true, false},
@@ -878,6 +879,7 @@ BlenderMcpInstall inspectBlenderMcp(const fs::path& launcher) {
     }
     const fs::path real = resolvedPath(launcher);
     out.executables.push_back(real);
+    out.names.push_back(launcher);
     out.readRoots.push_back(real.parent_path());
     // The first line: a script names its interpreter. A native executable has none to add.
     std::string first;
@@ -901,6 +903,7 @@ BlenderMcpInstall inspectBlenderMcp(const fs::path& launcher) {
         const fs::path named = interpreter;
         out.executables.push_back(named.parent_path()); // the venv's bin: the interpreter's links live there
         out.interpreter = resolvedPath(named);
+        out.names.push_back(named);
         // The interpreter's installation: <prefix>/bin/python3.x.
         const fs::path prefix = out.interpreter.parent_path().parent_path();
         out.readRoots.push_back(prefix);
@@ -966,8 +969,10 @@ ArtFolderState scanArtFolder(const fs::path& project) {
         stamp.bytes = static_cast<std::uint64_t>(st.st_size);
 #if defined(__APPLE__)
         stamp.modified = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000 + st.st_mtimespec.tv_nsec;
+        stamp.changed = static_cast<std::int64_t>(st.st_ctimespec.tv_sec) * 1'000'000'000 + st.st_ctimespec.tv_nsec;
 #else
         stamp.modified = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000 + st.st_mtim.tv_nsec;
+        stamp.changed = static_cast<std::int64_t>(st.st_ctim.tv_sec) * 1'000'000'000 + st.st_ctim.tv_nsec;
 #endif
         out[it->path().lexically_relative(project).generic_string()] = stamp;
     }
@@ -1055,6 +1060,17 @@ std::vector<ProducedFile> producedFiles(const fs::path& project, const ArtFolder
     std::vector<ProducedFile> out;
     for (const auto& [path, stamp] : after) {
         const auto was = before.find(path);
+        std::string ext = fs::path(path).extension().string();
+        std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if ((ext == ".gltf" || ext == ".glb") && (was == before.end() || was->second != stamp || was->second.changed != stamp.changed) &&
+            api::modelLeavesFolder(project / path, project)) {
+            std::error_code ec;
+            fs::remove(project / path, ec);
+            if (removed != nullptr) {
+                removed->push_back(path + " (it named files outside the project)");
+            }
+            continue;
+        }
         if (was != before.end() && was->second == stamp) {
             continue;
         }
@@ -1935,11 +1951,17 @@ void ArtLane::configure(ArtLaneConfig config) {
     if (painter.materialLibrary.empty()) {
         painter.materialLibrary = config.materialLibrary;
     }
+    if (painter.home.empty()) {
+        painter.home = config.home;
+    }
     if (painter.tempParent.empty()) {
         painter.tempParent = config.tempParent;
     }
     painter_.configure(std::move(painter));
     SamplerConfig sampler = config.sampler;
+    if (sampler.home.empty()) {
+        sampler.home = config.home;
+    }
     if (sampler.tempParent.empty()) {
         sampler.tempParent = config.tempParent;
     }
@@ -1980,11 +2002,11 @@ AppStatus ArtLane::blenderStatusLocked() const {
     if (!artSandboxSupported()) {
         s.reason = "the art agent needs the macOS sandbox (sandbox-exec), which this machine does not have";
     } else if (config_.blender.empty()) {
-        s.reason = "Blender was not found: install it from blender.org, or set its path in Settings > Claude > Agents";
+        s.reason = "Blender was not found: install it from blender.org, or set its path in Settings > Art programs";
     } else if (!executable(config_.blender)) {
         s.reason = fmt::format("Blender at '{}' is not an executable file", config_.blender.string());
     } else if (config_.blenderMcp.empty()) {
-        s.reason = "blender-mcp was not found: install Blender's MCP server, or set its path in Settings > Claude > Agents";
+        s.reason = "blender-mcp was not found: install Blender's MCP server, or set its path in Settings > Art programs";
     } else if (const BlenderMcpInstall install = inspectBlenderMcp(config_.blenderMcp); !install.problem.empty()) {
         s.reason = install.problem;
     } else if (config_.home.empty() || config_.tempParent.empty()) {
@@ -2207,6 +2229,8 @@ Result<std::shared_ptr<McpStdioClient>> ArtLane::ensureServer(const std::functio
     box.readRoots = install.readRoots;
     box.readRoots.push_back(blenderBundle(resolvedPath(config_.blender)));
     box.executables = install.executables;
+    box.names = install.names;
+    box.names.push_back(config_.blender);
     box.executables.push_back(blenderBundle(resolvedPath(config_.blender)));
     box.runMark = newRunMark();
     auto profile = artSandboxProfile(box);
@@ -2520,6 +2544,7 @@ api::CallResult ArtLane::runBlender(std::unique_lock<std::mutex>& lock, const js
     box.scratch = scratch_;
     box.readRoots = {bundle, control_};
     box.executables = {bundle};
+    box.names = {config_.blender};
     box.runMark = newRunMark();
     auto profileText = artSandboxProfile(box);
     if (!profileText) {
@@ -2754,21 +2779,22 @@ api::CallResult ArtLane::callPainter(const std::string& tool, const json& argume
         project = project_;
     }
     json args = arguments;
-    // Painter loads OBJ or FBX. A GLB (what Blender and Houdini hand over) is converted by Studio's own fixed Blender
-    // script, in the art sandbox, into art/work/<asset>/<asset>_painter.obj; the agent's code is never involved.
+    // Painter is given an OBJ. A GLB (what Blender and Houdini hand over) or an FBX is converted by Studio's own fixed
+    // Blender script, in the art sandbox, into art/work/<asset>/<asset>_painter.obj; the agent's code is never involved.
     if (tool == "painter.texture" && args.is_object() && args.contains("mesh") && args.at("mesh").is_string() &&
         args.contains("asset") && args.at("asset").is_string() && !project.empty()) {
         const fs::path given{args.at("mesh").get<std::string>()};
         std::string ext = given.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const std::string asset = args.at("asset").get<std::string>();
-        if ((ext == ".glb" || ext == ".gltf") && plainAssetName(asset)) {
+        const bool fbx = ext == ".fbx"; // it can name pictures anywhere, and Painter opens only what Studio wrote (ADR-3457)
+        if ((ext == ".glb" || ext == ".gltf" || fbx) && plainAssetName(asset)) {
             if (!painter_.status().available) {
                 return painter_.call(tool, args, project, cancelled); // refuses with Painter's own reason
             }
             if (!status().apps.available("blender")) {
                 return api::CallResult::refused(ToolError{ToolErrorCode::Unavailable,
-                                                          "Painter takes OBJ or FBX, and Blender is not available to convert this GLB",
+                                                          fmt::format("Painter takes an OBJ, and Blender is not available to convert this {}", fbx ? "FBX" : "GLB"),
                                                           "export the model as OBJ from the application that made it", nullptr});
             }
             const fs::path root = resolvedPath(project);
@@ -2780,7 +2806,7 @@ api::CallResult ArtLane::callPainter(const std::string& tool, const json& argume
             }
             const fs::path obj = root / "art" / "work" / asset / (asset + "_painter.obj");
             fs::create_directories(obj.parent_path(), ec);
-            const json paths{{"in", glb.string()}, {"out", obj.string()}};
+            const json paths{{"in", glb.string()}, {"out", obj.string()}, {"fbx", fbx}};
             std::string b64;
             {
                 static constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2795,13 +2821,22 @@ api::CallResult ArtLane::callPainter(const std::string& tool, const json& argume
                     b64 += i + 2 < raw.size() ? kB64[v & 63] : '=';
                 }
             }
-            const std::string script = fmt::format(R"PY(# Studio's GLB to OBJ conversion for Painter (fixed)
-import base64, json, bpy
+            const std::string script = fmt::format(R"PY(# Studio's model to OBJ conversion for Painter (fixed)
+import base64, json, os, bpy
 _p = json.loads(base64.b64decode('{}').decode('utf-8'))
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=_p['in'])
-bpy.ops.wm.obj_export(filepath=_p['out'], export_materials=False, export_uv=True, export_normals=True,
-                      export_material_groups=True)
+if not _p['fbx']:
+    bpy.ops.import_scene.gltf(filepath=_p['in'])
+elif hasattr(bpy.types, 'WM_OT_fbx_import'):
+    bpy.ops.wm.fbx_import(filepath=_p['in'])
+else:
+    bpy.ops.import_scene.fbx(filepath=_p['in'])
+# An FBX keeps its materials' names: Painter makes a texture set of each.
+bpy.ops.wm.obj_export(filepath=_p['out'], export_materials=_p['fbx'], export_uv=True, export_normals=True,
+                      export_material_groups=not _p['fbx'])
+_m = os.path.splitext(_p['out'])[0] + '.mtl'
+if os.path.exists(_m):
+    os.remove(_m)
 result = {{'obj': _p['out']}}
 )PY",
                                                    b64);
@@ -2809,7 +2844,7 @@ result = {{'obj': _p['out']}}
             if (!converted.success) {
                 return api::CallResult::refused(
                     ToolError{converted.error ? converted.error->code : ToolErrorCode::Internal,
-                              "the GLB could not be converted for Painter: " + (converted.error ? converted.error->message : std::string{}),
+                              "the model could not be converted for Painter: " + (converted.error ? converted.error->message : std::string{}),
                               "export the model as OBJ instead", nullptr});
             }
             if (!fs::is_regular_file(obj, ec)) {

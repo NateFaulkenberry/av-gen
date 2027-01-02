@@ -1032,12 +1032,33 @@ public:
     // block says `"live": true` turns it on when the live editor opens it; any other project turns it off.
     [[nodiscard]] Result<void> setLiveSonic(bool enabled);
     [[nodiscard]] bool liveSonic() const { return liveSonic_.running(); }
+    // ADR-3444: live input is what this is being run for, not just a project with no song sitting open with its live
+    // signals on: a live project, --live, an open audio input or a show that reacts to it.
+    [[nodiscard]] bool liveInputOn() const {
+        return liveSonic_.running() && (projectIsLive() || liveForced_ || input_ != nullptr ||
+                                        showReaction_ == ShowReaction::LiveInput);
+    }
     // ADR-3320: live input is running because an edit of the project switched it on (the live-mode tool, or its undo or
     // redo), not because a person did. The app then opens no capture device, changes no MIDI input and starts no
     // transport; `setLiveSonic` (Show setup, a load, --live) clears it.
     [[nodiscard]] bool liveSonicFromEdit() const { return liveSonic_.running() && liveSonicFromEdit_; }
     // The open project is made to be played (`sonic.live`, ADR-1025). Its transport is endless (ADR-1342).
     [[nodiscard]] bool projectIsLive() const;
+    // ---- live input without a switch (ADR-3444) ----
+    // The project has a song: an audio clip, whether it plays or is set aside behind an open input.
+    [[nodiscard]] bool hasSong() const { return !audioClips_.empty(); }
+    // Without being asked, this project is for live input: it has no song, or it is made to be played.
+    [[nodiscard]] bool performsLive() const { return projectIsLive() || !hasSong(); }
+    // What a show on a project reacts to, while one is up. None outside a show.
+    enum class ShowReaction : std::uint8_t { None, Song, LiveInput };
+    void setShowReaction(ShowReaction reaction);
+    [[nodiscard]] ShowReaction showReaction() const { return showReaction_; }
+    // --live: the run asked for live input, whatever the project holds.
+    void setLiveForced(bool forced) { liveForced_ = forced; }
+    // Turns the live signals on or off to match the rule: on with no song, in a project made to be played, under an
+    // open audio input and in a show that reacts to it. Signals only unless one of the first two. In the live editor
+    // only (never a render, never while a take or a rehearsal feeds the engine). Every `update` calls it.
+    void applyLiveRule();
     // Called by ControlHub for every MIDI message; true when the note model used it.
     bool liveSonicMidi(const control::MidiMessage& message);
     [[nodiscard]] sonic::LiveSonic::Status liveSonicStatus() const { return liveSonic_.status(liveFrameSeconds_); }
@@ -1057,7 +1078,12 @@ public:
     // ADR-3359: live audio input, or a live project with no song loaded. The beat is then a MIDI clock that has a
     // tempo and otherwise the transport's tempo (`kDefaultLiveBpm` when none was set), whatever `tempoSource` says.
     static constexpr double kDefaultLiveBpm = 120.0;
-    [[nodiscard]] bool liveTempo() const { return input_ != nullptr || (projectIsLive() && !(audioDurationSeconds() > 0.0)); }
+    [[nodiscard]] bool liveTempo() const {
+        return input_ != nullptr ||
+               (!(audioDurationSeconds() > 0.0) &&
+                (projectIsLive() || (liveSonic_.running() && (liveForced_ || showReaction_ == ShowReaction::LiveInput ||
+                                                              (!hasSong() && controlHub_.midiClock().present())))));
+    }
     // Tempo source (saved in the project's "control" block as "tempoSource").
     void setTempoSource(TempoSource source);
     [[nodiscard]] TempoSource tempoSource() const { return tempoSource_; }
@@ -1559,7 +1585,7 @@ public:
     // ("shaders"). `projectBlock`, `checkProjectBlock` and `applyProjectBlocks` take them like the patchable ones.
     [[nodiscard]] static std::span<const std::string_view> snapshotOnlyProjectBlocks();
     // ADR-3203: the project's creative direction (five short texts; "creativeDirection" is a snapshot-only block, so
-    // document.patch cannot write it and only `project.set_creative_direction` and the person's own route do).
+    // document.patch cannot write it and only `project.set_creative_direction` does).
     [[nodiscard]] const params::CreativeDirection& creativeDirection() const { return creativeDirection_; }
     // ADR-3421: the parameters the project puts on the Perform page.
     [[nodiscard]] const std::vector<params::PerformControl>& performControls() const { return performControls_; }
@@ -1720,7 +1746,11 @@ public:
     void setInteractiveSeekBudget(double ms) { interactiveSeekBudgetMs_ = ms; }
 
     [[nodiscard]] bool isPlaying() const;
+    // Where the sound is: in the song, or with an input open how much was captured, which goes on while the project is
+    // stopped. Nothing a person reads as the playhead may ask this; that is `playheadSeconds()`.
     [[nodiscard]] double positionSeconds() const;
+    // The playhead: the transport's own place in the project, still while it is stopped, whatever input is open.
+    [[nodiscard]] double playheadSeconds() const { return transport_.positionSeconds(); }
     // The project's length: the longest of the audio, the baked sequence and the timeline. Not the
     // audio file's length -- `audioDurationSeconds()` is that, for the places that mean the file.
     [[nodiscard]] double durationSeconds() const;
@@ -2610,6 +2640,8 @@ private:
     // ADR-1025: live Sonic input.
     sonic::LiveSonic liveSonic_;
     bool liveSonicFromEdit_ = false; // ADR-3320
+    ShowReaction showReaction_ = ShowReaction::None; // ADR-3444
+    bool liveForced_ = false;                        // ADR-3444: --live
     sonic::SonicSetup liveDefaults_;  // the character when live input runs under a project with no `sonic` block
     double liveFrameSeconds_ = 0.0;
     std::uint64_t liveFrameNs_ = 0;

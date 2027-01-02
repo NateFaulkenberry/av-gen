@@ -2,6 +2,7 @@
 
 #include "ai/claude_env.hpp"
 
+#include "core/date_text.hpp"
 #include "core/log.hpp"
 
 #include <fcntl.h>
@@ -128,6 +129,14 @@ Result<void> checkNoCredential(const json& node, const std::string& where) {
 }
 
 } // namespace
+
+std::string agentModelName(std::string_view model) {
+    std::string out(model);
+    if (!out.empty() && std::find(kAgentModels.begin(), kAgentModels.end(), model) != kAgentModels.end()) {
+        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    }
+    return out;
+}
 
 // ---- settings --------------------------------------------------------------------------------------------------------
 
@@ -496,9 +505,7 @@ std::string expiryText(const AccountStatus& status) {
     const std::time_t t = std::chrono::system_clock::to_time_t(*status.loginExpiresAt);
     std::tm tm{};
     ::localtime_r(&t, &tm);
-    char buf[64];
-    std::strftime(buf, sizeof(buf), "%e %b %Y", &tm);
-    const std::string date = trim(buf);
+    const std::string date = dateText(tm, true);
     return status.state == AccountState::Expired ? "Expired " + date : "Sign in again by " + date;
 }
 
@@ -863,7 +870,7 @@ bool ClaudeAccounts::finish(Running& r, std::chrono::system_clock::time_point no
     case Op::Status: s = parseAuthStatus(out, code, now); break;
     case Op::Login:
         if (r.cancelled) {
-            message_ = "Sign-in for " + label + " cancelled.";
+            message_ = "Sign-in for " + label + " canceled.";
             s.state = AccountState::Unknown;
             checkStatus(r.id); // an earlier sign-in may still stand
         } else if (code == 0) {

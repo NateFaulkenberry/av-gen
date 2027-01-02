@@ -97,7 +97,7 @@ std::vector<std::string> actorIds(const app::Engine& engine) {
 bool isAgent(const ai::ToolContext& ctx) { return timelineArranger(ctx.actor()) == seq::Arranger::Agent; }
 
 // ADR-3013: a colour argument: a palette name, "#rrggbb", or "none".
-constexpr const char* kColourHelp = "A colour: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or "
+constexpr const char* kColourHelp = "A color: blue, green, orange, violet, yellow, teal, rose or slate, a \"#rrggbb\", or "
                                     "\"none\"";
 bool readColour(const json& args, const char* field, std::optional<std::uint32_t>& out, std::optional<ai::ToolResult>& bad) {
     if (!args.contains(field)) {
@@ -110,7 +110,7 @@ bool readColour(const json& args, const char* field, std::optional<std::uint32_t
     }
     out = seq::parseGroupColor(text);
     if (!out) {
-        bad = invalid(fmt::format("'{}' is not a colour", text), kColourHelp, field);
+        bad = invalid(fmt::format("'{}' is not a color", text), kColourHelp, field);
     }
     return true;
 }
@@ -448,7 +448,7 @@ std::optional<ai::ToolResult> arrangeTimelineGroups(ai::ToolContext& ctx, const 
 
 void registerTimelineTools(ai::ToolRegistry& registry) {
     add(registry, "timeline.list_groups", "List the timeline's groups",
-        "How the timeline's tracks are organised: every group in tree order with its id, name, parent, members, track "
+        "How the timeline's tracks are organized: every group in tree order with its id, name, parent, members, track "
         "count, whether it is folded and who arranged it (owner or agent), the top level's members, and the tracks in no "
         "group. A track is a sequence actor, named by its id. Parameter animation tracks and modulation routes are "
         "tracks too, named by key in a group's members ({\"param\": key}, {\"route\": key}); those in no group are "
@@ -726,10 +726,10 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             return edited(engine, before, fmt::format("renamed to '{}'", name));
         });
 
-    add(registry, "timeline.color_group", "Colour a group",
-        "Give a group a colour, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade "
-        "lighter at each level. A colour says what belongs together; the name still says what a group is. A Claude role "
-        "colours only groups an agent arranged.",
+    add(registry, "timeline.color_group", "Color a group",
+        "Give a group a color, or none, as one undo step. Its tracks and the groups inside it wear it too, a shade "
+        "lighter at each level. A color says what belongs together; the name still says what a group is. A Claude role "
+        "colors only groups an agent arranged.",
         schema::object({{"group", schema::string("A group id, or a name only one group has")},
                         {"color", schema::string(kColourHelp)}},
                        {"group", "color"}),
@@ -752,8 +752,8 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
             if (!next) {
                 return refusedEdit(next.error());
             }
-            const std::string said = colour ? seq::groupColorText(*colour) : std::string("no colour");
-            if (auto refused = commit(ctx, before, std::move(*next), fmt::format("coloured '{}' {}", before.find(*id)->name, said))) {
+            const std::string said = colour ? seq::groupColorText(*colour) : std::string("no color");
+            if (auto refused = commit(ctx, before, std::move(*next), fmt::format("colored '{}' {}", before.find(*id)->name, said))) {
                 return *refused;
             }
             return edited(engine, before, fmt::format("'{}' is {}", before.find(*id)->name, said));
@@ -834,11 +834,11 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
              {"parent", schema::string("The name of the group to make it in; made at the top level when there is none")},
              {"folded", schema::boolean("Fold it (true) or unfold it (false) afterwards; absent: as it is")},
              {"color", schema::string(std::string(kColourHelp) + "; for a group the plan makes. Absent: a new top-level "
-                                                                 "group gets the colour fewest groups use, a nested one "
+                                                                 "group gets the color fewest groups use, a nested one "
                                                                  "wears its parent's")}},
             {"name"});
-        add(registry, "timeline.organise", "Organise the timeline",
-            "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organised the "
+        add(registry, "timeline.organise", "Organize the timeline",
+            "Put tracks into clearly named groups in one step: an entry of its own in the undo history, \"Organized the "
             "timeline\". Pass `groups` for your own plan (a group with an existing name takes the tracks), or `auto` "
             "for the default rules: tracks named alike (alien_pop_0013, alien_pop_0014) go in a group named for them "
             "(\"Alien pop\"), groups sharing a first word nest under it, a lone track stays where it is. Parameter "
@@ -930,7 +930,7 @@ void registerTimelineTools(ai::ToolRegistry& registry) {
                     return refusedEdit(outcome.error());
                 }
                 if (outcome->changed(before)) {
-                    if (auto refused = commit(ctx, before, outcome->groups, "organised the timeline")) {
+                    if (auto refused = commit(ctx, before, outcome->groups, "organized the timeline")) {
                         return *refused;
                     }
                 }

@@ -94,7 +94,7 @@ The window always starts where the sound rises through zero, so a line drawn fro
 that it may end up to 21 ms before the newest sample. A mono sound has the same signal in all three.
 
 It holds the song at its position, a live input, or a recorded take being played, and draws the same in a render as on
-screen. With no sound every sample is 0, so the line is flat. Above 48 kHz neighbouring samples are averaged.
+screen. With no sound every sample is 0, so the line is flat. Above 48 kHz neighboring samples are averaged.
 
 This post layer draws it as a line of one thickness, however steep the wave. The loop looks at the pieces of the line
 near the pixel and takes the distance to the nearest:
@@ -132,7 +132,7 @@ signal `audio.stereo` (0 mono, 1 wide).
 
 ## Pipeline state
 
-One colour target, no blending, no culling, no depth, no multisampling. **A background layer with
+One color target, no blending, no culling, no depth, no multisampling. **A background layer with
 no blend state overwrites the HDR clear**, which is what you want; if you need to composite, read
 `inputImage` in a post layer instead.
 

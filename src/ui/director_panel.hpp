@@ -95,6 +95,7 @@ private:
     // with a control for its template, placed moment, time, place and variation. Each edit is a
     // revision of its plan, applied as one undo. Drawn with or without the assistant.
     void drawSetPieces(app::Engine& engine);
+    void drawPlan(app::Engine& engine, const std::shared_ptr<avgen::ai::AgentTask>& task, bool proposed);
     // The proposal's dry run, recompiled only when the proposal or the project changed.
     void refresh(app::Engine& engine, const std::shared_ptr<avgen::ai::AgentTask>& task);
     bool endPreview(app::Engine& engine);
@@ -109,6 +110,7 @@ private:
     std::uint64_t previewState_ = 0;
     std::uint64_t previewBase_ = 0; // the history state just before the preview edit
     std::string status_;
+    float decisionHeight_ = 110.0f; // of what stays in sight under the plan, as it was drawn last
     Buttons buttons_;
     // ADR-765: the proposal's live performances, being recorded on a thread of their own.
     app::RecordingJob recording_;

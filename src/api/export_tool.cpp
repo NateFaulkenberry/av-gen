@@ -131,7 +131,7 @@ void registerExportTool(ai::ToolRegistry& registry) {
     t.definition.title = "Export the project for sharing";
     t.definition.description =
         "Make a copy of the open project to give to someone: one item, Name.avgen, with the project, its scene and settings and every file they use, "
-        "and the credits and licences of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, "
+        "and the credits and licenses of those files. Only when the person asks for it, never as a last step of other work. It is the project as it is now, "
         "changes that are not saved included; the project itself is not saved or changed. Always left out: chats, pictures and films made on the way, notes and "
         "review pictures, earlier versions, reports, and files the project does not use. Three things can be added, and all are off: turn one on ONLY when the "
         "person asked for that thing, as a recording can hold a voice and a source file can hold the names of folders on this Mac. Without `path` the copy goes "

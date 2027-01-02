@@ -8,7 +8,7 @@
   "to edit, which is exactly the drift this file exists to avoid.",
   "",
   "Commands and shortcuts are written out. The menus and the modified keys come from Studio's command",
-  "registry (src/ui/shell/command_table.cpp, ADR-2294); the transport's and the viewport tools' keys are still SDL",
+  "registry (src/ui/shell/command_table.cpp); the transport's and the viewport tools' keys are still SDL",
   "calls in application.cpp. avgen_help_lint compares both with the rows here, in both directions.",
   ""
  ],
@@ -318,23 +318,23 @@
   },
   {
    "command": "live.previous-scene",
-   "keys": "Pageup",
+   "keys": "PageUp",
    "context": "General",
-   "description": "Open the previous live scene in the set list, while live input runs or a live scene is open (ADR-1063).",
+   "description": "Open the previous live scene in the set list, while live input runs or a live scene is open.",
    "document": "sequencer/transport",
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },
   {
    "command": "live.next-scene",
-   "keys": "Pagedown",
+   "keys": "PageDown",
    "context": "General",
-   "description": "Open the next live scene in the set list, while live input runs or a live scene is open (ADR-1063).",
+   "description": "Open the next live scene in the set list, while live input runs or a live scene is open.",
    "document": "sequencer/transport",
    "callSite": "src/app/application.cpp, Application::handleTransportShortcut"
   },
   {
    "command": "perform.projection-previous-scene",
-   "keys": "Pageup",
+   "keys": "PageUp",
    "context": "Projection window (during a show)",
    "description": "Open the previous scene while the projection window has the keyboard during a show (the main window's Page Up, from the projection window).",
    "document": "reference/keyboard-shortcuts",
@@ -342,7 +342,7 @@
   },
   {
    "command": "perform.projection-next-scene",
-   "keys": "Pagedown",
+   "keys": "PageDown",
    "context": "Projection window (during a show)",
    "description": "Open the next scene while the projection window has the keyboard during a show (the main window's Page Down, from the projection window).",
    "document": "reference/keyboard-shortcuts",

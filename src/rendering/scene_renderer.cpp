@@ -1,7 +1,9 @@
 #include "rendering/scene_renderer.hpp"
 
 #include "audio/waveform_window.hpp"
+#include "core/image_mips.hpp"
 #include "core/mip_prep.hpp"
+#include "rendering/cloud_renderer.hpp"
 #include "rendering/face_culling.hpp"
 #include "rendering/lit_features.hpp"
 #include "gpu/frame_input_hash.hpp"
@@ -28,7 +30,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
+#include <mutex>
 #include <thread>
 #include <cmath>
 #include <cstdio>
@@ -39,6 +46,9 @@
 #include <optional>
 #include <span>
 #include <utility>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 
 namespace avgen::rendering {
 
@@ -807,7 +817,7 @@ Result<void> SceneRenderer::initPart3() {
 Result<void> SceneRenderer::initTail() {
     sdfs_->setMeshPipelines(litOpaqueCull_, litOpaqueNoCull_); // Mesh-mode objects draw as entities
     if (!initErrors_.clean()) {
-        return fail("renderer initialisation raised {} GPU error(s): {}", initErrors_.raised(),
+        return fail("renderer initialization raised {} GPU error(s): {}", initErrors_.raised(),
                     context_.lastError());
     }
     // Every subsystem's passes mark themselves on the one frame timeline, so the intervals
@@ -1541,6 +1551,9 @@ Result<void> SceneRenderer::createPipelines() {
     auto d = createDepthOnlyPipeline(*pbr);
     if (!d) return std::unexpected(d.error());
     depthOnlyPipeline_ = *d;
+    auto ds = createDepthOnlyPipeline(*pbr, false, false, true); // ADR-3446
+    if (!ds) return std::unexpected(ds.error());
+    seeDepthPipeline_ = *ds;
     auto dn = createDepthOnlyPipeline(*pbr, true); // ADR-1813
     if (!dn) return std::unexpected(dn.error());
     depthNormalPipeline_ = *dn;
@@ -1885,7 +1898,7 @@ bool SceneRenderer::ensureTexturedLitPipelines() {
     auto b = createLitPipeline(pbrModule_, LitVariant::OpaqueNoCull, nullptr, true);
     auto c = createLitPipeline(pbrModule_, LitVariant::Blend, nullptr, true);
     if (!a || !b || !c) {
-        log::warn("the textured lit pipelines failed ({}); entities whose program samples a texture draw it as colour 1 "
+        log::warn("the textured lit pipelines failed ({}); entities whose program samples a texture draw it as color 1 "
                   "(ADR-1642)",
                   (!a ? a : !b ? b : c).error().message);
         litTexturedFailed_ = true;
@@ -1910,7 +1923,7 @@ void SceneRenderer::warnUntexturedPaths(const scene::Scene& scene) {
     const auto check = [&](const std::string& surface, const scene::Material& material, const char* kind) {
         if (programSamplesTexture(material) && untexturedWarned_.insert(surface).second) {
             log::warn("{} '{}': material program '{}' samples a texture, which only entities (terrain, meshes) draw; "
-                      "here its texture ops read colour 1 and a flat normal (ADR-1642)",
+                      "here its texture ops read color 1 and a flat normal (ADR-1642)",
                       kind, surface, material.program);
         }
     };
@@ -2068,7 +2081,8 @@ Result<wgpu::RenderPipeline> SceneRenderer::createSkyboxPipeline(const wgpu::Sha
 // `cullBack` (ADR-3365): the prepass of a surface whose back faces the colour pass culls. A shadow view draws both faces
 // of everything: an open one-sided surface still stops the light that reaches its back.
 Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::ShaderModule& module,
-                                                                    bool withNormal, bool cullBack) {
+                                                                    bool withNormal, bool cullBack,
+                                                                    bool everyFragment) {
     VertexLayoutStorage vertex;
     wgpu::FragmentState fragment{};
     fragment.module = module;
@@ -2078,6 +2092,9 @@ Result<wgpu::RenderPipeline> SceneRenderer::createDepthOnlyPipeline(const wgpu::
     normalTarget.writeMask = wgpu::ColorWriteMask::All;
     fragment.targetCount = withNormal ? 1 : 0;
     fragment.targets = withNormal ? &normalTarget : nullptr;
+    const wgpu::ConstantEntry noDither{nullptr, "DEPTH_DITHER", 0.0}; // ADR-3446
+    fragment.constantCount = everyFragment ? 1 : 0;
+    fragment.constants = everyFragment ? &noDither : nullptr;
     wgpu::DepthStencilState depth{};
     depth.format = kDepthFormat;
     depth.depthWriteEnabled = wgpu::OptionalBool::True;
@@ -2605,7 +2622,7 @@ std::span<const SceneRenderer::QualityArm> SceneRenderer::qualityArms() {
         {"nomultiscatter", [](QualitySettings& q) { q.multiScatter = false; },
          "multiScatter=false (single-scattering specular: the picture before ADR-1818)"},
         {"generallit", [](QualitySettings& q) { q.litGeneral = true; },
-         "litGeneral (the general lit shader, no specialised variant: what ADR-1815 buys)"},
+         "litGeneral (the general lit shader, no specialized variant: what ADR-1815 buys)"},
         {"aodepthnormals", [](QualitySettings& q) { q.aoDepthNormals = true; },
          "aoDepthNormals (GTAO normals from depth differences, no prepass normals: the picture before ADR-1813)"},
         {"interpreted", [](QualitySettings& q) { q.materialProgramsInterpreted = true; },
@@ -3594,7 +3611,7 @@ void SceneRenderer::retainCompressedKeys() {
     compressor_->retain(keep);
 }
 
-void SceneRenderer::pollCompressedTextures() {
+void SceneRenderer::pollCompressedTextures(std::optional<std::chrono::steady_clock::time_point> deadline) {
     if (!compressor_ || !compressionActive()) {
         return;
     }
@@ -3618,6 +3635,10 @@ void SceneRenderer::pollCompressedTextures() {
             } else {
                 log::warn("compressed texture {} not uploaded: {}", i, tex.error().message);
                 slot.eligible = false;
+            }
+            if (deadline && std::chrono::steady_clock::now() >= *deadline) {
+                compressorGeneration_ = ~0ull; // the rest next time
+                break;
             }
         }
     }
@@ -3729,6 +3750,264 @@ bool SceneRenderer::prepareTextures(const scene::Scene& scene, std::shared_ptr<S
     return true;
 }
 
+// ADR-3452. One texture at a time: the window's thread copies level 0 (the scene a window shows can be changed or
+// replaced at any moment) and uploads; workers do the rest from the copy -- the compression key, and the mip chain
+// where an RGBA8 upload needs one.
+struct WorldPrep {
+    static constexpr std::size_t kCopyPiece = std::size_t{4} << 20;  // of one texture, between two looks at the clock
+    static constexpr std::size_t kHeldBytes = std::size_t{256} << 20; // of copies not yet uploaded
+
+    struct Item {
+        std::shared_ptr<scene::TextureData> image;
+        image::MipPrep::Chain chain;
+        Hash128 key;
+        assets::TextureRole role = assets::TextureRole::Color;
+        std::size_t bytes = 0;
+        bool compress = false;
+        bool normal = false;
+        bool keyed = false;
+        bool onDisk = false;
+        bool wantChain = false;
+        std::atomic<bool> done{false}; // the workers' part is over; until then the item is theirs
+    };
+
+    std::uint64_t identity = 0;
+    std::uint64_t version = 0;
+    std::vector<std::unique_ptr<Item>> items;
+    std::size_t next = 0; // the first texture not yet copied
+    std::size_t held = 0;
+    bool compress = false;
+    bool encodesQueued = false; // something here waits on the encoder, not on a cache file
+    std::filesystem::path cacheDir;
+    assets::CompressionQuality quality = assets::CompressionQuality::Medium;
+    WorldPrepStats stats;
+    std::thread noise;
+    std::atomic<bool> noiseDone{false};
+
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<Item*> queue;
+    std::vector<std::thread> workers;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> waiting{false}; // a viewport is on screen without the world
+
+    WorldPrep(const scene::Scene& scene, bool compressing, const TextureCompressionSettings& settings)
+        : identity(scene.identity), version(scene.textureVersion), compress(compressing), cacheDir(settings.cacheDir),
+          quality(settings.quality) {
+        stats.textures = scene.textures.size();
+        items.resize(scene.textures.size());
+    }
+    ~WorldPrep() {
+        {
+            const std::lock_guard lock(mutex);
+            stop = true;
+        }
+        wake.notify_all();
+        for (std::thread& t : workers) {
+            t.join();
+        }
+        if (noise.joinable()) {
+            noise.join();
+        }
+    }
+    [[nodiscard]] bool of(const scene::Scene& scene) const {
+        return identity == scene.identity && version == scene.textureVersion && stats.textures == scene.textures.size();
+    }
+    void submit(Item& item) {
+        item.done.store(false, std::memory_order_relaxed);
+        {
+            const std::lock_guard lock(mutex);
+            queue.push_back(&item);
+        }
+        if (workers.empty()) {
+            const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+            for (unsigned i = 0; i < threads; ++i) {
+                workers.emplace_back([this] { work(); });
+            }
+        }
+        wake.notify_one();
+    }
+    void work() {
+#ifdef __APPLE__
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); // behind the window's thread
+#endif
+        for (;;) {
+            Item* item = nullptr;
+            {
+                std::unique_lock lock(mutex);
+                wake.wait(lock, [&] { return stop.load() || !queue.empty(); });
+                if (stop) {
+                    return;
+                }
+                item = queue.front();
+                queue.pop_front();
+            }
+            const scene::TextureData& image = *item->image;
+            if (item->compress && !item->keyed) {
+                item->role = item->normal && image.format != scene::TextureFormat::Rgba8Srgb
+                                 ? assets::TextureRole::Normal
+                                 : assets::defaultRole(image);
+                item->key = assets::compressionKey(image, {item->role, quality});
+                std::error_code ec;
+                item->onDisk = !cacheDir.empty() &&
+                               std::filesystem::exists(assets::compressedTexturePath(cacheDir, item->key), ec);
+                item->keyed = true;
+            }
+            if (item->chain.empty() && (!item->compress || item->wantChain || (waiting.load() && !item->onDisk))) {
+                const bool srgb = image.format == scene::TextureFormat::Rgba8Srgb;
+                std::uint32_t w = image.width;
+                std::uint32_t h = image.height;
+                while ((w > 1 || h > 1) && !stop) {
+                    const std::uint32_t dw = std::max(1u, w / 2);
+                    const std::uint32_t dh = std::max(1u, h / 2);
+                    item->chain.push_back(image::downsampleRgba8(
+                        item->chain.empty() ? image.data : item->chain.back(), w, h, dw, dh, srgb));
+                    w = dw;
+                    h = dh;
+                }
+            }
+            item->done.store(true, std::memory_order_release);
+        }
+    }
+};
+
+WorldPrepStats SceneRenderer::worldPrepStats(const WorldPrep& prep) { return prep.stats; }
+
+bool SceneRenderer::prepareWorld(const scene::Scene& scene, std::shared_ptr<WorldPrep>& prep,
+                                 std::chrono::steady_clock::time_point deadline, bool waiting) {
+    // A `render` or another upload between two calls takes the half-made set away: begun again, whole.
+    const bool interrupted = prep && !texturesUploaded(scene) &&
+                             (textureUploadFor_ != prep.get() || textureScene_ != nullptr);
+    const bool fresh = !prep || !prep->of(scene) || prep->compress != compressionActive() || interrupted;
+    if (fresh) {
+        textureUploadFor_ = nullptr;
+        prep = std::make_shared<WorldPrep>(scene, compressionActive(), compressionSettings_);
+    }
+    WorldPrep& p = *prep;
+    p.waiting.store(waiting);
+    // While somebody waits, no encode starts: it would take the cores the mip chains need, and the picture would come
+    // later than a first frame brings it. Cache files are still read; the encodes run when this is done.
+    const auto allowEncoding = [&](bool allowed) {
+        if (compressor_) {
+            compressor_->setEncodingAllowed(compressionSettings_.encodingAllowed && allowed);
+        }
+    };
+    allowEncoding(!waiting);
+    // The cloud noise is made once a process, on the CPU, by the first frame with clouds: made here, off this thread.
+    if (scene.clouds.active() && !p.noise.joinable()) {
+        p.noise = std::thread([&p] {
+            static_cast<void>(cloudNoiseVolume());
+            p.noiseDone.store(true, std::memory_order_release);
+        });
+    }
+    const auto noiseReady = [&] { return !p.noise.joinable() || p.noiseDone.load(std::memory_order_acquire); };
+    if (texturesUploaded(scene)) {
+        if (noiseReady()) {
+            allowEncoding(true);
+            return true;
+        }
+        return false;
+    }
+    if (fresh) {
+        beginTextureUpload(scene);
+        textureUploadFor_ = &p;
+    }
+    const auto spent = [&] { return std::chrono::steady_clock::now() >= deadline; };
+    while (textures_.size() < scene.textures.size()) {
+        bool moved = false;
+        // A piece of the next copy.
+        if (p.next < scene.textures.size() && (p.held < WorldPrep::kHeldBytes || p.next == textures_.size())) {
+            const scene::TextureData& data = scene.textures[p.next];
+            std::unique_ptr<WorldPrep::Item>& item = p.items[p.next];
+            if (data.isHdr() || !data.valid()) {
+                ++p.next;
+            } else {
+                if (!item) {
+                    item = std::make_unique<WorldPrep::Item>();
+                    item->image = std::make_shared<scene::TextureData>();
+                    item->image->name = data.name;
+                    item->image->width = data.width;
+                    item->image->height = data.height;
+                    item->image->format = data.format;
+                    item->image->data.reserve(data.data.size());
+                }
+                std::vector<std::uint8_t>& copy = item->image->data;
+                const std::size_t piece = std::min(WorldPrep::kCopyPiece, data.data.size() - copy.size());
+                const auto from = data.data.begin() + static_cast<std::ptrdiff_t>(copy.size());
+                copy.insert(copy.end(), from, from + static_cast<std::ptrdiff_t>(piece));
+                if (copy.size() == data.data.size()) {
+                    item->bytes = copy.size();
+                    item->compress = p.compress && assets::compressible(*item->image);
+                    item->normal = p.next < textureIsNormal_.size() && textureIsNormal_[p.next];
+                    p.held += item->bytes;
+                    p.stats.chainsBuilt += item->compress ? 0 : 1;
+                    p.submit(*item);
+                    ++p.next;
+                }
+            }
+            moved = true;
+        }
+        // Ask the compressor for everything keyed so far, so that it works ahead of the upload.
+        for (std::size_t i = textures_.size(); i < p.next; ++i) {
+            WorldPrep::Item* item = p.items[i].get();
+            if (item != nullptr && item->done.load(std::memory_order_acquire) && item->compress &&
+                !compressor_->find(item->key) && !compressor_->failed(item->key)) {
+                p.encodesQueued = p.encodesQueued || !item->onDisk;
+                compressor_->request(item->key, item->image, item->role);
+            }
+        }
+        // The next upload, in order.
+        const std::size_t slot = textures_.size();
+        if (slot < p.next) {
+            WorldPrep::Item* item = p.items[slot].get();
+            bool upload = item == nullptr;
+            if (item != nullptr && item->done.load(std::memory_order_acquire)) {
+                upload = true;
+                if (item->compress && !compressor_->find(item->key)) {
+                    // No compressed version yet. Nobody waiting: wait for it, so that only it is ever held. Somebody
+                    // waiting: wait only for a cache file; for an encode, upload RGBA8 as a first frame does.
+                    const bool asRgba = compressor_->failed(item->key) ||
+                                        (waiting && (!item->onDisk || p.encodesQueued));
+                    upload = asRgba && !item->chain.empty();
+                    if (asRgba && item->chain.empty()) {
+                        item->wantChain = true;
+                        ++p.stats.chainsBuilt;
+                        p.submit(*item);
+                    }
+                }
+            }
+            if (upload) {
+                if (item != nullptr) {
+                    const PreparedTexture ready{item->key, item->role, item->image};
+                    uploadNextTexture(scene, item->chain.empty() ? nullptr : &item->chain,
+                                      item->compress ? &ready : nullptr);
+                    p.held -= item->bytes;
+                    p.items[slot].reset();
+                } else {
+                    uploadNextTexture(scene, nullptr);
+                }
+                const gpu::GpuTexture& made = textures_.back();
+                if (made.valid()) {
+                    p.stats.bytes += gpu::textureBytes(made.format, made.width, made.height, made.mipLevels);
+                }
+                p.stats.uploaded = textures_.size();
+                moved = true;
+            }
+        }
+        if (textures_.size() < scene.textures.size()) {
+            if (spent() || (!moved && !waiting)) {
+                return false;
+            }
+            if (!moved) {
+                std::this_thread::sleep_for(std::chrono::microseconds(200)); // on the workers, inside the budget
+            }
+        }
+    }
+    finishTextureUpload(scene);
+    allowEncoding(true);
+    return noiseReady();
+}
+
 void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {
     textureScene_ = nullptr; // until it is finished, a `render` starts it again, whole
     textureUploadFor_ = nullptr;
@@ -3756,7 +4035,8 @@ void SceneRenderer::beginTextureUpload(const scene::Scene& scene) {
     }
 }
 
-void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain) {
+void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vector<std::vector<std::uint8_t>>* chain,
+                                      const PreparedTexture* prepared) {
     const std::size_t i = textures_.size();
     const bool compress = compressionActive();
     // Environment maps are consumed by the EnvironmentProcessor, not bound as material textures.
@@ -3766,15 +4046,20 @@ void SceneRenderer::uploadNextTexture(const scene::Scene& scene, const std::vect
         return;
     }
     if (compress && assets::compressible(data)) {
-        const assets::TextureRole role = textureIsNormal_[i] && data.format != scene::TextureFormat::Rgba8Srgb
+        const assets::TextureRole role = prepared != nullptr ? prepared->role
+                                         : textureIsNormal_[i] && data.format != scene::TextureFormat::Rgba8Srgb
                                              ? assets::TextureRole::Normal
                                              : assets::defaultRole(data);
         TextureSlot& slot = textureSlots_[i];
-        slot.key = assets::compressionKey(data, {role, compressionSettings_.quality});
+        slot.key = prepared != nullptr ? prepared->key
+                                       : assets::compressionKey(data, {role, compressionSettings_.quality});
         slot.eligible = true;
         auto ready = compressor_->find(slot.key);
         if (!ready) {
-            ready = compressor_->request(slot.key, std::make_shared<const scene::TextureData>(data), role);
+            ready = compressor_->request(slot.key,
+                                         prepared != nullptr ? prepared->image
+                                                             : std::make_shared<const scene::TextureData>(data),
+                                         role);
         }
         if (ready) {
             if (auto tex = gpu::uploadCompressedTexture(context_, *ready, data.name.c_str())) {
@@ -3837,7 +4122,7 @@ void SceneRenderer::uploadProgramTextures(const scene::Scene& scene) {
     auto l = gpu::uploadTextureArray(context_, linear, false, {128, 128, 255, 255}, "program-textures-linear");
     bool uploaded = s && l;
     if (!s || !l) {
-        log::warn("program textures not uploaded: {} -- texture ops read colour 1 and a flat normal (ADR-1642)",
+        log::warn("program textures not uploaded: {} -- texture ops read color 1 and a flat normal (ADR-1642)",
                   !s ? s.error().message : l.error().message);
         programTextureLayers_.clear();
         s = gpu::uploadTextureArray(context_, {}, true, {255, 255, 255, 255}, "program-textures-srgb");
@@ -4271,7 +4556,7 @@ void SceneRenderer::splitSubmission(wgpu::CommandEncoder& encoder, const char* e
 Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::Scene& scene, const FrameTime& time,
                                    const gpu::TargetView& target, const ShaderFrameInputs* shaderInputs) {
     if (!initialised_) {
-        return fail("renderer not initialised");
+        return fail("renderer not initialized");
     }
     frameSubmissions_ = 0;
     // The Layers switches that hide a thing by not drawing it (resolved once: draftTreatment builds the declarations).
@@ -5900,6 +6185,7 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                                    shadowMask_->encoded() || closeCasters_->encoded() || !scene.waters.empty() || shardsWantDepth ||
                                    std::any_of(environments_.begin(), environments_.end(), // ADR-1200: the seam
                                                [&](const EnvironmentRenderer* e) { return e->wants(scene); });
+    bool seeThroughDrawn = false; // ADR-3446: this frame's see-through layer was made, for the environments
     // ---- water surfaces (ADR-099) ----
     // One uniform slot per authored surface, uploaded once a frame. `flowTime` is the timeline
     // second, never a wall clock and never an accumulated delta: a river at t = 12.0 has to be in
@@ -6454,6 +6740,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                             });
             draws.clear();
         };
+        // ADR-3446: with clouds in view the blended meshes get a layer of their own (below)
+        const bool seeThrough = !blended.empty() && needsDepthPrepass && clouds_->ready() && clouds_->wants(scene) &&
+                                clouds_->draftTreatment() != DraftTreatment::Hidden &&
+                                std::getenv("AVGEN_NO_CLOUD_SEETHROUGH") == nullptr;
         auto drawItems = [&](wgpu::RenderPassEncoder& rp, const std::vector<DrawItem>& items, bool lit) {
             bool skinnedBound = false;
             for (const auto& item : items) {
@@ -6882,9 +7172,122 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         if (particlesBoundGroup0 && !blended.empty()) {
             rp.SetBindGroup(0, frameBindGroup_);
         }
-        drawItems(rp, blended, true);
+        if (!seeThrough) {
+            drawItems(rp, blended, true);
+        }
         });
         endScenePass();
+        // ---- ADR-3446: the see-through meshes on their own, for the clouds ----
+        // They write no depth, so the clouds are marched and composited as if they were not there. With clouds in view
+        // they are therefore not drawn into the frame above: they are shaded once, over nothing, against the opaque
+        // depth, and the cloud composite lays them over the frame on the right side of the cloud at each pixel. Their
+        // nearest distance is a depth-only draw into a buffer of its own. Nothing at all without clouds or without a
+        // blended mesh in view. AVGEN_NO_CLOUD_SEETHROUGH=1: the arm.
+        if (seeThrough) {
+            const std::uint32_t w = hdr_.width();
+            const std::uint32_t h = hdr_.height();
+            const auto make = [&](AuxTarget& target, wgpu::TextureFormat format, const char* label) {
+                if (target.valid() && target.texture.GetWidth() == w && target.texture.GetHeight() == h) {
+                    return false;
+                }
+                wgpu::TextureDescriptor td{};
+                td.label = label;
+                td.size = {w, h, 1};
+                td.format = format;
+                td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
+                target.texture = context_.device().CreateTexture(&td);
+                target.view = target.texture.CreateView();
+                return true;
+            };
+            make(seeColour_, kHdrFormat, "see-through-colour");
+            make(seeLinear_, kLinearDepthFormat, "see-through-linear-depth");
+            // the lit pipelines write five targets; for a blended one the four auxiliary writes are masked (ADR-035).
+            // These stand in, cleared and thrown away, so the pass neither loads nor stores the frame's own.
+            const std::array<wgpu::TextureFormat, kAuxTargetCount> auxFormats = {kNormalFormat, kVelocityFormat,
+                                                                                kEmissionFormat, kIdFormat};
+            for (std::uint32_t i = 0; i < kAuxTargetCount; ++i) {
+                make(seeAux_[i], auxFormats[i], "see-through-unused");
+            }
+            if (make(seeRawDepth_, kDepthFormat, "see-through-depth")) {
+                wgpu::BindGroupEntry entry{};
+                entry.binding = 0;
+                entry.textureView = seeRawDepth_.view;
+                wgpu::BindGroupDescriptor desc{};
+                desc.label = "see-through-linear-group";
+                desc.layout = linearDepthLayout_;
+                desc.entryCount = 1;
+                desc.entries = &entry;
+                seeLinearGroup_ = context_.device().CreateBindGroup(&desc);
+            }
+            wgpu::RenderPassDepthStencilAttachment nearest = depth;
+            nearest.view = seeRawDepth_.view;
+            nearest.depthLoadOp = wgpu::LoadOp::Clear;
+            nearest.depthClearValue = 1.0f;
+            nearest.depthStoreOp = wgpu::StoreOp::Store;
+            wgpu::RenderPassDescriptor only{};
+            only.label = "see-through-depth";
+            only.depthStencilAttachment = &nearest;
+            only.timestampWrites = timeline_->mark("clouds", gpu::FrameTimeline::PassKind::Render);
+            gpu::encodePass(timeline_.get(), encoder, only, w, h, [&](wgpu::RenderPassEncoder& rp, bool first) {
+                const DrawCounters counters = holdCounters(first);
+                rp.SetBindGroup(0, frameBindGroupAux_);
+                rp.SetBindGroup(3, iblBindGroup_);
+                bool skinnedBound = false;
+                for (const DrawItem& item : blended) {
+                    const GpuMesh& mesh = *item.geometry;
+                    if (item.skinned()) {
+                        bindSkinned(rp, item, mesh, skinning_->seeDepthPipeline(), skinnedBound);
+                    } else {
+                        rp.SetPipeline(seeDepthPipeline_);
+                        rp.SetBindGroup(1, objectBindGroup_, 1, &item.offset);
+                    }
+                    rp.SetBindGroup(2, materialBindGroup(item.entity->material));
+                    rp.SetVertexBuffer(0, mesh.vertices);
+                    rp.SetIndexBuffer(*item.indices, wgpu::IndexFormat::Uint32);
+                    rp.DrawIndexed(mesh.indexCount);
+                    ++stats_.drawCalls;
+                }
+            });
+            wgpu::RenderPassColorAttachment toLinear{};
+            toLinear.view = seeLinear_.view;
+            toLinear.loadOp = wgpu::LoadOp::Clear;
+            toLinear.storeOp = wgpu::StoreOp::Store;
+            toLinear.clearValue = {1.0e7, 0.0, 0.0, 0.0};
+            wgpu::RenderPassDescriptor linear{};
+            linear.label = "see-through-linear";
+            linear.colorAttachmentCount = 1;
+            linear.colorAttachments = &toLinear;
+            linear.timestampWrites = timeline_->mark("clouds", gpu::FrameTimeline::PassKind::Render);
+            gpu::encodePass(timeline_.get(), encoder, linear, w, h, [&](wgpu::RenderPassEncoder& rp, bool) {
+                rp.SetPipeline(linearDepthPipeline_);
+                rp.SetBindGroup(0, frameBindGroupAux_);
+                rp.SetBindGroup(1, seeLinearGroup_);
+                rp.Draw(3);
+            });
+            std::array<wgpu::RenderPassColorAttachment, kSceneTargetCount> alone = attachments;
+            for (std::uint32_t i = 0; i < kSceneTargetCount; ++i) {
+                alone[i].view = i == 0 ? seeColour_.view : seeAux_[i - 1].view;
+                alone[i].loadOp = wgpu::LoadOp::Clear;
+                alone[i].clearValue = {0.0, 0.0, 0.0, 0.0};
+                alone[i].storeOp = i == 0 ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard;
+            }
+            wgpu::RenderPassDepthStencilAttachment against = depth;
+            against.depthReadOnly = true;
+            against.depthLoadOp = wgpu::LoadOp::Undefined;
+            against.depthStoreOp = wgpu::StoreOp::Undefined;
+            wgpu::RenderPassDescriptor colour = pass;
+            colour.label = "see-through-colour";
+            colour.colorAttachments = alone.data();
+            colour.depthStencilAttachment = &against;
+            colour.timestampWrites = timeline_->mark("clouds", gpu::FrameTimeline::PassKind::Render);
+            gpu::encodePass(timeline_.get(), encoder, colour, w, h, [&](wgpu::RenderPassEncoder& rp, bool first) {
+                const DrawCounters counters = holdCounters(first);
+                rp.SetBindGroup(0, frameBindGroup_);
+                rp.SetBindGroup(3, iblBindGroup_);
+                drawItems(rp, blended, true);
+            });
+            seeThroughDrawn = true;
+        }
     }
     stage(cpu.sceneEncodeMs);
 
@@ -6899,6 +7302,10 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         envFrame.frameUniforms = &frameUniforms_;
         envFrame.fields = fields_.get();
         envFrame.linearDepth = linearDepth_.view;
+        if (seeThroughDrawn) { // ADR-3446
+            envFrame.seeThrough = seeColour_.view;
+            envFrame.seeThroughDepth = seeLinear_.view;
+        }
         envFrame.hdr = hdr_.colorView();
         envFrame.emission = emission_.view;
         envFrame.depth = hdr_.depthView();
@@ -6912,6 +7319,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
         envFrame.cameraPos = glm::vec3(frame.cameraPos);
         envFrame.cameraForward = glm::vec3(frame.cameraForward);
         envFrame.historyValid = havePrevViewProj_; // ADR-2100
+        envFrame.convergeHistory = historyConvergence_; // ADR-3441
+        envFrame.live = liveWindow_;
+        envFrame.show = workContext_.show;
         for (EnvironmentRenderer* env : environments_) {
             if (env->wants(scene)) {
                 env->encode(envFrame);
@@ -7619,9 +8029,9 @@ Result<void> SceneRenderer::render(wgpu::CommandEncoder& encoder, const scene::S
                   sh.cameraPosition.y, sh.cameraPosition.z);
         for (std::uint32_t v = 0; v < sh.views && v < kMaxShadowViews; ++v) {
             const ShadowViewReport& r = sh.view[v];
-            log::info("  view {} {}: depth {:.2f}..{:.2f} m, centre ({:.2f}, {:.2f}, {:.2f}), "
+            log::info("  view {} {}: depth {:.2f}..{:.2f} m, center ({:.2f}, {:.2f}, {:.2f}), "
                       "half-extent {:.2f} m, texel {:.4f} m, depth range {:.2f} m, "
-                      "bias {:.4f} m = {:.6f} normalised, normal offset {:.4f} m, "
+                      "bias {:.4f} m = {:.6f} normalized, normal offset {:.4f} m, "
                       "{} draws, {} culled",
                       r.index, r.cascade ? "cascade" : (r.cube ? "cube face" : "spot"), r.nearDepth,
                       r.farDepth, r.center.x, r.center.y, r.center.z, r.orthoRadius,
@@ -7973,6 +8383,7 @@ Result<void> SceneRenderer::encodePortalView(wgpu::CommandEncoder& encoder, cons
     }
     portalSource_ = owner;
     owner->liveWindow_ = liveWindow_;
+    owner->historyConvergence_ = historyConvergence_; // ADR-3441
     owner->setWorkContext(workContext_);
     if (direct != nullptr) {
         auto r = owner->render(encoder, *scene.portal.world, time, *direct);

@@ -1,7 +1,9 @@
 #include "ui/feeds_row.hpp"
 
 #include "app/engine.hpp"
+#include "ui/kit/page.hpp"
 #include "ui/style.hpp"
+#include "ui/kit/controls.hpp"
 
 #include <imgui.h>
 
@@ -57,7 +59,7 @@ std::string display(const std::string& key) {
 
 // One combo. `custom` shows "custom" as the preview (per-class hit feeds). Returns whether `key` changed.
 bool feedCombo(const char* label, std::string& key, const std::vector<std::string>& keys, bool custom,
-               const app::Engine& engine) {
+               const app::Engine& engine, bool rows) {
     std::string preview = custom ? std::string("custom") : key.empty() ? std::string("Main mix") : display(key);
     if (!key.empty() && !custom) {
         const app::Engine::FeedState st = engine.feedState(key);
@@ -68,8 +70,15 @@ bool feedCombo(const char* label, std::string& key, const std::vector<std::strin
         }
     }
     bool changed = false;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
-    if (ImGui::BeginCombo(label, preview.c_str())) {
+    bool open = false;
+    if (rows) {
+        kit::fieldRow(label);
+        open = kit::beginCombo((std::string("##") + label).c_str(), preview);
+    } else {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
+        open = kit::beginCombo(label, preview.c_str());
+    }
+    if (open) {
         if (ImGui::Selectable("Main mix", key.empty() && !custom)) {
             changed = !key.empty() || custom;
             key.clear();
@@ -85,32 +94,43 @@ bool feedCombo(const char* label, std::string& key, const std::vector<std::strin
     return changed;
 }
 
-} // namespace
-
-void drawFeedsRow(app::Engine& engine) {
+void drawFeeds(app::Engine& engine, bool rows) {
+    // What a choice does: in a card in plain words, in the row with the signals it feeds.
+    const auto tip = [rows](const char* plain, const char* signals) {
+        if (ImGui::IsItemHovered()) {
+            tooltipUnformatted(rows ? plain : signals);
+        }
+    };
+    const auto next = [rows] {
+        if (!rows) {
+            ImGui::SameLine();
+        }
+    };
     const std::vector<std::string> keys = feedKeys(engine);
     audio::Feeds feeds = engine.feeds();
     if (keys.empty() && feeds.empty()) {
         return;
     }
     bool changed = false;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Feeds");
-    if (ImGui::IsItemHovered()) {
+    if (!rows) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Feeds");
+    }
+    if (!rows && ImGui::IsItemHovered()) {
         tooltip("Which source drives a loaded song's beat clock (beat.*, bars, music.*) and feeds response.*: the hits (low, "
                 "onset) and the levels (bass, level, sustain, ...). The main mix works for every project. A role names "
                 "the first source of that role, whatever its key. An inactive source feeds nothing; a missing one "
                 "falls back to the mix.");
     }
-    ImGui::SameLine();
-    changed |= feedCombo("Beat", feeds.beat, keys, false, engine);
-    if (ImGui::IsItemHovered()) {
-        tooltip("A loaded song's beat clock from this stem: a clean kick or drum bus gives a steadier grid than a "
-                "full mix. Live, the beat is the MIDI clock or the transport's tempo.");
-    }
-    ImGui::SameLine();
+    next();
+    changed |= feedCombo("Beat", feeds.beat, keys, false, engine, rows);
+    tip("The sound a song's beat is found in. A clean kick or drum bus gives a steadier beat than a full mix. Live, the beat is "
+        "the MIDI clock's or the tempo set here.",
+        "A loaded song's beat clock from this stem: a clean kick or drum bus gives a steadier grid than a "
+        "full mix. Live, the beat is the MIDI clock or the transport's tempo.");
+    next();
     const bool custom = std::any_of(feeds.hit.begin(), feeds.hit.end(), [](const auto& h) { return h.has_value(); });
-    if (feedCombo("Hits", feeds.hits, keys, custom, engine)) {
+    if (feedCombo("Hits", feeds.hits, keys, custom, engine, rows)) {
         feeds.hit = {};
         changed = true;
     }
@@ -124,19 +144,19 @@ void drawFeedsRow(app::Engine& engine) {
             }
             tooltip("Per class (from the project file):\n%sChoosing an entry sets both.", list.c_str());
         } else {
-            tooltip("response.low and response.onset (their envelopes and the onset's register) from this source.");
+            tip("The sound the picture takes its hits from.",
+                "response.low and response.onset (their envelopes and the onset's register) from this source.");
         }
     }
-    ImGui::SameLine();
-    changed |= feedCombo("Levels", feeds.levels, keys, false, engine);
-    if (ImGui::IsItemHovered()) {
-        tooltip("response.bass, level, levelSlow, intensity, sustain, transient and flux from this source, read "
-                "against its own loudness. Melodic and pitch stay on the mix.");
-    }
-    ImGui::SameLine();
+    next();
+    changed |= feedCombo("Levels", feeds.levels, keys, false, engine, rows);
+    tip("The sound the picture takes its loudness and bass from, read against its own loudness. Melody stays with the main mix.",
+        "response.bass, level, levelSlow, intensity, sustain, transient and flux from this source, read "
+        "against its own loudness. Melodic and pitch stay on the mix.");
+    next();
     // ADR-1631: the audio history spectrum and onset fields hear (Resonator, the generative fields).
     const bool historyCustom = feeds.historySpectrum.has_value() || feeds.historyOnsets.has_value();
-    if (feedCombo("History", feeds.history, keys, historyCustom, engine)) {
+    if (feedCombo("History", feeds.history, keys, historyCustom, engine, rows)) {
         feeds.historySpectrum.reset();
         feeds.historyOnsets.reset();
         changed = true;
@@ -147,8 +167,9 @@ void drawFeedsRow(app::Engine& engine) {
                     feeds.spectrumSource().empty() ? "main mix" : display(feeds.spectrumSource()).c_str(),
                     feeds.onsetsSource().empty() ? "main mix" : display(feeds.onsetsSource()).c_str());
         } else {
-            tooltip("What spectrum and onset fields hear (Resonator, the generative fields). Each onset "
-                    "lands on the row of its register: low, mid or high. The beat stays the mix's.");
+            tip("The sound drawn by pictures that show the last few seconds.",
+                "What spectrum and onset fields hear (Resonator, the generative fields). Each onset "
+                "lands on the row of its register: low, mid or high. The beat stays the mix's.");
         }
     }
     if (changed) {
@@ -156,9 +177,15 @@ void drawFeedsRow(app::Engine& engine) {
     }
 }
 
+} // namespace
+
+void drawFeedsRow(app::Engine& engine) { drawFeeds(engine, false); }
+void drawFeedRows(app::Engine& engine) { drawFeeds(engine, true); }
+bool feedsOffered(const app::Engine& engine) { return !feedKeys(engine).empty() || !engine.feeds().empty(); }
+
 bool roleCombo(const char* label, audio::SourceRole& role) {
     bool changed = false;
-    if (ImGui::BeginCombo(label, audio::sourceRoleName(role))) {
+    if (kit::beginCombo(label, audio::sourceRoleName(role))) {
         for (std::size_t i = 0; i < audio::kSourceRoleCount; ++i) {
             const auto r = static_cast<audio::SourceRole>(i);
             if (ImGui::Selectable(audio::sourceRoleName(r), r == role)) {
